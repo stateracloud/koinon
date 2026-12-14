@@ -318,19 +318,29 @@ func (c *guardConn) pump() {
 			return
 		}
 		// The guard may block (an ask held for a person), so the reader never runs it. A notification
-		// goes to one queue, which keeps its order. A response or a server request gets a goroutine
-		// from a bounded set; when the set is full the message fails closed.
+		// goes to one queue, which keeps its order. A response to a call of the gateway always gets a
+		// goroutine: there is at most one per call in flight, and the call caps bound those (#1858).
+		// Any other response or a server request gets a goroutine from a bounded set; when the set is
+		// full the message fails closed.
 		if m, ok := msg.(*jsonrpc.Request); ok && !m.ID.IsValid() {
 			c.enqueueNote(msg)
 			continue
 		}
 		notesBefore := c.notesIn
+		if p, ok := c.claim(msg); ok {
+			c.wg.Add(1)
+			go func() {
+				defer c.wg.Done()
+				c.handle(msg, notesBefore, p)
+			}()
+			continue
+		}
 		select {
 		case c.workers <- struct{}{}:
 			c.wg.Add(1)
 			go func() {
 				defer func() { <-c.workers; c.wg.Done() }()
-				c.handle(msg, notesBefore)
+				c.handle(msg, notesBefore, pendingCall{})
 			}()
 		default:
 			if err := c.overloaded(msg); err != nil {
@@ -365,8 +375,8 @@ func (c *guardConn) enqueueNote(msg jsonrpc.Message) {
 // the note loop is done with the notesBefore notifications read before it, so the guard judges the messages of a
 // call in the order of the wire: a progress notification before the result that closes the call (#1744). The wait
 // and the guard share the one bound of the response's context, and the wait ends when the connection does.
-func (c *guardConn) handle(msg jsonrpc.Message, notesBefore uint64) {
-	ctx, cancel, p := c.contextFor(msg)
+func (c *guardConn) handle(msg jsonrpc.Message, notesBefore uint64, p pendingCall) {
+	ctx, cancel := c.contextFor(p)
 	defer cancel()
 	if _, isResp := msg.(*jsonrpc.Response); isResp {
 		c.waitNotes(ctx, notesBefore)
@@ -405,25 +415,32 @@ func (c *guardConn) noteDone() {
 	c.nmu.Unlock()
 }
 
-// contextFor returns the context a message is judged under: the call's own context for a response,
-// a bounded one for anything that answers no call of ours. It takes the pending record of a response
-// once, so the context and the method come from the same record.
-func (c *guardConn) contextFor(msg jsonrpc.Message) (context.Context, context.CancelFunc, pendingCall) {
-	var p pendingCall
-	if m, ok := msg.(*jsonrpc.Response); ok {
-		c.mu.Lock()
-		p = c.pending[idKey(m.ID)]
-		delete(c.pending, idKey(m.ID))
-		c.mu.Unlock()
-		if p.ctx != nil {
-			// The values of the call (trace, agent) stay; its cancellation does not, so a late
-			// response is still judged and reported.
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(p.ctx), c.limit())
-			return ctx, cancel, p
-		}
+// claim takes the pending record of a response to a call of the gateway, once: a second response
+// with the same ID answers no call.
+func (c *guardConn) claim(msg jsonrpc.Message) (pendingCall, bool) {
+	m, ok := msg.(*jsonrpc.Response)
+	if !ok {
+		return pendingCall{}, false
 	}
-	ctx, cancel := context.WithTimeout(c.life, c.limit())
-	return ctx, cancel, p
+	k := idKey(m.ID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p, ok := c.pending[k]
+	if ok {
+		delete(c.pending, k)
+	}
+	return p, ok
+}
+
+// contextFor returns the context a message is judged under: the call's own context for a response
+// to a call of the gateway, a bounded one for anything that answers no call of ours.
+func (c *guardConn) contextFor(p pendingCall) (context.Context, context.CancelFunc) {
+	if p.ctx != nil {
+		// The values of the call (trace, agent) stay; its cancellation does not, so a late
+		// response is still judged and reported.
+		return context.WithTimeout(context.WithoutCancel(p.ctx), c.limit())
+	}
+	return context.WithTimeout(c.life, c.limit())
 }
 
 // overloaded handles a message the connection has no room to inspect. A server request is dropped:

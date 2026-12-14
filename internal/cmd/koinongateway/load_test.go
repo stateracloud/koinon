@@ -94,9 +94,8 @@ var _ = Describe("koinon-gateway under load", Label("load"), Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			results = append(results, res)
 			Expect(res.Calls).To(BeNumerically(">", 0), "calls are served at %d sessions", conc)
-			// A full run fails here at 256 sessions: the gateway drops calls ("the MCP server did not answer";
-			// 4.8 % in a run of 2026-12-10, 12.8 % and 17.2 % in the baselines of docs/dev/load-tests.md). The
-			// check stays strict. #1858 tracks the fix.
+			// All sessions share one upstream session, so at 256 sessions more replies are in inspection at the
+			// same time than the bound of other inbound messages (#1858).
 			Expect(res.Errors).To(BeZero(), "the MCP path drops no call at %d sessions: %v", conc, res.ErrorKinds)
 		}
 	}, SpecTimeout(30*time.Minute))
