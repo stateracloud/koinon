@@ -2366,6 +2366,10 @@ Prior art:
    - A stream (`text/event-stream`) ends with one error event (a `data:` line with an `error` object for chat
      completions, an `event: error` for Messages and Responses), then a clean end. The gateway sends only whole
      events, so the error event always starts on an event boundary and a split event never reaches the client.
+   - An open event is held up to 32 MiB (`modelgateway.MaxEventSize`), the longest SSE line that the official Go
+     SDKs of OpenAI and Anthropic read. A longer event ends the stream in the same way, with one error event of the
+     type `max_event_size` on a boundary and no part of the event. Its usage record has the error `MaxEvent`, and
+     it is charged as a cut stream.
    - A JSON answer is one document, and an error cannot follow a part of it. So the gateway reads it whole before
      it sends the head, and the bound gives a 504 in the API's error shape. A JSON answer larger than 32 MiB passes
      through as it comes; a bound in its body cuts the connection, so the client sees an error, never a short 200.

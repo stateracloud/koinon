@@ -659,7 +659,9 @@ func (c *call) finishBody(ctx context.Context, cn counts, complete bool, readErr
 			}
 		}
 		if !complete || readErr != nil {
-			if maxStreamEnded(ctx) {
+			if errors.Is(readErr, errMaxEvent) {
+				r.Error = failMaxEvent
+			} else if maxStreamEnded(ctx) {
 				r.Error = failMaxStream
 			} else if ctx.Err() != nil || errors.Is(readErr, errClosedEarly) || errors.Is(readErr, context.Canceled) {
 				r.Error = failCanceled
@@ -769,9 +771,11 @@ type sseBound struct {
 	format modelformat.Format
 	max    time.Duration
 
-	held []byte // the start of an event that is not whole yet
+	held []byte // the start of an event that is not whole yet, at most MaxEventSize bytes
 	out  []byte // whole events that did not fit in the caller's buffer
 	end  error  // the error to return once out is sent: io.EOF, or the upstream's error
+	// tooLarge is set when an open event grew past MaxEventSize and the bound ended the stream.
+	tooLarge bool
 }
 
 // pending returns what is left to send. ok is false when the caller must read the upstream.
@@ -789,10 +793,26 @@ func (s *sseBound) pending(p []byte) (n int, ok bool, err error) {
 
 // after takes the result of one upstream read into p and returns what to send from p now.
 func (s *sseBound) after(p []byte, n int, err error) (int, error) {
+	// The held bytes hold no boundary, so only the new bytes and the 3 before them (a boundary split across two
+	// reads) are searched: a long event costs one pass, not one pass per read.
+	from := max(len(s.held)-3, 0)
 	data := append(s.held, p[:n]...)
-	cut := eventBoundary(data)
-	ready := data[:cut]
-	s.held = append([]byte(nil), data[cut:]...)
+	cut := 0
+	if c := eventBoundary(data[from:]); c > 0 {
+		cut = from + c
+	}
+	ready := data[:cut:cut]
+	if cut > 0 {
+		s.held = append([]byte(nil), data[cut:]...)
+	} else {
+		s.held = data
+	}
+	if err == nil && len(s.held) > MaxEventSize {
+		// An open event is held up to MaxEventSize bytes. A longer one ends the stream as the bound does: the
+		// event is dropped and the error event starts on a boundary.
+		ready = append(ready, streamErrorEvent(s.format, MaxEventType, maxEventText)...)
+		s.held, s.end, s.tooLarge = nil, io.EOF, true
+	}
 	if err != nil {
 		if !errors.Is(err, io.EOF) && maxStreamEnded(s.ctx) {
 			// The open event is dropped: the error event starts on a boundary.
@@ -810,6 +830,9 @@ func (s *sseBound) after(p []byte, n int, err error) (int, error) {
 	}
 	return k, nil
 }
+
+// maxEventText is the message of the error event at MaxEventSize.
+var maxEventText = "a stream event is longer than the gateway's maximum event size of " + strconv.Itoa(MaxEventSize) + " bytes"
 
 // eventBoundary is the end of the last blank line in data, which ends an SSE event, or 0.
 func eventBoundary(data []byte) int {

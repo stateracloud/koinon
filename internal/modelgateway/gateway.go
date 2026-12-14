@@ -92,6 +92,15 @@ const MaxStream = 600 * time.Second
 // MaxStreamType is the error type of a call that the gateway ended at the maximum stream length.
 const MaxStreamType = "max_stream_length"
 
+// MaxEventSize is the most bytes of one stream event that the gateway holds while the event is open (ADR 0097,
+// amendment of 2026-12-14): the gateway sends only whole events, so it holds an event until its end. It is the
+// longest SSE line that the official Go SDKs of OpenAI and Anthropic read (bufio.MaxScanTokenSize<<9).
+const MaxEventSize = 32 << 20
+
+// MaxEventType is the error type of a stream that the gateway ended because one event was longer than
+// [MaxEventSize].
+const MaxEventType = "max_event_size"
+
 // Gateway is the model path. It implements [gateway.ModelPathGateway].
 type Gateway struct {
 	o    Options

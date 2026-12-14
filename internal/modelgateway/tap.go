@@ -26,6 +26,9 @@ const (
 	// failMaxStream: the call reached the maximum stream length (#1835). Like a cut stream it is charged at
 	// least the output bound.
 	failMaxStream = "MaxStream"
+	// failMaxEvent: one event of a stream was longer than MaxEventSize, so the gateway ended the stream. It is
+	// charged as a cut stream.
+	failMaxEvent = "MaxEvent"
 )
 
 // maxLine bounds one SSE line the tap holds. A usage or error event of the chat completions and
@@ -1108,7 +1111,11 @@ func (b *tapBody) boundedRead(p []byte) (int, error) {
 		}
 		// A read that ends inside an event gives nothing to send yet: read on.
 		n, err := b.read(p)
-		if n, err = b.bound.after(p, n, err); n > 0 || err != nil {
+		n, err = b.bound.after(p, n, err)
+		if b.bound.tooLarge {
+			b.end(errMaxEvent) // the record says why the stream ended; a later Close changes nothing
+		}
+		if n > 0 || err != nil {
 			return n, err
 		}
 	}
@@ -1134,6 +1141,9 @@ func (b *tapBody) Close() error {
 }
 
 var errClosedEarly = errors.New("modelgateway: response closed before its end")
+
+// errMaxEvent ends the record of a stream whose open event grew past MaxEventSize.
+var errMaxEvent = errors.New("modelgateway: a stream event is longer than the maximum event size")
 
 func (b *tapBody) end(err error) {
 	b.once.Do(func() {

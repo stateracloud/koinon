@@ -5,11 +5,14 @@ package modelgateway_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"testing/iotest"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -134,6 +137,64 @@ var _ = Describe("the maximum stream length", func() {
 		Entry("responses", modelformat.Responses, "event: error\ndata: {\"type\":\"error\""),
 	)
 
+	// An open event is held up to modelgateway.MaxEventSize bytes (ADR 0097, amendment of 2026-12-14): an event that
+	// is longer ends the stream like the bound does, with one error event on a boundary and no part of the event.
+	It("holds an open event up to the maximum event size, then ends the stream with an error event", func(ctx SpecContext) {
+		var written atomic.Int64
+		first := `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello"}}]}` + "\n\n"
+		up := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, first+`data: {"id":"c1","choices":[{"index":0,"delta":{"content":"`)
+			chunk := []byte(strings.Repeat("x", 64<<10))
+			for written.Load() < 2*modelgateway.MaxEventSize { // the event has no end
+				n, err := w.Write(chunk)
+				written.Add(int64(n))
+				if err != nil {
+					return
+				}
+			}
+			select { // a failed spec must not leave the upstream open
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		})
+		url, key := startWith(ctx, 5*time.Second, modelformat.OpenAI, up)
+		status, body := call(ctx, url, key, modelformat.OpenAI, true)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(body).To(HavePrefix(first), "the whole events before it pass")
+		Expect(body).To(ContainSubstring(modelgateway.MaxEventType), "the stream ends with the error event")
+		Expect(body).To(HaveSuffix("\n\n"), "the error event is whole")
+		Expect(body).NotTo(ContainSubstring("xxxx"), "no part of the open event reaches the client")
+		Expect(written.Load()).To(BeNumerically("<", modelgateway.MaxEventSize+16<<20),
+			"the gateway stops reading the upstream at the maximum event size")
+		Eventually(records).Should(HaveLen(1))
+		Expect(records()[0].Error).To(Equal("MaxEvent"), "the record says the event size ended the call")
+	}, SpecTimeout(30*time.Second))
+
+	It("holds at most the maximum event size of an open event", func() {
+		src := io.MultiReader(strings.NewReader(`data: {"type":"response.output_text.delta","delta":"`),
+			io.LimitReader(xs{}, 2*modelgateway.MaxEventSize), iotest.ErrReader(errors.New("the upstream ended")))
+		var readErr error
+		body, held := modelgateway.BoundedStream(src, modelformat.Responses, func(err error) { readErr = err })
+		var out []byte
+		most := 0
+		buf := make([]byte, 32<<10)
+		var err error
+		for err == nil {
+			var n int
+			n, err = body.Read(buf)
+			out = append(out, buf[:n]...)
+			most = max(most, held())
+		}
+		Expect(err).To(MatchError(io.EOF), "the stream ends cleanly")
+		Expect(most).To(BeNumerically("<=", modelgateway.MaxEventSize))
+		Expect(string(out)).To(HavePrefix("event: error\n"), "only the error event is sent")
+		Expect(string(out)).To(ContainSubstring(modelgateway.MaxEventType))
+		Expect(string(out)).NotTo(ContainSubstring("delta"))
+		Expect(readErr).To(HaveOccurred(), "the tap records the stream as ended by an error")
+	})
+
 	It("answers a call whose head is not there at the bound with a 504 in the API's error shape", func(ctx SpecContext) {
 		url, key := start(ctx, 300*time.Millisecond, modelformat.OpenAI, fakemodel.Faults{Delay: 5 * time.Second})
 		status, body := call(ctx, url, key, modelformat.OpenAI, false)
@@ -232,3 +293,13 @@ var _ = Describe("the maximum stream length", func() {
 		Expect(modelgateway.MaxStream).To(Equal(600 * time.Second))
 	})
 })
+
+// xs is an endless reader of "x".
+type xs struct{}
+
+func (xs) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	return len(p), nil
+}
