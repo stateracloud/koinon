@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -467,3 +468,49 @@ func spread(n, i int, a string, j int, b string) []string {
 	out[i], out[j] = a, b
 	return out
 }
+
+// The layer joins of an order (#369): every layer that an argument of the order has is walked, and
+// the arguments that have a text at a layer are joined at it.
+var _ = Describe("layer joins", func() {
+	It("joins the arguments that still have a text at a layer after another argument ran out", func(ctx SpecContext) {
+		const ends = 8
+		long := strings.Repeat("-", 100) // longer than 2*ends; its decoded texts are short
+		args := []string{long, long, long}
+		vars := map[int][]leakguard.Variant{
+			0: {{Text: "a0-layer-zero", Chain: "base64"}},
+			1: {{Text: "b0-layer-zero", Chain: "base64"}, {Text: "b1-layer-one", Chain: "base64"}},
+			2: {{Text: "c0-layer-zero", Chain: "base64"}, {Text: "c1-layer-one", Chain: "base64"}, {Text: "c2-layer-two", Chain: "base64"}},
+		}
+		js, err := leakguard.LayerJoins(ctx, args, vars, []int{0, 1, 2}, ends)
+		Expect(err).NotTo(HaveOccurred())
+		var joined [][]int
+		for _, j := range js {
+			joined = append(joined, j.Args)
+			if slices.Equal(j.Args, []int{1, 2}) {
+				Expect(j.Text).To(ContainSubstring("b1-layer-one"))
+				Expect(j.Text).To(ContainSubstring("c1-layer-one"))
+			}
+		}
+		Expect(joined).To(ConsistOf([]int{0, 1, 2}, []int{1, 2}), "layer 2 has one text: nothing to join")
+	})
+})
+
+// symbolEndsOf keeps the first and the last ends symbols of a text. The two never overlap: a text
+// whose projection holds at most 2*ends symbols is kept whole, each symbol once.
+var _ = Describe("symbol ends", func() {
+	DescribeTable("keeps a short text whole, each symbol once",
+		func(ctx SpecContext, s string) {
+			const ends = 8
+			kept, whole, err := leakguard.SymbolEnds(ctx, s, ends)
+			Expect(err).NotTo(HaveOccurred())
+			for pi := range kept {
+				Expect(len(whole[pi])).To(BeNumerically("<=", 2*ends), "the text is short in every alphabet")
+				Expect(kept[pi]).To(Equal(whole[pi]), "alphabet %d", pi)
+			}
+		},
+		Entry("dense, fewer than ends symbols", "abc123"),
+		Entry("dense, between ends and 2*ends symbols", "abcdefghij12"),
+		Entry("ends symbols, then separators, then a few more", "abcdefgh................ij"),
+		Entry("separators around the symbols", "........abcdefgh........ijkl........"),
+	)
+})

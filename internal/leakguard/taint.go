@@ -340,7 +340,14 @@ func layerJoins(args []string, argVars map[int][]Variant, idx []int, ends int, c
 		if chain != "" {
 			depth = strings.Count(chain, ">") + 1
 		}
-		for k := 0; ; k++ {
+		// Walk to the largest layer count of the order. At each layer, join the arguments that have a
+		// text at it: an argument with fewer layers drops out of the deeper ones, and the others still
+		// join there.
+		layers := 0
+		for _, i := range idx {
+			layers = max(layers, len(byArg[i]))
+		}
+		for k := range layers {
 			var layer []string
 			var at []int
 			for _, i := range idx {
@@ -350,7 +357,7 @@ func layerJoins(args []string, argVars map[int][]Variant, idx []int, ends int, c
 				}
 			}
 			if len(layer) < 2 {
-				break
+				continue
 			}
 			if chain != "" && slices.ContainsFunc(allIndexes(len(at)), func(n int) bool {
 				a := args[at[n]]
@@ -441,6 +448,8 @@ func symbolEndsOf(s string, ends int, m *meter) (*symbolEnds, error) {
 				head = append(head, s[i])
 			}
 		}
+		// The tail scan stops at i, the first byte the head did not read: the head and the tail never
+		// overlap, and a projection of at most 2*ends symbols is kept whole, each symbol once.
 		tail := make([]byte, 0, ends)
 		j := len(s) - 1
 		for ; j >= i && len(tail) < ends; j-- {
