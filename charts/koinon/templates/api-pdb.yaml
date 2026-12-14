@@ -1,0 +1,19 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- /*
+koinon-api (#1837). Every gateway copy is ready only while koinon-api answers its State Report within the lease
+(ADR 0132 decision 6), so a node drain evicts the replicas one at a time and the others keep answering. One replica
+has nothing to protect: a budget for it would block every drain or allow everything.
+*/}}
+{{- if gt (int .Values.api.replicas) 1 }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "koinon.componentName" (list $ "api") }}
+  labels:
+    {{- include "koinon.labels" (list $ "api") | nindent 4 }}
+spec:
+  maxUnavailable: {{ int .Values.api.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "koinon.selectorLabels" (list $ "api") | nindent 6 }}
+{{- end }}

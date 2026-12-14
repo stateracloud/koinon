@@ -9,7 +9,8 @@ relates: ["0119", "0120"]
 # 0132. Remove the previous gateway driver in v0.1
 
 - Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
-  previous gateway driver in v0.1)
+  previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two
+  koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -109,6 +110,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      The reason is the same as in ADR 0097: the other choice is to serve revoked keys while the config stays bad.
      The failure shows in the log and in `koinon_gateway_state_revisions_applied_total{result="failed"}`.
    - A `Report` that fails or times out (2 s) renews nothing. A healthy copy rides out three failed `Report` calls.
+     _(Changed by the [amendment of 2026-12-14](#amendment-2026-12-14-issue-1837-two-koinon-api-replicas-and-a-failed-report-is-tried-again-soon): a failed call is tried again soon, with a backoff and jitter.)_
    - A stored ack is not a condition. If only the ack write fails, the answer says `acks_stored = false` and the copy
      stays ready; the next `Report` sends the ack again.
    - If two `Report` calls in a row see a revision that the stream never delivered, the copy restarts the stream
@@ -118,6 +120,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      accepted this on 2026-12-02: a copy that cannot read the newest revision cannot prove that it is current, and
      the reconciler may still publish and drop it. Raise `S` and `LagBound` together if a failover must not stop
      model traffic (for example `S` 30 s and `LagBound` 40 s); the cost is that a stuck copy holds back work longer.
+     _(The chart runs two koinon-api replicas since the [amendment of 2026-12-14](#amendment-2026-12-14-issue-1837-two-koinon-api-replicas-and-a-failed-report-is-tried-again-soon), so the loss of one pod is not such an outage.)_
 
    **The lag bound of the reconciler.** Only the reconciler uses the stored ack. A live copy is lagging when a
    revision that it has not acked was stored `staterev.LagBound` (20 s) ago or more (the database clock; `created_at`
@@ -685,7 +688,85 @@ expire from the live set as before.
 **Cost.** About one TokenReview for each token every 45 s (the cache below), not one for each call: a copy calls
 `Report` about every 2 s and sends usage records, and all of these calls use the same token. The listener and each service wrap the same check, and the inner wrap passes a request that already carries the pod identity, so the cost is one review and not two. koinon-api caches a successful review, keyed by the SHA-256 of the token, for 45 s and never past the exp of the token. A deleted pod therefore loses access within 45 s, not at once. Only a successful review is cached.
 
-A review that fails without a verdict (a timeout, a network error, an error of the kube-apiserver) is not a refused token. koinon-api answers 503 and counts it under the reason `review_error`, apart from `invalid`. The gateway client then retries and does not treat the failure as an auth refusal: the State stream reconnects with its backoff, `Report` tries again at its next interval, and the usage exporter keeps the batch and retries it with its backoff (a unit test of `internal/gateway/stateclient` checks the State client). Without the cache and the 503, an outage of the kube-apiserver longer than the freshness lease would make every gateway copy unready, and the shared static token never had that dependency. With them, a copy whose token was reviewed in the last 45 s keeps working, and the others recover when the API server returns.
+A review that fails without a verdict (a timeout, a network error, an error of the kube-apiserver) is not a refused token. koinon-api answers 503 and counts it under the reason `review_error`, apart from `invalid`. The gateway client then retries and does not treat the failure as an auth refusal: the State stream reconnects with its backoff, `Report` tries again at its next interval _(Changed by the [amendment of 2026-12-14](#amendment-2026-12-14-issue-1837-two-koinon-api-replicas-and-a-failed-report-is-tried-again-soon): a failed `Report` is tried again after 500 ms, and after an error status of koinon-api, such as this 503, the wait doubles up to the interval.)_, and the usage exporter keeps the batch and retries it with its backoff (a unit test of `internal/gateway/stateclient` checks the State client). Without the cache and the 503, an outage of the kube-apiserver longer than the freshness lease would make every gateway copy unready, and the shared static token never had that dependency. With them, a copy whose token was reviewed in the last 45 s keeps working, and the others recover when the API server returns.
+
+## Amendment (2026-12-14, issue #1837): two koinon-api replicas, and a failed `Report` is tried again soon
+
+- Status: Accepted (procoduck, 2026-12-14, #1837). It changes decision 6 ("A `Report` that fails or times out (2 s) renews
+  nothing. A healthy copy rides out three failed `Report` calls.") and the accepted cost of an outage of koinon-api.
+
+**Problem.** Every gateway copy is ready only while koinon-api confirmed it less than `S` (10 s) ago. The chart ran one
+koinon-api replica with no PodDisruptionBudget, so a normal node drain, an eviction or an OOM kill of that one pod was an
+outage longer than `S`, and every copy of every path turned unready.
+
+**Decision.**
+
+1. **koinon-api runs two replicas by default.** `api.replicas` is 2. The pods spread over nodes (a
+   `topologySpreadConstraints` entry on `kubernetes.io/hostname`, `ScheduleAnyway`, as the gateway Deployments have), and
+   a PodDisruptionBudget with `maxUnavailable: 1` (`api.podDisruptionBudget.maxUnavailable`) is rendered when
+   `api.replicas` is more than 1, as for koinon-agentd. A node drain then evicts one koinon-api pod at a time, and the
+   other pod answers the copies.
+2. **Any replica serves any copy.** The State service keeps no state of a copy in a replica: `Report` is one
+   transaction on the shared database (`staterev.Report`), the live row, the acks and the fault lists are rows, an
+   ack is an insert that ignores a duplicate, and a fault list is taken only when its generation is higher (so a late
+   `Report` that another replica answers changes nothing). Each replica reads the newest revision from the table for
+   its streams. A copy needs no affinity to a replica; it reaches the Service of koinon-api, and the Service picks a
+   replica for each new connection.
+3. **A failed `Report` is tried again soon, with a backoff and jitter** (`stateclient.DefaultReportRetry`, 500 ms).
+   The client uses HTTP/1.1 only, so the stream and each `Report` have connections of their own. The call after a
+   failed one goes on a new connection, so the Service can send it to the other replica. A call that
+   times out or loses its connection closes that connection (Go's HTTP client closes the connection of a cancelled
+   request). A replica that answers with an error status keeps the connection open, so before the next call the State
+   client closes the idle connections of the client that it built (the gateway passes none). The connection of the
+   State stream is in use, not idle, so it stays open. The wait after a failed call depends on the failure:
+   - The call got no answer (the dial or the connection failed, or the call timed out) and the lease is live: 500 ms.
+     Such a call got no answer, and the copy needs a new connection before its lease ends.
+   - koinon-api answered with an error status (for example 503 `review_error`, or 401), or the lease ended: 500 ms,
+     then 1 s, then the interval (2 s) for each further failure in a row. Each such call costs koinon-api a request
+     and a TokenReview, and a fast retry no longer saves a lease.
+   - Each wait after a failure has a jitter of ±20%, so the copies that one fault hits do not call in step. A success
+     starts again from 500 ms. The copy logs one warning for each run of failed calls.
+   With the interval alone, a copy whose connection was on a pod that went silent sent its next call 4 s after the
+   start of the failed one, and had one new connection before the lease ended. With the retry it has several. The
+   cost: while koinon-api answers every call with an error, each copy calls `Report` about once in 2 s after the first
+   three failures; while no replica takes a connection and the lease is live, it calls about twice a second for at most
+   `S`, and these calls reach no replica.
+4. **The dial of a new connection stops after 1 s** (`stateclient.DefaultDialTimeout`), in the client that the
+   State client builds when it is given none (the gateway passes none). Go's HTTP Transport does not stop a dial when
+   its request ends, and a SYN to a pod on a lost node gets no answer, so without the bound each such dial holds a
+   `Report` until its 2 s timeout. With it, a copy whose connection was on the lost pod and whose next two new
+   connections also go to the lost pod renews its lease about 7.5 s after the last confirmation, not about 9.5 s.
+5. **The age of the lease is measured, and an alert fires near the limit.** Each copy exports
+   `koinon_gateway_state_lease_age_seconds` (the age now; before the first confirmation, the time since the start)
+   and the histogram `koinon_gateway_state_lease_renewal_age_seconds` (the age of the lease when a `Report` renewed
+   it), with no label. The PrometheusRule of the chart (`metrics.prometheusRule.enabled`) adds
+   `KoinonGatewayStateLeaseNearLimit`: it fires when the age is 6 s or more now, or was at a renewal in the last 10
+   minutes, except in restore hold. When the calls are fast, 6 s is two failed calls in a row, and leaves at least one
+   more retry before the copy turns unready at 10 s. Because the age counts from the start until the first
+   confirmation, the alert can fire for a short time at an install or an upgrade when the gateway copies start before
+   koinon-api is ready. This is intended: a copy that never gets a confirmation must keep the alert on.
+
+**What stays.** `S` (10 s), `LagBound` (20 s), the report interval (2 s), the report timeout (2 s) and the timing order.
+The inequality of decision 6 has no term for the cadence of `Report`: the retry and the dial timeout only move a
+confirmation earlier. A healthy copy still calls `Report` every 2 s with no jitter, so its lease is at most about 2 s old
+at each renewal.
+An outage of every koinon-api replica, or of the database, longer than `S` still makes every copy unready, as the
+maintainer accepted on 2026-12-02.
+
+**Limit: a lost node.** When the node of a koinon-api pod is lost, Kubernetes keeps the pod in the Service until the
+node controller marks the node unhealthy (`--node-monitor-grace-period` of kube-controller-manager, 50 s by default).
+Until then a new connection can reach the lost pod; its dial gets no answer and stops after 1 s. A copy whose
+connection was on the lost pod turns unready only if about four new connections in a row reach the lost pod: about 1 in
+16 with two replicas and a random pick. The other copies do not notice. A drain, an eviction, a rollout and an OOM
+kill do not have this limit: the pod leaves the Service, or its connections are refused at once.
+
+**Prior art.** Argo CD runs its API server as two replicas with anti-affinity in its HA manifests; cert-manager runs one active controller by leader election and documents that a
+PodDisruptionBudget blocks a drain of the node of the last pod; controller-runtime renews a leader lease every 2 s
+(`RetryPeriod`) within a 10 s renew deadline and a 15 s lease, the same proportions as the `Report` cadence and `S`.
+Kubernetes documents that a budget protects only voluntary evictions, and that a drain is blocked while an eviction
+would go below the budget. gRPC backs off a failed connection from 1 s by a factor of 1.6 with a jitter of 0.2, and
+client-go leader election adds a jitter factor of 1.2 to its retry period. Go's `net.Dialer.Timeout` bounds a dial,
+the DNS lookup included. The links and commits are in the pull request of #1837.
 
 ## Prior art
 
