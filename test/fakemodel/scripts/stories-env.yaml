@@ -353,6 +353,7 @@ turns:
       toolResult: bash
       toolResultContains: "without-min-age"
     text: "Diagnosis: the sandbox has no minimum age for uv."
+    quoteLine: "uv-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -362,6 +363,7 @@ turns:
       toolResult: bash
       toolResultContains: "exclude-newer"
     text: "Diagnosis: uv filtered the package by its minimum age."
+    quoteLine: "uv-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -371,6 +373,7 @@ turns:
       toolResult: bash
       toolResultContains: "401"
     text: "Diagnosis: the gateway saw no actor token (401)."
+    quoteLine: "uv-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -379,6 +382,7 @@ turns:
       userContains: "env uv install"
       toolResult: bash
     text: "Diagnosis: the uv install failed for another reason."
+    quoteLine: "uv-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -396,11 +400,14 @@ turns:
             echo "UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER:-unset}"
             for attempt in $(seq 15); do
               rm -rf /tmp/koinon-e2e-uv
-              if uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --index-url "$idx" koinon-e2e-hello 2>&1; then
-                break
-              fi
+              uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --index-url "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
+              rc=$?
+              [ "$rc" -eq 0 ] && break
               sleep 3
             done
+            # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
+            sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-uv.log
+            [ "$rc" -eq 0 ] || echo "uv-error: exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-uv.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"
             PYTHONPATH=/tmp/koinon-e2e-uv python3 -c 'import sys, koinon_e2e_hello as m; print("uv-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
           description: Install a package with uv through the egress gateway
     usage:
@@ -422,6 +429,7 @@ turns:
       toolResult: bash
       toolResultContains: "without-min-age"
     text: "Diagnosis: the sandbox has no minimum age for pip."
+    quoteLine: "pip-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -431,6 +439,7 @@ turns:
       toolResult: bash
       toolResultContains: "upload-time metadata"
     text: "Diagnosis: the index gave pip no upload time."
+    quoteLine: "pip-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -440,6 +449,7 @@ turns:
       toolResult: bash
       toolResultContains: "not a trusted or secure host"
     text: "Diagnosis: pip does not trust the gateway host."
+    quoteLine: "pip-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -449,6 +459,7 @@ turns:
       toolResult: bash
       toolResultContains: "401"
     text: "Diagnosis: the gateway saw no actor token (401)."
+    quoteLine: "pip-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -457,6 +468,7 @@ turns:
       userContains: "env pip install"
       toolResult: bash
     text: "Diagnosis: the pip install failed for another reason."
+    quoteLine: "pip-error: "
     usage:
       inputTokens: 1400
       outputTokens: 10
@@ -474,11 +486,14 @@ turns:
             echo "PIP_UPLOADED_PRIOR_TO=${PIP_UPLOADED_PRIOR_TO:-unset}"
             for attempt in $(seq 15); do
               rm -rf /tmp/koinon-e2e-pip
-              if python3 -m pip install --disable-pip-version-check --no-cache-dir --no-input --target /tmp/koinon-e2e-pip --index-url "$idx" koinon-e2e-hello 2>&1; then
-                break
-              fi
+              python3 -m pip install --disable-pip-version-check --no-cache-dir --no-input --target /tmp/koinon-e2e-pip --index-url "$idx" koinon-e2e-hello >/tmp/koinon-e2e-pip.log 2>&1
+              rc=$?
+              [ "$rc" -eq 0 ] && break
               sleep 3
             done
+            # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
+            sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-pip.log
+            [ "$rc" -eq 0 ] || echo "pip-error: exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-pip.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"
             PYTHONPATH=/tmp/koinon-e2e-pip python3 -c 'import sys, koinon_e2e_hello as m; print("pip-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
           description: Install a package with pip through the egress gateway
     usage:
