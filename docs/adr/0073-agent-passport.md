@@ -146,7 +146,7 @@ procoduck decided the open points on 2026-10-28.
    - 5 minutes by default, 15 minutes at most. There is no refresh token.
    - Receivers allow 60 seconds of clock skew.
    - Tokens are cached per (run, audience, scope) and replaced at 75 % of their lifetime.
-     _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.3.)_
+     _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 
 6. **A Koinon token service mints it, and the gateway attaches it.** _(Changed 2026-12-10: the token service in
    koinon-api checks the request and builds the claims; koinon-gateway checks them and signs them with a key that
@@ -580,7 +580,7 @@ leak.
    again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
    which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
    koinon-api does not answer, the gateway uses the cached passport until its `exp`, and no longer.
-   _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.3.)_
+   _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 6. **The mint row.** Each mint writes one row of `passport_mints`: `jti`, org, agent, run, audience, `iat` and
    `exp`. No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
    (0097 step 2, ADR 0100).
@@ -820,7 +820,7 @@ accepted this on 2026-12-10 (#1758). The full rule is in
   prober) is a point for the maintainer.
 - Issue #1747, part of #1354. It decides the four open points of #1747 and how koinon-gateway delivers the passport
   that the token service (P2) and the signer (#1848) make. Markers at decisions 3, 5, 6, 8, 12 and 13, and at P2.1,
-  P2.2, P2.5, P4.1, P4.2 and P5, point here.
+  P2.2, P2.5, P4.1 and P5, point here.
 
 **What exists before this amendment.** The token service (`internal/passportmint`, `GatewayPassportService.Mint`),
 the signer and its client (`internal/gateway/passportroute`), the key table and the keeper (`internal/passportkeys`)
@@ -881,12 +881,14 @@ a projected service account token is a volume that a pod asks for, with an expli
    hash. It refuses one for a row that is `executed`, so a call that already ran gets no new passport. A retry before
    the call was sent finds the row still `approved`. The row's `expires_at` is the time limit for the decision, so
    the token service does not check it again. When the row names an approval scope, the scope check of P2.2 applies
-   (`scope_revoked`).
+   (`scope_revoked`). A row past its time limit with no decision has the status `expired`, so the status check
+   refuses it.
 4. The run checks of P2.2 apply to the run of the row, with one change: a run that is `parked` with the park reason
    `approval` is accepted, because the run stays parked while its approved call runs. A run that ended gives
    `run_ended`; an archived or paused agent and a budget that is spent give their reasons of P2.2.
-5. Any other mismatch gives the new fixed reason `approval_refused`. The executor treats each refusal of an approval
-   passport as final: it records the call as failed and does not try it again.
+5. Any other mismatch gives the new fixed reason `approval_refused`. The executor treats a refusal with a fixed reason
+   as final: it records the call as failed and does not try it again. When the gateway cannot get a passport because
+   koinon-api or the signer does not answer, the call was not sent, and the executor tries it again.
 6. The passport: `sub` is the asking agent (pairwise for an org's server), `run` is the run of the approval row, and
    `act` is `{"sub": "mcp-exec"}` at the top level (RFC 8693, as decision 3 says). `mcp-exec` is the fixed name of the
    executor, not an internal ID, so it stays clear in every passport. The Koinon claims get `approval`, an object:
@@ -899,25 +901,27 @@ a projected service account token is a volume that a pod asks for, with an expli
 
    The approval ID is not a claim. The server still gets it as the idempotency key in `_meta`; a server owner binds a
    passport to a call by `args_sha256`. P4 applies to every ID in `approval` (P4.1 labels below).
-7. The passport cache key includes the approval ID (D4.3), so an approval passport never serves another call.
+7. The passport cache key includes the approval ID (D4.4), so an approval passport never serves another call.
 
 **Why.** The token service decides from its own records; the caller only names the approval. Only koinon-api uses the
 executor key, and the hash binds the passport to the one approved call.
 
 **What we borrow.** Transaction Tokens, section "Txn-Token Request Processing": "The TTS is authoritative for the set
-of claims made available in the `rctx` claim", and the TTS "MUST NOT enable modification to asserted values that
-expand the scope of permitted actions". RFC 8693: `act` names the party that acts for the subject.
+of claims made available in the `rctx` claim". Section "Txn-Token as a `subject_token`", for a replacement token: the
+TTS "MUST NOT enable modification to asserted values that expand the scope of permitted actions". RFC 8693: `act` names the party that acts for the subject.
 
 **What differs.** The approval is a claim in the `koinon.dev` object, not an RFC 9396 `authorization_details` entry:
 it records a decision that was made, not a request for one.
 
 ### D4. `scope`, the tool and the cache
 
-1. `scope` is the JSON-RPC method: `tools/call` for a tool call and `tools/list` for a list. The other messages of the
-   upstream session (`initialize`, notifications, `ping`) get `session`. RFC 8693 reads `scope` as a list of
-   space-separated values, so no tool name goes inside it.
-2. The Koinon claims get `tool`: the exact name of the called tool, on a `tools/call` passport only.
-3. The gateway keeps a passport for each (run, audience, scope, tool, approval) and asks again at 75 % of its
+1. `scope` is the JSON-RPC method: `tools/call` for a tool call and `tools/list` for a list. RFC 8693 reads `scope`
+   as a list of space-separated values, so no tool name goes inside it.
+2. Only these two requests carry a passport. The other messages of the upstream session (`initialize`, notifications,
+   `ping`) carry none, and a receiver does not refuse them for that: the gateway pools the session for each target
+   and agent, so these messages do not belong to one call or one run.
+3. The Koinon claims get `tool`: the exact name of the called tool, on a `tools/call` passport only.
+4. The gateway keeps a passport for each (run, audience, scope, tool, approval) and asks again at 75 % of its
    lifetime (P2.5).
 
 ### D5. Calls with no run
@@ -926,18 +930,20 @@ it records a decision that was made, not a request for one.
    A call with the executor key that names no approval gets no passport, and a target that wants one refuses it.
 2. **The prober** (`<org>/mcp-probe-<server>`, `gatewayplan`) lists the tools of a server for discovery, with no agent
    and no run. _(For the maintainer.)_ The proposal: it gets a discovery passport with the fixed subject
-   `koinon:<org>:mcp-probe` (pairwise for an org's server), no `run`, `agent` or `task`, `scope` `tools/list` or
-   `session` only, and the token service mints it only for a server of the prober's org. The other option is no
+   `koinon:<org>:mcp-probe` (pairwise for an org's server), no `run`, `agent` or `task`, `scope` `tools/list`
+   only, and the token service mints it only for a server of the prober's org. The other option is no
    passport: a server that requires one then refuses the list, and the Servers page shows a discovery error.
 3. Any other request with no run gets no passport. A call to a target that wants one is refused with a fixed reason,
    and nothing goes upstream.
 
 ### What the delivery does
 
-- The State names the org of each key and actor by its UUID (`Key.org_id`, `EgressActor.org_id`), next to the slug.
+- The State gains the org UUID of each key and actor, next to the slug, as new add-only fields `Key.org_id` and
+  `EgressActor.org_id`.
   The Mint request names the org by that UUID: a slug can name a later org after a delete, the UUID never does.
 - The run of the actor token or the run key reaches the credential source of each upstream request.
-- Each HTTP request to a target that wants a passport carries one for the run of that request (D4.1).
+- Each `tools/call` and `tools/list` request to a target that wants a passport carries one for the run of that
+  request (D4.2).
 - On one `tools/list` that fans out to several targets, each target gets only its own passport, and a target that
   wants none gets none.
 - A refusal of the token service or of the signer refuses the call; nothing goes upstream.
@@ -948,13 +954,13 @@ it records a decision that was made, not a request for one.
 ### What changes elsewhere in this ADR
 
 - Decision 3: `scope` holds the method (D4.1), not the allowed tools; `act` is `{"sub": "mcp-exec"}` (D3.6).
-- Decision 5 and P2.5: the cache key is (run, audience, scope, tool, approval) (D4.3).
+- Decision 5 and P2.5: the cache key is (run, audience, scope, tool, approval) (D4.4).
 - Decision 6 and the diagram: the header is `Koinon-Passport`, and koinon-gateway builds it, not ext_authz (D1).
 - Decision 12.4: the passport is on for Koinon's own tool servers. An org's server, org-run included, gets it when an
   admin turns it on (D2).
 - Decision 13: `act.sub` is `mcp-exec`, the fixed name, in every passport (D3.6).
 - P2.1: the org is its UUID from the State; an executor request names the approval and the hash instead of the agent
-  and the run (D3.2); the request names the tool of a `tools/call` (D4.2).
+  and the run (D3.2); the request names the tool of a `tools/call` (D4.3).
 - P2.2: the new reason `approval_refused` (D3.5); a run parked for `approval` passes for an approval passport (D3.4).
 - P4.1 and P4.2: the claim labels add `approval.approvers` and `approval.scope`. These IDs are pairwise for an org's
   server. `decision`, `scope.kind`, `scope.exp` and `args_sha256` are not internal IDs and stay clear.
