@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (ten
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (eleven
   amendments, below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
@@ -623,6 +623,8 @@ Koinon's gateway. _(inferred: the maintainer named the fallback, not its scope)_
   - the upstream connection pool sized up from Go's default of 2 idle connections per host;
   - per-stage timeouts;
   - a shutdown grace period as long as the longest allowed stream, and a PodDisruptionBudget.
+    _(Changed: the longest allowed stream is 600 s, and the drain of the model path is at least that long; see the
+    [amendment of 2026-12-14 (#1835)](#amendment-2026-12-14-the-maximum-stream-length-of-the-model-path-1835) below.)_
 
 Exit criteria:
 
@@ -1286,6 +1288,8 @@ below has a test. Slice 1 holds these rules; the other gaps of #1347 follow in l
   so the pod grace period is 305 s with the default shutdown delay. The grace period is only a ceiling: the
   pod exits as soon as its calls end. A later change may end the approval waits at drain (a refusal that the
   agent retries; nothing went upstream), and then the rule could fall to one call timeout.
+  _(Changed: the model path has its own rule, the maximum stream length; see the
+  [amendment of 2026-12-14 (#1835)](#amendment-2026-12-14-the-maximum-stream-length-of-the-model-path-1835) below.)_
 - **One bound on each upstream reply.** The Go SDK client reads a JSON reply with no limit, and it bounds one
   SSE event only (16 MiB). The pod limit is shared by all orgs, so one org's server could make both copies run
   out of memory. The gateway wraps each upstream client: a reply of type `application/json` may carry at most
@@ -2347,6 +2351,41 @@ Prior art:
   Item 2 orders the start of a copy in the same way: koinon-api knows the copy before the copy asks for a secret.
 - cert-manager renews a certificate before it expires, and the Secret keeps the current certificate until a new
   one is issued ([Certificate resource](https://cert-manager.io/docs/usage/certificate/)).
+
+## Amendment 2026-12-14: the maximum stream length of the model path (#1835)
+
+- Status: **Accepted** (2026-12-14). The maintainer chose the bound of 600 s on #1835.
+- It changes two places above, and their markers point here: the design notes of step 2 (the grace period as long
+  as the longest allowed stream) and the drain rule of decision 14.
+
+1. **A model call has a maximum stream length.** It is `modelgateway.MaxStream`, 600 s, from the arrival of the
+   call to the end of its answer. `--max-stream` can make it shorter or longer. At the bound the gateway ends the
+   call itself, with an error of the type `max_stream_length` in the API's own shape: one error event at the end of
+   a stream (a `data:` line with an `error` object for chat completions, an `event: error` for Messages and
+   Responses), then a clean end of the stream; or a 504 in the API's error shape when no answer head came. The
+   provider's breaker counts nothing for it: the bound is the gateway's, not a failure of the provider.
+2. **The record and the charge.** The usage record of such a call has the error `MaxStream`. It is charged as a
+   cut stream: at least the request's output bound (`max_tokens`). The billing rule does not change.
+3. **The drain is at least the bound.** With the model path on, `--drain-timeout` is at least `--max-stream`: the
+   process refuses a smaller value at start. The chart refuses `gateway.model.koinon.drainTimeoutSeconds` below
+   600, and its default is 630, so the pod grace period is 665 s with the default shutdown delay. A call that is in
+   flight at SIGTERM ends before the drain does: it finishes, or it ends at the bound with the error above. So a
+   rollout never cuts a model call, and the run does not pay for one turn two times.
+4. **What is not here.** No idle bound between stream events, and no change in how agentd classifies the error.
+
+**Prior art.** 600 s is the default timeout of the common model clients:
+
+- the OpenAI Python SDK, `DEFAULT_TIMEOUT` 600 s
+  ([`_constants.py`](https://github.com/openai/openai-python/blob/main/src/openai/_constants.py));
+- the Anthropic Python SDK, `DEFAULT_TIMEOUT` 10 minutes
+  ([`_constants.py`](https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/_constants.py));
+- LiteLLM, 600 s for a chat completion without its own timeout
+  ([`constants.py`](https://github.com/BerriAI/litellm/blob/main/litellm/constants.py)).
+
+Envoy AI Gateway bounds a request at 60 s by default
+([`ai_gateway_route.go`](https://github.com/envoyproxy/ai-gateway/blob/main/api/v1alpha1/ai_gateway_route.go)); that is
+too short for a long reasoning turn. The provider APIs end a stream with an error event in the same way
+([Anthropic streaming errors](https://docs.anthropic.com/en/api/messages-streaming)).
 
 ## Links
 

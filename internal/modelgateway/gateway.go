@@ -80,7 +80,17 @@ type Options struct {
 	// and asks the caller to wait this long (ADR 0097, amendment of 2026-12-11, rule 5). New panics when
 	// Copies is more than 1 and PushInterval is not positive; with one copy every refusal is final.
 	PushInterval time.Duration
+	// MaxStream is the longest a model call may take, from its arrival to the end of its answer (#1835, ADR 0097).
+	// A call that is still open at the bound ends with an error in the API's shape. Zero means [MaxStream].
+	MaxStream time.Duration
 }
+
+// MaxStream is the default maximum stream length of the model path (#1835, ADR 0097): the default timeout of the
+// common model SDKs. The drain of a pod with the model path is at least this long, so a rollout never cuts a call.
+const MaxStream = 600 * time.Second
+
+// MaxStreamType is the error type of a call that the gateway ended at the maximum stream length.
+const MaxStreamType = "max_stream_length"
 
 // Gateway is the model path. It implements [gateway.ModelPathGateway].
 type Gateway struct {
@@ -117,6 +127,9 @@ func New(o Options) *Gateway {
 	}
 	if o.HTTPClient == nil {
 		o.HTTPClient = newHTTPClient()
+	}
+	if o.MaxStream == 0 {
+		o.MaxStream = MaxStream
 	}
 	if o.Copies < 0 {
 		panic(fmt.Sprintf("modelgateway: %d copies", o.Copies))

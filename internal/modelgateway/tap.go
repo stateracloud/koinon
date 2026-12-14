@@ -23,6 +23,9 @@ import (
 const (
 	failUpstream = "Upstream" // the upstream cut the stream, or ended it with an error event
 	failCanceled = "Canceled" // the client left before the response ended
+	// failMaxStream: the call reached the maximum stream length (#1835). Like a cut stream it is charged at
+	// least the output bound.
+	failMaxStream = "MaxStream"
 )
 
 // maxLine bounds one SSE line the tap holds. A usage or error event of the chat completions and

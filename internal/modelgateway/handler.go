@@ -256,7 +256,10 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 			MaxTokens: maxTokens, RequestBytes: int64(len(body)), ResponseBytes: -1,
 		},
 	}
-	ctx := r.Context()
+	// The maximum stream length bounds the whole call (#1835): the upstream request ends at the bound, and the
+	// answer ends with an error in the API's shape (boundedStream, transportError).
+	ctx, stop := context.WithTimeoutCause(r.Context(), g.o.MaxStream, errMaxStream)
+	defer stop()
 	if g.o.Tracer != nil {
 		ctx, c.span = g.o.Tracer.Start(ctx, "model.call", trace.WithSpanKind(trace.SpanKindClient))
 		defer c.span.End()
@@ -593,6 +596,9 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		}
 		c.finishBody(resp.Request.Context(), cn, complete, readErr, n)
 	}}
+	if c.rec.Stream {
+		resp.Body = &boundedStream{rc: resp.Body, ctx: resp.Request.Context(), format: format, bound: c.g.o.MaxStream}
+	}
 	return nil
 }
 
@@ -644,7 +650,9 @@ func (c *call) finishBody(ctx context.Context, cn counts, complete bool, readErr
 			}
 		}
 		if !complete || readErr != nil {
-			if ctx.Err() != nil || errors.Is(readErr, errClosedEarly) || errors.Is(readErr, context.Canceled) {
+			if maxStreamEnded(ctx) {
+				r.Error = failMaxStream
+			} else if ctx.Err() != nil || errors.Is(readErr, errClosedEarly) || errors.Is(readErr, context.Canceled) {
 				r.Error = failCanceled
 			} else {
 				r.Error = failUpstream
@@ -653,7 +661,7 @@ func (c *call) finishBody(ctx context.Context, cn counts, complete bool, readErr
 	}
 	if !complete || readErr != nil {
 		result = resFailed
-		if ctx.Err() != nil || errors.Is(readErr, errClosedEarly) || errors.Is(readErr, context.Canceled) {
+		if !maxStreamEnded(ctx) && (ctx.Err() != nil || errors.Is(readErr, errClosedEarly) || errors.Is(readErr, context.Canceled)) {
 			result = resCanceled
 		}
 	}
@@ -664,6 +672,12 @@ var errRedirect = errors.New("modelgateway: the upstream answered with a redirec
 
 // transportError answers a request the upstream never answered.
 func (c *call) transportError(w http.ResponseWriter, req *http.Request, err error) {
+	if maxStreamEnded(req.Context()) {
+		// The gateway's own bound, not a failure of the provider: the breaker counts nothing.
+		c.emit(resFailed, func(r *gateway.UsageRecord) { r.Status, r.Error = http.StatusGatewayTimeout, failMaxStream })
+		writeError(w, c.rec.Format, http.StatusGatewayTimeout, 0, MaxStreamType, maxStreamText(c.g.o.MaxStream))
+		return
+	}
 	canceled := req.Context().Err() != nil
 	var op *net.OpError
 	dial := errors.As(err, &op) && op.Op == "dial"
@@ -688,4 +702,59 @@ func (c *call) transportError(w http.ResponseWriter, req *http.Request, err erro
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusBadGateway)
 	_, _ = io.WriteString(w, "upstream unavailable\n")
+}
+
+// errMaxStream is the cause of the context of a call that reached the maximum stream length.
+var errMaxStream = errors.New("modelgateway: the call reached the maximum stream length")
+
+func maxStreamEnded(ctx context.Context) bool { return errors.Is(context.Cause(ctx), errMaxStream) }
+
+func maxStreamText(bound time.Duration) string {
+	return "the model call took longer than the maximum stream length of koinon-gateway (" + bound.String() + ")"
+}
+
+// boundedStream is the body of a stream that the client reads. When the maximum stream length ends the upstream
+// read, it ends the stream with one error event in the API's shape and then io.EOF, so the client gets a clear
+// error and a clean end, not a cut connection.
+type boundedStream struct {
+	rc     io.ReadCloser
+	ctx    context.Context
+	format modelformat.Format
+	bound  time.Duration
+
+	tail  []byte
+	ended bool
+}
+
+func (b *boundedStream) Read(p []byte) (int, error) {
+	if b.ended {
+		if len(b.tail) == 0 {
+			return 0, io.EOF
+		}
+		n := copy(p, b.tail)
+		b.tail = b.tail[n:]
+		return n, nil
+	}
+	n, err := b.rc.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && maxStreamEnded(b.ctx) {
+		b.ended, b.tail = true, streamErrorEvent(b.format, MaxStreamType, maxStreamText(b.bound))
+		return n, nil
+	}
+	return n, err
+}
+
+func (b *boundedStream) Close() error { return b.rc.Close() }
+
+// streamErrorEvent is one SSE error event of the format, as the provider APIs send one mid-stream. It starts with
+// an empty line, which ends an event that the cut left open.
+func streamErrorEvent(format modelformat.Format, typ, text string) []byte {
+	msg := typ + ": " + text
+	switch format {
+	case modelformat.Anthropic:
+		return []byte("\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
+	case modelformat.Responses:
+		return []byte("\n\nevent: error\ndata: {\"type\":\"error\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\",\"param\":null}\n\n")
+	default:
+		return []byte("\n\ndata: {\"error\":{\"type\":\"" + typ + "\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
+	}
 }
