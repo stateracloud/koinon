@@ -292,6 +292,62 @@ func (f *holdFetcher) Fetch(ctx context.Context, refs []gateway.SealedRef) (map[
 	return out, nil
 }
 
+// flakyFetcher is a holdFetcher whose first calls that name fail fail, as when koinon-api answers with an error
+// for a moment.
+type flakyFetcher struct {
+	holdFetcher
+	fail     gateway.SealedRef
+	mu       sync.Mutex
+	failures int
+	n        int
+}
+
+func (f *flakyFetcher) Fetch(ctx context.Context, refs []gateway.SealedRef) (map[gateway.SealedRef]credentialroute.FetchResult, error) {
+	f.mu.Lock()
+	if slices.Contains(refs, f.fail) && f.failures > 0 {
+		f.failures--
+		f.n++
+		f.mu.Unlock()
+		return nil, errors.New("koinon-api is not available")
+	}
+	f.mu.Unlock()
+	return f.holdFetcher.Fetch(ctx, refs)
+}
+
+func (f *flakyFetcher) failed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.n
+}
+
+// envelopeAtApply is an egress applier that records, for each apply, whether the store held the envelope of
+// every credential that the routes of the revision name.
+type envelopeAtApply struct {
+	store interface {
+		Envelope(gateway.SealedRef) ([]byte, bool)
+	}
+	mu   sync.Mutex
+	held []bool
+}
+
+func (e *envelopeAtApply) ApplyEgress(_ context.Context, st gateway.EgressState) error {
+	all := true
+	for _, c := range st.EgressCredentials {
+		_, ok := e.store.Envelope(c.Ref())
+		all = all && ok
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.held = append(e.held, all)
+	return nil
+}
+
+func (e *envelopeAtApply) heldAt() []bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]bool(nil), e.held...)
+}
+
 func (m *memStore) publishEgress(rev int64, name string, routes []route.Route, creds ...route.Credential) {
 	var s gateway.State
 	s.MCP = []gateway.MCPTarget{{Name: name, URL: "http://" + name + "/mcp"}}
@@ -562,6 +618,38 @@ var _ = Describe("the gateway State client", func() {
 			Eventually(acked(5, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
 			_, ok = store.Envelope(credA2.Ref())
 			Expect(ok).To(BeFalse(), "revision 5 is served: the envelope of revision 4 goes")
+		})
+
+		It("fetches a new seal again within the apply when its first fetch fails, so the routes of the revision are installed with its envelope held (#1775)", func() {
+			start(20 * time.Millisecond)
+			hash := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+			credA := route.Credential{
+				Name: "org/acme/agent/a1/codehost", Org: "acme", Agent: "a1", OrgID: "org-1", ID: "forge-a1",
+				Hash: hash("a"), Scheme: route.SchemeBasic, User: "x-access-token",
+			}
+			credB := credA
+			credB.Hash = hash("b")
+			fe := &flakyFetcher{
+				holdFetcher: holdFetcher{envs: map[gateway.SealedRef][]byte{credA.Ref(): []byte("ea"), credB.Ref(): []byte("eb")}},
+				fail:        credB.Ref(), failures: 1,
+			}
+			store := credfetch.New(credfetch.Config{
+				Fetcher: fe, Verify: func(gateway.SealedRef, []byte) gateway.FaultReason { return "" },
+			})
+			eg := &envelopeAtApply{store: store}
+			egress = eg
+			st.publishEgress(3, "wiki", []route.Route{forgeRoute}, credA)
+			runClient(func(cfg *stateclient.Config) { cfg.Credentials = store })
+			Eventually(acked(3, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
+
+			By("koinon-api fails the first fetch of the new seal")
+			st.publishEgress(4, "docs", []route.Route{forgeRoute}, credB)
+			Eventually(acked(4, gwv1.Half_HALF_MCP), racescale.D(10*time.Second), 10*time.Millisecond).Should(BeTrue())
+			Expect(fe.failed()).To(Equal(1), "the first fetch of the new seal failed")
+			Expect(len(eg.heldAt())).To(BeNumerically(">=", 2))
+			Expect(eg.heldAt()).To(HaveEach(BeTrue()),
+				"each revision's routes are installed when the envelope they name is held: no request meets a missing credential")
+			Expect(store.Faults()).To(BeEmpty())
 		})
 
 		It("applies nothing of a revision whose credential fetch the end of the session cut short (#1404)", func() {

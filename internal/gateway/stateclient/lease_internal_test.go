@@ -436,7 +436,7 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 	It("sends one last Report with leaving set when it stops, after every other Report (#1610)", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
-		go func() { defer close(done); c.reportLoop(ctx) }()
+		go func() { defer close(done); c.reportLoop(ctx, make(chan struct{})) }()
 		Eventually(func() int { return len(api.requests()) }).Should(BeNumerically(">=", 1))
 		cancel()
 		Eventually(done).Should(BeClosed())
@@ -461,7 +461,7 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		start := time.Now()
-		c.reportLoop(ctx)
+		c.reportLoop(ctx, make(chan struct{}))
 		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
 		Expect(api.requests()).To(HaveLen(1))
 		Expect(api.requests()[0].GetLeaving()).To(BeTrue())
@@ -471,7 +471,7 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
 			return nil, errors.New("koinon-api unavailable")
 		}
-		c.reportLoop(ctx)
+		c.reportLoop(ctx, make(chan struct{}))
 		Expect(testutil.ToFloat64(reports.Reports.WithLabelValues(resultFailed))).To(Equal(1.0))
 	})
 

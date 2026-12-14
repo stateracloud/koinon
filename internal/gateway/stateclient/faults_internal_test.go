@@ -134,7 +134,7 @@ var _ = Describe("the credential fault list of a gateway copy (#1610 slice 1c)",
 		rctx, cancel := context.WithCancel(ctx)
 		DeferCleanup(cancel)
 		done := make(chan struct{})
-		go func() { defer close(done); c.reportLoop(rctx) }()
+		go func() { defer close(done); c.reportLoop(rctx, make(chan struct{})) }()
 		Eventually(func() int { return len(api.requests()) }).Should(BeNumerically(">=", 1))
 		before := len(api.requests())
 		half.set(nf)
