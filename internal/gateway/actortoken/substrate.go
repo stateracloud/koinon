@@ -463,10 +463,11 @@ func isNull(raw json.RawMessage) bool {
 func (v *substrateKeys) key(kid string) (jose.JSONWebKey, error) {
 	// A request waits for the fetch in flight until it ends: the fetch is bounded by fetchTimeout and v.ctx.
 	k, err := v.cache.Key(context.Background(), kid)
-	switch {
-	case err == nil:
+	if err == nil {
 		return k, nil
-	case errors.Is(err, keycache.ErrUnknownKey):
+	}
+	// The cache returns ErrUnknownKey bare; an error of the key source that wraps it is a cause of ErrUnavailable.
+	if err == keycache.ErrUnknownKey { //nolint:errorlint // compared bare on purpose, see above
 		return jose.JSONWebKey{}, ErrUnknownKey
 	}
 	if cause := keycache.Cause(err); cause != nil {

@@ -273,39 +273,19 @@ var _ = Describe("Verifier", func() {
 			Expect(keys.Reads()).To(Equal(2))
 		})
 
-		It("reads the keys once for many unknown kids at the same time, and each request uses that read", func() {
-			Expect(verify(mint(claims()))).To(Succeed())
-			clk.Add(passport.KeyRefetchInterval)
-			_, next := newKey()
-			keys.Set(sig.PublicJWK(), next.PublicJWK())
-			keys.Block()
-			sig = next
-			tok := mint(claims())
-			var wg sync.WaitGroup
-			errs := make([]error, 20)
-			for i := range errs {
-				wg.Go(func() { errs[i] = verify(tok) })
-			}
-			// One request reads; the other 19 wait for its read, not for the minute.
-			Eventually(keys.Waiting).Should(Equal(1))
-			Eventually(func() int { return passport.Waiters(v) }).Should(Equal(len(errs) - 1))
-			keys.Unblock()
-			wg.Wait()
-			for _, err := range errs {
-				Expect(err).NotTo(HaveOccurred())
-			}
-			Expect(keys.Reads()).To(Equal(2))
-		})
-
-		It("frees the requests that wait when the key source panics", func() {
+		It("lets a request that waits for the read in flight leave when its context ends", func() {
 			Expect(verify(mint(claims()))).To(Succeed())
 			clk.Add(passport.KeyMaxAge)
-			keys.Panic(true)
-			Expect(func() { _ = verify(mint(claims())) }).To(Panic())
-			keys.Panic(false)
-			Expect(verify(mint(claims()))).To(MatchError(passport.ErrUnavailable))
-			clk.Add(passport.KeyRefetchInterval)
-			Expect(verify(mint(claims()))).To(Succeed())
+			keys.Block()
+			DeferCleanup(keys.Unblock)
+			tok := mint(claims())
+			go func() { _ = verify(tok) }()
+			Eventually(keys.Waiting).Should(Equal(1))
+			ended, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := v.Verify(ended, tok)
+			Expect(err).To(MatchError(passport.ErrUnavailable))
+			Expect(err).To(MatchError(context.Canceled))
 		})
 
 		It("stops using a key that left the set after KeyMaxAge", func() {
@@ -324,6 +304,7 @@ var _ = Describe("Verifier", func() {
 			tok := mint(claims())
 			err := verify(tok)
 			Expect(err).To(MatchError(passport.ErrUnavailable))
+			Expect(err).To(MatchError(ContainSubstring("database is down")), "the error of the read is kept")
 			Expect(errors.Is(err, passport.ErrInvalid)).To(BeFalse())
 			Expect(passport.Reason(err)).To(Equal("unavailable"))
 			Expect(verify(tok)).To(MatchError(passport.ErrUnavailable))

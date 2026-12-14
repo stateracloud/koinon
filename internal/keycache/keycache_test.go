@@ -161,7 +161,7 @@ var _ = Describe("Cache", func() {
 		Expect(err).To(MatchError(ContainSubstring("the key source is down")), "the error of the read is kept")
 	})
 
-	It("answers unavailable with no cause after a failed read within the refetch interval", func(ctx SpecContext) {
+	It("keeps the error of the failed read within the refetch interval", func(ctx SpecContext) {
 		src.err = errors.New("koinon test: the key source is down")
 		_, err := c.Key(ctx, "k1")
 		Expect(err).To(MatchError(ContainSubstring("the key source is down")))
@@ -170,6 +170,7 @@ var _ = Describe("Cache", func() {
 		src.mu.Unlock()
 		_, err = c.Key(ctx, "k1")
 		Expect(err).To(MatchError(keycache.ErrUnavailable), "no read before the interval")
+		Expect(keycache.Cause(err)).To(MatchError(ContainSubstring("the key source is down")))
 		Expect(src.reads.Load()).To(BeEquivalentTo(1))
 		clk.Add(refetch)
 		_, err = c.Key(ctx, "k1")
@@ -194,6 +195,40 @@ var _ = Describe("Cache", func() {
 		Eventually(done).Should(Receive(&err))
 		Expect(err).To(MatchError(keycache.ErrUnavailable))
 		Expect(err).To(MatchError(context.Canceled))
+	})
+
+	It("answers unavailable with no cause when the keys went stale and no read is allowed yet", func(ctx SpecContext) {
+		// A refetch interval longer than the max age: the keys go stale before the next read may start.
+		c = keycache.New(keycache.Config[string]{Fetch: src.fetch, RefetchInterval: 2 * maxAge, MaxAge: maxAge, Now: clk.Now})
+		_, err := c.Key(ctx, "k1")
+		Expect(err).NotTo(HaveOccurred())
+		clk.Add(maxAge)
+		_, err = c.Key(ctx, "k1")
+		Expect(err).To(BeIdenticalTo(keycache.ErrUnavailable))
+		Expect(src.reads.Load()).To(BeEquivalentTo(1))
+	})
+
+	It("takes a read that gives no map as an empty key set", func(ctx SpecContext) {
+		src.keys = nil
+		_, err := c.Key(ctx, "k1")
+		Expect(err).To(BeIdenticalTo(keycache.ErrUnknownKey))
+		Expect(src.reads.Load()).To(BeEquivalentTo(1))
+	})
+
+	It("counts the max age from the start of the read", func(ctx SpecContext) {
+		slow := func(ctx context.Context) (map[string]string, error) {
+			clk.Add(30 * time.Second) // the read takes 30 s
+			return src.fetch(ctx)
+		}
+		c = keycache.New(keycache.Config[string]{Fetch: slow, RefetchInterval: refetch, MaxAge: maxAge, Now: clk.Now})
+		_, err := c.Key(ctx, "k1")
+		Expect(err).NotTo(HaveOccurred())
+		clk.Add(maxAge - 30*time.Second)
+		src.mu.Lock()
+		src.err = errors.New("koinon test: the key source is down")
+		src.mu.Unlock()
+		_, err = c.Key(ctx, "k1")
+		Expect(err).To(MatchError(keycache.ErrUnavailable), "stale at the start of the read plus the max age")
 	})
 
 	It("gives the cause of an unavailable answer to the caller", func(ctx SpecContext) {

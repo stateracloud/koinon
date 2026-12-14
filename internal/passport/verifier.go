@@ -315,10 +315,11 @@ func newKeyCache(src KeySource, now func() time.Time) *keyCache {
 // kid is unknown, but at most once per KeyRefetchInterval. A request that needs the read in flight waits for it.
 func (c *keyCache) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) {
 	k, err := c.cache.Key(ctx, kid)
-	switch {
-	case err == nil:
+	if err == nil {
 		return k, nil
-	case errors.Is(err, keycache.ErrUnknownKey):
+	}
+	// The cache returns ErrUnknownKey bare; an error of the key source that wraps it is a cause of ErrUnavailable.
+	if err == keycache.ErrUnknownKey { //nolint:errorlint // compared bare on purpose, see above
 		return nil, ErrUnknownKey
 	}
 	if cause := keycache.Cause(err); cause != nil {

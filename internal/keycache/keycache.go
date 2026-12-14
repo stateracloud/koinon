@@ -17,7 +17,8 @@ import (
 	"time"
 )
 
-// ErrUnknownKey means the fresh keys have no key with the kid.
+// ErrUnknownKey means the fresh keys have no key with the kid. Key returns it bare, never wrapped, so a caller
+// compares with ==: an error of the key source that wraps it is a cause of ErrUnavailable.
 var ErrUnknownKey = errors.New("keycache: no key with this kid")
 
 // ErrUnavailable means the cache has no fresh keys: the last read failed, a read is not allowed yet, or the request
