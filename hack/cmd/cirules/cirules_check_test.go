@@ -285,7 +285,18 @@ rule=T11 verdict=pass detail="no unscaled Eventually window outside the baseline
 				detail = strings.TrimSuffix(strings.TrimPrefix(l, `rule=T1 verdict=fail detail="automatic test retry (rule T1; file:line): `), `"`)
 			}
 		}
-		Expect(len([]rune(detail))).To(Equal(400))
+		Expect(len(detail)).To(Equal(400)) // bytes, as `cut -c1-400` in the C locale
+	})
+
+	It("T1 cuts the detail at 400 bytes, not characters, when the lines hold non-ASCII text", func() {
+		r := check(ws("hack/go-test.sh", strings.Repeat("gotestsum --rerun-fails=2 ./... # é\n", 30)))
+		var detail string
+		for _, l := range strings.Split(r.stdout, "\n") {
+			if strings.HasPrefix(l, "rule=T1 ") {
+				detail = strings.TrimSuffix(strings.TrimPrefix(l, `rule=T1 verdict=fail detail="automatic test retry (rule T1; file:line): `), `"`)
+			}
+		}
+		Expect(len(detail)).To(Equal(400))
 	})
 
 	DescribeTable("T2 flaky-test waivers",

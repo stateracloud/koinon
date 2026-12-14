@@ -839,7 +839,7 @@ chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it
 not start.
 
 Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
-(#175; preflight gate `dockerfile`, steps of the `scripts` CI job). It runs hadolint, pinned in
+(#175; preflight gate `dockerfile`; the lint and its parity test run in preflight only, no CI job runs them yet). It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,

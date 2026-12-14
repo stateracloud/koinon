@@ -296,6 +296,8 @@ case_ "T1: the source of the port holds the patterns as text and is not scanned"
 	'mkdir -p "$r/hack/cmd/cirules"; printf "var s = FlakeAttempts(3)\n" >"$r/hack/cmd/cirules/x.go"'
 case_ "T1: the source of the port is not scanned by T2 and T11 either" 0 'rule=T2 verdict=pass' \
 	'mkdir -p "$r/hack/cmd/cirules"; printf "// flaky-waiver: #1\nEventually(f).WithTimeout(10 * time.Second)\n" >"$r/hack/cmd/cirules/x_test.go"'
+case_ "T1: the detail is cut at 400 bytes when the lines hold non-ASCII text" 1 'rule=T1 verdict=fail' \
+	'for i in $(seq 30); do printf "gotestsum --rerun-fails=2 ./... \303\251\303\251\n"; done >"$r/hack/go-test.sh"'
 case_ "T1: the word in docs is ignored" 0 'rule=T1 verdict=pass' \
 	'mkdir -p "$r/docs"; printf "no flake-attempts please\n" >"$r/docs/x.md"'
 

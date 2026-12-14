@@ -507,8 +507,8 @@ func (c *ciRules) t1(files []string) []grepLine {
 	}
 	// `tr '\n' ' ' <<<"$hits" | cut -c1-400`: the here-string adds one more newline
 	s := strings.ReplaceAll(hits.String()+"\n", "\n", " ")
-	if r := []rune(s); len(r) > 400 {
-		s = string(r[:400])
+	if len(s) > 400 { // cut -c1-400 in the C locale (the parity tests run in it): 400 bytes, even inside a UTF-8 sequence
+		s = s[:400]
 	}
 	c.verdict("T1", "fail", "automatic test retry (rule T1; file:line): "+s)
 	return raw

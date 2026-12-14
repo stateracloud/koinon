@@ -85,7 +85,11 @@ while IFS=$'\t' read -r inp cmd; do
 	for i in ${inp//,/ }; do
 		if [[ -e $i ]]; then ok; else bad "script-check $sc: input $i does not exist"; fi
 	done
-	[[ $cmd == "go tool "* ]] && continue # no script of its own to find among the inputs, none to read for names
+	if [[ $cmd == "go tool "* ]]; then # no script of its own, none to read for names: the source of the tool is the input
+		read -r _ _ tool _ <<<"$cmd"
+		if paths_inputs_hit "$inp" "hack/cmd/$tool/x.go"; then ok; else bad "script-check go tool $tool: hack/cmd/$tool/ is not among its inputs"; fi
+		continue
+	fi
 	if paths_inputs_hit "$inp" "$sc"; then ok; else bad "script-check $sc: its own script is not among its inputs"; fi
 	# Tripwire: a repository path the script names (a file it sources or reads) must be an input, or a change
 	# to it would not select the check. Names built from variables are invisible here: add them by hand.

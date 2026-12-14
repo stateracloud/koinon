@@ -1208,6 +1208,16 @@ func (p *preflight) scriptLineFP(ctx context.Context, inputs, command, mb, jobFP
 // gateScripts: the CI script checks of hack/paths.rules, selected by their `inputs=` and run
 // KOINON_SCRIPTS_JOBS (4) at a time. Each line's output goes to a file of its own, so parallel lines do
 // not interleave in the gate's log.
+// scriptLabel names a script-check line in the output: its command, or `go tool <name> <subcommand>` for a
+// ported check (the first 4 words), so two lines that run one tool are told apart.
+func scriptLabel(c string) string {
+	if f := strings.Fields(c); len(f) >= 3 && f[0] == "go" && f[1] == "tool" {
+		return strings.Join(f[:min(len(f), 4)], " ")
+	}
+	first, _, _ := strings.Cut(c, " ")
+	return first
+}
+
 func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 	mb, err := p.git(ctx, "merge-base", p.base, "HEAD")
 	if err != nil {
@@ -1249,7 +1259,7 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 		fp := p.scriptLineFP(ctx, sc.Inputs, c, mb, jobFP)
 		key := "scripts." + sha256Hex(c)[:16]
 		if reusable(p.getenv, p.logdir, key, fp) {
-			first, _, _ := strings.Cut(c, " ")
+			first := scriptLabel(c)
 			_, _ = fmt.Fprintf(log, "ok   %s (reused)\n", first)
 			reused++
 			continue
@@ -1305,7 +1315,7 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 			}
 			failed = 1
 		} else {
-			first, _, _ := strings.Cut(l.cmd, " ")
+			first := scriptLabel(l.cmd)
 			_, _ = fmt.Fprintf(log, "ok   %s\n", first)
 			record(p.getenv, p.logdir, l.key, l.fp)
 		}

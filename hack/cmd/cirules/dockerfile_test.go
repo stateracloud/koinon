@@ -214,6 +214,27 @@ var _ = Describe("dockerfile-lint", func() {
 		Expect(r.stderr).To(Equal("dockerfile-lint: found no Dockerfiles\n"))
 	})
 
+	It("a finding in a named file is printed outside the module too: the root is needed only for the pin and the config", func() {
+		outside := GinkgoT().TempDir() // no go.mod above it
+		cwd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(outside)).To(Succeed())
+		DeferCleanup(os.Chdir, cwd)
+		write(outside, "tag", "FROM alpine:3\n")
+		env["HADOLINT"] = "nope" // not installed: nothing then reads the pin or the config
+		d := &dockerLint{getenv: func(k string) string { return env[k] }, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
+		var o, e bytes.Buffer
+		d.stdout, d.stderr = &o, &e
+		Expect(d.main([]string{"tag"})).To(Equal(1))
+		Expect(e.String()).To(Equal("tag:1: digest: base image alpine:3 is not pinned by @sha256:<digest> (or # dockerfile-lint: allow=digest <reason>)\n"))
+	})
+
+	It("without files, a root that is no git work tree says it found no Dockerfiles, as the bash form does", func() {
+		r := lint()
+		Expect(r.rc).To(Equal(2))
+		Expect(r.stderr).To(Equal("dockerfile-lint: found no Dockerfiles\n"))
+	})
+
 	It("the repository's own Dockerfiles pass the digest and secret rules", func() {
 		real, err := findRoot()
 		Expect(err).NotTo(HaveOccurred())

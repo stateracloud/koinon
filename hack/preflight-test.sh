@@ -81,7 +81,7 @@ real_sc=$(command -v shellcheck || true) # the real one, for the #968 case, befo
 export PATH="$tmp/bin:$PATH"
 
 # The real path rules, but the `scripts` gate runs one stub (the real checks are the repository's own).
-{ grep -v '^script-check ' "$repo/hack/paths.rules"; echo 'script-check - hack/script-check-fake.sh @BASE@ HEAD'; } >"$tmp/paths.rules"
+{ grep -v '^script-check ' "$repo/hack/paths.rules"; echo 'script-check - hack/script-check-fake.sh @BASE@ HEAD'; echo 'script-check - inputs=guard go tool cirules ci-rules-check'; echo 'script-check - inputs=guard go tool cirules runner-lint'; } >"$tmp/paths.rules"
 export HACK_PATHS_RULES=$tmp/paths.rules
 
 git init -q --bare -b main "$tmp/origin.git"
@@ -525,6 +525,9 @@ check "tooling change selects scripts" has '^scripts:' "$tmp/s0"
 rc=$(pf "$tmp/s1")
 check "scripts gate passes: exit 0" eq "$rc" 0
 check "scripts ok line" has '^scripts ok' "$tmp/s1"
+rc=$(pf "$tmp/s1v" -v)
+check "a ported check is told apart from its sibling by its first 4 words (#1691)" has '^  [|] ok   go tool cirules ci-rules-check$' "$tmp/s1v"
+check "its sibling has its own line" has '^  [|] ok   go tool cirules runner-lint$' "$tmp/s1v"
 check "scripts check got the merge base and HEAD" has '^script-check-fake.sh [0-9a-f]\{40\} HEAD' "$FAKE_LOG"
 export FAKE_SCRIPT_CHECK_FAKE_RC=1
 rc=$(pf "$tmp/s2")

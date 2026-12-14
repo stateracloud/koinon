@@ -23,18 +23,28 @@ import (
 // decision 8). Reason: the two rules need the instruction text with its continuation lines joined, the
 // ARG defaults before the first FROM and the heredoc skip, and nothing else; the parser would add a
 // module of BuildKit (and its dependency tree) to go.mod for that. The parser stays the better choice
-// when a rule needs the AST (a later issue). Deliberate differences: a file that cannot be read exits 2
+// when a rule needs the AST (a later issue). Deliberate differences: with FILE arguments the module root is looked for only after the rules, when the pin or the config is needed, so a finding is printed outside the module too (the bash form always has its script's root); a file that cannot be read exits 2
 // with `dockerfile-lint: cannot read FILE` (awk's own message in the bash form); the version of hadolint
 // is read from the HADOLINT_VERSION line of hack/versions.env, not by sourcing the file.
 
 func dockerfileCommand(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	d := &dockerLint{getenv: getenv, stdout: stdout, stderr: stderr} // the root is looked for when a step needs it
+	return d.main(args)
+}
+
+// needRoot finds the module root when it was not given. The bash form always has its script's root; here
+// FILE arguments with a finding need none, as the pin and the config are read only after the rules.
+func (d *dockerLint) needRoot() bool {
+	if d.root != "" {
+		return true
+	}
 	root, err := findRoot()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "cirules:", err)
-		return 2
+		_, _ = fmt.Fprintln(d.stderr, "cirules:", err)
+		return false
 	}
-	d := &dockerLint{root: root, getenv: getenv, stdout: stdout, stderr: stderr}
-	return d.main(args)
+	d.root = root
+	return true
 }
 
 // dockerLint is one run. hadolint is $HADOLINT, else the one on the PATH.
@@ -47,12 +57,11 @@ type dockerLint struct {
 func (d *dockerLint) main(files []string) int {
 	dir := "" // the bash form runs `cd $root` before it lists the tracked files: their names are relative to it
 	if len(files) == 0 {
-		dir = d.root
-		var err error
-		if files, err = d.trackedDockerfiles(); err != nil {
-			_, _ = fmt.Fprintln(d.stderr, "dockerfile-lint: "+err.Error())
+		if !d.needRoot() {
 			return 2
 		}
+		dir = d.root
+		files = d.trackedDockerfiles() // a failing `git ls-files` is no list, as in the bash form
 		if len(files) == 0 {
 			_, _ = fmt.Fprintln(d.stderr, "dockerfile-lint: found no Dockerfiles")
 			return 2
@@ -76,6 +85,9 @@ func (d *dockerLint) main(files []string) int {
 		hl = "hadolint"
 	}
 	if path, err := exec.LookPath(hl); err == nil {
+		if !d.needRoot() {
+			return 2
+		}
 		pin, _ := d.hadolintPin()
 		have := hadolintVersion(path)
 		if have != pin {
@@ -106,17 +118,20 @@ func (d *dockerLint) main(files []string) int {
 			return 1
 		}
 	}
+	if !d.needRoot() {
+		return 2
+	}
 	_, raw := d.hadolintPin()
 	_, _ = fmt.Fprintf(d.stderr, "dockerfile-lint: INCOMPLETE (missing hadolint): the digest and secret rules passed on %d Dockerfiles; CI pins hadolint %s (hack/versions.env)\n", len(files), raw)
 	return 3
 }
 
-func (d *dockerLint) trackedDockerfiles() ([]string, error) {
+func (d *dockerLint) trackedDockerfiles() []string {
 	cmd := exec.CommandContext(context.Background(), "git", "ls-files", "-z", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*")
 	cmd.Dir = d.root
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git ls-files: %w", err)
+		return nil
 	}
 	var files []string
 	for _, f := range strings.Split(string(out), "\x00") {
@@ -124,7 +139,7 @@ func (d *dockerLint) trackedDockerfiles() ([]string, error) {
 			files = append(files, f)
 		}
 	}
-	return files, nil
+	return files
 }
 
 // hadolintPin reads HADOLINT_VERSION from hack/versions.env: the value as the shell reads it (the last
