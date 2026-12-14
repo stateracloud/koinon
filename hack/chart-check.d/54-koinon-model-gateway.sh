@@ -40,8 +40,13 @@ for p in 15020 15021; do
   fi
 done
 
-has "model gateway grace period is the drain timeout plus 30" 'terminationGracePeriodSeconds: 65$' "${model[@]}" "${model_only[@]}"
-has "model gateway is told the drain timeout" '--drain-timeout=30s$' "${model[@]}" "${model_only[@]}"
+has "model gateway grace period is the drain timeout plus 35" 'terminationGracePeriodSeconds: 665$' "${model[@]}" "${model_only[@]}"
+has "model gateway is told the drain timeout" '--drain-timeout=630s$' "${model[@]}" "${model_only[@]}"
+# A drain shorter than the maximum stream length (600 s, modelgateway.MaxStream) would cut each model call in flight at a rollout (#1835).
+if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set gateway.model.koinon.drainTimeoutSeconds=599 >/dev/null 2>&1; then
+  fail "model gateway accepts a drain timeout shorter than the maximum stream length"
+fi
+has "model gateway accepts a drain timeout equal to the maximum stream length" '--drain-timeout=600s$' "${model[@]}" --set gateway.model.koinon.drainTimeoutSeconds=600 "${model_only[@]}"
 has "model gateway is told the shutdown delay" '--shutdown-delay=5s$' "${model[@]}" "${model_only[@]}"
 has "model gateway readiness is /readyz" 'path: /readyz,' "${model[@]}" "${model_only[@]}"
 # 62-gateway-probes.sh checks the probe timing against the staterev constants (ADR 0132 decision 6).

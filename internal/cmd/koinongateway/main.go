@@ -142,6 +142,8 @@ type config struct {
 	replyWriteTimeout time.Duration
 
 	drain time.Duration
+	// maxStream is the maximum stream length of the model path (#1835).
+	maxStream time.Duration
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
 }
@@ -201,11 +203,14 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.replyWriteTimeout, "reply-write-timeout", mcpgateway.DefaultReplyWriteTimeout,
 		"the longest time the gateway takes to write one MCP reply to the agent, from its first byte; at the bound it closes the connection and the call's slot frees")
 	fs.DurationVar(&c.drain, "drain-timeout", defaultDrain,
-		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice)")
+		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice), with the model path at least --max-stream")
+	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
+		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
 }
 
-// defaultDrain is the default --drain-timeout: the MCP call timeout and a margin.
-const defaultDrain = mcpgateway.MinDrain + 30*time.Second
+// defaultDrain is the default --drain-timeout: the longer of the MCP drain minimum and the maximum stream length of
+// the model path, and a margin.
+const defaultDrain = max(mcpgateway.MinDrain, modelgateway.MaxStream) + 30*time.Second
 
 // validate holds the rules between flags, which cobra's required-flag check does not know.
 func (c *config) validate() error {
@@ -273,6 +278,13 @@ func (c *config) validate() error {
 	// starts (issue 1347).
 	if c.mcpPath && c.drain < mcpgateway.MinDrain {
 		return fmt.Errorf("--drain-timeout (%s) must be at least %s (the MCP call timeout twice: approval wait and upstream call): a call in flight at SIGTERM would be cut", c.drain, mcpgateway.MinDrain)
+	}
+	if c.maxStream <= 0 {
+		return errors.New("--max-stream must be positive: the gateway has no unbounded mode")
+	}
+	// A model call is bounded by the maximum stream length, and the drain lets every call in flight end (#1835).
+	if c.modelPath && c.drain < c.maxStream {
+		return fmt.Errorf("--drain-timeout (%s) must be at least --max-stream (%s), the maximum stream length: a model call in flight at SIGTERM would be cut", c.drain, c.maxStream)
 	}
 	return nil
 }
@@ -512,6 +524,8 @@ func run(ctx context.Context, cfg config) error {
 			Scrub: credScrub.Record,
 			// Each copy enforces its share of each budget limit (#1778).
 			Copies: cfg.modelCopies,
+			// Each call ends at the bound, so the drain (at least the bound) never cuts one (#1835).
+			MaxStream: cfg.maxStream,
 			// A copy whose share is spent asks the caller to wait for the next push of the ledger.
 			PushInterval: cfg.budgetPushInterval,
 		}

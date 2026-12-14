@@ -151,11 +151,11 @@ func TestInboundLimitIsTheCallTimeout(t *testing.T) {
 		want    time.Duration
 	}{{2 * time.Minute, 2 * time.Minute}, {5 * time.Second, 5 * time.Second}, {0, unsolicitedTimeout}} {
 		c := &guardConn{life: context.Background(), timeout: tc.timeout, pending: map[string]pendingCall{}}
-		for name, msg := range map[string]jsonrpc.Message{
-			"server request": ping(1),
-			"response":       &jsonrpc.Response{ID: ping(2).ID, Result: []byte("{}")},
+		for name, p := range map[string]pendingCall{
+			"no call of the gateway": {},
+			"a call of the gateway":  {method: "tools/call", ctx: context.Background()},
 		} {
-			ctx, cancel, _ := c.contextFor(msg)
+			ctx, cancel := c.contextFor(p)
 			dl, ok := ctx.Deadline()
 			cancel()
 			if !ok {

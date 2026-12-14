@@ -19,6 +19,10 @@ provider-keys Secret, at the path the reconciler writes them to.
 {{- $m := .Values.gateway.model.koinon }}
 {{- $drain := int $m.drainTimeoutSeconds }}
 {{- $delay := int $m.shutdownDelaySeconds }}
+{{- /* A model call ends at the maximum stream length (600 s, modelgateway.MaxStream). A shorter drain cuts each call that is in flight at a rollout (#1835). */ -}}
+{{- if lt $drain 600 }}
+{{- fail "gateway.model.koinon.drainTimeoutSeconds must be at least 600, the maximum stream length of the model gateway: a shorter drain cuts a model call in flight at each rollout" }}
+{{- end }}
 {{- /*
 The wait of a retryable budget refusal (#1778, ADR 0097 amendment of 2026-12-11, rule 5): the reconciler's resync
 interval. Unset or 0 is the reconciler's default, 30s. Helm has no duration parser, so with more than one copy the

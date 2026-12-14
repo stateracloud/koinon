@@ -32,13 +32,25 @@ The window is 1h, so the alert stays on for an hour after one echo and an operat
 Spend ledger (issue #683): the koinon-gateway group holds KoinonLedgerIngestSilent: model requests that reached a provider (koinon_gateway_model_requests_total, results ok, failed and canceled) and the
 ledger took no record (koinon_api_ledger_records_ingested_total), so spend goes unrecorded. KoinonKeyReloadStale fires when the age of the last good key reload
 (koinon_kek_last_good_reload_timestamp_seconds) is over 10 minutes (a process with no key source reports 0 and is skipped): a load that fails keeps the previous keys, so
-nothing else shows it. Every series has a fixed label set (ADR 0023).
+nothing else shows it.
+
+State lease (issue #1837): the koinon-gateway group holds KoinonGatewayStateLeaseNearLimit. A gateway copy is ready only
+while its last confirmed State Report is less than 10 s old (ADR 0132 decision 6). The alert fires at 6 s. A copy renews
+every 2 s. A failed Report ends at its 2 s timeout or before, and the next call follows about 0.5 s later (each wait has
+a jitter of ±20%). When the calls are fast, one failed call lets the lease get about 4.5 s old, 6 s means two or more failed calls in
+a row, and the copy has time for at least one more call before it turns unready. Until its first confirmation, the age
+of a copy is the time since it started, so the alert can fire for a short time at an install or an upgrade when a
+gateway copy starts before koinon-api is ready. A copy that never gets a confirmation then keeps the alert on. It reads the age now (koinon_gateway_state_lease_age_seconds) and
+the age at each renewal in the last 10 minutes (koinon_gateway_state_lease_renewal_age_seconds), so a short gap that a
+scrape does not see still fires. The bucket matches le="6" and le="6.0": Prometheus v3 writes le as a float, v2 as the
+exposition gives it. It is silent in restore hold, where KoinonRestoreHoldOn speaks.
 
 Usage export (issue #1878): the koinon-gateway group holds KoinonUsageRecordsDropped (any increase of
 koinon_gateway_usage_records_dropped_total, which also counts the records still queued when the last flush at shutdown
 ends), KoinonUsageExportBacklog (koinon_gateway_usage_records_queued over 2000 for 10 minutes, a fifth of the default
 queue) and KoinonLedgerIngestLagging (the 95th percentile of koinon_api_ledger_ingest_lag_seconds over 30 seconds, the
 IngestLag of internal/ledger, for 15 minutes). hack/chart-check.d/alert-rules/ holds the promtool tests of these rules.
+Every series has a fixed label set (ADR 0023).
 */ -}}
 {{- $pr := .Values.metrics.prometheusRule }}
 {{- if $pr.enabled }}
@@ -145,6 +157,28 @@ spec:
               the same time. Spend is not counted, so budgets and the cost view are too low. Check that koinon-gateway
               can reach koinon-api, the koinon-gateway log for usage export errors, and the reconciliation view
               (GET /admin/v1/cost-reconciliations) for the days that miss spend.
+        - alert: KoinonGatewayStateLeaseNearLimit
+          expr: |
+            (
+              max(koinon_gateway_state_lease_age_seconds) >= 6
+              or
+              sum(increase(koinon_gateway_state_lease_renewal_age_seconds_count[10m]))
+                - sum(increase(koinon_gateway_state_lease_renewal_age_seconds_bucket{le=~"6|6.0"}[10m])) > 0
+            )
+            unless on () max(koinon_restore_hold) == 1
+          labels:
+            severity: warning
+          annotations:
+            summary: A koinon-gateway copy came near the end of its readiness lease
+            description: >-
+              The readiness lease of a koinon-gateway copy was 6 s old or older (now, or at a renewal in the last
+              10 minutes). A copy is ready only while koinon-api confirmed in the last 10 s that it is current (ADR 0132),
+              and at 10 s it leaves its Service. A healthy copy renews every 2 s. Check that every koinon-api replica is
+              ready and that the copies can reach the State listener of koinon-api (koinon-gateway log "gateway State
+              report failed"), and the database of koinon-api. Before its first confirmation the age of a copy is the
+              time since the copy started, so this alert can fire for a short time at an install or an upgrade when
+              the gateway copies start before koinon-api is ready. It then stops when the copies get their first
+              confirmation.
         - alert: KoinonKeyReloadStale
           expr: time() - min(koinon_kek_last_good_reload_timestamp_seconds > 0) > 600
           for: 5m

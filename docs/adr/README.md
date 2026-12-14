@@ -120,7 +120,7 @@ are in [0046](0046-adr-conventions.md).
 | [0093](0093-koinon-core-opencode-plugin.md) | koinon.core: one Koinon-owned OpenCode plugin instead of a fork | Accepted in full (maintainer decision 2026-11-11, #603; every decision of this ADR, decision 2 included) |
 | [0094](0094-work-claims-on-the-public-repository.md) | Work claims on the public repository: one lock, claims by comment, a conflict check, the native merge queue | Accepted (procoduck, 2026-11-05, after the grilling session and the probes, which changed no decision) |
 | [0096](0096-mcp-oauth-sign-in.md) | MCP sign-in: OAuth-authorized remote MCP servers | Accepted (2026-11-06); amended 2026-12-09 and 2026-12-10 (below) |
-| [0097](0097-koinon-owned-gateway.md) | A Koinon-owned gateway, in three steps | Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (ten amendments, below; one of 2026-12-10 for #1746) |
+| [0097](0097-koinon-owned-gateway.md) | A Koinon-owned gateway, in three steps | Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (eleven amendments, below; one of 2026-12-10 for #1746) |
 | [0098](0098-price-catalogue-updates-from-public-sources.md) | Update the model price catalogue from public sources | Accepted (2026-11-06) |
 | [0099](0099-no-schema-or-upgrade-promise-before-v0-3.md) | No schema or upgrade promise before v0.3 | Accepted (maintainer decision 2026-11-07) |
 | [0100](0100-install-audit-chain.md) | An install-level audit chain for platform actions | Accepted (maintainer decision 2026-11-07; anchors in v0.1, signed checkpoints after v0.1) |
@@ -154,7 +154,7 @@ are in [0046](0046-adr-conventions.md).
 | [0129](0129-agent-environment-requests.md) | Agent environment requests and network patterns | Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5 |
 | [0130](0130-external-actor-kind.md) | The external actor kind: people without a Koinon account on the task timeline | Accepted (issue #1408; the maintainer accepted it on 2026-11-26) |
 | [0131](0131-sealed-columns-declared-by-owner.md) | Sealed columns are declared by their owner | Proposed (issue #700, 3D-1; the maintainer accepts it); amended 2026-12-10 (below) |
-| [0132](0132-remove-previous-gateway-driver.md) | Remove the previous gateway driver in v0.1 | Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in v0.1) |
+| [0132](0132-remove-previous-gateway-driver.md) | Remove the previous gateway driver in v0.1 | Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client) |
 | [0133](0133-work-items-and-board-rules.md) | Work items and board rules | Accepted (procoduck, 2026-12-03: PR #1650 and #1652 merged); amended 2026-12-07 and 2026-12-09 (below) |
 | [0134](0134-retire-work-claims.md) | Retire work claims | Proposed; amended 2026-12-07 (below) |
 | [0135](0135-github-workflow-pull-requests-merge-through-the-queue.md) | GitHub workflow pull requests merge through the queue | Accepted (procoduck, 2026-12-07) |
