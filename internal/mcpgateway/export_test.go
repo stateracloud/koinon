@@ -57,13 +57,8 @@ func NewStreamWriter(w http.ResponseWriter, bound, total time.Duration, m *Metri
 	return rw
 }
 
-// CallNamedTool runs the call_tool handler for agent as the served tool runs it (#1919): the result is scrubbed
-// like a tools/call result, and the slot of the cap on calls in flight is freed once the result is back.
+// CallNamedTool serves a call of the call_tool tool for agent (#1919), as a tools/call request for call_tool with
+// args as its arguments.
 func CallNamedTool(ctx context.Context, g *Gateway, agent gateway.AgentRef, args json.RawMessage) *mcp.CallToolResult {
-	var slot func()
-	res := g.o.Scrub.Result(agent.Org, g.callNamedTool(ctx, agent, args, &slot))
-	if slot != nil {
-		slot()
-	}
-	return res
+	return g.serveCallTool(ctx, agent, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: CallToolName, Arguments: args}})
 }

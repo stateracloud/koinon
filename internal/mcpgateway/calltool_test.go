@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcptoolpin"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // chainGuard checks tool lists and calls. Its list check leaves out the tool "changed" (its text changed since
@@ -239,12 +240,12 @@ var _ = Describe("call_tool runs the tools/call chain (#1919)", func() {
 				done <- call(ctx, "t_ask", args)
 			}()
 			var parked mcpgateway.Call
-			Eventually(guard.parked).Should(Receive(&parked))
+			Eventually(guard.parked, racescale.D(5*time.Second)).Should(Receive(&parked))
 			Consistently(done, 100*time.Millisecond).ShouldNot(Receive(), "the call waits for the person")
 			Expect(upCalled.Load()).To(BeZero(), "nothing went upstream while the call waits")
 			guard.let <- struct{}{}
 			var res *mcp.CallToolResult
-			Eventually(done).Should(Receive(&res))
+			Eventually(done, racescale.D(5*time.Second)).Should(Receive(&res))
 			upCalled.Store(0)
 			return parked, observe(res)
 		}
@@ -266,7 +267,7 @@ var _ = Describe("call_tool runs the tools/call chain (#1919)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			held <- res
 		}()
-		Eventually(upCalled.Load).Should(BeEquivalentTo(1))
+		Eventually(upCalled.Load, racescale.D(5*time.Second)).Should(BeEquivalentTo(1))
 		audit.mu.Lock()
 		audit.rows = nil
 		audit.mu.Unlock()
@@ -282,13 +283,13 @@ var _ = Describe("call_tool runs the tools/call chain (#1919)", func() {
 		Expect(got).To(Equal(want))
 
 		release()
-		Eventually(held).Should(Receive())
+		Eventually(held, racescale.D(5*time.Second)).Should(Receive())
 		By("a call_tool call frees its slot: the next call runs")
 		Eventually(func() int {
 			audit.mu.Lock()
 			defer audit.mu.Unlock()
 			return len(audit.rows)
-		}).Should(Equal(1), "the held call wrote its row")
+		}, racescale.D(5*time.Second)).Should(Equal(1), "the held call wrote its row")
 		audit.mu.Lock()
 		audit.rows = nil
 		audit.mu.Unlock()
@@ -312,6 +313,11 @@ var _ = Describe("call_tool runs the tools/call chain (#1919)", func() {
 		Entry("a name that is not text", `{"name":5}`),
 		Entry("not an object", `["t_read"]`),
 		Entry("an unknown argument", `{"name":"t_read","arguments":{},"target":"t"}`),
+		Entry("a second object after the first", `{"name":"t_read"} {"name":"t_secret"}`),
+		Entry("data after the object", `{"name":"t_read"}x`),
+		Entry("a key in another case", `{"NAME":"t_read"}`),
+		Entry("an argument key in another case", `{"name":"t_read","Arguments":{}}`),
+		Entry("a key twice", `{"name":"t_read","name":"t_read"}`),
 	)
 
 	It("refuses a tool that changed after a list_changed in the same way", func(ctx SpecContext) {
@@ -348,7 +354,7 @@ var _ = Describe("call_tool runs the tools/call chain (#1919)", func() {
 			pins.mu.Lock()
 			defer pins.mu.Unlock()
 			return pins.asked
-		}).Should(BeNumerically(">", before), "the notification ran the list check")
+		}, racescale.D(5*time.Second)).Should(BeNumerically(">", before), "the notification ran the list check")
 		rows.mu.Lock()
 		rows.rows = nil
 		rows.mu.Unlock()

@@ -188,31 +188,9 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
 				}
-				// The slot of the cap on calls in flight (issue 1359) is held until the reply is written to
-				// the agent: callTool takes it after the guard's call check and hands its release back, and
-				// the request's handler runs it after the SDK wrote the reply (or the write bound cut it).
-				var slot func()
-				defer func() {
-					if slot != nil {
-						releaseAfterReply(ctx, slot)
-					}
-				}()
-				// A call with a progress token has an event stream (Handler). Its progress is written before its
-				// reply: the sink's queue is written when the call returns, before the SDK writes the reply.
-				if pr, ok := ctx.Value(progressKey{}).(progressRequest); ok {
-					if ss, ok := req.GetSession().(*mcp.ServerSession); ok {
-						// The SDK does not end a handler when its request ends. A streamed reply that the agent
-						// left, or that the write bound cut, ends the call here, and the call frees its slot.
-						var cancel context.CancelFunc
-						ctx, cancel = context.WithCancel(ctx)
-						defer cancel()
-						defer context.AfterFunc(pr.req, cancel)()
-						sink := newProgressSink(ctx, ss, pr.token, agent.Org, g.o.Scrub, g.o.Metrics)
-						defer sink.close()
-						ctx = context.WithValue(ctx, progressSinkKey{}, sink)
-					}
-				}
-				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params, &slot)), nil
+				return g.serveCall(ctx, agent, r, func(ctx context.Context, slot *func()) *mcp.CallToolResult {
+					return g.callTool(ctx, agent, r.Params, slot)
+				}), nil
 			case "prompts/list":
 				return g.listPrompts(ctx, agent), nil
 			case "prompts/get":
