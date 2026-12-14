@@ -488,6 +488,33 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(after).To(MatchJSON(before), "the platform row is unchanged")
 			Expect(lostAt).To(BeNil())
 		})
+
+		It("undoes every platform row of the savepoint when a later row's update fails", func(ctx SpecContext) {
+			// Both platform rows are sealed with the KEK that is lost. The trace destination comes first in the
+			// registry, so its update succeeds; the pairwise secret's update fails after it, in the same savepoint.
+			_, err := passportmint.CurrentPairwise(ctx, pool, ring(ctx))
+			Expect(err).NotTo(HaveOccurred())
+			rotateAndLose(ctx)
+			_, err = pool.Exec(ctx, `CREATE FUNCTION koinon_test_refuse_update() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN RAISE EXCEPTION 'koinon test: pairwise update refused'; END $$;
+				CREATE TRIGGER koinon_test_refuse_update BEFORE UPDATE ON passport_pairwise_secret
+				FOR EACH ROW EXECUTE FUNCTION koinon_test_refuse_update()`)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func(ctx SpecContext) {
+				_, err := pool.Exec(ctx, `DROP TRIGGER koinon_test_refuse_update ON passport_pairwise_secret; DROP FUNCTION koinon_test_refuse_update()`)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			mark := auditMark(ctx)
+
+			Expect(tool.Forget(ctx, lostKEK)).To(MatchError(And(
+				ContainSubstring("passportPairwise"), ContainSubstring("pairwise update refused"))))
+
+			Expect(keyEventsSince(ctx, mark)).To(ConsistOf(HaveField("Action", keyset.ActionObserved)), "the keys.observed it found is kept")
+			Expect(platformLost(ctx)).To(BeFalse(), "the trace destination's update in the savepoint is undone")
+			var pairwiseLost bool
+			Expect(pool.QueryRow(ctx, `SELECT lost_at IS NOT NULL OR secret IS NULL FROM passport_pairwise_secret`).Scan(&pairwiseLost)).To(Succeed())
+			Expect(pairwiseLost).To(BeFalse())
+		})
 	})
 
 	Describe("the storage probe of a new repository epoch (#285)", func() {

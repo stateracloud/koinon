@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/audit"
@@ -287,10 +288,13 @@ func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platforms []seal
 	}()
 	lost := map[string][]string{}
 	for _, platform := range sealedWith {
-		tag, err := sp.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s->>'kek_id' = $1`,
+		// err is the named result, so the deferred rollback sees a failed update.
+		var tag pgconn.CommandTag
+		tag, err = sp.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s->>'kek_id' = $1`,
 			platform.Table, platform.LostSet(), platform.Column), id)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", platform.Lost.Summary, err)
+			err = fmt.Errorf("%s: %w", platform.Lost.Summary, err)
+			return nil, err
 		}
 		if tag.RowsAffected() > 0 {
 			changed = append(changed, platform)
