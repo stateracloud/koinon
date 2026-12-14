@@ -231,6 +231,9 @@ func intValue(v *commonpb.AnyValue) (int64, bool) {
 // that could not be attributed (retrying would not help), 400 for an
 // undecodable body, and 503 when the database is unavailable, which the
 // exporter may retry; replays are recorded once.
+// ingestTimeout bounds the ingest of one export, which runs on after its client has left.
+const ingestTimeout = 2 * time.Minute
+
 func Handler(in *ledger.Ingester, log *slog.Logger) http.Handler {
 	if log == nil {
 		log = slog.Default()
@@ -253,7 +256,11 @@ func Handler(in *ledger.Ingester, log *slog.Logger) http.Handler {
 			return
 		}
 		entries, rejected, reason := decode(&req, in.Metrics.Reject)
-		res, err := in.Ingest(r.Context(), entries)
+		// The ingest runs to its end even if the client leaves (#1877): it is idempotent, and a batch the
+		// client's timeout cut would cost the ledger its work again on the replay. ingestTimeout bounds it.
+		ictx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), ingestTimeout)
+		defer cancel()
+		res, err := in.Ingest(ictx, entries)
 		if err != nil {
 			log.Error("spend ledger: ingest failed", "entries", len(entries), "err", err)
 			w.Header().Set("Retry-After", "5")

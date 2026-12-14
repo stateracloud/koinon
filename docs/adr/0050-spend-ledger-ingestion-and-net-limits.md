@@ -55,6 +55,8 @@ Facts checked against agentgateway v1.6.0 (source tag `v1.6.0`) on 2026-10-22:
 3. **Idempotency.** `spend_entries` is unique on `(org_id, request_id)`; a replayed export changes
    nothing, including run token totals. Records of unknown agents are reported back as OTLP
    `partial_success` rejections; a database error answers `503`, which the exporter may retry.
+   _(Changed: the receiver writes a batch in one transaction, and finishes it when the client
+   leaves – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-ledger-writes-a-batch-in-one-transaction-1877).)_
 4. **Unpriced models are not served.** Drivers render only models with a price into `llm.models`,
    so agentgateway rejects any other model with 404 and nothing is charged zero. A free model needs
    an explicit zero price. A record that still arrives without a cost is kept with `priced = false`.
@@ -75,7 +77,8 @@ Facts checked against agentgateway v1.6.0 (source tag `v1.6.0`) on 2026-10-22:
    identical config, so idle agents cause no reload.
 7. **Hitting the limit.** When an entry brings the agent's window spend to its limit, the ledger
    cancels the run with reason `spend_limit` and a ticket event giving the amounts. agentgateway has
-   already blocked the key's next request with `429 budget_exceeded`. _(Standalone mode only: Kubernetes mode has no gateway budgets, see [0049](0049-v01-scope-decisions.md) amendment G2. Kubernetes mode is frozen, see [0097](0097-koinon-owned-gateway.md).)_
+   already blocked the key's next request with `429 budget_exceeded`. _(Changed: the agent, org and
+   platform sums are read once per batch – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-ledger-writes-a-batch-in-one-transaction-1877).)_ _(Standalone mode only: Kubernetes mode has no gateway budgets, see [0049](0049-v01-scope-decisions.md) amendment G2. Kubernetes mode is frozen, see [0097](0097-koinon-owned-gateway.md).)_
 
 ## Alternatives considered
 
@@ -288,3 +291,37 @@ removed. The maintainer accepted this on 2026-12-10 (#1758).
    latest run was canceled at or before it, and at most `ledger.InFlightAfterEnd` before it. It is not
    cut when a run of the agent was executing at its time. It keeps no run. The maintainer
    decided this on 2026-12-11; the rule is in [0056, amendment of 2026-12-11](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-11-a-streamed-record-with-no-run-is-cut-by-its-agents-cancel-1758).
+
+## Amendment 2026-12-14: the ledger writes a batch in one transaction (#1877)
+
+This changes items 3 and 7. Before this change, the ledger wrote each record in a transaction of its
+own, and summed the agent's window and the org's month from `spend_entries` for each record. The time of
+one batch grew with the spend in the window: 1.7 s for a batch of 256 records with an empty window, and
+10.1 s with 50,000 entries in the agent's window. Under load the gateway exported faster than the ledger
+wrote, and its queue lost the records that it still held at shutdown.
+
+1. **One transaction per batch.** The receiver writes all records of one export in one transaction. A
+   database error rolls back the whole batch and answers `503`; the exporter sends it again, and the
+   replay is safe (item 3). The receiver retries a batch that Postgres stopped for a deadlock or a
+   serialization failure, at most three times. It locks the runs of a batch in one fixed order before it
+   writes, so two batches with the same runs do not deadlock.
+2. **The sums are read once per batch.** The ledger reads the agent's window, the org's month, the
+   platform's month and the usage of each run once per batch, and adds each new entry to them in memory.
+   Each entry is still checked against each limit, in the order of the batch (item 7). The run's own row
+   is locked and read again for each entry, so the run limits stay exact. The agent, org and platform
+   sums do not see the batches that other transactions write at the same time. So a stop at these
+   levels can come up to one batch later than before. The gateway is the in-path stop and the ledger is
+   the record ([0041](0041-koinon-spend-ledger-and-budget-stops.md) decision 5): the gateway limits are
+   not changed by this.
+3. **No totals table now.** A table of running totals would make each check independent of the window
+   size. [0097](0097-koinon-owned-gateway.md) ("Budgets at scale") plans the budget totals table for
+   step 3. This change does not add a second one.
+4. **The receiver finishes a batch when the client leaves.** The write does not stop when the client
+   closes the connection. It has its own limit of two minutes.
+5. **The exporter keeps up to four batches in flight.** koinon-gateway sends up to four exports at the
+   same time, with a client timeout of 60 s (it was 10 s). The bound of the queue (10,000 records), the
+   drop of the oldest record and `koinon_gateway_usage_records_dropped_total` do not change. The queue
+   counts the records in flight.
+6. **No queue on disk.** The exporter keeps its queue in memory. A queue on disk needs a volume for each
+   gateway pod. The load spec in `internal/cmd/koinongateway/ledger_load_test.go` shows no loss at 200
+   calls per second over two replicas with 50,000 entries in the window.

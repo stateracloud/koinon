@@ -24,6 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/ledger"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // These specs run the whole path from the gateway's exported usage records through the receiver's
@@ -181,5 +182,45 @@ var _ = Describe("Handler", func() {
 		resp, out := post(ctx, body, nil)
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(out.GetPartialSuccess().GetRejectedLogRecords()).To(Equal(int64(1)))
+	})
+})
+
+// #1877: the exporter's client timeout must not throw away a batch that the ledger is recording. The ingest
+// runs to its end after the client left, and the exporter's replay of the batch then finds it recorded.
+var _ = Describe("Handler, with a client that leaves", func() {
+	It("finishes the ingest of an export after the client gave up on it", func(ctx SpecContext) {
+		needDocker()
+		e := newEnv(ctx, uniq("org"), "", "10.00")
+		_ = e.tokens(time.Now(), 1, 1) // serves the unit model in the org
+		srv := httptest.NewServer(usagewire.Handler(&ledger.Ingester{DB: db, Prices: prices.NewResolver(priceList)}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+		DeferCleanup(srv.Close)
+		var recs []gateway.UsageRecord
+		for range 2 {
+			recs = append(recs, gateway.UsageRecord{
+				RequestID: uniq("req"), KeyID: "k-test", Agent: e.ref(), Model: unit, Time: time.Now(), Status: 200,
+				InputTokens: 10, OutputTokens: 10, InputKnown: true, OutputKnown: true, RequestBytes: -1, ResponseBytes: -1,
+			})
+		}
+		body, err := proto.Marshal(usagewire.Encode(recs))
+		Expect(err).NotTo(HaveOccurred())
+
+		// A writer that holds the table makes the ingest wait past the client's timeout.
+		hold, err := db.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = hold.Exec(ctx, `LOCK TABLE spend_entries IN SHARE MODE`)
+		Expect(err).NotTo(HaveOccurred())
+
+		cctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		req, err := http.NewRequestWithContext(cctx, http.MethodPost, srv.URL+usagewire.LogsPath, bytes.NewReader(body))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set("Content-Type", "application/x-protobuf")
+		_, err = http.DefaultClient.Do(req)
+		Expect(err).To(HaveOccurred(), "the client gave up")
+		time.Sleep(200 * time.Millisecond) // the server sees the client go
+		Expect(hold.Rollback(ctx)).To(Succeed())
+
+		Eventually(func() int { return e.spendEntries(ctx) }, racescale.D(10*time.Second), 50*time.Millisecond).Should(Equal(2),
+			"the ingest finished after the client left")
 	})
 })
