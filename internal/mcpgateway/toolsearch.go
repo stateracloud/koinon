@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpgateway
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/stateracloud/koinon/internal/gateway"
+)
+
+// SearchToolsName is the name of the tool that finds tools on a progressive surface (ADR 0132, amendment of
+// 2026-12-14 for #1918, decision 3).
+const SearchToolsName = "search_tools"
+
+const (
+	// searchQueryMax is the most characters of a query.
+	searchQueryMax = 500
+	// searchLimitDefault, searchLimitMin and searchLimitMax bound the matches of one search.
+	searchLimitDefault = 5
+	searchLimitMin     = 1
+	searchLimitMax     = 20
+
+	// bm25K1 and bm25B are the usual BM25 constants (Robertson and Zaragoza; Lucene's defaults).
+	bm25K1 = 1.2
+	bm25B  = 0.75
+	// schemaDepth is how deep the index reads nested arguments of an input schema.
+	schemaDepth = 3
+)
+
+// stopWords are words that say nothing about a tool. A query of these only matches no tool.
+var stopWords = map[string]bool{
+	"a": true, "an": true, "and": true, "are": true, "as": true, "at": true, "be": true, "by": true, "for": true,
+	"from": true, "how": true, "i": true, "in": true, "into": true, "is": true, "it": true, "its": true, "me": true,
+	"my": true, "of": true, "on": true, "or": true, "that": true, "the": true, "this": true, "to": true,
+	"what": true, "which": true, "with": true,
+}
+
+// toolIndex is a BM25 index of tools. It indexes the name of each tool, its description, and the name and
+// description of each argument. It holds the tools it was built from and nothing else: the caller decides which
+// tools an agent may find.
+type toolIndex struct {
+	docs   []indexedTool
+	df     map[string]int // the number of tools that have the word
+	avgLen float64
+}
+
+type indexedTool struct {
+	tool *mcp.Tool
+	tf   map[string]int
+	len  int
+}
+
+func newToolIndex(tools []*mcp.Tool) *toolIndex {
+	ix := &toolIndex{df: map[string]int{}}
+	total := 0
+	for _, t := range tools {
+		if t == nil {
+			continue
+		}
+		d := indexedTool{tool: t, tf: map[string]int{}}
+		add := func(text string) {
+			for _, w := range words(text) {
+				d.tf[w]++
+				d.len++
+			}
+		}
+		add(t.Name)
+		add(t.Description)
+		for _, a := range schemaArgs(t.InputSchema) {
+			add(a)
+		}
+		for w := range d.tf {
+			ix.df[w]++
+		}
+		total += d.len
+		ix.docs = append(ix.docs, d)
+	}
+	if len(ix.docs) > 0 {
+		ix.avgLen = float64(total) / float64(len(ix.docs))
+	}
+	return ix
+}
+
+// search gives at most limit tools that match a word of query, best first. Tools with the same score are in
+// the order of their names, so one query always gives one order.
+func (ix *toolIndex) search(query string, limit int) []*mcp.Tool {
+	q := words(query)
+	slices.Sort(q)
+	q = slices.Compact(q)
+	type hit struct {
+		tool  *mcp.Tool
+		score float64
+	}
+	var hits []hit
+	n := float64(len(ix.docs))
+	for _, d := range ix.docs {
+		score := 0.0
+		for _, w := range q {
+			tf := float64(d.tf[w])
+			if tf == 0 {
+				continue
+			}
+			df := float64(ix.df[w])
+			idf := math.Log(1 + (n-df+0.5)/(df+0.5))
+			norm := 1 - bm25B + bm25B*float64(d.len)/ix.avgLen
+			score += idf * tf * (bm25K1 + 1) / (tf + bm25K1*norm)
+		}
+		if score > 0 {
+			hits = append(hits, hit{d.tool, score})
+		}
+	}
+	slices.SortFunc(hits, func(a, b hit) int {
+		if c := cmp.Compare(b.score, a.score); c != 0 {
+			return c
+		}
+		return strings.Compare(a.tool.Name, b.tool.Name)
+	})
+	out := make([]*mcp.Tool, 0, min(limit, len(hits)))
+	for _, h := range hits[:min(limit, len(hits))] {
+		out = append(out, h.tool)
+	}
+	return out
+}
+
+// words splits text into lower-case words. A word ends at a character that is not a letter or a digit, and at a
+// change from a lower-case to an upper-case letter (dueDate is due and date). A plural folds to its singular
+// (issues is issue, entries is entry). Stop words are left out.
+func words(text string) []string {
+	var (
+		out  []string
+		cur  []rune
+		prev rune
+	)
+	flush := func() {
+		if len(cur) > 0 {
+			if w := fold(string(cur)); !stopWords[w] {
+				out = append(out, w)
+			}
+			cur = cur[:0]
+		}
+	}
+	for _, r := range text {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
+				flush()
+			}
+			cur = append(cur, unicode.ToLower(r))
+		default:
+			flush()
+		}
+		prev = r
+	}
+	flush()
+	return out
+}
+
+// fold makes a plural its singular, for the plain English plurals only.
+func fold(w string) string {
+	switch {
+	case len(w) > 4 && strings.HasSuffix(w, "ies"):
+		return w[:len(w)-3] + "y"
+	case len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") && !strings.HasSuffix(w, "us"):
+		return w[:len(w)-1]
+	}
+	return w
+}
+
+// schemaArgs gives the name and the description of each argument of an input schema, nested arguments to
+// schemaDepth included. The SDK gives a schema as a map, raw JSON or a schema type, so it is read as JSON.
+func schemaArgs(schema any) []string {
+	if schema == nil {
+		return nil
+	}
+	b, ok := schema.(json.RawMessage)
+	if !ok {
+		var err error
+		if b, err = json.Marshal(schema); err != nil {
+			return nil
+		}
+	}
+	var s argSchema
+	if json.Unmarshal(b, &s) != nil {
+		return nil
+	}
+	var out []string
+	var walk func(s *argSchema, depth int)
+	walk = func(s *argSchema, depth int) {
+		if s == nil || depth > schemaDepth {
+			return
+		}
+		names := make([]string, 0, len(s.Properties))
+		for n := range s.Properties {
+			names = append(names, n)
+		}
+		slices.Sort(names)
+		for _, n := range names {
+			p := s.Properties[n]
+			out = append(out, n, p.Description)
+			walk(&p, depth+1)
+		}
+		walk(s.Items, depth+1)
+	}
+	walk(&s, 1)
+	return out
+}
+
+type argSchema struct {
+	Description string               `json:"description"`
+	Properties  map[string]argSchema `json:"properties"`
+	Items       *argSchema           `json:"items"`
+}
+
+// searchArgs are the arguments of search_tools.
+type searchArgs struct {
+	Query *string  `json:"query"`
+	Limit *float64 `json:"limit"`
+}
+
+// searchMatch is one tool that search_tools gives: what the agent needs to call it with no other step.
+type searchMatch struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	InputSchema any    `json:"inputSchema"`
+}
+
+type searchResult struct {
+	Tools []searchMatch `json:"tools"`
+}
+
+// searchTools is the search_tools tool: it finds the tools that agent may call that match a query, best first
+// (ADR 0132, amendment of 2026-12-14 for #1918, decision 3). It gives the result and the number of matches.
+//
+// The index holds the tools that tools/list gives the agent, with the same checks: granted, own org, vetted
+// against the pinned list, not left out. It is built from the lists at each search, so a changed grant or list
+// is in the next search. The query goes to no target, and no log line or refusal quotes it.
+func (g *Gateway) searchTools(ctx context.Context, agent gateway.AgentRef, args json.RawMessage) (*mcp.CallToolResult, int) {
+	query, limit, refusal := parseSearchArgs(args)
+	if refusal != "" {
+		return refusedResult(refusal), 0
+	}
+	tools := g.o.Scrub.ToolList(agent.Org, g.listTools(scrubCtx(ctx, agent), agent)).Tools
+	found := newToolIndex(tools).search(query, limit)
+	res := searchResult{Tools: make([]searchMatch, 0, len(found))}
+	for _, t := range found {
+		res.Tools = append(res.Tools, searchMatch{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return refusedResult("refused: a tool's schema cannot be written as JSON"), 0
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: res}, len(res.Tools)
+}
+
+// parseSearchArgs reads the arguments of search_tools. A refusal names the argument, never its value.
+func parseSearchArgs(raw json.RawMessage) (query string, limit int, refusal string) {
+	var a searchArgs
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := dec.Decode(&a); err != nil {
+			return "", 0, "refused: the arguments must be an object with query and an optional limit"
+		}
+	}
+	if a.Query == nil || strings.TrimSpace(*a.Query) == "" {
+		return "", 0, "refused: the query must be text"
+	}
+	if utf8.RuneCountInString(*a.Query) > searchQueryMax {
+		return "", 0, "refused: the query must be at most 500 characters"
+	}
+	limit = searchLimitDefault
+	if a.Limit != nil {
+		l := *a.Limit
+		if l != math.Trunc(l) || l < searchLimitMin || l > searchLimitMax {
+			return "", 0, "refused: the limit must be a whole number from 1 to 20"
+		}
+		limit = int(l)
+	}
+	return *a.Query, limit, ""
+}
