@@ -117,6 +117,9 @@ func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 	switch {
 	case c.AuthMethod == AuthPrivateKeyJWT && acceptsAssertion(as):
 		choice.AuthMethod = AuthPrivateKeyJWT
+	case c.AuthMethod == AuthPrivateKeyJWT && accepts(as, AuthPrivateKeyJWT):
+		// The server takes private_key_jwt, but not with ES256: the message names that cause.
+		return ClientChoice{}, ErrAssertionAlg
 	case c.AuthMethod == AuthPrivateKeyJWT:
 		return ClientChoice{}, ErrNoClientAuth
 	case !c.Confidential() && accepts(as, AuthNone):

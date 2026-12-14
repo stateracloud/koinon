@@ -84,6 +84,8 @@ type fakeAS struct {
 	onRegister     func()
 	noTokenType    bool
 	registerMethod string
+	// registerAlg is the token_endpoint_auth_signing_alg that a registration answer names, if any.
+	registerAlg string
 	// suffix is added to the tokens that the token endpoint gives, so a spec can tell two sign-ins apart.
 	// revokeStatus is the status of the revocation endpoint (0 is 200), and onRevoke runs on each revocation request.
 	suffix       string
@@ -192,7 +194,7 @@ func (a *fakeAS) register(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	a.mu.Lock()
 	a.registers = append(a.registers, in)
-	method, delay, hook := a.registerMethod, a.tokenDelay, a.onRegister
+	method, alg, delay, hook := a.registerMethod, a.registerAlg, a.tokenDelay, a.onRegister
 	a.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -212,6 +214,9 @@ func (a *fakeAS) register(w http.ResponseWriter, r *http.Request) {
 		// A key-based client gets no secret (RFC 7591 section 3.2.1).
 		delete(answer, "client_secret")
 		delete(answer, "client_secret_expires_at")
+	}
+	if alg != "" {
+		answer["token_endpoint_auth_signing_alg"] = alg
 	}
 	_ = json.NewEncoder(w).Encode(answer)
 }
@@ -1319,8 +1324,20 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		enterKeyClient(ctx, "")
 		as.set("token_endpoint_auth_signing_alg_values_supported", []string{"RS256"})
 		_, err := start(ctx)
-		Expect(err).To(HaveOccurred())
+		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg), "the message names the cause")
 		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+
+	It("refuses a DCR answer for private_key_jwt whose signing algorithm is not ES256, and stores no client", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"private_key_jwt"})
+		as.set("registration_endpoint", as.issuer+"/register")
+		as.mu.Lock()
+		as.registerMethod, as.registerAlg = "private_key_jwt", "RS256"
+		as.mu.Unlock()
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrGatewayRefused))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 	})
 
 	It("registers a private_key_jwt client by DCR with the jwks_uri of the install when the server takes no public client", func(ctx SpecContext) {

@@ -75,7 +75,7 @@ var _ = Describe("the client identity of a sign-in", func() {
 			oauthex.AuthServerMeta{
 				TokenEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
 				TokenEndpointAuthSigningAlgValuesSupported: []string{"RS256"},
-			}, admin(mcpsignin.AuthPrivateKeyJWT), mcpsignin.ErrNoClientAuth),
+			}, admin(mcpsignin.AuthPrivateKeyJWT), mcpsignin.ErrAssertionAlg),
 		Entry("a server that does not accept a public client",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthNone), mcpsignin.ErrNoClientAuth),
 		Entry("a stored client of another issuer",

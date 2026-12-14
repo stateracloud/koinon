@@ -166,6 +166,10 @@ func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (sig
 	tok, err := g.exchange(ctx, meta, cl, flow.RedirectUri, flow.Resource, in.Code, in.CodeVerifier)
 	if err != nil {
 		log.Warn("mcp sign-in: the token request failed", "reason", err.Error())
+		if localAssertionError(err) {
+			// No request went out: the cause is the client or the key of Koinon, not the AS.
+			return signinroute.RedeemResponse{}, refuseNoClient
+		}
 		return signinroute.RedeemResponse{}, refuseAuthServer
 	}
 	sctx, cancel := context.WithTimeout(ctx, storeLimit)
@@ -231,6 +235,12 @@ func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMe
 		form.Set("client_id", cl.ClientID)
 	}
 	return false, nil
+}
+
+// localAssertionError says err is a client assertion that Koinon did not make, so no request was sent: no current
+// key, a token endpoint audience on another origin, or a server without ES256.
+func localAssertionError(err error) bool {
+	return errors.Is(err, ErrNoAssertionKey) || errors.Is(err, ErrAudienceOrigin) || errors.Is(err, ErrAssertionAlg)
 }
 
 // basicAuth sets the client_secret_basic header of cl (RFC 6749 section 2.3.1: each part form-encoded).
@@ -637,6 +647,7 @@ type registration struct {
 	RegistrationAccessToken string `json:"registration_access_token"`
 	RegistrationClientURI   string `json:"registration_client_uri"`
 	TokenEndpointAuthMethod string `json:"token_endpoint_auth_method"`
+	TokenEndpointAuthAlg    string `json:"token_endpoint_auth_signing_alg"`
 	method                  string
 }
 
@@ -703,6 +714,8 @@ func (g *Gateway) registerAt(ctx context.Context, endpoint, redirectURI, method,
 		return registration{}, errors.New("the registration answer has a client authentication method that Koinon does not use")
 	case r.method == AuthPrivateKeyJWT && method != AuthPrivateKeyJWT:
 		return registration{}, errors.New("the registration answer has private_key_jwt, which Koinon did not ask for")
+	case r.method == AuthPrivateKeyJWT && r.TokenEndpointAuthAlg != "" && r.TokenEndpointAuthAlg != AssertionAlg:
+		return registration{}, errors.New("the registration answer has a signing algorithm other than ES256, which Koinon does not sign with")
 	case r.ClientSecret == "" && secretMethod(r.method):
 		return registration{}, errors.New("the registration answer has no client_secret for a client of a secret method")
 	case r.ClientSecret != "" && !secretMethod(r.method):

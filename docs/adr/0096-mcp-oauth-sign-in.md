@@ -1514,8 +1514,12 @@ still refused when it is added, until slice 9.
 6. **The requests.** The token request, the refresh and the RFC 7009 revocation send `client_id`,
    `client_assertion_type` (`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and a new assertion for each
    request. With no `current` client-assertion key, the gateway sends no request for such a client and the sign-in
-   step fails with a fixed reason. `golang.org/x/oauth2` has no `private_key_jwt`, so the gateway adds
-   `client_assertion_type` and `client_assertion` to the form itself.
+   step fails with the fixed reason `no_client`, as it does for a token endpoint on another origin and a server
+   without ES256: no request went out, so the reason does not name the AS. A refresh or a revocation checks again
+   that the AS lists `private_key_jwt`. The revocation request uses the audience and the algorithm checks of the
+   token request; Koinon does not read the `revocation_endpoint_auth_*` lists of RFC 8414. A DCR answer for
+   `private_key_jwt` that names a signing algorithm other than ES256 is refused. `golang.org/x/oauth2` has no
+   `private_key_jwt`, so the gateway adds `client_assertion_type` and `client_assertion` to the form itself.
 
 **Prior art.** Read on 2026-12-14 in the source repositories and the specifications.
 
