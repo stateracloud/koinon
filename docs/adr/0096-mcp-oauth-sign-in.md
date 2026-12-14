@@ -1640,7 +1640,8 @@ and ADR 0072 have markers from the amendment of 2026-12-09.
      to.
    - `left_version`: the activation of a version releases the holds of the agent's triggers that are not in it, in
      its transaction. The archive of the agent releases all of its holds. The sweep does the same check as a
-     backstop. An active version whose config does not parse releases nothing.
+     backstop. An active version whose config does not parse releases nothing. An agent that goes back to draft
+     keeps its holds; the next activation checks them.
    - `by_hand`: `ReleaseAgentTriggerHold`, admins and owners. The next due time fires, and its run checks the
      sign-in again.
    - `run_now`: item 3.
@@ -1649,7 +1650,9 @@ and ADR 0072 have markers from the amendment of 2026-12-09.
    "Release hold" button. `ListSignInsResponse.waits` also gives the servers that held triggers wait for, with the
    agent, the trigger and the skipped count (`SignInWait.held_triggers`). The "Sign in again" item names them, also
    when no run waits.
-6. **Not in this slice.** Event triggers do not ship yet (A3.4). The REST API has no call to release a hold.
+6. **Not in this slice.** Event triggers do not ship yet (A3.4). The REST API has no call to release a hold. The
+   workflow ID of "Run now" names the trigger and the second, so a second press in the same second gets the result
+   of the first, also a refusal.
 
 **Prior art.** Read on 2026-12-14.
 

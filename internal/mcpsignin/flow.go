@@ -593,8 +593,11 @@ func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error
 	for _, h := range holds {
 		ids, ok := names[h.AgentID]
 		if !ok {
-			if ids, err = runpark.TriggerIDs(ctx, q, org, h.AgentID); err != nil {
+			ids, err = runpark.TriggerIDs(ctx, q, org, h.AgentID)
+			if errors.Is(err, runpark.ErrUnknownTriggers) {
 				ids = map[pgtype.UUID]string{} // a version that does not parse names no trigger
+			} else if err != nil {
+				return nil, err
 			}
 			names[h.AgentID] = ids
 		}

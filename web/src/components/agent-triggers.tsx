@@ -134,7 +134,7 @@ export function AgentTriggers({ agent, canEdit }: { agent: Agent; canEdit: boole
               </p>
               <p className="text-muted-foreground">{describe(t, members.data?.members)}</p>
               <p className="break-words whitespace-pre-wrap">{t.instruction}</p>
-              {!pending && <HoldNote agentOrg={agent.orgId} agentId={agent.id} triggerId={t.id} hold={holdOf(t.id)} release={release} />}
+              <HoldNote agentOrg={agent.orgId} agentId={agent.id} triggerId={t.id} hold={holdOf(t.id)} release={release} />
               {runnable(t) && (
                 <div className="mt-2">
                   <Button

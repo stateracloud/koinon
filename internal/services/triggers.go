@@ -152,6 +152,9 @@ func (s *Server) ListAgentTriggerHolds(ctx context.Context, req *agentv1alpha1.L
 		return nil, err
 	}
 	ids, err := runpark.TriggerIDs(ctx, s.q, c.org, id)
+	if errors.Is(err, runpark.ErrUnknownTriggers) {
+		return &agentv1alpha1.ListAgentTriggerHoldsResponse{}, nil // no trigger of the version is known
+	}
 	if err != nil {
 		return nil, s.dbError(err, "agent")
 	}

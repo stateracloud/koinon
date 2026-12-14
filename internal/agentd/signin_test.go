@@ -173,6 +173,38 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 		Expect(auditCount(ctx, e, runpark.ActionTriggerHoldRelease, trigger)).To(Equal(1))
 	})
 
+	It("holds the trigger at the park during a turn, and a later park keeps that hold", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		server := signedIn(ctx, e, "active")
+		refuseInTurn(e, server, true)
+		trigger := triggers.UUID(e.agent.ID, "nightly")
+		scheduled := func(text string) (store.Task, store.Run) {
+			t := e.task(ctx, text)
+			_, err := db.Exec(ctx, `UPDATE tasks SET created_by_kind = 'trigger', created_by_user_id = NULL,
+				created_by_trigger_id = $3 WHERE org_id = $1 AND id = $2`, e.org, t.ID, trigger)
+			Expect(err).NotTo(HaveOccurred())
+			r, err := q.CreateRun(ctx, store.CreateRunParams{
+				OrgID: e.org, AgentID: e.agent.ID, TaskID: t.ID, MaxWallClockSeconds: 1800,
+				Origin: store.NullRunOrigin{RunOrigin: store.RunOriginScheduled, Valid: true},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return t, r
+		}
+		t1, r1 := scheduled(markSignIn + ": read the file")
+		e.pool("agentd-a")
+		expectParkedOn(ctx, e, r1, t1, server)
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHold, trigger)).To(Equal(1), "the park during the turn holds the trigger")
+
+		// A run that the trigger started before the hold parks too (before its sandbox); the hold stays as it was.
+		_, r2 := scheduled("read the file again")
+		Eventually(runState(ctx, r2)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateParked))
+		var n int
+		Expect(db.QueryRow(ctx, `SELECT count(*) FROM trigger_sign_in_holds WHERE org_id = $1 AND trigger_id = $2`, e.org, trigger).
+			Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1))
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHold, trigger)).To(Equal(1), "a later park writes no second hold event")
+	})
+
 	It("does not hold a trigger for a run that a person started", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
 		server := signedIn(ctx, e, "needs_sign_in")

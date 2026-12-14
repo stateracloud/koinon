@@ -3,6 +3,7 @@
 package adminapi_test
 
 import (
+	"net/http"
 	"os"
 	"sort"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/tokens"
+	"github.com/stateracloud/koinon/internal/triggers"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -126,5 +128,18 @@ func TestRestErrorWithoutAClientReasonHasNone(t *testing.T) {
 	_, e := adminapi.Problem(newServer(), outward.ErrDisabled)
 	if e.Error.Reason != nil {
 		t.Fatalf("reason = %v", *e.Error.Reason)
+	}
+}
+
+// Run now on a trigger held for a sign-in that cannot be used is a conflict with the reason AUTHORIZATION_REQUIRED
+// (ADR 0096, amendment of 2026-12-14 for #1802, item 3).
+func TestRunNowOnAHeldTriggerCarriesAuthorizationRequired(t *testing.T) {
+	s := newServer()
+	st, out := adminapi.Problem(s, &triggers.SignInRequiredError{ServerID: "srv-1", ServerName: "files"})
+	if st != http.StatusConflict {
+		t.Fatalf("status = %d", st)
+	}
+	if out.Error.Reason == nil || *out.Error.Reason != adminapi.AUTHORIZATIONREQUIRED {
+		t.Fatalf("reason = %v", out.Error.Reason)
 	}
 }

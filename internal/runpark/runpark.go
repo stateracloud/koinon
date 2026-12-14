@@ -77,7 +77,7 @@ func ResolveUsableServers(ctx context.Context, q *store.Queries, b audit.Batch, 
 		return 0, err
 	}
 	for _, agent := range agents {
-		if err := ReleaseLeftVersion(ctx, q, b, org, agent); err != nil && !errors.Is(err, errUnknownTriggers) {
+		if err := ReleaseLeftVersion(ctx, q, b, org, agent); err != nil && !errors.Is(err, ErrUnknownTriggers) {
 			return 0, err
 		}
 	}
@@ -130,8 +130,8 @@ func ResolveServer(ctx context.Context, q *store.Queries, b audit.Batch, org, se
 	return len(runs), nil
 }
 
-// errUnknownTriggers: the config of the agent's active version does not parse, so its triggers are not known.
-var errUnknownTriggers = errors.New("the triggers of the active version are not known")
+// ErrUnknownTriggers: the config of the agent's active version does not parse, so its triggers are not known.
+var ErrUnknownTriggers = errors.New("the triggers of the active version are not known")
 
 // ReleaseLeftVersion releases the holds of the agent's triggers that are not in its active version: the trigger left
 // the version, or the agent is archived and has no trigger in effect (ADR 0096 A3.3). The activation of a version calls it in its transaction, and the
@@ -172,7 +172,7 @@ func TriggerIDs(ctx context.Context, q *store.Queries, org, agent pgtype.UUID) (
 	}
 	cfg, err := agentconfig.Parse(v.Config)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUnknownTriggers, err)
+		return nil, fmt.Errorf("%w: %w", ErrUnknownTriggers, err)
 	}
 	for _, t := range cfg.Triggers {
 		out[triggers.UUID(agent, t.ID)] = t.ID

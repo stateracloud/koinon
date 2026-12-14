@@ -164,16 +164,7 @@ var _ = Describe("a trigger held for an MCP sign-in", func() {
 		Expect(err.Error()).To(ContainSubstring("authorization_required"))
 		reason, _ := reasonOf(err)
 		Expect(reason).To(Equal("AUTHORIZATION_REQUIRED"))
-		var ce *connect.Error
-		Expect(errors.As(err, &ce)).To(BeTrue())
-		var res *errdetails.ResourceInfo
-		for _, d := range ce.Details() {
-			if m, derr := connectproto.UnmarshalErrorDetail(d); derr == nil {
-				if r, ok := m.(*errdetails.ResourceInfo); ok {
-					res = r
-				}
-			}
-		}
+		res := resourceOf(err)
 		Expect(res).NotTo(BeNil(), "the client links to the server's page")
 		Expect(res.GetResourceName()).To(Equal(server.String()))
 		Expect(res.GetDescription()).To(Equal("files"))
@@ -270,4 +261,74 @@ var _ = Describe("a trigger held for an MCP sign-in", func() {
 		Expect(holds(ctx)).To(BeZero())
 		Expect(releases(ctx, "sign_in")).To(Equal(1))
 	})
+
+	It("releases at Run now when the server is disabled", func(ctx SpecContext) {
+		_, err := e.pool.Exec(ctx, `UPDATE mcp_servers SET admin_disabled_at = now() WHERE id = $1`, server)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runNow(ctx, owner)).To(Succeed())
+		Expect(holds(ctx)).To(BeZero())
+		Expect(releases(ctx, "run_now")).To(Equal(1))
+	})
+
+	It("is released by the sweep when the sign-in is active again", func(ctx SpecContext) {
+		setStatus(ctx, "active")
+		sweep(ctx)
+		Expect(holds(ctx)).To(BeZero())
+		Expect(releases(ctx, "sweep")).To(Equal(1))
+	})
+
+	It("is released by the sweep when the trigger is no longer in the active version", func(ctx SpecContext) {
+		// A version that left out the trigger, written without the release of the activation (the backstop).
+		_, err := e.pool.Exec(ctx, `UPDATE agent_versions SET config = jsonb_set(config, '{triggers}', '[]'::jsonb)
+			WHERE id = (SELECT active_version_id FROM agents WHERE id = $1)`, agent.GetId())
+		Expect(err).NotTo(HaveOccurred())
+		sweep(ctx)
+		Expect(holds(ctx)).To(BeZero())
+		Expect(releases(ctx, "left_version")).To(Equal(1))
+	})
+
+	It("is released when the server is deleted", func(ctx SpecContext) {
+		_, err := owner.mcps.DeleteServer(ctx, &mcpserverv1alpha1.DeleteServerRequest{OrgId: org, ServerId: server.String()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(holds(ctx)).To(BeZero())
+		Expect(releases(ctx, "server_deleted")).To(Equal(1))
+	})
+
+	It("keeps the reason and the server of a refused Run now through the org queue", func(ctx SpecContext) {
+		dsn := e.pool.Config().ConnString()
+		Expect(durable.Migrate(ctx, dsn, nil)).To(Succeed())
+		rt := durable.New(durable.Config{DatabaseURL: dsn, ApplicationVersion: "v1", ExecutorID: "koinon-api-trigger-hold-test"})
+		work, err := durable.NewOrgWork(rt, durable.OrgQueueConfig{PollingInterval: 50 * time.Millisecond})
+		Expect(err).NotTo(HaveOccurred())
+		queue, err := services.RegisterRunNow(rt, work)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rt.Launch(ctx)).To(Succeed())
+		DeferCleanup(func() { _ = rt.Shutdown(5 * time.Second) })
+		c := owner.on(newEnvOn(ctx, e, envOptions{runNow: queue}))
+
+		err = runNow(ctx, c)
+		Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		reason, _ := reasonOf(err)
+		Expect(reason).To(Equal("AUTHORIZATION_REQUIRED"))
+		res := resourceOf(err)
+		Expect(res).NotTo(BeNil())
+		Expect([]string{res.GetResourceName(), res.GetDescription()}).To(Equal([]string{server.String(), "files"}))
+		Expect(holds(ctx)).To(Equal(1))
+	}, SpecTimeout(2*time.Minute))
 })
+
+// resourceOf reads the google.rpc.ResourceInfo of a connect error, or nil.
+func resourceOf(err error) *errdetails.ResourceInfo {
+	var ce *connect.Error
+	if !errors.As(err, &ce) {
+		return nil
+	}
+	for _, d := range ce.Details() {
+		if m, derr := connectproto.UnmarshalErrorDetail(d); derr == nil {
+			if r, ok := m.(*errdetails.ResourceInfo); ok {
+				return r
+			}
+		}
+	}
+	return nil
+}
