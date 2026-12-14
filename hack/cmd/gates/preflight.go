@@ -502,7 +502,8 @@ func (p *preflight) release() {
 
 // stopRuns is --stop: SIGTERM to the process tree of every run of this worktree, then the pid files and
 // the takeover locks go. The pid file of a run that answers kill -0 with EPERM (alive, but this process
-// may not signal it, as from another sandbox) stays: the run still holds its gate.
+// may not signal it, as from another sandbox) stays: the run still holds its gate, and --stop exits 1 and
+// names the file. The temporary pid files (preflight.<gate>.pid.tmp.<pid>) of a run that died mid-write go too.
 func (p *preflight) stopRuns() int {
 	pfs, _ := filepath.Glob(p.logdir + "/preflight.*.pid")
 	pfs = append(pfs, p.logdir+"/preflight.pid") // the pid file of an older preflight
@@ -522,7 +523,7 @@ func (p *preflight) stopRuns() int {
 				}
 			case errors.Is(perr, syscall.EPERM):
 				if !contains(refused, s) {
-					p.outf("preflight: cannot stop run %s (not permitted)", s)
+					p.outf("preflight: cannot stop run %s (not permitted); its pid file is %s", s, pf)
 					refused = append(refused, s)
 				}
 				continue // keep the file
@@ -531,7 +532,8 @@ func (p *preflight) stopRuns() int {
 		_ = os.Remove(pf)
 	}
 	locks, _ := filepath.Glob(p.logdir + "/preflight.*.pid.lock")
-	for _, l := range locks {
+	orphans, _ := filepath.Glob(p.logdir + "/preflight.*.pid.tmp.*")
+	for _, l := range append(locks, orphans...) {
 		_ = os.Remove(l)
 	}
 	switch {
@@ -539,6 +541,9 @@ func (p *preflight) stopRuns() int {
 		p.outf("preflight: stopped run %s of %s", strings.Join(stopped, " "), p.root)
 	case len(refused) == 0:
 		p.outf("preflight: no run in progress for %s", p.root)
+	}
+	if len(refused) > 0 {
+		return 1
 	}
 	return 0
 }

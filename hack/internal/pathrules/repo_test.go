@@ -35,20 +35,19 @@ var _ = Describe("the rules file of this repository", func() {
 		ci = string(b)
 	})
 
-	// section returns the lines of ci.yml from the line that starts with from up to (and including) the
-	// first later line that starts with to.
-	section := func(from, to string) string {
+	// section returns the lines of ci.yml from the line that starts with from up to the next job header.
+	section := func(from string) string {
+		jobHeader := regexp.MustCompile(`^  [a-z][a-z-]*:$`)
 		var out []string
 		in := false
 		for _, l := range strings.Split(ci, "\n") {
 			if !in && strings.HasPrefix(l, from) {
 				in = true
+			} else if in && jobHeader.MatchString(l) {
+				break
 			}
 			if in {
 				out = append(out, l)
-				if len(out) > 1 && strings.HasPrefix(l, to) {
-					break
-				}
 			}
 		}
 		return strings.Join(out, "\n")
@@ -59,7 +58,7 @@ var _ = Describe("the rules file of this repository", func() {
 		It("are the path outputs of the changes job of ci.yml", func() {
 			out := regexp.MustCompile(`(?m)^      ([a-z]+): \$\{\{ steps\.paths\.outputs\.([a-z]+) \}\}$`)
 			var have []string
-			for _, m := range out.FindAllStringSubmatch(section("  changes:", "    steps:"), -1) {
+			for _, m := range out.FindAllStringSubmatch(section("  changes:"), -1) {
 				if m[1] == m[2] {
 					have = append(have, m[1])
 				}
@@ -100,7 +99,7 @@ var _ = Describe("the rules file of this repository", func() {
 			runStep := regexp.MustCompile(`(?m)^ +(?:- )?run: (hack/[A-Za-z0-9_./-]+)(?: [^$"\n]*)?$`)
 			blockLine := regexp.MustCompile(`(?m)^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)(?: .*)?$`) // also the lines of a `run: |` block
 			steps := map[string]bool{}
-			for _, sec := range []string{section("  quick-checks:", "  web-lint:"), section("  scripts:", "  warm-caches:")} {
+			for _, sec := range []string{section("  quick-checks:"), section("  scripts:")} {
 				for _, m := range runStep.FindAllStringSubmatch(sec, -1) {
 					steps[m[1]] = true
 				}
@@ -160,14 +159,26 @@ var _ = Describe("the rules file of this repository", func() {
 			}
 		})
 
-		It("is selected by a change of the preflight code (a change that selects nothing is a green gate with no check behind it)", func() {
+		It("is selected by a change of the preflight code, through a line that is not a guard (a change that selects nothing is a green gate with no check behind it)", func() {
 			n := 0
 			for _, c := range r.ScriptChecks() {
-				if InputsHit(c.Inputs, "hack/cmd/gates/preflight.go") {
+				if c.Inputs != "guard" && InputsHit(c.Inputs, "hack/cmd/gates/preflight.go") {
 					n++
 				}
 			}
 			Expect(n).To(BeNumerically(">=", 1))
+		})
+
+		It("selects the paths rules test (hack/paths-rules-test.sh, the old paths-test.sh) for a change of any hack script, of ci.yml, the Makefile and docs/dev/ci.md", func() {
+			for _, changed := range []string{"hack/board.sh", ".github/workflows/ci.yml", "Makefile", "docs/dev/ci.md", "hack/paths.rules", "hack/internal/pathrules/pathrules.go", "hack/cmd/changes/ci.go"} {
+				hit := false
+				for _, c := range r.ScriptChecks() {
+					if strings.HasPrefix(c.Command, "hack/paths-rules-test.sh") && InputsHit(c.Inputs, changed) {
+						hit = true
+					}
+				}
+				Expect(hit).To(BeTrue(), "a change to %s does not select hack/paths-rules-test.sh", changed)
+			}
 		})
 
 		It("selects the agentsmd lint for a docs-only change, and ci.yml runs it in the always-on quick checks job (issue 1045)", func() {
@@ -179,7 +190,7 @@ var _ = Describe("the rules file of this repository", func() {
 			}
 			Expect(line).NotTo(BeEmpty())
 			Expect(InputsHit(line, "docs/maintainers/agent-workflow.md")).To(BeTrue(), "inputs=%s", line)
-			Expect(section("  quick-checks:", "  web-lint:")).To(ContainSubstring("run: hack/agentsmd-lint.sh"))
+			Expect(section("  quick-checks:")).To(ContainSubstring("run: hack/agentsmd-lint.sh"))
 		})
 	})
 
@@ -190,7 +201,7 @@ var _ = Describe("the rules file of this repository", func() {
 			Expect(err).NotTo(HaveOccurred())
 			target := regexp.MustCompile(`(?s)\nharness-suite:.*?\n\n`).FindString(string(b))
 			Expect(target).To(MatchRegexp(`-timeout 30m`), "Makefile harness-suite has no -timeout 30m (Go's default is 10m; #980)")
-			Expect(section("  harnesses:", "  scripts:")).To(MatchRegexp(`make (harness-suite|test-harnesses)`),
+			Expect(section("  harnesses:")).To(MatchRegexp(`make (harness-suite|test-harnesses)`),
 				"the ci.yml harnesses job must run make harness-suite (or make test-harnesses), so the Makefile's -timeout 30m applies in CI (#990)")
 		})
 	})

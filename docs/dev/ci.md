@@ -680,7 +680,7 @@ that file and nowhere else.
   checks`, `lint-shell` and `scripts` jobs, `hack/tmp-safety-test.sh` included. Each line starts with
   `inputs=<path>,<path>/,...` (its script, what it sources or reads; a trailing `/` is a directory) or
   `inputs=guard` (a check of the whole tree or of the commit range: it always runs). The gate runs a
-  line only when a changed file is one of its inputs, four at a time. the specs of `hack/internal/pathrules/repo_test.go` fail on a
+  line only when a changed file is one of its inputs, four at a time. The specs of `hack/internal/pathrules/repo_test.go` fail on a
   line without `inputs=`, on an input that does not exist, and on a repository path the script names
   that is not among its inputs (a tripwire for a script that gains a `source`; a path built from a
   variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever

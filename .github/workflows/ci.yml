@@ -985,7 +985,7 @@ jobs:
       - run: hack/buf-test.sh
       - run: hack/ci-changes-test.sh
       # The rules against ci.yml and the Makefile (the old paths-test.sh) and the example change sets (#1690).
-      - run: go test ./hack/internal/pathrules/ ./hack/cmd/changes/
+      - run: hack/paths-rules-test.sh
       - run: hack/lane-gates-test.sh
       - run: hack/changes-skip-heavy-test.sh
       - run: hack/ci-supersede-test.sh

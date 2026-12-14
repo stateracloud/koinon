@@ -37,7 +37,7 @@ import (
 // reuseSources are the gate programs a fingerprint hashes (git hash-object, which stops at the first
 // file it cannot read). A change to how a gate runs is a new input.
 var reuseSources = []string{
-	"hack/paths.rules", "hack/versions.env", "hack/internal/pathrules/pathrules.go", "hack/cmd/gates/preflight.go",
+	"hack/paths.rules", "hack/versions.env", "hack/internal/pathrules/pathrules.go", "hack/cmd/changes/ci.go", "hack/cmd/gates/preflight.go",
 	"hack/cmd/gates/reuse.go", "hack/cmd/gates/lane.go",
 }
 

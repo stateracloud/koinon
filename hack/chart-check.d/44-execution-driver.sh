@@ -36,7 +36,7 @@ env_is KOINON_SUBSTRATE_ROUTER_CA_FILE '"/etc/koinon/substrate-router/router-ca.
 env_is KOINON_SUBSTRATE_TOKEN_FILE '"/var/run/koinon/substrate/token"' "${sub[@]}"
 has "the ateapi token is a projected ServiceAccount token with the configured audience" 'audience: "ateapi"' "${sub[@]}" --show-only templates/deployments.yaml
 lacks "no component gets an OpenShell address" 'KOINON_OPENSHELL' "${sub[@]}" --show-only templates/deployments.yaml
-has "the install preflight Job runs the Substrate checks (#1089; details in 95-preflight)" '--substrate-namespace' "${sub[@]}" --show-only templates/preflight.yaml
+has "the install preflight Job runs the Substrate checks (#1089; details in 95-preflight.sh)" '--substrate-namespace' "${sub[@]}" --show-only templates/preflight.yaml
 lacks "the install preflight Job has no driver flag" '--driver' "${sub[@]}" --show-only templates/preflight.yaml
 # The router leg (#1446): the router serves TLS on 443 and wants a client certificate with an allowed SPIFFE ID. Only
 # koinon-agentd gets the pod certificate and the router CA: the allow-list holds the agentd ServiceAccount and no other

@@ -267,5 +267,20 @@ echo "$dead" >"$TMPDIR/koinon-preflight/$key/preflight.adr.pid"
 grep -q 'already in progress' "$tmp/r8.out" && bad "a stale pid file refused the run" || ok "a stale pid file is taken over"
 eq "no takeover lock is left" "$(find "$TMPDIR/koinon-preflight" -name "*.lock" | wc -l | tr -d ' ')" "0"
 
+# --stop and a run it may not signal (#1772): exit 1, the pid file stays and is named. Pid 1 is alive and not ours
+# to signal for a normal user; the case is skipped when this user may signal it (root), never stops it.
+if ! kill -0 1 2>/dev/null; then
+	echo 1 >"$TMPDIR/koinon-preflight/$key/preflight.adr.pid"
+	rc=0
+	out=$(cd "$tmp/a" && "${pre[@]}" --stop 2>&1) || rc=$?
+	eq "--stop exits 1 when a run refuses it (EPERM)" "$rc" "1"
+	[[ $out == *"cannot stop run 1 (not permitted); its pid file is "*"/koinon-preflight/"*"/preflight.adr.pid"* ]] && ok "--stop names the pid file it cannot remove" || bad "--stop does not name the pid file: $out"
+	rm -f "$TMPDIR/koinon-preflight/$key/preflight.adr.pid"
+fi
+# --stop removes the temporary pid files a run that died mid-write left (#1772)
+echo 99999 >"$TMPDIR/koinon-preflight/$key/preflight.adr.pid.tmp.99999"
+(cd "$tmp/a" && "${pre[@]}" --stop >/dev/null 2>&1) || true
+[[ ! -e $TMPDIR/koinon-preflight/$key/preflight.adr.pid.tmp.99999 ]] && ok "--stop removes an orphan temporary pid file" || bad "--stop left an orphan temporary pid file"
+
 [[ $fail -eq 0 ]] && echo "all ok"
 exit "$fail"
