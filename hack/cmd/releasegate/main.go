@@ -6,6 +6,7 @@
 //	releasegate route-guard
 //	releasegate bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...]
 //	                   [--prev success|failure] [--open-issue N]
+//	releasegate stories-issue [--dry-run]
 //
 // gate: the release gate, the Go form of hack/release-gate.sh (#1693). Same environment, output and exit
 // codes: 0 the release may go on, 1 it may not (or an answer could not be read). The comment of gate.go
@@ -20,7 +21,10 @@
 // arguments, environment, output, issue text and exit codes. The bisect job of e2e-kind.yml runs `go tool
 // releasegate bisect`. The comment of bisect.go holds the rules.
 //
-// The three share the gh reader (github.go).
+// stories-issue: keeps one `stories-red` issue for a red nightly story pass, and closes it on the first green
+// pass (#1926). The `stories issue` job of e2e-kind.yml runs it. The comment of storiesissue.go holds the rules.
+//
+// The four share the gh reader (github.go).
 //
 // Signals (SIGINT, SIGTERM, SIGHUP; not one that was ignored at start): one goroutine owns the run, the
 // signal only cancels its context. The running child (gh, git, go) is killed, no later step starts, the
@@ -52,7 +56,7 @@ func main() {
 }
 
 func usage(w io.Writer) int {
-	_, _ = fmt.Fprintln(w, "usage: releasegate gate | route-guard | bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...] [--prev success|failure] [--open-issue N]")
+	_, _ = fmt.Fprintln(w, "usage: releasegate gate | route-guard | bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...] [--prev success|failure] [--open-issue N] | stories-issue [--dry-run]")
 	return 2
 }
 
@@ -84,6 +88,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return withStopSignals(func(ctx context.Context) int {
 			b := &bisect{ctx: ctx, getenv: os.Getenv, run: execRun, sleep: sleepCtx, root: findRoot, stdout: stdout, stderr: stderr}
 			return b.main(args[1:])
+		})
+	case "stories-issue":
+		return withStopSignals(func(ctx context.Context) int {
+			return newStoriesIssue(ctx, stdout, stderr).main(args[1:])
 		})
 	}
 	return usage(stderr)

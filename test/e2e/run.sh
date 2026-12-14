@@ -46,7 +46,7 @@
 #   (the bisect); a pull request's, a push's and the merge queue's run leave it out (the quickstart pass always filters the label out). A red pass fails the script
 #   after the escape and backup steps, unless STORIES_ADVISORY=1 (the schedule event sets it): then the script
 #   exits as the other steps say, prints a warning and writes $OUT/stories-red, which the workflow turns into the
-#   job output that starts hack/e2e-bisect.sh. A dispatch with stories=true (the bisect) is not advisory. Its reports are
+#   job output `stories` that the `stories issue` job reports (#1926). A dispatch with stories=true is not advisory. Its reports are
 #   $OUT/stories-junit.xml and $OUT/stories-report.json, its log $OUT/stories.log.
 #   SUITE=go also writes $OUT/junit.xml and $OUT/report.json (Ginkgo's JUnit and JSON reports); CI uploads $OUT.
 #   UPGRADE_FROM=<release tag> (SUITE=go, for example v0.1.0-rc.27) runs the N-1 to N upgrade e2e instead of the quickstart: it
@@ -383,7 +383,10 @@ case "$SUITE" in
 go)
   # The new admin password is named here so the quickstart pass and the stories pass agree on it, in either order.
   new_password="${KOINON_E2E_NEW_PASSWORD:-e2e-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
-  # driver <label filter> <junit file> <json file> <log file> <go test timeout>: one pass of the Ginkgo driver.
+  # driver <label filter> <junit file> <json file> <log file> <go test timeout> [<ginkgo suite timeout>]: one pass of
+  # the Ginkgo driver. Give the suite timeout a little below the go test timeout where the JUnit report must
+  # survive a hang: Ginkgo then stops the suite itself and writes its reports; go test's own timeout kills the
+  # process before Ginkgo writes them.
   # Worst cases (the job limit in e2e-kind.yml is 75 minutes on the schedule and on stories=true): set-up and image
   # builds about 10, quickstart pass 30, stories pass 15, backup and restore 5 (with
   # its restore specs), tear-down 5: 73 minutes. The stories pass measured about 4 minutes on kind (limit 15, about 3 times). Keep the sum below that limit when you change one of them.
@@ -405,7 +408,7 @@ go)
     CLUSTER="$CLUSTER" \
     KOINON_E2E_T0="$T0" \
     KOINON_E2E_REPORT="$OUT/quickstart-timings.md" \
-      bash -c 'cd "$1/test/e2e" && exec "$2" -test.timeout "$6" -ginkgo.v -ginkgo.junit-report="$4" -ginkgo.json-report="$5" -ginkgo.label-filter="$3"' _ "$root" "$OUT/bin/e2e.test" "$1" "$2" "$3" "$5" 2>&1 | tee "$4"
+      bash -c 'cd "$1/test/e2e" && exec "$2" -test.timeout "$6" ${7:+-ginkgo.timeout="$7"} -ginkgo.v -ginkgo.junit-report="$4" -ginkgo.json-report="$5" -ginkgo.label-filter="$3"' _ "$root" "$OUT/bin/e2e.test" "$1" "$2" "$3" "$5" "${6:-}" 2>&1 | tee "$4"
   }
   # The quickstart pass leaves out the stories (label stories): they are not part of the queue's or a pull
   # request's run. The restore specs (label restore) run inside backup-restore.sh. SUITE_LABEL, when set, is the
@@ -415,9 +418,13 @@ go)
   done_step "Quickstart driver"
   # The run-1 story suite (issue 992) is a second pass against the same install, before the escape and
   # backup steps change it. A red stories pass does not stop those steps; it fails the script at the end.
+  # The stories run on after a red story (ContinueOnFailure, #1926), so a slow red night can reach the limit: the
+  # suite timeout (13m) ends it before go test's (15m), and stories-junit.xml still names the red stories. The 2
+  # minutes between them hold Ginkgo's cleanup after the timeout: the interrupted node and each cleanup node after it
+  # (a story's DeferCleanup calls) get the default grace period of 30 s, so up to 4 of them, then the report.
   if [[ ${STORIES:-0} == 1 && -z ${SUITE_LABEL:-} ]]; then
     step "run-1 story suite (go test ./test/e2e, label stories)"
-    if ! driver stories "$OUT/stories-junit.xml" "$OUT/stories-report.json" "$OUT/stories.log" 15m; then
+    if ! driver stories "$OUT/stories-junit.xml" "$OUT/stories-report.json" "$OUT/stories.log" 15m 13m; then
       if [[ ${STORIES_ADVISORY:-0} == 1 ]]; then
         echo "::warning::the run-1 story suite is red (advisory: the quickstart result is not changed); see stories.log"
         : >"$OUT/stories-red"
@@ -428,8 +435,9 @@ go)
         stories_failed=1
       fi
     else
-      # The workflow uploads this marker as the artifact `stories-green`: hack/e2e-bisect.sh reads it to find
-      # the newest nightly whose stories passed.
+      # The workflow uploads this marker as the artifact `stories-green` (a manual bisect of a story regression,
+      # STORIES_RED=1, reads it to find the newest nightly whose stories passed; CI no longer sets that: #1926) and
+      # in `stories-result` (the `stories issue` job closes the stories-red issue on it).
       : >"$OUT/stories-green"
     fi
     done_step "Run-1 story suite"

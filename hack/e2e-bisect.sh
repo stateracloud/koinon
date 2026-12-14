@@ -41,8 +41,9 @@ set -euo pipefail
 MAX_CANDIDATES=${MAX_CANDIDATES:-5}
 POLL_SECONDS=${POLL_SECONDS:-60}
 CANDIDATE_TIMEOUT=${CANDIDATE_TIMEOUT:-5100} # 85 min
-# STORIES_RED=1 (the bisect job sets it when the story suite was red and the quickstart passed): the baseline is
-# the newest nightly whose stories passed, and the candidates run with stories=true.
+# STORIES_RED=1 (for a manual bisect only: a person sets it for a story regression; CI no longer does, as a red
+# story pass is the `stories issue` job's, #1926): the baseline is the newest nightly whose stories passed, and the
+# candidates run with stories=true.
 STORIES_RED=${STORIES_RED:-0}
 dry=0 green="" head=HEAD results="" prev="" open_issue=""
 while [[ $# -gt 0 ]]; do
