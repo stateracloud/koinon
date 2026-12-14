@@ -8,7 +8,7 @@
 #
 # Three jobs, so the job that fetches data from the network holds no write token and the job that signs holds no
 # repository write token:
-#   prepare  contents: read. Applies the bump (hack/ubuntu-snapshot-bump.sh --write --snapshot ID) on its runner,
+#   prepare  contents: read. Applies the bump (go tool snapshotbump --write --snapshot ID, #1697) on its runner,
 #            keeps the patch and the report, decides whether a publish is needed.
 #   publish  packages: write, id-token: write. Applies the patch, builds both targets from main, signs, verifies.
 #   pin      contents: write, pull-requests: write. Applies the same patch, pins the digests, force-updates only
@@ -53,6 +53,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # one small tool; a weekly run writes no cache
       - name: apply the bump and decide
         id: need
         env:
@@ -70,12 +74,12 @@ jobs:
               && git -C "$RUNNER_TEMP/usn" sparse-checkout set osv/usn \
               || echo "::warning::could not fetch canonical/ubuntu-security-notices; the report says the USN lookup failed"
             usn_commit=$(git -C "$RUNNER_TEMP/usn" rev-parse HEAD 2>/dev/null || echo unknown)
-            # exit 10 means "changed" (the script refuses a snapshot younger than 3 days: ADR 0079).
+            # exit 10 means "changed" (the tool refuses a snapshot younger than 3 days: ADR 0079).
             rc=0
-            hack/ubuntu-snapshot-bump.sh --write --snapshot "$SNAPSHOT" --usn-dir "$RUNNER_TEMP/usn" --usn-commit "$usn_commit" \
+            go tool snapshotbump --write --snapshot "$SNAPSHOT" --usn-dir "$RUNNER_TEMP/usn" --usn-commit "$usn_commit" \
               --report "$OUT_DIR/report.md" || rc=$?
             if [ "$rc" -ne 0 ] && [ "$rc" -ne 10 ]; then
-              echo "::error::hack/ubuntu-snapshot-bump.sh --write failed (exit $rc)"
+              echo "::error::go tool snapshotbump --write failed (exit $rc)"
               exit 1
             fi
             git diff --binary >"$OUT_DIR/bump.patch"
