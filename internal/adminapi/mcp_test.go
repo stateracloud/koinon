@@ -233,6 +233,26 @@ var _ = Describe("remote MCP servers", func() {
 		Expect(string(raw)).NotTo(ContainSubstring(`"sinkSource"`))
 	})
 
+	It("sends requiredUrls as an empty array, not null, for an entry that requires no URL (#1065)", func(ctx SpecContext) {
+		code, raw := e.call(ctx, e.token, http.MethodGet, "/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		cat := decode[struct {
+			Entries []map[string]json.RawMessage
+		}](raw)
+		open := 0
+		for _, entry := range cat.Entries {
+			var id string
+			Expect(json.Unmarshal(entry["id"], &id)).To(Succeed())
+			want, ok := sinkcatalog.Default().Entry(id)
+			Expect(ok).To(BeTrue(), id)
+			if len(want.Requires.URLs) == 0 {
+				open++
+				Expect(string(entry["requiredUrls"])).To(Equal("[]"), id)
+			}
+		}
+		Expect(open).To(BeNumerically(">", 0), "the catalog has an entry that requires no URL")
+	})
+
 	It("replaces an agent's allowlist", func(ctx SpecContext) {
 		_, raw := e.call(ctx, e.token, http.MethodPost, "/mcp-servers", map[string]any{"name": "tracker", "url": "https://mcp.example.com/mcp"})
 		s := decode[mcpServerJSON](raw)
