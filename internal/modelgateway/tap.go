@@ -1089,9 +1089,32 @@ type tapBody struct {
 
 	once sync.Once
 	n    int64
+	// bound, for a stream, ends it at the maximum stream length with an error event (#1835).
+	bound *sseBound
 }
 
 func (b *tapBody) Read(p []byte) (int, error) {
+	if b.bound != nil {
+		return b.boundedRead(p)
+	}
+	return b.read(p)
+}
+
+// boundedRead is the read of a stream with a bound: it sends only whole events, and the error event at the bound.
+func (b *tapBody) boundedRead(p []byte) (int, error) {
+	for {
+		if n, ok, err := b.bound.pending(p); ok {
+			return n, err
+		}
+		// A read that ends inside an event gives nothing to send yet: read on.
+		n, err := b.read(p)
+		if n, err = b.bound.after(p, n, err); n > 0 || err != nil {
+			return n, err
+		}
+	}
+}
+
+func (b *tapBody) read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
 		b.n += int64(n)

@@ -4,6 +4,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,8 +27,9 @@ var _ = Describe("the maximum stream length", func() {
 	const text = "one two three four five six seven eight"
 
 	var (
-		mu   sync.Mutex
-		recs []gateway.UsageRecord
+		mu       sync.Mutex
+		recs     []gateway.UsageRecord
+		lastType string // the content type of the last answer that call read
 	)
 	records := func() []gateway.UsageRecord {
 		mu.Lock()
@@ -35,15 +37,11 @@ var _ = Describe("the maximum stream length", func() {
 		return append([]gateway.UsageRecord(nil), recs...)
 	}
 
-	// start serves one model "m" of the format from a fake model with the faults, behind a gateway with the bound.
-	start := func(ctx context.Context, bound time.Duration, format modelformat.Format, f fakemodel.Faults) (url, key string) {
+	// startWith serves one model "m" of the format from the upstream, behind a gateway with the bound.
+	startWith := func(ctx context.Context, bound time.Duration, format modelformat.Format, up http.Handler) (url, key string) {
 		mu.Lock()
 		recs = nil
 		mu.Unlock()
-		up, err := fakemodel.New(fakemodel.Script{Model: "m", Faults: f, Turns: []fakemodel.Turn{{
-			Text: text, Usage: fakemodel.Usage{InputTokens: 11, OutputTokens: 8},
-		}}})
-		Expect(err).NotTo(HaveOccurred())
 		ts := httptest.NewServer(up)
 		DeferCleanup(ts.Close)
 		gw := modelgateway.New(modelgateway.Options{MaxStream: bound, Sink: func(r gateway.UsageRecord) {
@@ -65,6 +63,30 @@ var _ = Describe("the maximum stream length", func() {
 		}}})
 		Expect(err).NotTo(HaveOccurred())
 		return srv.URL, k.Material
+	}
+	// start serves one model "m" of the format from a fake model with the faults, behind a gateway with the bound.
+	start := func(ctx context.Context, bound time.Duration, format modelformat.Format, f fakemodel.Faults) (url, key string) {
+		up, err := fakemodel.New(fakemodel.Script{Model: "m", Faults: f, Turns: []fakemodel.Turn{{
+			Text: text, Usage: fakemodel.Usage{InputTokens: 11, OutputTokens: 8},
+		}}})
+		Expect(err).NotTo(HaveOccurred())
+		return startWith(ctx, bound, format, up)
+	}
+	// stall is an upstream that answers 200 with the content type, writes the body start, and then sends nothing
+	// more until the gateway ends the call. An empty content type sends no head at all.
+	stall := func(contentType, bodyStart string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, bodyStart)
+				http.NewResponseController(w).Flush() //nolint:errcheck // a test upstream
+			}
+			select { // a failed spec must not leave the upstream open
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		})
 	}
 
 	// call sends one request of the format and reads the whole answer. A read error fails the spec: the gateway
@@ -91,7 +113,8 @@ var _ = Describe("the maximum stream length", func() {
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = resp.Body.Close() }()
 		b, err := io.ReadAll(resp.Body)
-		Expect(err).NotTo(HaveOccurred(), "the stream ends cleanly, not with a cut connection")
+		Expect(err).NotTo(HaveOccurred(), "the answer ends cleanly, not with a cut connection")
+		lastType = resp.Header.Get("Content-Type")
 		return resp.StatusCode, string(b)
 	}
 
@@ -119,6 +142,79 @@ var _ = Describe("the maximum stream length", func() {
 		Eventually(records).Should(HaveLen(1))
 		Expect(records()[0].Error).To(Equal("MaxStream"))
 	})
+
+	// Review of #1906: the bound also ends a non-stream answer, and the answer's framing follows the upstream's
+	// content type once the head is in, and the request's "stream" before it.
+	It("answers a non-stream call whose body is open at the bound with a 504 in the API's error shape", func(ctx SpecContext) {
+		url, key := startWith(ctx, 300*time.Millisecond, modelformat.OpenAI, stall("application/json", `{"id":"x","choices":[`))
+		status, body := call(ctx, url, key, modelformat.OpenAI, false)
+		Expect(status).To(Equal(http.StatusGatewayTimeout), "not a cut 200")
+		Expect(lastType).To(HavePrefix("application/json"))
+		Expect(body).To(ContainSubstring(`"type":"` + modelgateway.MaxStreamType + `"`))
+		Expect(body).NotTo(ContainSubstring("choices"), "no part of the open body reaches the client")
+		Eventually(records).Should(HaveLen(1))
+		Expect(records()[0].Error).To(Equal("MaxStream"))
+		Expect(records()[0].Status).To(Equal(int64(http.StatusGatewayTimeout)))
+	})
+
+	It("follows the upstream's JSON answer to a stream request: a 504 in the API's error shape", func(ctx SpecContext) {
+		url, key := startWith(ctx, 300*time.Millisecond, modelformat.OpenAI, stall("application/json", `{"id":"x","choices":[`))
+		status, body := call(ctx, url, key, modelformat.OpenAI, true)
+		Expect(status).To(Equal(http.StatusGatewayTimeout))
+		Expect(lastType).To(HavePrefix("application/json"))
+		Expect(body).To(HavePrefix("{"), "a JSON body, not an SSE event after JSON")
+		Expect(body).To(ContainSubstring(`"type":"` + modelgateway.MaxStreamType + `"`))
+	})
+
+	It("follows the upstream's stream answer to a non-stream request: an error event at the end", func(ctx SpecContext) {
+		url, key := startWith(ctx, 300*time.Millisecond, modelformat.OpenAI, stall("text/event-stream", "data: {\"a\":1}\n\n"))
+		status, body := call(ctx, url, key, modelformat.OpenAI, false)
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(body).To(ContainSubstring(`data: {"error":`))
+		Expect(body).To(ContainSubstring(modelgateway.MaxStreamType))
+	})
+
+	DescribeTable("answers a stream call whose head is not there at the bound with an SSE error event of the API's shape",
+		func(ctx SpecContext, format modelformat.Format, event string) {
+			url, key := startWith(ctx, 300*time.Millisecond, format, stall("", ""))
+			status, body := call(ctx, url, key, format, true)
+			Expect(status).To(Equal(http.StatusGatewayTimeout))
+			Expect(lastType).To(HavePrefix("text/event-stream"))
+			Expect(body).To(HavePrefix(event), "the body is one error event")
+			Expect(body).To(ContainSubstring(modelgateway.MaxStreamType))
+			Expect(body).To(HaveSuffix("\n\n"))
+			Eventually(records).Should(HaveLen(1))
+			Expect(records()[0].Error).To(Equal("MaxStream"))
+		},
+		Entry("chat completions", modelformat.OpenAI, `data: {"error":`),
+		Entry("messages", modelformat.Anthropic, "event: error\ndata: {\"type\":\"error\""),
+		Entry("responses", modelformat.Responses, "event: error\ndata: {\"type\":\"error\""),
+	)
+
+	// sseLines checks that each event of an SSE body is whole: every data line holds one JSON value.
+	sseWhole := func(body string) {
+		for line := range strings.Lines(body) {
+			if data, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "data: "); ok && data != "[DONE]" {
+				Expect(json.Valid([]byte(data))).To(BeTrue(), "a whole data line: %q", data)
+			}
+		}
+	}
+
+	DescribeTable("starts the error event on an event boundary when the bound splits an event",
+		func(ctx SpecContext, format modelformat.Format, bodyStart, partial string) {
+			url, key := startWith(ctx, 300*time.Millisecond, format, stall("text/event-stream", bodyStart+partial))
+			status, body := call(ctx, url, key, format, true)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(body).To(HavePrefix(bodyStart), "the whole events before the split reach the client")
+			Expect(body).NotTo(ContainSubstring(partial), "the open event does not")
+			Expect(body).To(ContainSubstring(modelgateway.MaxStreamType))
+			sseWhole(body)
+		},
+		Entry("a split data line", modelformat.OpenAI, "data: {\"a\":1}\n\n", `data: {"choi`),
+		Entry("an event with its type and no data yet", modelformat.Anthropic,
+			"event: ping\ndata: {\"type\":\"ping\"}\n\n", "event: content_block_delta\n"),
+		Entry("CRLF line ends", modelformat.Responses, "data: {\"a\":1}\r\n\r\n", "data: {\"type\":\"respo"),
+	)
 
 	It("lets a stream shorter than the bound finish, with its real usage and no error", func(ctx SpecContext) {
 		url, key := start(ctx, 5*time.Second, modelformat.OpenAI, fakemodel.Faults{EventInterval: 20 * time.Millisecond})

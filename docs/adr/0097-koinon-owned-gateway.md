@@ -2360,10 +2360,19 @@ Prior art:
 
 1. **A model call has a maximum stream length.** It is `modelgateway.MaxStream`, 600 s, from the arrival of the
    call to the end of its answer. `--max-stream` can make it shorter or longer. At the bound the gateway ends the
-   call itself, with an error of the type `max_stream_length` in the API's own shape: one error event at the end of
-   a stream (a `data:` line with an `error` object for chat completions, an `event: error` for Messages and
-   Responses), then a clean end of the stream; or a 504 in the API's error shape when no answer head came. The
-   provider's breaker counts nothing for it: the bound is the gateway's, not a failure of the provider.
+   call itself, with an error of the type `max_stream_length` in the API's own shape. The shape follows the answer
+   that the client reads: the upstream's content type once the answer head came, and the request's `stream` before
+   it.
+   - A stream (`text/event-stream`) ends with one error event (a `data:` line with an `error` object for chat
+     completions, an `event: error` for Messages and Responses), then a clean end. The gateway sends only whole
+     events, so the error event always starts on an event boundary and a split event never reaches the client.
+   - A JSON answer is one document, and an error cannot follow a part of it. So the gateway reads it whole before
+     it sends the head, and the bound gives a 504 in the API's error shape. A JSON answer larger than 32 MiB passes
+     through as it comes; a bound in its body cuts the connection, so the client sees an error, never a short 200.
+   - When no answer head came, a stream call gets a 504 with one SSE error event, and another call a 504 in the
+     API's JSON error shape.
+
+   The provider's breaker counts nothing for it: the bound is the gateway's, not a failure of the provider.
 2. **The record and the charge.** The usage record of such a call has the error `MaxStream`. It is charged as a
    cut stream: at least the request's output bound (`max_tokens`). The billing rule does not change.
 3. **The drain is at least the bound.** With the model path on, `--drain-timeout` is at least `--max-stream`: the

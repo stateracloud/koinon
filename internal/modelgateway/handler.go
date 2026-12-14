@@ -581,14 +581,22 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		c.emit(resUpstream, nil)
 		return nil
 	}
+	// The upstream's content type decides the framing of the answer, and so the shape of the error at the bound:
+	// it is what the client parses, whatever the request's "stream" said (#1906).
+	sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	c.rec.Stream = sse
 	var t tap
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-		c.rec.Stream = true
+	if sse {
 		t = newSSETap(format)
 	} else {
 		t = newJSONTap(format)
+		// A JSON answer is one document: an error cannot follow a part of it. So the gateway reads it whole before
+		// it sends the head, and the bound gives a clean 504 (transportError), never a cut 200.
+		if err := bufferAnswer(resp); err != nil {
+			return err
+		}
 	}
-	resp.Body = &tapBody{rc: resp.Body, tap: t, finish: func(cn counts, complete bool, readErr error, n int64) {
+	tb := &tapBody{rc: resp.Body, tap: t, finish: func(cn counts, complete bool, readErr error, n int64) {
 		// Only an openai provider reports the tiers that pricing.ServiceTierFactor knows. Another type,
 		// such as an OpenAI-compatible service, names its own tiers, which have no factor here.
 		if rt.p.Type != modelformat.ProviderOpenAI {
@@ -596,9 +604,10 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		}
 		c.finishBody(resp.Request.Context(), cn, complete, readErr, n)
 	}}
-	if c.rec.Stream {
-		resp.Body = &boundedStream{rc: resp.Body, ctx: resp.Request.Context(), format: format, bound: c.g.o.MaxStream}
+	if sse {
+		tb.bound = &sseBound{ctx: resp.Request.Context(), format: format, max: c.g.o.MaxStream}
 	}
+	resp.Body = tb
 	return nil
 }
 
@@ -675,6 +684,16 @@ func (c *call) transportError(w http.ResponseWriter, req *http.Request, err erro
 	if maxStreamEnded(req.Context()) {
 		// The gateway's own bound, not a failure of the provider: the breaker counts nothing.
 		c.emit(resFailed, func(r *gateway.UsageRecord) { r.Status, r.Error = http.StatusGatewayTimeout, failMaxStream })
+		if c.rec.Stream {
+			// A stream call: the client reads SSE, so the error is one SSE event of the API's shape (#1906). Before
+			// the head, c.rec.Stream is the request's "stream"; after a JSON head it is false.
+			h := w.Header()
+			h.Set("Content-Type", "text/event-stream")
+			h.Set("Cache-Control", "no-cache")
+			w.WriteHeader(http.StatusGatewayTimeout)
+			_, _ = w.Write(streamErrorEvent(c.rec.Format, MaxStreamType, maxStreamText(c.g.o.MaxStream)))
+			return
+		}
 		writeError(w, c.rec.Format, http.StatusGatewayTimeout, 0, MaxStreamType, maxStreamText(c.g.o.MaxStream))
 		return
 	}
@@ -713,48 +732,105 @@ func maxStreamText(bound time.Duration) string {
 	return "the model call took longer than the maximum stream length of koinon-gateway (" + bound.String() + ")"
 }
 
-// boundedStream is the body of a stream that the client reads. When the maximum stream length ends the upstream
-// read, it ends the stream with one error event in the API's shape and then io.EOF, so the client gets a clear
-// error and a clean end, not a cut connection.
-type boundedStream struct {
-	rc     io.ReadCloser
+// maxBufferedAnswer bounds the JSON answer that bufferAnswer holds. A larger answer passes through as it comes, and
+// a bound in its body cuts the connection: the client sees an error, never a clean short 200.
+const maxBufferedAnswer = 32 << 20
+
+// bufferAnswer reads a JSON answer whole before the proxy sends its head. When the bound ends the read, it returns
+// errMaxStream: the proxy closes the body and calls transportError, which answers 504. Another read error (a client
+// that left, a cut upstream) stays in the body, after the bytes that came, as before.
+func bufferAnswer(resp *http.Response) error {
+	got, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedAnswer+1))
+	if err != nil && maxStreamEnded(resp.Request.Context()) {
+		return errMaxStream
+	}
+	rest := io.Reader(resp.Body)
+	if err != nil {
+		rest = failedRead{err}
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(got), rest), resp.Body}
+	return nil
+}
+
+// failedRead is a body part that only returns its error.
+type failedRead struct{ err error }
+
+func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
+
+// sseBound ends a stream at the maximum stream length with one error event in the API's shape and then io.EOF, so
+// the client gets a clear error and a clean end, not a cut connection. It is part of tapBody, not a reader of its
+// own. It holds back the bytes after the last event boundary until their event is whole, so the error event always
+// starts on a boundary, and a split event never reaches the client.
+type sseBound struct {
 	ctx    context.Context
 	format modelformat.Format
-	bound  time.Duration
+	max    time.Duration
 
-	tail  []byte
-	ended bool
+	held []byte // the start of an event that is not whole yet
+	out  []byte // whole events that did not fit in the caller's buffer
+	end  error  // the error to return once out is sent: io.EOF, or the upstream's error
 }
 
-func (b *boundedStream) Read(p []byte) (int, error) {
-	if b.ended {
-		if len(b.tail) == 0 {
-			return 0, io.EOF
+// pending returns what is left to send. ok is false when the caller must read the upstream.
+func (s *sseBound) pending(p []byte) (n int, ok bool, err error) {
+	if len(s.out) > 0 {
+		n = copy(p, s.out)
+		s.out = s.out[n:]
+		return n, true, nil
+	}
+	if s.end != nil {
+		return 0, true, s.end
+	}
+	return 0, false, nil
+}
+
+// after takes the result of one upstream read into p and returns what to send from p now.
+func (s *sseBound) after(p []byte, n int, err error) (int, error) {
+	data := append(s.held, p[:n]...)
+	cut := eventBoundary(data)
+	ready := data[:cut]
+	s.held = append([]byte(nil), data[cut:]...)
+	if err != nil {
+		if !errors.Is(err, io.EOF) && maxStreamEnded(s.ctx) {
+			// The open event is dropped: the error event starts on a boundary.
+			ready = append(ready, streamErrorEvent(s.format, MaxStreamType, maxStreamText(s.max))...)
+			err = io.EOF
+		} else {
+			ready = append(ready, s.held...)
 		}
-		n := copy(p, b.tail)
-		b.tail = b.tail[n:]
-		return n, nil
+		s.held, s.end = nil, err
 	}
-	n, err := b.rc.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && maxStreamEnded(b.ctx) {
-		b.ended, b.tail = true, streamErrorEvent(b.format, MaxStreamType, maxStreamText(b.bound))
-		return n, nil
+	k := copy(p, ready)
+	s.out = append(s.out[:0], ready[k:]...)
+	if len(s.out) == 0 && s.end != nil {
+		return k, s.end
 	}
-	return n, err
+	return k, nil
 }
 
-func (b *boundedStream) Close() error { return b.rc.Close() }
+// eventBoundary is the end of the last blank line in data, which ends an SSE event, or 0.
+func eventBoundary(data []byte) int {
+	end := 0
+	for _, sep := range []string{"\n\n", "\r\n\r\n", "\r\r"} {
+		if i := bytes.LastIndex(data, []byte(sep)); i >= 0 {
+			end = max(end, i+len(sep))
+		}
+	}
+	return end
+}
 
-// streamErrorEvent is one SSE error event of the format, as the provider APIs send one mid-stream. It starts with
-// an empty line, which ends an event that the cut left open.
+// streamErrorEvent is one SSE error event of the format, as the provider APIs send one mid-stream.
 func streamErrorEvent(format modelformat.Format, typ, text string) []byte {
 	msg := typ + ": " + text
 	switch format {
 	case modelformat.Anthropic:
-		return []byte("\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
+		return []byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
 	case modelformat.Responses:
-		return []byte("\n\nevent: error\ndata: {\"type\":\"error\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\",\"param\":null}\n\n")
+		return []byte("event: error\ndata: {\"type\":\"error\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\",\"param\":null}\n\n")
 	default:
-		return []byte("\n\ndata: {\"error\":{\"type\":\"" + typ + "\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
+		return []byte("data: {\"error\":{\"type\":\"" + typ + "\",\"code\":\"" + typ + "\",\"message\":\"" + msg + "\"}}\n\n")
 	}
 }
