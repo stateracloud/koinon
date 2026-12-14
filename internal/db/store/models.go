@@ -3440,6 +3440,15 @@ type TraceDestination struct {
 	AdminDisabledUnderNote pgtype.Text
 }
 
+type TriggerSignInHold struct {
+	OrgID       pgtype.UUID
+	TriggerID   pgtype.UUID
+	AgentID     pgtype.UUID
+	McpServerID pgtype.UUID
+	HeldAt      pgtype.Timestamptz
+	Skipped     int32
+}
+
 type User struct {
 	ID              pgtype.UUID
 	OidcIssuer      string

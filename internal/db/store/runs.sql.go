@@ -1637,7 +1637,9 @@ WHERE runs.org_id = $1 AND runs.state = 'parked' AND runs.park_reason = 'authori
     OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
                AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
     OR EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = runs.org_id AND si.mcp_server_id = runs.park_mcp_server_id
-               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active'))
+               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active')
+    OR NOT EXISTS (SELECT 1 FROM agent_mcp_servers a WHERE a.org_id = runs.org_id AND a.agent_id = runs.agent_id
+                   AND a.server_id = runs.park_mcp_server_id))
 RETURNING runs.id, runs.task_id
 `
 
@@ -1647,9 +1649,9 @@ type ResolveRunsParkedOnUsableServersRow struct {
 }
 
 // The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
-// `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
-// resume a stored sign-in did not write (koinon-api stopped before the audit event). A park past its expiry is not
-// resumed: the sweep cancels it.
+// `active` again, whose server an admin disabled, its Secret removed or a delete took, or that the agent may not use
+// any more. It resumes a run whose resume a stored sign-in did not write (koinon-api stopped before the audit event).
+// A park past its expiry is not resumed: the sweep cancels it.
 func (q *Queries) ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error) {
 	rows, err := q.db.Query(ctx, resolveRunsParkedOnUsableServers, orgID)
 	if err != nil {
