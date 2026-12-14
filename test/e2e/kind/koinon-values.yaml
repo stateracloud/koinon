@@ -96,8 +96,8 @@ sandbox:
         limit: {min: 512Mi, max: 8Gi}
     memoryRequestEqualsLimit: false
 
-# Substrate runs a harness image only when it is pinned by digest (#1192). run.sh puts the digest of the pushed overlay
-# <image repository>/sandbox-substrate:e2e here.
+# Substrate runs a harness image only when it is pinned by digest (#1192). run.sh puts here the digest of the overlay with
+# the e2e package clients, <image repository>/sandbox-substrate:e2e-clients (kind/images.sh clients, #1748).
 harnesses:
   opencode:
     image:
