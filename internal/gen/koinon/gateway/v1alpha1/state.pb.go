@@ -1609,8 +1609,13 @@ type MCPTarget struct {
 	// EgressCredential). Empty until the MCP slice of #1610.
 	CredentialId   string `protobuf:"bytes,14,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	CredentialHash string `protobuf:"bytes,15,opt,name=credential_hash,json=credentialHash,proto3" json:"credential_hash,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The
+	// gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in
+	// target.
+	OrgId         string `protobuf:"bytes,16,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ServerId      string `protobuf:"bytes,17,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MCPTarget) Reset() {
@@ -1744,6 +1749,20 @@ func (x *MCPTarget) GetCredentialId() string {
 func (x *MCPTarget) GetCredentialHash() string {
 	if x != nil {
 		return x.CredentialHash
+	}
+	return ""
+}
+
+func (x *MCPTarget) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *MCPTarget) GetServerId() string {
+	if x != nil {
+		return x.ServerId
 	}
 	return ""
 }
@@ -2636,7 +2655,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x06models\x18\x02 \x03(\tR\x06models\"\x83\x01\n" +
 	"\bMCPState\x12<\n" +
 	"\atargets\x18\x01 \x03(\v2\".koinon.gateway.v1alpha1.MCPTargetR\atargets\x129\n" +
-	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\"\x90\x04\n" +
+	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\"\xc4\x04\n" +
 	"\tMCPTarget\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x10\n" +
@@ -2653,7 +2672,9 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x0fhandle_key_file\x18\f \x01(\tR\rhandleKeyFile\x12\x10\n" +
 	"\x03ask\x18\r \x01(\bR\x03ask\x12#\n" +
 	"\rcredential_id\x18\x0e \x01(\tR\fcredentialId\x12'\n" +
-	"\x0fcredential_hash\x18\x0f \x01(\tR\x0ecredentialHash\"\xcf\x02\n" +
+	"\x0fcredential_hash\x18\x0f \x01(\tR\x0ecredentialHash\x12\x15\n" +
+	"\x06org_id\x18\x10 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tserver_id\x18\x11 \x01(\tR\bserverId\"\xcf\x02\n" +
 	"\vRemoteAgent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x19\n" +

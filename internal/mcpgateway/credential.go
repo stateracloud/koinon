@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,6 +43,11 @@ type Credential struct {
 	// RecipientKeyID is the ID of the gateway key that opened a sealed credential (ADR 0097 decision 12). It
 	// is empty for a credential that no key opened (a test source, CredentialNone). It is a name, never key material.
 	RecipientKeyID string
+	// scrubAlso are other secret values of the same credential that the scrub records and that are never sent: the
+	// refresh token of a sign-in (ADR 0096 A5.6).
+	scrubAlso []string
+	// signIn is the sign-in token of a CredentialSignIn, for the retry after a 401 (ADR 0096 A1.5).
+	signIn SignInToken
 }
 
 // OpenError is the failure to read a sealed credential. The call is refused and nothing goes upstream. Reason
@@ -194,7 +200,52 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 		return nil, errors.New("mcpgateway: refused to send a credential over a URL that is not https")
 	}
 	req.Header.Set(cred.Header, cred.Value)
-	return t.base.RoundTrip(req)
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || cred.Kind != CredentialSignIn {
+		return resp, err
+	}
+	return t.afterUnauthorized(req, resp, cred)
+}
+
+// afterUnauthorized handles a 401 of the target to a sign-in token (ADR 0096 A1.5): the source reads the sign-in
+// again and gives a newer token that another copy stored, or refreshes it once, and the request is sent once more
+// with the new token. A 401 to that token, or a sign-in that cannot be used, is a [*SignInError]: the caller gets
+// the clean error of check 3, and no third request is sent.
+func (t *credentialTransport) afterUnauthorized(req *http.Request, resp *http.Response, used Credential) (*http.Response, error) {
+	src, ok := t.src.(unauthorizedSource)
+	if !ok || (req.Body != nil && req.GetBody == nil) {
+		return resp, nil
+	}
+	cred, err := src.unauthorized(req.Context(), t.target, t.agent, used)
+	if errors.Is(err, errNoRetry) {
+		return resp, nil
+	}
+	drain(resp)
+	if err != nil {
+		return nil, err
+	}
+	if cred.Header == "" {
+		return nil, &SignInError{Detail: SignInNoOther}
+	}
+	again := req.Clone(req.Context())
+	if req.GetBody != nil {
+		if again.Body, err = req.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	again.Header.Set(cred.Header, cred.Value)
+	resp, err = t.base.RoundTrip(again)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
+	drain(resp)
+	return nil, &SignInError{Detail: SignInRefused}
+}
+
+// drain reads a little of a response that is not used and closes it, so its connection can be used again.
+func drain(resp *http.Response) {
+	_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+	_ = resp.Body.Close()
 }
 
 // credentialSafeURL says a credential may travel to raw (see gateway.CredentialSafeURL).

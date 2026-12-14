@@ -497,6 +497,8 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(reqs[0].Get("redirect_uri")).To(Equal(publicURL + mcpsignin.CallbackPath))
 		Expect(reqs[0].Get("client_id")).To(Equal(publicURL + mcpsignin.CIMDPath))
 		Expect(reqs[0].Has("client_secret")).To(BeFalse(), "a public client")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1 AND client_id = $2`, org, publicURL+mcpsignin.CIMDPath)).
+			To(Equal(1), "the sign-in records the client of the token request, which a refresh uses")
 
 		var (
 			id             pgtype.UUID

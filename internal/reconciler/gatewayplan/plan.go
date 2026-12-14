@@ -862,6 +862,10 @@ func uuidKey(id pgtype.UUID) string { return execution.UUIDString(id.Bytes) }
 // mcpTarget is the server's gateway target.
 func (p *Planner) mcpTarget(s *MCPServer) gateway.MCPTarget {
 	t := gateway.MCPTarget{Name: s.target(), URL: s.URL, SSE: s.SSE, Org: s.Org.Slug}
+	// The IDs name the server's sign-in, which the gateway reads for each upstream request (ADR 0096 A1.5).
+	if s.Org.ID.Valid && s.ID.Valid {
+		t.OrgID, t.ServerID = s.Org.ID.String(), s.ID.String()
+	}
 	if s.File != "" {
 		t.CredentialHeader = s.CredentialHeader
 		t.CredentialPrefix = s.CredentialPrefix

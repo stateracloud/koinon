@@ -705,6 +705,10 @@ type Querier interface {
 	// the server, the issuer and the resource again.
 	GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSignInFlowForGatewayParams) (GetMCPSignInFlowForGatewayRow, error)
 	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
+	// Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
+	// sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
+	GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSignInStateForGatewayParams) (GetMCPSignInStateForGatewayRow, error)
+	GetMCPSignInTokensForGateway(ctx context.Context, arg GetMCPSignInTokensForGatewayParams) (GetMCPSignInTokensForGatewayRow, error)
 	GetMCPTool(ctx context.Context, arg GetMCPToolParams) (McpTool, error)
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
 	// admin declared is what was read (ADR 0091, the ADR 0057 rule).
@@ -1556,6 +1560,10 @@ type Querier interface {
 	// The sync found the server at the limit of unreviewed tools. One row means the server was under the
 	// limit before: the caller writes the one audit event. Zero rows means it was marked already.
 	MarkMCPServerToolsCapped(ctx context.Context, arg MarkMCPServerToolsCappedParams) (int64, error)
+	// A sign-in that the gateway cannot use any more (A1.5, A1.6): `invalid_grant` at a refresh, a changed server URL,
+	// an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
+	// a sign-in again replaces them or koinon-api deletes the row.
+	MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error)
 	// Tools the server did not list this time.
 	MarkMCPToolsAbsent(ctx context.Context, arg MarkMCPToolsAbsentParams) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
@@ -1723,6 +1731,7 @@ type Querier interface {
 	ReleaseHomeCheckpointResync(ctx context.Context, arg ReleaseHomeCheckpointResyncParams) (int64, error)
 	// A failed try, tried again after @delay_seconds.
 	ReleaseHomeRepositorySeed(ctx context.Context, arg ReleaseHomeRepositorySeedParams) (int64, error)
+	ReleaseMCPSignInLease(ctx context.Context, arg ReleaseMCPSignInLeaseParams) error
 	// The owner gives the run up without finishing it, for example because the
 	// exec stream to the harness dropped: the lease ends now, so any agentd can
 	// take the run over at once (TakeOverExpiredRun) and resume the session.
@@ -2040,6 +2049,10 @@ type Querier interface {
 	StartQuestionRecipientsWaiting(ctx context.Context, arg StartQuestionRecipientsWaitingParams) error
 	StoreDCRMCPOAuthClient(ctx context.Context, arg StoreDCRMCPOAuthClientParams) error
 	StoreMCPSignIn(ctx context.Context, arg StoreMCPSignInParams) (pgtype.UUID, error)
+	// The write of a refresh (A1.6): the new envelopes, the expiry, a new refresh version and a free lease, in one
+	// UPDATE that matches only while the row is `active` and the copy still holds the lease. A NULL refresh token keeps
+	// the stored one (the AS did not rotate it); NULL scopes keep the stored scopes.
+	StoreMCPSignInRefresh(ctx context.Context, arg StoreMCPSignInRefreshParams) (int64, error)
 	// The same sums for one home generation of an agent, over every run that was in it.
 	SumGenerationEvidenceOutbound(ctx context.Context, arg SumGenerationEvidenceOutboundParams) ([]SumGenerationEvidenceOutboundRow, error)
 	// The CA bundle bytes of every server of every org that is not removed, except one server (the one
@@ -2069,6 +2082,9 @@ type Querier interface {
 	// the provider and key file each is served with. Rows of models it does not serve are removed; a
 	// row whose key file is unchanged is left alone, so served_since stays.
 	SyncGatewayServedModels(ctx context.Context, arg SyncGatewayServedModelsParams) error
+	// The refresh lease (A1.6): one short UPDATE that matches only an `active` row of the version that the copy read,
+	// whose lease is free or has run out.
+	TakeMCPSignInLease(ctx context.Context, arg TakeMCPSignInLeaseParams) (int64, error)
 	// The audit events that the store functions left for koinon-api (migration 00138). koinon-api deletes a row in the
 	// transaction that writes its event, so each event is written once.
 	TakeMCPSignInPendingAuditsOfFlow(ctx context.Context, arg TakeMCPSignInPendingAuditsOfFlowParams) ([]McpSignInPendingAudit, error)

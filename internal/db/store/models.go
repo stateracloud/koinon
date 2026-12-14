@@ -2564,6 +2564,7 @@ type McpSignIn struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	HasRefreshToken pgtype.Bool
+	ClientID        pgtype.Text
 }
 
 type McpSignInFlow struct {
