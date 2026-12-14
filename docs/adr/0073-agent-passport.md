@@ -939,7 +939,10 @@ it records a decision that was made, not a request for one.
 
 1. The chart gives koinon-gateway and koinon-api the passport issuer: the origin of `publicUrl` (or of the ingress or
    httpRoute host) when one is set, else the in-cluster URL of koinon-api (`http://<api service>.<namespace>.svc:<port>`).
-   So every install can sign passports. The chart refuses the MCP path only without a gateway key.
+   So every install can sign passports when the gateway key is on (the default). Without the gateway key there is no
+   signer: koinon-gateway logs one error at start and refuses each call to a target that wants a passport
+   (`passport_unavailable`). The chart does not refuse such an install; its notes and the admin docs say that the MCP
+   path needs the gateway key.
 2. Koinon's own tool servers verify a passport against the key table in Postgres (P3.6), so for them the issuer is
    only a string. They always require a passport and never fall back to the agent header alone. A target that wants a
    passport and gets none refuses the call (`passport_unavailable`).
