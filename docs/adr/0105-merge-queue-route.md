@@ -196,8 +196,8 @@ only queue latency and runner slots.
 
 ## Owner step: the ruleset
 
-Not code, and never from a pull request. The owner's session changes ruleset 26610739 with `gh api`, after a
-backup (`gh api repos/stateracloud/koinon/rulesets/26610739 > ~/.config/koinon/ruleset-main-$(date +%F).json`)
+Not code, and never from a pull request. The owner's session changes the `main` ruleset with `gh api`, after a
+backup (`gh api repos/stateracloud/koinon/rulesets/<ruleset-id> > <backup file>`)
 and a diff. **PR B merges only together with or after this step.** Without it, `pr-merge.sh --admin` (which
 now refuses a pull request with no `.github/` path) leaves a CODEOWNERS pull request stuck `BLOCKED` in the
 queue: the `required_reviewers` rule still asks for an approval nobody can give.
@@ -225,10 +225,10 @@ It is the step of ADR 0103, done as one `PUT` so no window has both rules or nei
   that every required name has a job that reports there.
 - `merge_queue` (MERGE, ALLGREEN, group size 1, 60 minutes), `strict_required_status_checks_policy: false` and the
   one bypass actor (OrganizationAdmin, `bypass_mode: pull_request`) stay. Never `always`.
-- The full `rules` array after the change (the live ruleset 26610739 read with `gh api
-  repos/stateracloud/koinon/rulesets/26610739`, read only; the whole PUT body, with `name`, `target`,
-  `enforcement`, `conditions` and `bypass_actors` unchanged, is in `/tmp/claude-502/kw/ruleset-26610739-after.json`,
-  the live one in `ruleset-26610739-before.json`, for the owner's `gh api -X PUT`):
+- The full `rules` array after the change (the live `main` ruleset read with `gh api
+  repos/stateracloud/koinon/rulesets/<ruleset-id>`, read only; the whole PUT body, with `name`, `target`,
+  `enforcement`, `conditions` and `bypass_actors` unchanged, is in a local file,
+  the live one in a second local file, for the owner's `gh api -X PUT`):
 
 ```json
 [
@@ -419,7 +419,7 @@ and 147 runner minutes for one merged pull request. Two decisions above repeated
    queue commit and on pushes to main when the flavor inputs changed. A red `flavors` in the queue now ejects the
    entry; before, it was advisory and `flavor-publish` shipped an image the queue had not proven unless
    `hack/ci-skip-heavy.sh` noticed. `hack/ci-required.txt` lists `flavors` as required (it closes #128). The owner
-   adds `flavors` to the required checks of ruleset 26610739 at merge time of the pull request that changes
+   adds `flavors` to the required checks of the `main` ruleset at merge time of the pull request that changes
    `ci.yml`; until then the name is advisory in the ruleset and the file is ahead of it
    (`hack/ci-required-test.sh --ruleset` shows the difference).
 
@@ -451,3 +451,7 @@ _(Changed by [0135](0135-github-workflow-pull-requests-merge-through-the-queue.m
 Koinon's GHCR packages are public (ADR [0027](0027-repo-and-versioning.md), amendment of 2026-11-12), so "stay
 private until v0.3" in decision 3 no longer holds. A fork's run can pull the flavor images. The fork rule stays
 label-only anyway: a fork's run must not spend a runner or the cluster budget without a maintainer's label.
+
+## Correction (2026-12-14, #1902): a ruleset ID and local paths removed
+
+The ID of the repository ruleset is removed: the API paths show `<ruleset-id>` and the text says "the `main` ruleset". The local backup file path is replaced by `<backup file>`, and the two local scratch file paths by "a local file" and "a second local file". They are lab details that a reader does not need. No decision changes.

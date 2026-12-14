@@ -364,14 +364,14 @@ only a release on pull request close.
   may ask for is not known.
 - Repository: `visibility: public`; merge commit only (squash and rebase off); auto-merge on;
   `delete_branch_on_merge: false`. Organization plan `team`.
-- Ruleset `main` (id 26610739, active, `~DEFAULT_BRANCH`):
+- Ruleset `main` (active, `~DEFAULT_BRANCH`):
   - rules: `deletion`, `non_fast_forward`, `pull_request` (merge method `merge`, approvals 0, one
     `required_reviewers` path rule, `require_extra_approval_for_unattributed_changes: true`) and
     `required_status_checks` (`strict: true`, 14 contexts: `dco`, `go`, `web`, `generated code`,
     `gitleaks`, `chart`, `escape (admission)`, `claim`, `e2e result`, `scripts`, `lint-shell`,
     `chart smoke`, `docs`, `quick checks`, none pinned to an integration);
   - bypass: OrganizationAdmin in `pull_request` mode.
-  - Ruleset `claims` (id 26610736, active, `refs/heads/claim/**`): `non_fast_forward`, `deletion`, no
+  - Ruleset `claims` (active, `refs/heads/claim/**`): `non_fast_forward`, `deletion`, no
     bypass actors.
 - Merge queue: GraphQL `repository.mergeQueue(branch: "main")` is `null` (none configured). The
   schema's `RepositoryRuleType` offers `MERGE_QUEUE`. The effective rules on `main` contain no
@@ -397,7 +397,7 @@ No result changes a decision.
 
 1. **Merge queue rule: decision 4 stands.**
    - On `stateracloud/koinon`: `POST rulesets` with `enforcement: "disabled"` and one `merge_queue`
-     rule answered 201 (ruleset 26632458). `DELETE` answered 204, and koinon's rulesets are unchanged.
+     rule answered 201. `DELETE` answered 204, and koinon's rulesets are unchanged.
      The 2026-11-02 refusal was the private repository.
    - On the probe repository, with an active queue (`MERGE`, 5 built, 1 merged, 60 minutes):
      - `gh pr merge --auto --merge` enqueues the pull request.
@@ -498,3 +498,7 @@ Also in this change: a draft pull request runs nothing heavy (its `go` and `web`
 tested the pushed tree. The route itself (what admin merges may still do) is unchanged here; the follow-up
 pull request that makes the queue the single route (decisions on `--admin`, the single e2e proof and the
 break-glass path) carries its own ADR.
+
+## Correction (2026-12-14, #1902): ruleset IDs removed
+
+The IDs of the `main`, `claims` and probe rulesets are removed. They are lab details that a reader does not need. No decision changes.

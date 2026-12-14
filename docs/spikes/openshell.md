@@ -44,7 +44,7 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 
 | Item | Value |
 | --- | --- |
-| Cluster | a Talos+Kata cluster with 2 workers, the spike cluster context |
+| Cluster | a Talos+Kata cluster with 2 workers |
 | Runtime classes | `kata` (Cloud Hypervisor, default), `kata-qemu` (fallback if nested virtualization misbehaves) |
 | CNI | Cilium (Koinon must not depend on it; only standard NetworkPolicy is used) |
 | Storage | the default storage class |
@@ -85,8 +85,8 @@ org and the spike's OpenBao paths.
 
 ### Gitea setup
 
-- An admin token (procoduck's) is read from the a local keychain entry by the setup and
-  teardown scripts on the Mac; it never enters a sandbox or the approval stub. (A copy in secret
+- An admin token (procoduck's) is read from a local secret store of the machine that runs the setup and
+  teardown scripts; it never enters a sandbox or the approval stub. (A copy in secret
   `koinon-spike/gitea-token` was created early on and is unused.)
 - Setup creates org `koinon-spike`, repo `koinon-spike/hello` with a protected `main`, and a
   non-admin user `koinon-spike-bot` with write access to that repo only.
@@ -115,8 +115,8 @@ Created by procoduck on 2026-10-21; the spike changes nothing else in OpenBao.
   The driver requires HTTPS, so it uses `https://secrets.example.invalid`. (Revised during
   step 1; see `hack/spike/results/1-install.md`.)
 - A dedicated admin policy (create, read, update, delete on that path only) backs an orphan token
-  with a 7-day TTL in a local keychain entry. Setup, rotation (2.7) and teardown
-  scripts on the Mac use it; it never enters the cluster.
+  with a 7-day TTL in a local secret store. Setup, rotation (2.7) and teardown
+  scripts use it; it never enters the cluster.
 - Teardown deletes `secret/koinon-spike/`; the dedicated mount, policies and role are
   procoduck's to remove.
 - The platform's secret store has no namespace conditions, so step 8 also checks that

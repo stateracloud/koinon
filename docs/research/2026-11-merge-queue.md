@@ -7,7 +7,7 @@
 
 Research date: 2026-11-02, for #597. Research only: no workflow or ruleset changes. Sources:
 
-- the `main` ruleset, read through the API on 2026-11-02 (`gh api repos/stateracloud/koinon/rulesets/25718673`);
+- the `main` ruleset, read through the API on 2026-11-02 (`gh api repos/stateracloud/koinon/rulesets/<ruleset-id>`);
 - `hack/ci-required.txt` and `.github/workflows/*.yml` at `692990d`;
 - ADR 0082 and AGENTS.md ("Merging", "Required status checks");
 - the CI cost figures in #593, #595 and #597 (measured 2026-10-26 to 11-02).
@@ -247,7 +247,7 @@ For the day the plan allows it:
    - turn `strict_required_status_checks_policy` off;
    - keep `required_reviewers` and the 18 contexts.
 
-   Record the old ruleset JSON in the PR first (`gh api .../rulesets/25718673 > before.json`).
+   Record the old ruleset JSON in the PR first (`gh api .../rulesets/<ruleset-id> > before.json`).
 4. **Retire the updater.** Disable the `updater` job and `update-oldest`; drop `needs-update` from
    the docs. Update `hack/ship.sh`, `hack/pr-wait.sh`, AGENTS.md "Merging" and ADR 0082 decision 8,
    as an amendment of 0082.
