@@ -1242,4 +1242,4 @@ fallback (keep it off and warn) is not taken.
 
 ## Correction (2026-12-14, #1902): lab run labels removed
 
-The two lab proof entries in "Proof" no longer name the lab cluster (`koinon-lab`) or the time of day of the run. The dates, the head and the measured results do not change, and no decision changes.
+The two lab proof entries in "Proof" no longer name the lab cluster or the time of day of the run. The dates, the head and the measured results do not change, and no decision changes.
