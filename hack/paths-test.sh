@@ -138,6 +138,8 @@ example "a workflow other than ci.yml" "scripts shell" 1 .github/workflows/secre
 example "the Go test wrapper" "go scripts shell" 1 hack/go-test.sh
 example "e2e driver script" "go scripts shell" 0 test/e2e/run.sh
 example "a chart template" "chart chartsmoke escape go scripts" 0 charts/koinon/templates/api.yaml
+example "the probe values tool runs the chart check" "chart go scripts tidy" 1 hack/cmd/probevalues/main.go
+example "the gateway lease constants run the chart check" "chart chartsmoke go harnesses scripts tidy" 0 internal/gateway/staterev/probes.go
 example "the Playwright image pin alone runs web-e2e (#1399)" "go scripts web" 1 hack/playwright-image.env
 example "a web source file" "web" 1 web/src/app.ts
 example "a Go test file of the reconciler" "go scripts tidy" 1 internal/reconciler/reconcile_test.go
