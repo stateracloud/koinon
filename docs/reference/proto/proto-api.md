@@ -3513,6 +3513,7 @@ No fields.
 | --- | --- | --- | --- | --- | --- |
 | sign_ins | 1 | `koinon.mcpserver.v1alpha1.SignIn` | repeated |  |  |
 | revocation_warnings | 2 | `koinon.mcpserver.v1alpha1.RevocationWarning` | repeated |  | revocation_warnings are the failed revocations that no admin dismissed yet, newest first. |
+| waits | 3 | `koinon.mcpserver.v1alpha1.SignInWait` | repeated |  | waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also when it has no sign-in row (a revoke deleted it). |
 
 ### Message ListToolsRequest
 
@@ -3741,7 +3742,16 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
 | renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
 | signer_left | 11 | `bool` | singular |  | signer_left is true when the person who signed in is no longer a member of the org. Agents still call the server with that person's account until an admin revokes the sign-in. |
-| waiting_runs | 12 | `int32` | singular |  | waiting_runs is the number of runs that are parked until a person signs in to the server again (reason authorization_required). |
+
+### Message SignInWait
+
+SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| server_id | 1 | `string` | singular |  |  |
+| runs | 2 | `int32` | singular |  | runs is the number of runs that wait, and since when the first began to wait. |
+| since | 3 | `google.protobuf.Timestamp` | singular |  |  |
 
 ### Message SinkCatalog
 

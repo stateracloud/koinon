@@ -1626,6 +1626,46 @@ func (q *Queries) ResolveRunsParkedOnMCPServer(ctx context.Context, arg ResolveR
 	return items, nil
 }
 
+const resolveRunsParkedOnUsableServers = `-- name: ResolveRunsParkedOnUsableServers :many
+UPDATE runs
+SET ready_at = now()
+WHERE runs.org_id = $1 AND runs.state = 'parked' AND runs.park_reason = 'authorization_required' AND runs.ready_at IS NULL
+  AND (runs.park_mcp_server_id IS NULL
+    OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
+               AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
+    OR EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = runs.org_id AND si.mcp_server_id = runs.park_mcp_server_id
+               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active'))
+RETURNING runs.id, runs.task_id
+`
+
+type ResolveRunsParkedOnUsableServersRow struct {
+	ID     pgtype.UUID
+	TaskID pgtype.UUID
+}
+
+// The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
+// `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
+// resume a stored sign-in did not write (koinon-api stopped before the audit event).
+func (q *Queries) ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error) {
+	rows, err := q.db.Query(ctx, resolveRunsParkedOnUsableServers, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolveRunsParkedOnUsableServersRow
+	for rows.Next() {
+		var i ResolveRunsParkedOnUsableServersRow
+		if err := rows.Scan(&i.ID, &i.TaskID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setRunPromptThrough = `-- name: SetRunPromptThrough :one
 UPDATE runs
 SET prompt_through_seq = $1::bigint

@@ -51,14 +51,20 @@ func UnusableSignIns(ctx context.Context, q *store.Queries, org, agent pgtype.UU
 	return out, nil
 }
 
+// ErrSignInUsable: the sign-in that the run was to park on can be used again (a person signed in meanwhile), and no
+// other sign-in of the agent's servers is unusable. A starting run goes back to the queue.
+var ErrSignInUsable = errors.New("runoutcome: the sign-ins of the agent's servers can be used again")
+
 // SignInMessage is the text of the task note and the notification of a run that waits for the sign-in of w.
 func SignInMessage(w SignInWait) string {
 	return fmt.Sprintf("The run waits for a sign-in to the MCP server %s: its sign-in cannot be used (%s). "+
 		"An org admin signs in again on the server's page, and the run resumes.", w.ServerName, w.Status)
 }
 
-// ParkOnSignIn parks the run on the sign-in of w, from starting (the check before the sandbox) or from running.
-// It returns pgx.ErrNoRows when the run is fenced.
+// ParkOnSignIn parks the run on the sign-in of w, from starting (the check before the sandbox) or from running. It
+// reads the sign-ins again under the lock of their rows: w was read before, and a person may have signed in since.
+// The run parks on w when it still cannot be used, else on the first other sign-in that cannot be used; with none, it
+// returns ErrSignInUsable and changes nothing. It returns ErrFenced when the run is fenced.
 func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error {
 	err := o.begin(ctx, func(q *store.Queries, _ audit.Batch, src int64) error {
 		run, err := q.LockRun(ctx, store.LockRunParams{OrgID: o.run.OrgID, ID: o.run.ID})
@@ -68,6 +74,19 @@ func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error
 		if run.Epoch != o.run.Epoch || (run.State != store.RunStateStarting && run.State != store.RunStateRunning) {
 			return pgx.ErrNoRows // fenced
 		}
+		waits, err := UnusableSignIns(ctx, q, o.run.OrgID, o.run.AgentID)
+		if err != nil {
+			return err
+		}
+		if len(waits) == 0 {
+			return ErrSignInUsable
+		}
+		park := waits[0]
+		for _, x := range waits {
+			if x.ServerID == w.ServerID {
+				park = x
+			}
+		}
 		if err := o.endRow(ctx, q, turn, "park:"+string(store.RunParkReasonAuthorizationRequired)); err != nil {
 			return err
 		}
@@ -76,10 +95,14 @@ func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error
 				return err
 			}
 		}
-		return o.parkOnSignInIn(ctx, q, src, w)
+		w = park
+		return o.parkOnSignInIn(ctx, q, src, park)
 	})
+	if errors.Is(err, ErrSignInUsable) {
+		return err
+	}
 	if err != nil {
-		return o.Err(ctx, "park the run on a sign-in", err)
+		return o.failed(ctx, turn, "park the run on a sign-in", err)
 	}
 	o.finished(store.RunStateParked)
 	o.cfg.Log.Info("run parked on an MCP sign-in", "server", w.ServerID.String(), "status", w.Status)

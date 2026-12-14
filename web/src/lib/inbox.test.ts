@@ -8,7 +8,7 @@ import { QuestionState } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { agent, approval, question, task } from '@/test-utils'
 import { create } from '@bufbuild/protobuf'
-import { SignInSchema } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import { SignInWaitSchema } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 
 const names = new Map([['a-1', 'Repo helper']])
 
@@ -119,18 +119,20 @@ describe('buildInbox', () => {
 })
 
 describe('sign-in items (ADR 0096 A3.1)', () => {
-  const dead = create(SignInSchema, { id: 's-1', serverId: 'srv-1', status: 'needs_sign_in', waitingRuns: 2 })
+  const dead = create(SignInWaitSchema, { serverId: 'srv-1', runs: 2, since: timestampFromMs(1000) })
   const serverNames = new Map([['srv-1', 'files']])
 
   it('asks an admin to sign in again to a server whose runs wait', () => {
-    const items = buildInbox({ tasks: [], approvals: [], signIns: [dead], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })
-    expect(items).toEqual([expect.objectContaining({ kind: 'sign-in-required', key: 'sign-in-required:srv-1', serverId: 'srv-1', serverName: 'files', waitingRuns: 2 })])
+    const items = buildInbox({ tasks: [], approvals: [], signInWaits: [dead], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'sign-in-required', key: 'sign-in-required:srv-1', serverId: 'srv-1', serverName: 'files', waitingRuns: 2, at: 1000 }),
+    ])
   })
 
   it('shows nothing to a member, nor for a server whose runs do not wait', () => {
-    expect(buildInbox({ tasks: [], approvals: [], signIns: [dead], serverNames, isAdmin: false, agentNames: names, userId: 'u-1' })).toEqual([])
-    const quiet = create(SignInSchema, { id: 's-2', serverId: 'srv-2', status: 'needs_sign_in', waitingRuns: 0 })
-    expect(buildInbox({ tasks: [], approvals: [], signIns: [quiet], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })).toEqual([])
+    expect(buildInbox({ tasks: [], approvals: [], signInWaits: [dead], serverNames, isAdmin: false, agentNames: names, userId: 'u-1' })).toEqual([])
+    const quiet = create(SignInWaitSchema, { serverId: 'srv-2', runs: 0 })
+    expect(buildInbox({ tasks: [], approvals: [], signInWaits: [quiet], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })).toEqual([])
   })
 })
 

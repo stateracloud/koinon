@@ -653,6 +653,27 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"))
 	})
 
+	It("keeps a sign-in made again after a delete active when the server refuses the token of the deleted one", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		// While the call waits for the server, an admin revokes the sign-in and signs in again: a new row, at the
+		// same refresh version as the deleted one.
+		files.needScope.Store(true)
+		var once sync.Once
+		files.mu.Lock()
+		files.gate = func(string) {
+			once.Do(func() {
+				defer GinkgoRecover()
+				exec(context.Background(), `DELETE FROM mcp_sign_ins WHERE org_id = $1`, org)
+				signIn(context.Background(), filesID, files.url(), time.Hour)
+			})
+		}
+		files.mu.Unlock()
+		expectRefused(call(ctx, s, "files_read_item", nil))
+		Expect(status(ctx, filesID)).To(Equal("active"), "the refusal was of the deleted row")
+	})
+
 	It("keeps a newer sign-in active when the server refuses the token of an older one", func(ctx SpecContext) {
 		signIn(ctx, filesID, files.url(), time.Hour)
 		s := copyOf(ctx, copyOpts{holder: "copy-a"})

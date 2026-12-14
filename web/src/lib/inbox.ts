@@ -3,7 +3,7 @@
 import type { Agent } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import type { Approval } from '@/gen/koinon/approval/v1alpha1/approval_pb'
-import type { SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import type { SignInWait } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { QuestionState, type Question } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { TaskState, type Task } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { targetRepo } from '@/lib/approvals'
@@ -57,7 +57,7 @@ export type AgentHealthItem = Common & {
 
 /**
  * An MCP server whose sign-in cannot be used while runs wait for it (ADR 0096 A3.1): an admin signs in again on the
- * server's page, and the runs resume. Derived from the sign-in list, so it goes away with the sign-in.
+ * server's page, and the runs resume. Derived from the waits of ListSignIns, so it goes away when no run waits.
  */
 export type SignInItem = Common & {
   kind: 'sign-in-required'
@@ -77,8 +77,8 @@ export type InboxInput = {
   agents?: readonly Agent[]
   /** Whether the viewer is an admin or owner (who can resume an agent, and sign in to an MCP server). */
   isAdmin?: boolean
-  /** The org's MCP sign-ins (McpServerService.ListSignIns); admins get an item for each that runs wait for. */
-  signIns?: readonly SignIn[]
+  /** The servers that parked runs wait for a sign-in to (ListSignInsResponse.waits); admins get an item for each. */
+  signInWaits?: readonly SignInWait[]
   /** The names of the org's MCP servers, by ID. */
   serverNames?: ReadonlyMap<string, string>
   agentNames: ReadonlyMap<string, string>
@@ -95,7 +95,7 @@ export function buildInbox({
   questions = [],
   agents = [],
   isAdmin = false,
-  signIns = [],
+  signInWaits = [],
   serverNames = new Map(),
   agentNames,
   userId,
@@ -159,18 +159,18 @@ export function buildInbox({
         reason: a.unhealthyReason,
       })
     }
-    for (const s of signIns) {
-      if (s.waitingRuns <= 0) continue
+    for (const w of signInWaits) {
+      if (w.runs <= 0) continue
       items.push({
         kind: 'sign-in-required',
-        key: `sign-in-required:${s.serverId}`,
+        key: `sign-in-required:${w.serverId}`,
         taskId: '',
         taskTitle: '',
         agentId: '',
-        at: 0,
-        serverId: s.serverId,
-        serverName: serverNames.get(s.serverId) ?? 'an MCP server',
-        waitingRuns: s.waitingRuns,
+        at: ms(w.since),
+        serverId: w.serverId,
+        serverName: serverNames.get(w.serverId) ?? 'an MCP server',
+        waitingRuns: w.runs,
       })
     }
   }

@@ -1561,10 +1561,13 @@ refused when it is added, until slice 9.
    park the run itself. It makes the sign-in `needs_sign_in` when the server refuses the token for good: a 401 to
    the token after the re-read and a refresh (item 7 of the amendment for #1800), or a 403 with the bearer error
    `insufficient_scope` (RFC 6750 section 3.1; no retry, the fixed detail "the MCP server asked for more scope than
-   the sign-in has"). It changes only the sign-in at the refresh version and the resource of the refused token, so
-   a newer sign-in stays `active`. koinon-agentd marks a turn in which a tool update holds the clean error
+   the sign-in has"). It changes only the sign-in row, refresh version and resource of the refused token, so a newer
+   sign-in, or a sign-in made again after a delete, stays `active`. koinon-agentd marks a turn in which a tool update holds the clean error
    (`authorization_required: `). At the end of that turn, under the run's row lock, the run parks when a stored
-   sign-in of item 1 is not `active`. The text is only a hint: the park follows the stored state, so a server that
+   sign-in of item 1 is not `active`. Both parks read the sign-ins again in the transaction of the park, with their
+   rows locked `FOR SHARE`: a sign-in that the gateway stores at the same time waits for the park, and its resume
+   (item 6) sees the run. When the sign-in was renewed between the check and the park, a starting run goes back to
+   the queue instead. The text is only a hint: the park follows the stored state, so a server that
    sends that text does not park a run. An open approval or question parks the run first; the run meets the sign-in
    again after it resumes.
 4. **What the park records.** `runs.park_mcp_server_id` names the server (its delete sets it NULL). The run event
@@ -1572,17 +1575,21 @@ refused when it is added, until slice 9.
    The park expires after 7 days, as an approval park: the approvals sweep cancels the run with the reason
    `sign_in_expired` and moves the task back to To do.
 5. **"Sign in again".** The org's owners and admins get the notification `mcp.sign_in_required`, once for each
-   failure of a sign-in (deduped on the sign-in and its refresh version). `ListSignIns` gives the number of runs
-   that wait for each sign-in (`SignIn.waiting_runs`), and the inbox shows admins a "Sign in again" item for each
-   server that runs wait for, with a link to the server page. The person who created the task sees the task
+   failure of a sign-in (deduped on the sign-in and its refresh version). `ListSignIns` gives the servers that parked
+   runs wait for, from the runs (`ListSignInsResponse.waits`: the number of runs and since when), so a server whose
+   sign-in a revoke deleted is still named; the inbox shows admins a "Sign in again" item for each, with a link to
+   the server page. The person who created the task sees the task
    waiting, as for an approval.
 6. **Resume.** When koinon-api writes the audit event of a stored sign-in (also for an event that a lost answer left,
    `auditStale`), it resolves the runs parked on its server in the same transaction, while the sign-in is `active`.
-   The delete of the server resolves them too. A run that parked before its first prompt gets the task as its
+   The delete of the server resolves them too. The approvals sweep also resolves a run whose server has an `active`
+   sign-in, or that an admin disabled, its Secret removed or a delete took: a resume is not lost when koinon-api
+   stopped before the audit event. A run that parked before its first prompt gets the task as its
    prompt; a run that parked during a turn gets a note that names the server and asks the agent to call its tools
    again. A run whose sign-in still cannot be used parks again at the check before the sandbox.
 7. **Not in this slice.** A run parked on a server that the agent then loses its grant to waits until a sign-in, the
-   delete of the server or its expiry. The hold of the trigger that started a parked run is slice 6.
+   delete of the server or its expiry. A turn whose calls were refused for several servers parks on the first of them
+   by name; the run meets the others when it resumes. The hold of the trigger that started a parked run is slice 6.
 
 **Prior art.** Read on 2026-12-14.
 

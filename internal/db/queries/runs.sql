@@ -261,6 +261,20 @@ WHERE org_id = @org_id AND park_mcp_server_id = @mcp_server_id AND state = 'park
   AND park_reason = 'authorization_required' AND ready_at IS NULL
 RETURNING id, task_id;
 
+-- name: ResolveRunsParkedOnUsableServers :many
+-- The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
+-- `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
+-- resume a stored sign-in did not write (koinon-api stopped before the audit event).
+UPDATE runs
+SET ready_at = now()
+WHERE runs.org_id = @org_id AND runs.state = 'parked' AND runs.park_reason = 'authorization_required' AND runs.ready_at IS NULL
+  AND (runs.park_mcp_server_id IS NULL
+    OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
+               AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
+    OR EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = runs.org_id AND si.mcp_server_id = runs.park_mcp_server_id
+               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active'))
+RETURNING runs.id, runs.task_id;
+
 -- name: ResolveRunPark :one
 -- Makes a parked run claimable again (approval decided, input given). It
 -- stays parked until an owner claims it: parked -> starting.

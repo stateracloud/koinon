@@ -34,7 +34,7 @@ export function useInbox() {
   // The MCP sign-ins that runs wait for: admins sign in again (ADR 0096 A3.1). Only admins may list them.
   const isAdmin = org.role >= OrgRole.ADMIN
   const signIns = useQuery(McpServerService.method.listSignIns, { orgId }, { refetchInterval: inboxPollMs, enabled: isAdmin })
-  const waiting = (signIns.data?.signIns ?? []).some((s) => s.waitingRuns > 0)
+  const waiting = (signIns.data?.waits ?? []).length > 0
   const servers = useQuery(McpServerService.method.listServers, { orgId }, { enabled: isAdmin && waiting })
   const serverNames = useMemo(() => new Map((servers.data?.servers ?? []).map((s) => [s.id, s.name])), [servers.data])
   const who = useQuery(AuthService.method.whoAmI, {})
@@ -49,7 +49,7 @@ export function useInbox() {
         questions: questions.data?.questions ?? [],
         agents: agents.data?.agents ?? [],
         isAdmin,
-        signIns: signIns.data?.signIns ?? [],
+        signInWaits: signIns.data?.waits ?? [],
         serverNames,
         agentNames,
         userId,

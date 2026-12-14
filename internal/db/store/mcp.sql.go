@@ -1413,7 +1413,9 @@ FROM agent_mcp_servers a
 JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
 JOIN mcp_sign_ins si ON si.org_id = a.org_id AND si.mcp_server_id = a.server_id AND si.owner_kind = 'org' AND si.owner_id = a.org_id
 WHERE a.org_id = $1 AND a.agent_id = $2 AND si.status <> 'active' AND s.admin_disabled_at IS NULL
+  AND s.removed_at IS NULL
 ORDER BY s.name, s.id
+FOR SHARE OF si
 `
 
 type ListUnusableSignInsOfAgentParams struct {
@@ -1430,7 +1432,9 @@ type ListUnusableSignInsOfAgentRow struct {
 }
 
 // The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
-// the agent parks on the first. A server that an admin disabled is left out: the gateway does not serve it.
+// the agent parks on the first. A server that an admin disabled, or that its Secret removed, is left out: the
+// gateway does not serve it. The sign-in rows are locked FOR SHARE: a park in the same transaction commits before a
+// sign-in to the server can store (mcp_sign_in_store updates the row), so the resume after that sign-in sees it.
 func (q *Queries) ListUnusableSignInsOfAgent(ctx context.Context, arg ListUnusableSignInsOfAgentParams) ([]ListUnusableSignInsOfAgentRow, error) {
 	rows, err := q.db.Query(ctx, listUnusableSignInsOfAgent, arg.OrgID, arg.AgentID)
 	if err != nil {

@@ -492,6 +492,9 @@ message ListSignInsResponse {
   repeated SignIn sign_ins = 1;
   // revocation_warnings are the failed revocations that no admin dismissed yet, newest first.
   repeated RevocationWarning revocation_warnings = 2;
+  // waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also
+  // when it has no sign-in row (a revoke deleted it).
+  repeated SignInWait waits = 3;
 }
 
 message RevokeSignInRequest {
@@ -550,9 +553,14 @@ message SignIn {
   // signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
   // server with that person's account until an admin revokes the sign-in.
   bool signer_left = 11;
-  // waiting_runs is the number of runs that are parked until a person signs in to the server again (reason
-  // authorization_required).
-  int32 waiting_runs = 12;
+}
+
+// SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).
+message SignInWait {
+  string server_id = 1;
+  // runs is the number of runs that wait, and since when the first began to wait.
+  int32 runs = 2;
+  google.protobuf.Timestamp since = 3;
 }
 
 // SinkCatalog is the sink catalog built into this release.

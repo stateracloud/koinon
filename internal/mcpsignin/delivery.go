@@ -196,14 +196,14 @@ func (d *Delivery) Unauthorized(ctx context.Context, org, server, resource strin
 }
 
 // Refused implements mcpgateway.SignInTokens: the server refused rejected for good, so a person must sign in again.
-// The sign-in becomes `needs_sign_in` only while it is the version and the resource of rejected (ADR 0096 A3.1).
+// The sign-in becomes `needs_sign_in` only while it is the row, the version and the resource of rejected (ADR 0096 A3.1).
 func (d *Delivery) Refused(ctx context.Context, org, server, resource string, rejected mcpgateway.SignInToken, detail string) {
-	var orgID, serverID pgtype.UUID
-	if orgID.Scan(org) != nil || !orgID.Valid || serverID.Scan(server) != nil || !serverID.Valid {
+	var orgID, serverID, id pgtype.UUID
+	if orgID.Scan(org) != nil || !orgID.Valid || serverID.Scan(server) != nil || !serverID.Valid || id.Scan(rejected.SignInID) != nil || !id.Valid {
 		return
 	}
 	n, err := store.New(d.db).MarkMCPSignInRefused(context.WithoutCancel(ctx), store.MarkMCPSignInRefusedParams{
-		OrgID: orgID, McpServerID: serverID, RefreshVersion: rejected.Version, Resource: resource,
+		OrgID: orgID, ID: id, McpServerID: serverID, RefreshVersion: rejected.Version, Resource: resource,
 		LastError: pgtype.Text{String: detail, Valid: true},
 	})
 	switch {
@@ -216,7 +216,7 @@ func (d *Delivery) Refused(ctx context.Context, org, server, resource string, re
 }
 
 func (o opened) token() mcpgateway.SignInToken {
-	return mcpgateway.SignInToken{Access: o.access, Refresh: o.refresh, Version: o.version, KeyID: o.keyID}
+	return mcpgateway.SignInToken{Access: o.access, Refresh: o.refresh, SignInID: o.id.String(), Version: o.version, KeyID: o.keyID}
 }
 
 // usable reads the state of the server's sign-in and checks that a token may be sent: the row is `active`, and its

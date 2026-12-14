@@ -14614,6 +14614,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "revocation_warnings are the failed revocations that no admin dismissed yet, newest first."
+            },
+            {
+              "name": "waits",
+              "number": 3,
+              "type": "koinon.mcpserver.v1alpha1.SignInWait",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also\nwhen it has no sign-in row (a revoke deleted it)."
             }
           ]
         },
@@ -15739,15 +15748,42 @@
               "oneof": "",
               "deprecated": false,
               "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
+            }
+          ]
+        },
+        {
+          "name": "SignInWait",
+          "fullName": "koinon.mcpserver.v1alpha1.SignInWait",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             },
             {
-              "name": "waiting_runs",
-              "number": 12,
+              "name": "runs",
+              "number": 2,
               "type": "int32",
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "waiting_runs is the number of runs that are parked until a person signs in to the server again (reason\nauthorization_required)."
+              "description": "runs is the number of runs that wait, and since when the first began to wait."
+            },
+            {
+              "name": "since",
+              "number": 3,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },

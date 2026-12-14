@@ -57,7 +57,9 @@ var ErrNoSignIn = errors.New("mcpgateway: the server has no sign-in")
 // that holds it (ADR 0096 A1.5). Refresh is recorded by the scrub and never sent.
 type SignInToken struct {
 	Access, Refresh string
-	Version         int64
+	// SignInID is the row of the sign-in, and Version its refresh version.
+	SignInID string
+	Version  int64
 	// KeyID is the gateway key that opened the token, a name only.
 	KeyID string
 }
@@ -69,7 +71,7 @@ type SignInToken struct {
 // another copy stored, or refreshes once. Both return [ErrNoSignIn] when the server has no sign-in, and a
 // [*SignInError] when it has one that cannot be used. Refused runs after the server refused rejected for good (a 401
 // after the refresh, or a 403 insufficient_scope): the sign-in becomes `needs_sign_in` with the fixed detail, only
-// while it is still the version and the resource of rejected (ADR 0096 A3.1).
+// while it is still the row, the version and the resource of rejected (ADR 0096 A3.1).
 type SignInTokens interface {
 	Token(ctx context.Context, org, server, resource string) (SignInToken, error)
 	Unauthorized(ctx context.Context, org, server, resource string, rejected SignInToken) (SignInToken, error)

@@ -553,8 +553,27 @@ type SignIn struct {
 	// SignerLeft says the person who signed in is no longer a member of the org (section 4): the sign-in is
 	// flagged, and an admin decides whether to revoke it.
 	SignerLeft bool
-	// WaitingRuns is the number of runs that are parked on the sign-in of the server (ADR 0096 A3.1).
-	WaitingRuns int32
+}
+
+// SignInWait is a server that parked runs wait for a sign-in to (ADR 0096 A3.1).
+type SignInWait struct {
+	ServerID string
+	// Runs is the number of runs that wait, and Since when the first began to wait.
+	Runs  int32
+	Since time.Time
+}
+
+// Waits returns the servers that parked runs of the org wait for a sign-in to, the longest wait first.
+func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error) {
+	rows, err := store.New(f.cfg.DB).ListMCPSignInWaits(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignInWait, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SignInWait{ServerID: r.McpServerID.String(), Runs: r.Runs, Since: r.Since.Time})
+	}
+	return out, nil
 }
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
@@ -568,7 +587,7 @@ func (f *Flows) List(ctx context.Context, org pgtype.UUID) ([]SignIn, error) {
 		s := SignIn{
 			ID: r.ID.String(), ServerID: r.McpServerID.String(), Issuer: r.Issuer, SignerName: r.SignerName,
 			SignedInAt: r.SignedInAt.Time, Scopes: r.Scopes, Status: r.Status, HasRefreshToken: r.HasRefreshToken.Bool,
-			SignerLeft: r.SignerLeft, WaitingRuns: r.WaitingRuns,
+			SignerLeft: r.SignerLeft,
 		}
 		if s.SignerName == "" {
 			s.SignerName = r.SignerEmail

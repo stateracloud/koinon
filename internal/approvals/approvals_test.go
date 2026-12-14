@@ -541,6 +541,29 @@ var _ = Describe("Service", func() {
 		Expect(string(evs[len(evs)-1].Payload)).To(ContainSubstring(`sign_in_expired`))
 	})
 
+	It("resumes a run parked on an MCP sign-in once an admin disables its server (ADR 0096 A3.3)", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse(), "the run waits while the server is served")
+
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET admin_disabled_at = now(), admin_disabled_by = 'admin' WHERE org_id = $1 AND id = $2`, f.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateParked))
+		Expect(run.ReadyAt.Valid).To(BeTrue(), "nothing the run waits for comes back")
+	})
+
 	It("expires a request nobody decided and cancels its parked run with a task event", func(ctx SpecContext) {
 		f := newFixture(ctx, "standard")
 		req := f.call(ctx, githubtools.ToolCreatePullRequest, prArgs())
