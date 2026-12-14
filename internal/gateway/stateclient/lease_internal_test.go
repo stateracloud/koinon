@@ -12,11 +12,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1/gatewayv1alpha1connect"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // The tests of the freshness lease (ADR 0132 decision 6, #1610) run on a fake clock and a fake Report call, so
@@ -446,6 +448,58 @@ var _ = Describe("the freshness lease of a gateway copy (#1610)", func() {
 		Expect(last.GetCopyId()).To(Equal("copy-lease-1"))
 		for _, r := range reqs[:len(reqs)-1] {
 			Expect(r.GetLeaving()).To(BeFalse(), "only the last Report leaves")
+		}
+	})
+
+	It("tries a failed Report again soon, and waits the interval again after a success (#1837)", func() {
+		Expect(DefaultReportRetry+DefaultReportTimeout).To(BeNumerically("<=", DefaultFreshFor/4),
+			"a retry and its timeout take at most a quarter of the lease, so a copy gets several new connections in one lease")
+		newClient(Config{ReportInterval: time.Hour, ReportRetry: 10 * time.Millisecond})
+		var mu sync.Mutex
+		failures := 3
+		api.onRerpt = func(context.Context, *gwv1.ReportRequest) (*gwv1.ReportResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if failures > 0 {
+				failures--
+				return nil, errors.New("the connection to a koinon-api replica was lost")
+			}
+			return &gwv1.ReportResponse{LatestRevision: latest, AcksStored: true}, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); c.reportLoop(ctx, make(chan struct{})) }()
+		// Three failures and one success; then the next Report waits the hour of the interval.
+		Eventually(func() int { return len(api.requests()) }).WithTimeout(racescale.D(2 * time.Second)).Should(Equal(4))
+		Consistently(func() int { return len(api.requests()) }).WithTimeout(200 * time.Millisecond).Should(Equal(4))
+		cancel()
+		Eventually(done).Should(BeClosed())
+	})
+
+	It("reports the age of the lease, and its age at each renewal (#1837)", func() {
+		age := func() float64 { return testutil.ToFloat64(reports.LeaseAge) }
+		at(3 * time.Second)
+		Expect(age()).To(Equal(3.0), "before the first confirmation the age counts from the start")
+		latest = 1
+		apply(1)
+		report()
+		Expect(age()).To(Equal(0.0))
+		Expect(testutil.CollectAndCount(reports.LeaseRenewalAge)).To(Equal(1))
+		at(5 * time.Second)
+		Expect(age()).To(Equal(2.0))
+		report() // renews a lease that is 2 s old
+		at(12 * time.Second)
+		Expect(age()).To(Equal(7.0))
+		report() // renews a lease that is 7 s old: near the limit
+		Expect(testutil.ToFloat64(reports.LeaseAge)).To(Equal(0.0))
+		m := &dto.Metric{}
+		Expect(reports.LeaseRenewalAge.Write(m)).To(Succeed())
+		Expect(m.GetHistogram().GetSampleCount()).To(Equal(uint64(2)), "the first confirmation renews nothing")
+		Expect(m.GetHistogram().GetSampleSum()).To(Equal(9.0))
+		for _, b := range m.GetHistogram().GetBucket() {
+			if b.GetUpperBound() == 6 {
+				Expect(b.GetCumulativeCount()).To(Equal(uint64(1)), "one renewal came after the alert threshold of 6 s")
+			}
 		}
 	})
 

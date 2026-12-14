@@ -25,9 +25,11 @@ import (
 	"io"
 	"log/slog"
 	mrand "math/rand/v2"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -58,6 +60,23 @@ const (
 	// DefaultReportTimeout bounds one Report call. The lease counts from the send, so a slow call only
 	// shortens the time that a success leaves.
 	DefaultReportTimeout = 2 * time.Second
+	// DefaultReportRetry is the first wait after a Report call that failed, before the next one (#1837). The call
+	// after a failed one opens a new connection, so the Service of koinon-api can send it to another replica (see
+	// reportLoop). The report loop adds a jitter of ±20% to each wait (see retryPolicy). It keeps this wait
+	// while the lease is live and the call got no answer (a lost connection, a dial or a call that timed out): such
+	// a call reached no koinon-api replica, and the copy must get a new connection before its lease ends. After an
+	// answer from koinon-api (an error status), and after the lease ended, each wait doubles up to ReportInterval.
+	// One retry and one timeout (2.5 s) are a quarter of the lease, so a copy whose replica of koinon-api went away
+	// gets several new connections before its lease ends.
+	DefaultReportRetry = 500 * time.Millisecond
+	// DefaultDialTimeout bounds the dial of a new connection to koinon-api (#1837), when Config.HTTP is nil. A
+	// pod on a lost node stays in the Service until its node is marked not ready, and a new connection that the
+	// Service sends to it gets no answer to its SYN. The Transport does not stop a dial when its request ends, so
+	// without this bound each such dial holds the Report call until its timeout. The bound includes the DNS lookup.
+	// Inside the cluster the lookup and the dial take milliseconds. A DNS query that gets no answer waits the
+	// timeout of resolv.conf (5 s by default in Go's resolver) before its retry, so such a lookup fails at the bound,
+	// and the next Report tries again.
+	DefaultDialTimeout = time.Second
 	// DefaultLeaveTimeout bounds the last Report (leaving set) that a copy makes when Run's ctx ends. A failed
 	// or slow call delays shutdown by this much at most; the copy then leaves the live set when its last
 	// Report ages out (staterev.LiveCopyMaxAge), as a crashed copy does.
@@ -100,7 +119,8 @@ type Config struct {
 	// Token returns the gateway pod's projected ServiceAccount token. It is called for each request, so a refreshed token
 	// is picked up without a restart.
 	Token func() (string, error)
-	// HTTP is the client to use; it must have no overall timeout (the stream is long-lived).
+	// HTTP is the client to use; it must have no overall timeout (the stream is long-lived). Nil: a client of its
+	// own, whose dial of a new connection stops after DefaultDialTimeout.
 	HTTP *http.Client
 	// CopyID is this process incarnation's id (NewCopyID).
 	CopyID string
@@ -122,12 +142,13 @@ type Config struct {
 	// ApplyTimeout bounds one apply call (default DefaultApplyTimeout).
 	ApplyTimeout time.Duration
 	// FreshFor is S, the lease (default DefaultFreshFor). ReportInterval and ReportTimeout set the cadence
-	// and the bound of the Report call; LeaveTimeout bounds the last Report at shutdown (default
-	// DefaultLeaveTimeout). Now is the clock (default time.Now; its readings must carry the monotonic
+	// and the bound of the Report call, and ReportRetry the first wait after a call that failed (default
+	// DefaultReportRetry); LeaveTimeout bounds the last Report at shutdown (default DefaultLeaveTimeout). Now is the clock (default time.Now; its readings must carry the monotonic
 	// clock); a test sets it.
 	FreshFor       time.Duration
 	ReportInterval time.Duration
 	ReportTimeout  time.Duration
+	ReportRetry    time.Duration
 	LeaveTimeout   time.Duration
 	Now            func() time.Time
 	Metrics        *Metrics
@@ -174,7 +195,12 @@ type Client struct {
 	behind      int
 	confirmed   bool
 	confirmedAt time.Time
-	restart     context.CancelFunc
+	// started is when New made the client: the lease age before the first confirmation counts from it.
+	started time.Time
+	// closeIdle closes the idle connections of the Transport that New built when Config.HTTP was nil; nil
+	// otherwise. The report loop calls it before the call after a failed one.
+	closeIdle func()
+	restart   context.CancelFunc
 	// faults keeps the last credential fault list of each half and the generation that the copy raised for
 	// each change of it (slice 1c of #1610). kick wakes the report loop when a list changed.
 	faults map[gwv1.Half]*faultState
@@ -216,8 +242,10 @@ func New(cfg Config) (*Client, error) {
 	case cfg.Model == nil && cfg.MCP == nil:
 		return nil, errors.New("stateclient: at least one half must be served")
 	}
+	var closeIdle func()
 	if cfg.HTTP == nil {
-		cfg.HTTP = &http.Client{}
+		t := newTransport()
+		cfg.HTTP, closeIdle = &http.Client{Transport: t}, t.CloseIdleConnections
 	}
 	if cfg.MinBackoff <= 0 {
 		cfg.MinBackoff = DefaultMinBackoff
@@ -236,6 +264,9 @@ func New(cfg Config) (*Client, error) {
 	}
 	if cfg.ReportTimeout <= 0 {
 		cfg.ReportTimeout = DefaultReportTimeout
+	}
+	if cfg.ReportRetry <= 0 {
+		cfg.ReportRetry = DefaultReportRetry
 	}
 	if cfg.LeaveTimeout <= 0 {
 		cfg.LeaveTimeout = DefaultLeaveTimeout
@@ -256,13 +287,30 @@ func New(cfg Config) (*Client, error) {
 		base = http.DefaultTransport
 	}
 	hc.Transport = bearer{base: base, token: cfg.Token}
-	return &Client{
+	c := &Client{
 		cfg: cfg, log: log,
-		api:     gatewayv1alpha1connect.NewGatewayStateServiceClient(connect.NewClient(connecthttp.NewTransport(&hc, cfg.URL))),
-		applied: map[gwv1.Half]int64{},
-		faults:  map[gwv1.Half]*faultState{},
-		kick:    make(chan struct{}, 1),
-	}, nil
+		api:       gatewayv1alpha1connect.NewGatewayStateServiceClient(connect.NewClient(connecthttp.NewTransport(&hc, cfg.URL))),
+		applied:   map[gwv1.Half]int64{},
+		faults:    map[gwv1.Half]*faultState{},
+		kick:      make(chan struct{}, 1),
+		started:   cfg.Now(),
+		closeIdle: closeIdle,
+	}
+	age := c.leaseAge
+	cfg.Metrics.leaseAge.Store(&age)
+	return c, nil
+}
+
+// leaseAge is the age of the freshness lease in seconds: the time since the send of the newest Report that
+// confirmed the copy, or since New when no Report confirmed it yet. The copy is unready from FreshFor on.
+func (c *Client) leaseAge() float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	since := c.started
+	if c.confirmed {
+		since = c.confirmedAt
+	}
+	return max(c.cfg.Now().Sub(since), 0).Seconds()
 }
 
 type bearer struct {
@@ -277,7 +325,38 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+tok)
-	return b.base.RoundTrip(r)
+	resp, err := b.base.RoundTrip(r)
+	if err == nil {
+		if answered, ok := r.Context().Value(answeredKey{}).(*atomic.Bool); ok {
+			answered.Store(true)
+		}
+	}
+	return resp, err
+}
+
+// answeredKey holds the *atomic.Bool that a Report call sets when an HTTP response came back: koinon-api
+// answered it, so a failure is an answer of the server and not a lost connection.
+type answeredKey struct{}
+
+// dialTCP opens a new connection to koinon-api. A test replaces it to stand for a pod that never answers a SYN.
+var dialTCP = (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext
+
+// newTransport returns the Transport of a Client whose Config.HTTP is nil: the settings of http.DefaultTransport,
+// HTTP/1.1 only, with a dial of a new connection that stops after DefaultDialTimeout (#1837). HTTP/1.1 keeps the
+// stream and each Report on connections of their own, so a Report after a failure can take a new connection to
+// another replica. The bound is a context deadline on
+// the dial, as net.Dialer.Timeout is, and it includes the DNS lookup. A connection that is open is not affected.
+func newTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // the standard library sets it
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		ctx, cancel := context.WithTimeout(ctx, DefaultDialTimeout)
+		defer cancel()
+		return dialTCP(ctx, network, addr)
+	}
+	t.ForceAttemptHTTP2 = false
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	return t
 }
 
 // Run follows the stream and renews the lease until ctx ends. The stream reconnects with backoff (and
@@ -321,20 +400,42 @@ func (c *Client) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// reportLoop calls Report every ReportInterval. It never waits for an apply: a hung apply only means that
-// no Report confirms, so the copy goes unready when the lease runs out. When ctx ends it makes the last
-// Report (leave); a Report in flight is cancelled first, so no Report touches the row after it. It closes
-// reported when the first Report ended.
+// reportLoop calls Report every ReportInterval, and tries a failed call again after the wait of retryPolicy. It
+// never waits for an apply: a hung apply only means that no Report confirms, so the copy goes unready when the
+// lease runs out. When ctx ends it makes the last Report (leave); a Report in flight is cancelled first, so no
+// Report touches the row after it. It closes reported when the first Report ended.
+//
+// The call after a failed one goes on a new connection, so the Service of koinon-api can send it to another
+// replica (#1837). A call that timed out or lost its connection closes that connection. A replica that answers
+// with an error status keeps its connection open, so the loop closes the idle connections of its own Transport
+// before the next call. The connection of an open State stream is in use, not idle, so it stays open.
 func (c *Client) reportLoop(ctx context.Context, reported chan<- struct{}) {
 	defer c.leave(ctx)
 	first := true
+	retry := retryPolicy{first: c.cfg.ReportRetry, interval: c.cfg.ReportInterval}
 	for ctx.Err() == nil {
-		c.Report(ctx)
+		if retry.failures > 0 && c.closeIdle != nil {
+			c.closeIdle()
+		}
+		res, err := c.report(ctx)
 		if first {
 			close(reported)
 			first = false
 		}
-		wait := c.cfg.ReportInterval
+		if ctx.Err() != nil {
+			break
+		}
+		failed := retry.failures
+		wait := retry.next(res, c.leaseLive())
+		switch {
+		case res != reportOK && failed == 0:
+			// One log line for each run of failures, not one for each call.
+			c.log.Warn("gateway State report failed; the lease is not renewed until a report succeeds", "err", err, "answered", res == reportAnswered, "retry_in", wait)
+		case res != reportOK:
+			c.log.Debug("gateway State report failed again", "err", err, "failures", retry.failures, "retry_in", wait)
+		case failed > 0:
+			c.log.Info("gateway State report succeeded again", "failures", failed)
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(wait):
@@ -471,8 +572,25 @@ func (c *Client) leave(ctx context.Context) {
 // moment, and a delayed answer must not extend the lease. A copy is current when it applied the newest
 // revision for every half it serves; a restored database may hold a lower number, which is not current
 // until the copy applied it. Two Reports in a row that see a revision the stream never delivered end the
-// stream session, so the reconnect brings the newest snapshot.
+// stream session, so the reconnect brings the newest snapshot. Report makes one call and never tries again; in
+// Run, the report loop tries a failed call again soon (DefaultReportRetry, with the waits of retryPolicy).
 func (c *Client) Report(ctx context.Context) {
+	if res, err := c.report(ctx); res != reportOK && ctx.Err() == nil {
+		c.log.Warn("gateway State report failed; the lease is not renewed", "err", err)
+	}
+}
+
+// The result of one Report call, for the wait before the next one.
+type reportResult int
+
+const (
+	reportOK       reportResult = iota // the call succeeded
+	reportNoAnswer                     // no response came back: the dial or the connection failed, or the call timed out
+	reportAnswered                     // koinon-api answered with an error status
+)
+
+// report is Report. It returns the result and the error of a failed call; the caller logs it.
+func (c *Client) report(ctx context.Context) (reportResult, error) {
 	req := &gwv1.ReportRequest{CopyId: c.cfg.CopyID, ServesMcp: c.cfg.MCP != nil, NoModel: c.cfg.Model == nil}
 	c.mu.Lock()
 	sent := c.cfg.Now()
@@ -485,15 +603,18 @@ func (c *Client) Report(ctx context.Context) {
 	}
 	req.Faults = c.faultLists(applied)
 	c.mu.Unlock()
-	rctx, cancel := context.WithTimeout(ctx, c.cfg.ReportTimeout)
+	var answered atomic.Bool
+	rctx, cancel := context.WithTimeout(context.WithValue(ctx, answeredKey{}, &answered), c.cfg.ReportTimeout)
 	resp, err := c.api.Report(rctx, req)
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
 			c.cfg.Metrics.Reports.WithLabelValues(resultFailed).Inc()
-			c.log.Warn("gateway State report failed; the lease is not renewed", "err", err)
 		}
-		return
+		if answered.Load() {
+			return reportAnswered, err
+		}
+		return reportNoAnswer, err
 	}
 	c.cfg.Metrics.Reports.WithLabelValues(resultOK).Inc()
 	if !resp.GetAcksStored() {
@@ -510,6 +631,11 @@ func (c *Client) Report(ctx context.Context) {
 	defer c.mu.Unlock()
 	if current {
 		if !c.confirmed || sent.After(c.confirmedAt) {
+			if c.confirmed {
+				// How old the lease was when this Report renewed it: the peak of its age, which a scrape of the
+				// age gauge sees only by chance.
+				c.cfg.Metrics.LeaseRenewalAge.Observe(sent.Sub(c.confirmedAt).Seconds())
+			}
 			c.confirmed, c.confirmedAt = true, sent
 		}
 	}
@@ -519,9 +645,51 @@ func (c *Client) Report(ctx context.Context) {
 			c.restart()
 			c.behind = 0
 		}
-		return
+		return reportOK, nil
 	}
 	c.behind = 0
+	return reportOK, nil
+}
+
+// leaseLive reports whether the freshness lease still runs: a Report confirmed the copy less than FreshFor ago.
+func (c *Client) leaseLive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.confirmed && c.cfg.Now().Sub(c.confirmedAt) < c.cfg.FreshFor
+}
+
+// retryPolicy is the wait of the report loop after each Report (#1837). After a success it is the interval, and
+// the next failure starts again from the first wait. After a failure that got no answer while the lease is live,
+// it is the first wait (ReportRetry): that call got no answer from koinon-api, and the copy needs a new
+// connection before its lease ends. After an answer of koinon-api (an error status), and after any failure once
+// the lease ended, it doubles with each failure in a row, from the first wait up to the interval: each such call
+// costs koinon-api a request and a TokenReview, and a fast retry no longer saves a lease. Each wait after a
+// failure has a jitter of ±20%, so the copies that one fault hits do not call in step. The wait after a success
+// has no jitter: the cadence of ADR 0132 decision 6 stays as it is.
+type retryPolicy struct {
+	first, interval time.Duration
+	failures        int // failed calls in a row
+}
+
+func (p *retryPolicy) next(res reportResult, leaseLive bool) time.Duration {
+	if res == reportOK {
+		p.failures = 0
+		return p.interval
+	}
+	p.failures++
+	d := min(p.first, p.interval)
+	if res == reportAnswered || !leaseLive {
+		for i := 1; i < p.failures && d < p.interval; i++ {
+			d *= 2
+		}
+		d = min(d, p.interval)
+	}
+	return jitter(d)
+}
+
+// jitter returns d with a random change of up to ±20%.
+func jitter(d time.Duration) time.Duration {
+	return d - d/5 + mrand.N(2*d/5+1) //nolint:gosec // jitter, not a secret
 }
 
 func (c *Client) halves() []gwv1.Half {
@@ -742,6 +910,10 @@ func halfLabel(h gwv1.Half) string {
 	return "model"
 }
 
+// LeaseAgeBuckets are the buckets of koinon_gateway_state_lease_renewal_age_seconds. A healthy copy renews every
+// ReportInterval (2 s); 6 is the threshold of the alert KoinonGatewayStateLeaseNearLimit, and 10 is the lease.
+var LeaseAgeBuckets = []float64{1, 2, 3, 4, 5, 6, 8, 10, 15, 30, 60}
+
 // Metrics are the client's metrics. Labels are fixed sets: never the copy, an org or an agent.
 type Metrics struct {
 	Connects *prometheus.CounterVec
@@ -749,6 +921,12 @@ type Metrics struct {
 	Reports  *prometheus.CounterVec
 	// AckFailures counts Reports that answered with an ack that the server could not store.
 	AckFailures prometheus.Counter
+	// LeaseRenewalAge observes the age of the lease each time a Report renews it (#1837).
+	LeaseRenewalAge prometheus.Histogram
+	// LeaseAge reads the age of the lease of the client that New made with these metrics (#1837).
+	LeaseAge prometheus.GaugeFunc
+
+	leaseAge atomic.Pointer[func() float64]
 }
 
 // NewMetrics creates the metrics and registers them with reg (nil: not registered).
@@ -770,7 +948,21 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_state_ack_failures_total",
 			Help: "State Report answers that said an ack could not be stored.",
 		}),
+		LeaseRenewalAge: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "koinon_gateway_state_lease_renewal_age_seconds",
+			Help:    "The age of the readiness lease when a State Report renewed it. The copy is unready from 10 s on.",
+			Buckets: LeaseAgeBuckets,
+		}),
 	}
+	m.LeaseAge = prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "koinon_gateway_state_lease_age_seconds",
+		Help: "The age of the readiness lease: the time since the send of the last State Report that confirmed the copy is current, or since the start when none did. The copy is unready from 10 s on.",
+	}, func() float64 {
+		if f := m.leaseAge.Load(); f != nil {
+			return (*f)()
+		}
+		return 0
+	})
 	for _, r := range []string{connectEstablished, connectFailed} {
 		m.Connects.WithLabelValues(r)
 	}
@@ -783,7 +975,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}
 	}
 	if reg != nil {
-		reg.MustRegister(m.Connects, m.Applied, m.Reports, m.AckFailures)
+		reg.MustRegister(m.Connects, m.Applied, m.Reports, m.AckFailures, m.LeaseRenewalAge, m.LeaseAge)
 	}
 	return m
 }
