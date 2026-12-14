@@ -2810,6 +2810,15 @@ type OrgWorkspace struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type PassportPairwiseSecret struct {
+	Singleton bool
+	Version   int32
+	Secret    []byte
+	LostAt    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+	RotatedAt pgtype.Timestamptz
+}
+
 type PassportSigningKey struct {
 	Kid        string
 	Alg        string

@@ -57,6 +57,16 @@ spec:
       {{- include "koinon.imagePullSecrets" $ | nindent 6 }}
       securityContext:
         {{- include "koinon.podSecurityContext" $ | nindent 8 }}
+      {{- if eq $component "api" }}
+      {{- /* #1837: the replicas go to different nodes where the cluster has them, as the gateway copies do. ScheduleAnyway: a cluster with one node still runs every replica. */}}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "koinon.selectorLabels" (list $ $component) | nindent 14 }}
+      {{- end }}
       containers:
         - name: {{ $component }}
           image: {{ include "koinon.image" (list $ $v.image) }}

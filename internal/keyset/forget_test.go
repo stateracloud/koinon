@@ -33,6 +33,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpservers/mcpserverstest"
 	"github.com/stateracloud/koinon/internal/orgsettings"
+	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/savedwork"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
@@ -248,6 +249,9 @@ var _ = Describe("koinon-api keys forget", func() {
 		_, err = pool.Exec(ctx, `INSERT INTO platform_trace_destination (backend, endpoint_url, credentials) VALUES ('datadog', 'https://otlp.example.com', $1)
 			ON CONFLICT (singleton) DO UPDATE SET credentials = EXCLUDED.credentials`, seal(tracedest.PlatformBinding()))
 		Expect(err).NotTo(HaveOccurred())
+		// The passport pairwise secret is the second platform row (ADR 0073 P4.8).
+		_, err = passportmint.CurrentPairwise(ctx, pool, r)
+		Expect(err).NotTo(HaveOccurred())
 
 		newAgent := func() pgtype.UUID {
 			GinkgoHelper()
@@ -267,13 +271,13 @@ var _ = Describe("koinon-api keys forget", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = pw.Current(ctx, org, agent3) // epoch 0 now, epoch 1 under the next KEK below
 		Expect(err).NotTo(HaveOccurred())
-		Expect(usage(ctx)).To(Equal(map[string]int{lostKEK: 12}))
+		Expect(usage(ctx)).To(Equal(map[string]int{lostKEK: 13}))
 
 		rotateAndLose(ctx)
 		pw.Keys = ring(ctx)
 		e3, _, err := pw.NewEpoch(ctx, org, agent3, checkpoint.ReasonKeyLost, checkpoint.DefaultRetain)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(usage(ctx)).To(Equal(map[string]int{lostKEK: 12, nextKEK: 1}))
+		Expect(usage(ctx)).To(Equal(map[string]int{lostKEK: 13, nextKEK: 1}))
 		// agent2's r2/ holds a repository this database has no password for (started after a dump
 		// it was restored from): koinon-agentd found it and raised the floor (#262).
 		_, err = pool.Exec(ctx, `UPDATE home_repositories SET next_epoch_at_least = 3 WHERE org_id = $1 AND agent_id = $2`, org, agent2)
@@ -282,9 +286,10 @@ var _ = Describe("koinon-api keys forget", func() {
 		tool.Yes = true // no terminal: --yes is what lets it run
 		Expect(tool.Forget(ctx, lostKEK)).To(Succeed())
 		Expect(out.String()).To(And(
-			ContainSubstring("Forgot KEK "+lostKEK+": 12 value(s) marked lost in 2 org(s)."),
+			ContainSubstring("Forgot KEK "+lostKEK+": 13 value(s) marked lost in 2 org(s)."),
 			ContainSubstring("2 agent(s) start a new home repository"),
 			ContainSubstring("platform's trace destination lost its credentials"),
+			ContainSubstring(passportmint.SealedColumns()[0].Lost.Notice),
 		))
 		Expect(usage(ctx)).To(Equal(map[string]int{nextKEK: 3}), "only the new repositories' and agent3's passwords remain")
 
@@ -299,6 +304,15 @@ var _ = Describe("koinon-api keys forget", func() {
 		Expect(lost("connections", "org_id = $1 AND id = $2", org, connID)).To(BeTrue())
 		Expect(lost("trace_destinations", "org_id = $1 AND id = $2", org, dest)).To(BeTrue())
 		Expect(lost("platform_trace_destination", "true")).To(BeTrue())
+		var pairwiseLost bool
+		Expect(pool.QueryRow(ctx, `SELECT lost_at IS NOT NULL AND secret IS NULL FROM passport_pairwise_secret`).Scan(&pairwiseLost)).To(Succeed())
+		Expect(pairwiseLost).To(BeTrue(), "the pairwise secret is lost, and the next mint makes a new one")
+		platformRows, err := pool.Query(ctx, `SELECT summary->'after'->'lost' FROM install_audit_events WHERE action = $1 AND target_id = $2`, keyset.ForgetAction, lostKEK)
+		Expect(err).NotTo(HaveOccurred())
+		platformEvents, err := pgx.CollectRows(platformRows, pgx.RowTo[map[string]any])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(platformEvents).To(ConsistOf(And(HaveKey("platformTraceDestination"), HaveKey("passportPairwise"))),
+			"one install event names both platform rows")
 		Expect(lost("mcp_servers", "org_id = $1 AND name = $2", org, mcp.Name)).To(BeTrue())
 		Expect(lost("remote_agents", "org_id = $1 AND id = $2", org, ra.ID)).To(BeTrue())
 		var prefix string
@@ -462,7 +476,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			mark := auditMark(ctx)
 
 			Expect(tool.Forget(ctx, lostKEK)).To(MatchError(And(
-				ContainSubstring("platform trace destination"), ContainSubstring("platform update refused"))))
+				ContainSubstring("platformTraceDestination"), ContainSubstring("platform update refused"))))
 
 			Expect(keyEventsSince(ctx, mark)).To(ConsistOf(HaveField("Action", keyset.ActionObserved)), "the keys.observed it found is kept")
 			var forgets int
@@ -473,6 +487,33 @@ var _ = Describe("koinon-api keys forget", func() {
 			Expect(pool.QueryRow(ctx, `SELECT credentials, credential_lost_at FROM platform_trace_destination`).Scan(&after, &lostAt)).To(Succeed())
 			Expect(after).To(MatchJSON(before), "the platform row is unchanged")
 			Expect(lostAt).To(BeNil())
+		})
+
+		It("undoes every platform row of the savepoint when a later row's update fails", func(ctx SpecContext) {
+			// Both platform rows are sealed with the KEK that is lost. The trace destination comes first in the
+			// registry, so its update succeeds; the pairwise secret's update fails after it, in the same savepoint.
+			_, err := passportmint.CurrentPairwise(ctx, pool, ring(ctx))
+			Expect(err).NotTo(HaveOccurred())
+			rotateAndLose(ctx)
+			_, err = pool.Exec(ctx, `CREATE FUNCTION koinon_test_refuse_update() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN RAISE EXCEPTION 'koinon test: pairwise update refused'; END $$;
+				CREATE TRIGGER koinon_test_refuse_update BEFORE UPDATE ON passport_pairwise_secret
+				FOR EACH ROW EXECUTE FUNCTION koinon_test_refuse_update()`)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func(ctx SpecContext) {
+				_, err := pool.Exec(ctx, `DROP TRIGGER koinon_test_refuse_update ON passport_pairwise_secret; DROP FUNCTION koinon_test_refuse_update()`)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			mark := auditMark(ctx)
+
+			Expect(tool.Forget(ctx, lostKEK)).To(MatchError(And(
+				ContainSubstring("passportPairwise"), ContainSubstring("pairwise update refused"))))
+
+			Expect(keyEventsSince(ctx, mark)).To(ConsistOf(HaveField("Action", keyset.ActionObserved)), "the keys.observed it found is kept")
+			Expect(platformLost(ctx)).To(BeFalse(), "the trace destination's update in the savepoint is undone")
+			var pairwiseLost bool
+			Expect(pool.QueryRow(ctx, `SELECT lost_at IS NOT NULL OR secret IS NULL FROM passport_pairwise_secret`).Scan(&pairwiseLost)).To(Succeed())
+			Expect(pairwiseLost).To(BeFalse())
 		})
 	})
 

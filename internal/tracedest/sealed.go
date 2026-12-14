@@ -10,6 +10,9 @@ import "github.com/stateracloud/koinon/internal/sealed"
 func SealedColumns() []sealed.Column {
 	return []sealed.Column{
 		{Table: DestinationsTable, Column: CredentialsColumn, Lost: sealed.Lost{Mark: sealed.MarkLost, Summary: "traceDestinations"}, Secrets: sealed.StringFieldSecrets},
-		{Table: PlatformTable, Column: CredentialsColumn, Platform: true, Lost: sealed.Lost{Mark: sealed.MarkLost, Summary: "platformTraceDestination"}},
+		{Table: PlatformTable, Column: CredentialsColumn, Platform: true, Lost: sealed.Lost{
+			Mark: sealed.MarkLost, Summary: "platformTraceDestination",
+			Notice: "The platform's trace destination lost its credentials: a platform admin enters them again. (Recorded in the install audit log.)",
+		}},
 	}
 }

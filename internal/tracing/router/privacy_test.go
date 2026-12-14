@@ -19,6 +19,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
+	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/tracedest"
 	"github.com/stateracloud/koinon/internal/tracing/export"
@@ -361,12 +362,14 @@ var _ = Describe("The secret columns", func() {
 		for _, c := range router.SecretColumnNames() {
 			have[c] = true
 		}
-		// Saved work is files, not credentials; the platform destination has no org; a column sealed to the gateway
+		// Saved work is files, not credentials; the platform destination and the passport pairwise secret have no
+		// org, and no trace holds the secret; a column sealed to the gateway
 		// key opens only in the gateway, which scrubs it (ADR 0096 A5.6). The registry test of
 		// internal/sealed/registry fails for any other org column without Secrets.
 		except := map[[2]string]bool{
-			{"saved_work", "envelope"}:                             true,
-			{tracedest.PlatformTable, tracedest.CredentialsColumn}: true,
+			{"saved_work", "envelope"}:                                true,
+			{tracedest.PlatformTable, tracedest.CredentialsColumn}:    true,
+			{passportmint.PairwiseTable, passportmint.PairwiseColumn}: true,
 		}
 		for _, c := range registry.Columns() {
 			if c.GatewayOnly {

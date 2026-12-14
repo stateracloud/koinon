@@ -98,9 +98,9 @@ How it is built:
   credential, as in a deployment. The `tools/call` and stream specs fail when a call fails (#1828).
 - The MCP replicas run no key loader and no leak guard (both need a database). So the MCP numbers do not
   include the cost of the guard and of its audit rows.
-- A full run fails at 256 sessions: `koinon-gateway` drops calls there ("the MCP server did not answer"). A run
-  of 2026-12-10 dropped 4.8 %; the baselines below dropped 17.2 % and 12.8 %. The `tools/call` spec does not
-  accept these errors. #1858 tracks the fix.
+- The `tools/call` spec accepts no error at any level. Before #1858, `koinon-gateway` dropped calls at 256
+  sessions (4.8 % in a run of 2026-12-10; 17.2 % and 12.8 % in the baselines below). See
+  [tools/call at 256 sessions (2026-12-14)](#toolscall-at-256-sessions-2026-12-14).
 - `koinon-fakemodel -scripts <dir>` (one process, built by the test) is the model server, with the load
   scripts of `internal/gateway/loadtest/fakemodel.go`. A stream's events are spaced by the script fault
   `eventInterval`.
@@ -269,3 +269,23 @@ key.
 This is a gap of the load suite: a full run of its MCP specs needs the fake MCP credential sealed first. That fix
 is part 3 of [#1828](https://github.com/stateracloud/koinon/issues/1828). Until then, the numbers above are from
 the reduced run only.
+
+## tools/call at 256 sessions (2026-12-14)
+
+All sessions of the load test call one target as one agent, so they share one upstream MCP session. Before
+#1858, a connection inspected at most 64 inbound replies at the same time. At 256 sessions more replies came at
+the same time, so the gateway ended the upstream session, and all calls on it failed ("the MCP server did not
+answer"). Now a reply to a `tools/call` of the gateway is always inspected. The call caps (#1359) bound the number
+of these replies. Every other reply and a request from the target keep the bound of 64.
+
+A reduced run measured the `tools/call` spec of `koinon-gateway` only: 15 s per level, no direct run, no new
+baseline. Machine: cloud VM, Linux 6.18, 4 vCPU (Intel Xeon 2.30 GHz), 15.7 GiB, Go 1.27.5, Docker 29.9.3.
+
+| driver | scenario | conc. | calls | errors | calls/s | p50 | p95 | p99 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| koinon-gateway | tools/call | 1 | 9998 | 0 | 666 | 1.42 ms | 2.00 ms | 2.56 ms |
+| koinon-gateway | tools/call | 16 | 40061 | 0 | 2670 | 5.18 ms | 12.51 ms | 17.73 ms |
+| koinon-gateway | tools/call | 64 | 44613 | 0 | 2971 | 18.06 ms | 47.07 ms | 66.99 ms |
+| koinon-gateway | tools/call | 256 | 40178 | 0 | 2670 | 76.51 ms | 222.73 ms | 293.95 ms |
+
+On the same machine before the fix, two runs at 256 sessions failed 5.3 % and 5.5 % of about 31000 calls.

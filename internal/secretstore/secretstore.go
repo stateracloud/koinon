@@ -112,6 +112,11 @@ func (b Binding) aad(purpose, kekID string) []byte {
 	return lengthPrefixed("koinon/secretstore/v1", purpose, kekID, b.OrgID, b.Table, b.RowID, b.Column)
 }
 
+// LengthPrefixed is the encoding of a [Binding] in the AAD: each field as its length (4 bytes, big-endian)
+// and then its bytes, so fields cannot run into each other. Other derivations that bind several fields use it
+// too (the pairwise passport values, ADR 0073 P4.1).
+func LengthPrefixed(fields ...string) []byte { return lengthPrefixed(fields...) }
+
 // lengthPrefixed encodes fields, each with its length first, so fields cannot run into each other.
 func lengthPrefixed(fields ...string) []byte {
 	var out []byte
