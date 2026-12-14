@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
@@ -50,15 +51,28 @@ var _ = Describe("GatewayPassportService", func() {
 		agent  = "0b9f1a2c-1111-4c2d-8e3f-0000000000a1"
 		run    = "0b9f1a2c-1111-4c2d-8e3f-0000000000c1"
 		aud    = "https://mcp.example.com/mcp"
+		scope  = "0b9f1a2c-1111-4c2d-8e3f-0000000000d1"
 	)
 	var (
-		f      *minter
-		client gatewayv1alpha1connect.GatewayPassportServiceClient
+		f       *minter
+		client  gatewayv1alpha1connect.GatewayPassportServiceClient
+		metrics *passportroute.Metrics
 	)
+	// serve starts the route behind auth and returns a client for it.
+	serve := func(auth func(http.Handler) http.Handler) gatewayv1alpha1connect.GatewayPassportServiceClient {
+		GinkgoHelper()
+		metrics = passportroute.NewMetrics(nil)
+		s, err := passportroute.NewServer(passportroute.ServerConfig{Mint: f, Auth: auth, Metrics: metrics})
+		Expect(err).NotTo(HaveOccurred())
+		srv := httptest.NewServer(s.Mount()(http.NotFoundHandler()))
+		DeferCleanup(srv.Close)
+		hc := &http.Client{Transport: bearer{http.DefaultTransport}}
+		return gatewayv1alpha1connect.NewGatewayPassportServiceClient(connect.NewClient(connecthttp.NewTransport(hc, srv.URL)))
+	}
 	BeforeEach(func() {
 		f = &minter{}
 		// The authentication wrapper of the test sets the identity that podauth.Middleware would set.
-		auth := func(next http.Handler) http.Handler {
+		client = serve(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Authorization") != "Bearer koinon_test_not-a-real-token" {
 					w.WriteHeader(http.StatusUnauthorized)
@@ -66,16 +80,10 @@ var _ = Describe("GatewayPassportService", func() {
 				}
 				next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), tokenreview.Identity{PodUID: podUID})))
 			})
-		}
-		s, err := passportroute.NewServer(passportroute.ServerConfig{Mint: f, Auth: auth})
-		Expect(err).NotTo(HaveOccurred())
-		srv := httptest.NewServer(s.Mount()(http.NotFoundHandler()))
-		DeferCleanup(srv.Close)
-		hc := &http.Client{Transport: bearer{http.DefaultTransport}}
-		client = gatewayv1alpha1connect.NewGatewayPassportServiceClient(connect.NewClient(connecthttp.NewTransport(hc, srv.URL)))
+		})
 	})
 	request := func() *gwv1.MintRequest {
-		return &gwv1.MintRequest{CopyId: copyID, OrgId: org, AgentId: agent, RunId: run, Audience: aud, Scope: "s", ApprovalScopeId: ""}
+		return &gwv1.MintRequest{CopyId: copyID, OrgId: org, AgentId: agent, RunId: run, Audience: aud, Scope: "s", ApprovalScopeId: scope}
 	}
 
 	It("returns the payload of the token service and passes the request on as it came", func(ctx SpecContext) {
@@ -84,7 +92,8 @@ var _ = Describe("GatewayPassportService", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.GetPayload()).To(Equal([]byte(`{"jti":"x"}`)))
 		Expect(res.GetRefusal()).To(Equal(gwv1.MintRefusal_MINT_REFUSAL_UNSPECIFIED))
-		Expect(f.got).To(Equal(passportmint.MintRequest{Org: org, Agent: agent, Run: run, Audience: aud, Scope: "s"}))
+		Expect(f.got).To(Equal(passportmint.MintRequest{Org: org, Agent: agent, Run: run, Audience: aud, Scope: "s", ApprovalScope: scope}))
+		Expect(testutil.ToFloat64(metrics.Calls.WithLabelValues("ok"))).To(BeNumerically("==", 1))
 	})
 
 	DescribeTable("gives each refusal of the token service as its code, with no payload",
@@ -95,6 +104,8 @@ var _ = Describe("GatewayPassportService", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.GetRefusal()).To(Equal(code))
 			Expect(res.GetPayload()).To(BeEmpty())
+			Expect(testutil.ToFloat64(metrics.Calls.WithLabelValues("refused"))).To(BeNumerically("==", 1))
+			Expect(testutil.ToFloat64(metrics.Refusals.WithLabelValues(reason))).To(BeNumerically("==", 1))
 		},
 		Entry("agent_archived", passportmint.AgentArchived, gwv1.MintRefusal_MINT_REFUSAL_AGENT_ARCHIVED),
 		Entry("agent_paused", passportmint.AgentPaused, gwv1.MintRefusal_MINT_REFUSAL_AGENT_PAUSED),
@@ -104,10 +115,30 @@ var _ = Describe("GatewayPassportService", func() {
 		Entry("audience_refused", passportmint.AudienceRefused, gwv1.MintRefusal_MINT_REFUSAL_AUDIENCE_REFUSED),
 	)
 
-	It("answers invalid argument for a request that names no actor", func(ctx SpecContext) {
-		f.err = passportmint.ErrInvalidRequest
+	DescribeTable("answers invalid argument for a request the token service cannot take",
+		func(ctx SpecContext, err error) {
+			f.err = err
+			_, got := client.Mint(ctx, request())
+			Expect(connect.CodeOf(got)).To(Equal(connect.CodeInvalidArgument))
+			Expect(testutil.ToFloat64(metrics.Calls.WithLabelValues("rejected"))).To(BeNumerically("==", 1))
+		},
+		Entry("no actor of the records", passportmint.ErrInvalidRequest),
+		Entry("a scope over 1 KiB", passportmint.ErrScopeTooLong),
+	)
+
+	It("answers internal for a refusal that has no code, and gives no payload", func(ctx SpecContext) {
+		f.m = passportmint.Minted{Payload: []byte(`{"never":"sent"}`)}
+		f.err = passportmint.Refused("not_a_reason")
 		_, err := client.Mint(ctx, request())
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInternal))
+	})
+
+	It("refuses an invalid copy_id before it asks the token service", func(ctx SpecContext) {
+		r := request()
+		r.CopyId = "bad\x01id"
+		_, err := client.Mint(ctx, r)
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(f.got).To(BeZero())
 	})
 
 	It("answers internal for any other failure, and names nothing of it", func(ctx SpecContext) {
@@ -125,16 +156,20 @@ var _ = Describe("GatewayPassportService", func() {
 		Expect(f.got).To(BeZero())
 	})
 
-	It("refuses a call without the pod token", func(ctx SpecContext) {
-		s, err := passportroute.NewServer(passportroute.ServerConfig{Mint: f, Auth: func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
-		}})
-		Expect(err).NotTo(HaveOccurred())
-		srv := httptest.NewServer(s.Mount()(http.NotFoundHandler()))
-		DeferCleanup(srv.Close)
-		c := gatewayv1alpha1connect.NewGatewayPassportServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, srv.URL)))
-		_, err = c.Mint(ctx, request())
+	It("refuses a call that carries no pod identity", func(ctx SpecContext) {
+		// A wrapper that lets the call through without an identity: the route itself refuses it.
+		c := serve(func(next http.Handler) http.Handler { return next })
+		_, err := c.Mint(ctx, request())
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated))
+		Expect(f.got).To(BeZero())
+	})
+
+	It("sends every call through the authentication wrapper", func(ctx SpecContext) {
+		c := serve(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) })
+		})
+		_, err := c.Mint(ctx, request())
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied), "the wrapper's own answer, not the route's")
 		Expect(f.got).To(BeZero())
 	})
 

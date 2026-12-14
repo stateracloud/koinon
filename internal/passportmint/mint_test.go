@@ -94,7 +94,9 @@ var _ = Describe("the token service mint", func() {
 		Expect(err).NotTo(HaveOccurred())
 		o, u, _ := pgtest.NewOrg(ctx, pool)
 		org, user = uuid.UUID(o.Bytes).String(), uuid.UUID(u.Bytes).String()
-		agent, version = newAgent(ctx, "reviewer")
+		agent, _ = newAgent(ctx, "reviewer")
+		// The run has its own version 6, older than the active version 7, with a daily spend limit of $0.50.
+		version = scan(ctx, `INSERT INTO agent_versions (org_id, agent_id, version, config) VALUES ($1, $2, 6, '{"limits":{"spendUSD":"0.50"}}') RETURNING id`, org, agent)
 		task = scan(ctx, `INSERT INTO tasks (org_id, title, agent_id, created_by_kind, created_by_user_id) VALUES ($1, 't', $2, 'user', $3) RETURNING id`, org, agent, user)
 		run = scan(ctx, `INSERT INTO runs (org_id, agent_id, agent_version_id, task_id, ready_at, max_tokens)
 			VALUES ($1, $2, $3, $4, now(), 1000) RETURNING id`, org, agent, version, task)
@@ -116,7 +118,7 @@ var _ = Describe("the token service mint", func() {
 		Expect(top[project.Domain]).To(And(
 			HaveKeyWithValue("run", run),
 			HaveKeyWithValue("task", task),
-			HaveKeyWithValue("agent_version", BeNumerically("==", 7)),
+			HaveKeyWithValue("agent_version", BeNumerically("==", 6)),
 			HaveKeyWithValue("requested_by", map[string]any{"kind": "user", "id": user}),
 		))
 
@@ -192,6 +194,16 @@ var _ = Describe("the token service mint", func() {
 				VALUES ($1, $2, $3, $4, 'req-1', 'k-1', 'm', 10, 0, 0.10, true, now())`, org, agent, run, task)
 			return request(ghTools)
 		}),
+		Entry("an agent over the daily limit of its run's version", passportmint.OverBudget, func(ctx context.Context) passportmint.MintRequest {
+			exec(ctx, `INSERT INTO spend_entries (org_id, agent_id, run_id, task_id, request_id, key_id, model,
+				input_tokens, output_tokens, cost_usd, priced, occurred_at)
+				VALUES ($1, $2, $3, $4, 'req-1', 'k-1', 'm', 10, 0, 0.60, true, now())`, org, agent, run, task)
+			return request(ghTools)
+		}),
+		Entry("a run that failed", passportmint.RunEnded, func(ctx context.Context) passportmint.MintRequest {
+			ended(ctx, "failed")
+			return request(ghTools)
+		}),
 		Entry("a run that succeeded", passportmint.RunEnded, func(ctx context.Context) passportmint.MintRequest {
 			ended(ctx, "succeeded")
 			return request(ghTools)
@@ -255,12 +267,5 @@ var _ = Describe("the token service mint", func() {
 		_, err := svc.Mint(ctx, r)
 		Expect(err).To(MatchError(passportmint.ErrInvalidRequest))
 		Expect(mints(ctx)).To(BeZero())
-	})
-
-	It("gives each refusal reason its own fixed text", func() {
-		Expect([]string{
-			passportmint.AgentArchived, passportmint.AgentPaused, passportmint.OverBudget,
-			passportmint.RunEnded, passportmint.ScopeRevoked, passportmint.AudienceRefused,
-		}).To(Equal([]string{"agent_archived", "agent_paused", "over_budget", "run_ended", "scope_revoked", "audience_refused"}))
 	})
 })

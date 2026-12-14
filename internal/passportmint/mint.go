@@ -161,12 +161,15 @@ func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 	case err != nil:
 		return Minted{}, err
 	}
-	var runID pgtype.UUID
-	if run != nil {
-		runID = run.ID
+	row := store.InsertPassportMintParams{
+		Jti: m.ID, OrgID: org, AgentID: agentID, Audience: r.Audience,
+		IssuedAt:  pgtype.Timestamptz{Time: m.IssuedAt, Valid: true},
+		ExpiresAt: pgtype.Timestamptz{Time: m.Expiry, Valid: true},
 	}
-	if _, err := s.db.Exec(ctx, `INSERT INTO passport_mints (jti, org_id, agent_id, run_id, audience, issued_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`, m.ID, org, agentID, runID, r.Audience, m.IssuedAt, m.Expiry); err != nil {
+	if run != nil {
+		row.RunID = run.ID
+	}
+	if err := q.InsertPassportMint(ctx, row); err != nil {
 		return Minted{}, fmt.Errorf("passportmint: write the mint row: %w", err)
 	}
 	return m, nil

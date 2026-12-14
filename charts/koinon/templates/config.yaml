@@ -113,11 +113,11 @@ data:
       blockedHosts: {{ .Values.agentEnvironment.blockedHosts | default list | toJson }}
       unrestrictedEnabled: {{ .Values.agentEnvironment.unrestrictedEnabled | default false }}
     mcpAsk:
-      url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-ask
+      url: {{ include "koinon.mcpAskURL" . }}
     koinonTools:
-      url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-koinon
+      url: {{ include "koinon.koinonToolsURL" . }}
     githubTools:
-      url: http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp
+      url: {{ include "koinon.githubToolsURL" . }}
     harnesses:
       {{- range $harness, $f := .Values.harnesses }}
       {{ $harness }}:

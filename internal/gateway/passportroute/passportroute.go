@@ -11,6 +11,10 @@
 //
 // A refusal of the token service is an answer, not an error: the response holds its fixed reason and no payload.
 // No log line, metric or error of this package holds a payload.
+//
+// The route does not check that the actor (org, agent, run) is one of the calling copy's State. All gateway pods
+// share one ServiceAccount and one signing key, so the pod check binds the copy, not the actor; a check against
+// the copy's acknowledged State revision is a separate change.
 package passportroute
 
 import (
