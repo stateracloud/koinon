@@ -198,7 +198,7 @@ func seal(keys Keys, version int) ([]byte, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	plain, err := json.Marshal(stored{Version: version, Secret: key})
+	plain, err := json.Marshal(stored{Version: version, Secret: key}) //nolint:gosec // the plaintext of the KEK envelope, sealed on the next line
 	clear(key)
 	if err != nil {
 		return nil, err
