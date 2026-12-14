@@ -11,6 +11,7 @@ tool (
 	github.com/stateracloud/koinon/hack/cmd/adr
 	github.com/stateracloud/koinon/hack/cmd/agentsmdlint
 	github.com/stateracloud/koinon/hack/cmd/bash5lint
+	github.com/stateracloud/koinon/hack/cmd/cirules
 	github.com/stateracloud/koinon/hack/cmd/dashboardmetrics
 	github.com/stateracloud/koinon/hack/cmd/drillwebrun
 	github.com/stateracloud/koinon/hack/cmd/e2edispatch
