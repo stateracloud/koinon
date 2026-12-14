@@ -36,8 +36,11 @@ type ForgetResult struct {
 	Orgs int
 	// NewEpochs is how many agents got a new home repository epoch.
 	NewEpochs int
-	// Platform is whether the platform's trace destination was sealed with the KEK.
+	// Platform is whether a platform row (the platform trace destination, the passport pairwise secret) was
+	// sealed with the KEK.
 	Platform bool
+	// PlatformNotices are the Lost.Notice lines of the platform rows that were marked lost.
+	PlatformNotices []string
 }
 
 // Forget gives up on a KEK that is lost (ADR 0085 decision 13): no copy of it exists any more, so
@@ -201,13 +204,13 @@ func (t *Tool) forget(ctx context.Context, c *Change, ring *secretstore.Keyring,
 		}
 	}
 	if err := t.forgetPlatform(ctx, c, id, &res); err != nil {
-		errs = append(errs, fmt.Errorf("platform trace destination: %w", err))
+		errs = append(errs, fmt.Errorf("platform: %w", err))
 	}
 	return res, errors.Join(errs...)
 }
 
-// forgetPlatform marks the platform's trace destination lost when id sealed it, and ends c. It belongs
-// to no org, so it is one event in the install audit chain (ADR 0100 decision 3), and it follows the
+// forgetPlatform marks each platform row lost that id sealed (the platform trace destination, the passport
+// pairwise secret), and ends c. Each belongs to no org, so it is one event in the install audit chain (ADR 0100 decision 3), and it follows the
 // pattern of the other key commands (Tool.begin, Auditor.Baseline, Change.Record, Change.Commit): c
 // has held the key events' advisory lock since before the org parts; it writes keys.observed with the
 // command's actor when the live KEKs differed from the last recorded state (a change whose event was
@@ -215,34 +218,42 @@ func (t *Tool) forget(ctx context.Context, c *Change, ring *secretstore.Keyring,
 // own event. It needs no platform admin, because the install chain has none to name (decision 1.4).
 // Each org's part is audited in that org's own chain by forgetOrg.
 func (t *Tool) forgetPlatform(ctx context.Context, c *Change, id string, res *ForgetResult) error {
-	platform, ok := t.platformColumn()
-	if !ok {
-		return c.Commit(ctx)
-	}
-	changed, err := t.markPlatformLost(ctx, c, platform, id)
-	if err != nil {
-		// Only the update and its event are undone, in their savepoint; the keys.observed this command
-		// found is still written by Commit.
-		return errors.Join(err, c.Commit(ctx))
-	}
-	if err := c.Commit(ctx); err != nil {
-		return err
-	}
-	if changed {
-		res.Platform = true
-		res.Lost[platform.Lost.Summary]++
-	}
-	return nil
-}
-
-// platformColumn is the set's platform column: the one row that belongs to no org.
-func (t *Tool) platformColumn() (sealed.Column, bool) {
-	for _, c := range t.set().Columns() {
-		if c.Platform {
-			return c, true
+	var changed []sealed.Column
+	var errs []error
+	for _, platform := range t.platformColumns() {
+		// A failure undoes only this row's update and its event, in their savepoint; the keys.observed this
+		// command found and the other platform rows are still written by Commit.
+		ok, err := t.markPlatformLost(ctx, c, platform, id)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", platform.Lost.Summary, err))
+		case ok:
+			changed = append(changed, platform)
 		}
 	}
-	return sealed.Column{}, false
+	if err := c.Commit(ctx); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, platform := range changed {
+		res.Platform = true
+		res.Lost[platform.Lost.Summary]++
+		if platform.Lost.Notice != "" {
+			res.PlatformNotices = append(res.PlatformNotices, platform.Lost.Notice)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// platformColumns are the set's platform columns: each is one row that belongs to no org (the platform trace
+// destination, the passport pairwise secret).
+func (t *Tool) platformColumns() []sealed.Column {
+	var out []sealed.Column
+	for _, c := range t.set().Columns() {
+		if c.Platform {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // markPlatformLost updates the platform row and records keys.forget in one savepoint of c's
@@ -450,8 +461,8 @@ func (t *Tool) reportForget(id string, res ForgetResult) {
 	if total > 0 {
 		_, _ = fmt.Fprintln(t.Out, "Org admins see \"credential lost\" on each provider, connection, MCP server and trace destination concerned; enter those credentials again.")
 	}
-	if res.Platform {
-		_, _ = fmt.Fprintln(t.Out, "The platform's trace destination lost its credentials: a platform admin enters them again. (Recorded in the install audit log.)")
+	for _, n := range res.PlatformNotices {
+		_, _ = fmt.Fprintln(t.Out, n)
 	}
 }
 
