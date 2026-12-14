@@ -19,13 +19,15 @@ alert_rules_promtool() {
 		echo "$PROMTOOL"
 		return
 	fi
-	local arch sum
+	local os arch sum
 	case $(uname -s)/$(uname -m) in
-	Linux/x86_64) arch=amd64 sum=$PROMETHEUS_SHA256_AMD64 ;;
-	Linux/aarch64 | Linux/arm64) arch=arm64 sum=$PROMETHEUS_SHA256_ARM64 ;;
+	Linux/x86_64) os=linux arch=amd64 sum=$PROMETHEUS_SHA256_AMD64 ;;
+	Linux/aarch64 | Linux/arm64) os=linux arch=arm64 sum=$PROMETHEUS_SHA256_ARM64 ;;
+	Darwin/x86_64) os=darwin arch=amd64 sum=$PROMETHEUS_DARWIN_SHA256_AMD64 ;;
+	Darwin/arm64) os=darwin arch=arm64 sum=$PROMETHEUS_DARWIN_SHA256_ARM64 ;;
 	*) return 0 ;;
 	esac
-	local name="prometheus-${PROMETHEUS_VERSION}.linux-${arch}"
+	local name="prometheus-${PROMETHEUS_VERSION}.${os}-${arch}"
 	local tgz="${XDG_CACHE_HOME:-$HOME/.cache}/koinon/$name.tar.gz"
 	hack/fetch-pinned.sh "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/$name.tar.gz" "$sum" "$tgz" >&2 || return 1
 	tar -xzf "$tgz" -C "$out" "$name/promtool" || return 1
@@ -35,7 +37,7 @@ alert_rules_promtool() {
 if ! promtool=$(alert_rules_promtool); then
 	fail "promtool: cannot fetch or unpack prometheus $PROMETHEUS_VERSION"
 elif [[ -z $promtool ]]; then
-	echo "chart-check: INCOMPLETE: the promtool rule tests did not run (no pinned promtool for $(uname -s)/$(uname -m); set PROMTOOL=<path> to promtool $PROMETHEUS_VERSION)" >&2
+	fail "promtool: no pinned promtool for $(uname -s)/$(uname -m); set PROMTOOL=<path> to promtool $PROMETHEUS_VERSION"
 else
 	rules_dir="$out/alert-rules"
 	mkdir -p "$rules_dir"
