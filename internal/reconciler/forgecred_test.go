@@ -12,6 +12,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -129,30 +130,10 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 	readAgentAt := func(ctx SpecContext, site map[string]any) (org, agent pgtype.UUID) {
 		GinkgoHelper()
 		org, user := newOrg(ctx)
-		id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
-		envelope, err := connections.SealFields(ring, org, id, map[string][]byte{connections.GitHubPrivateKeyField: []byte("unused")})
-		Expect(err).NotTo(HaveOccurred())
-		fields := map[string]any{"appId": 1, "installationId": 2}
-		maps.Copy(fields, site)
-		config, err := json.Marshal(fields)
-		Expect(err).NotTo(HaveOccurred())
-		conn, err := q.CreateConnectionWithEnvelope(ctx, store.CreateConnectionWithEnvelopeParams{
-			OrgID: org, ID: id, Connector: "github", DisplayName: "github", Config: config,
-			SecretEnvelope: envelope, Source: store.ConfigSourceUi, CreatedBy: user,
-		})
-		Expect(err).NotTo(HaveOccurred())
-		raw, err := agentconfig.Config{
-			Instructions: "help",
-			Grants:       []templates.Grant{{Connector: "github", Scopes: []string{"repo.read"}, Preset: templates.PresetStandard}},
-			Bindings:     []agentconfig.Binding{{Connector: "github", ConnectionID: uuidOf(conn.ID), Targets: []string{"acme/widgets"}}},
-		}.Marshal()
-		Expect(err).NotTo(HaveOccurred())
+		conn := newCodeHostConnection(ctx, org, user, site)
 		a, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "Forge helper", Harness: harness.OpenCode, CreatedBy: user})
 		Expect(err).NotTo(HaveOccurred())
-		version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: a.ID, Config: raw, CreatedBy: user})
-		Expect(err).NotTo(HaveOccurred())
-		a, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: a.ID, VersionID: version.ID, ActivatedBy: user})
-		Expect(err).NotTo(HaveOccurred())
+		bindRead(ctx, org, user, a.ID, conn, "acme/widgets")
 		keepWarm(ctx, org, a.ID)
 		return org, a.ID
 	}
@@ -527,6 +508,120 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		})
 	})
 
+	Describe("a mint or a seal that fails when the code-host binding changes (#1775)", func() {
+		var (
+			fail       *atomic.Bool
+			r          *reconciler.Reconciler
+			org, user  pgtype.UUID
+			agent      pgtype.UUID
+			conn       pgtype.UUID
+			pathsNamed = func(rt route.Route, repo string) bool {
+				for _, p := range rt.Paths {
+					if strings.Contains(p, "/"+repo) {
+						return true
+					}
+				}
+				return false
+			}
+		)
+		// start runs a first pass with the binding acme/widgets, and returns the credential that it published.
+		start := func(ctx SpecContext, expires time.Time) route.Credential {
+			GinkgoHelper()
+			fail = &atomic.Bool{}
+			r = newReconcilerWith(staticRecipient{pub: gk.Public()}, faultyTokens{fail: fail, expires: expires})
+			org, user = newOrg(ctx)
+			conn = newCodeHostConnection(ctx, org, user, nil)
+			a, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "Forge helper", Harness: harness.OpenCode, CreatedBy: user})
+			Expect(err).NotTo(HaveOccurred())
+			agent = a.ID
+			bindRead(ctx, org, user, agent, conn, "acme/widgets")
+			keepWarm(ctx, org, agent)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			creds := credOf(agent)
+			Expect(creds).To(HaveLen(1))
+			return creds[0]
+		}
+		// allowRoutes are the forge allow routes of the agent that name a repository of repos.
+		allowRoutes := func(repo string) []route.Route {
+			GinkgoHelper()
+			var out []route.Route
+			for _, rt := range routesOf(agent) {
+				if rt.Class == route.ClassForge && !rt.Deny && pathsNamed(rt, repo) {
+					out = append(out, rt)
+				}
+			}
+			return out
+		}
+
+		It("keeps the previous credential on the routes of the repositories of both bindings, and names no credential the State holds on the others", func(ctx SpecContext) {
+			before := start(ctx, time.Now().Add(time.Hour))
+			Expect(allowRoutes("widgets")).NotTo(BeEmpty())
+
+			By("a repository is added, and the mint of the token for the new scope fails")
+			bindRead(ctx, org, user, agent, conn, "acme/widgets", "acme/gadgets")
+			fail.Store(true)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(credOf(agent)).To(Equal([]route.Credential{before}), "the token minted for acme/widgets stays in the State")
+			Expect(allowRoutes("widgets")).NotTo(BeEmpty())
+			for _, rt := range allowRoutes("widgets") {
+				Expect(rt.Credential).To(Equal(before.Name), "a route of both bindings keeps the previous credential: %s", rt.Name)
+			}
+			Expect(allowRoutes("gadgets")).NotTo(BeEmpty(), "the routes of the new repository stay, so no other route serves its host")
+			for _, rt := range allowRoutes("gadgets") {
+				Expect(rt.Credential).NotTo(BeEmpty(), "the route of the new repository is never served without a credential: %s", rt.Name)
+				Expect(rt.Credential).NotTo(Equal(before.Name),
+					"the token minted for acme/widgets is never sent for acme/gadgets: %s", rt.Name)
+				for _, c := range mg.last().EgressCredentials {
+					Expect(c.Name).NotTo(Equal(rt.Credential), "the State holds no credential for %s: it is refused with credential_unavailable", rt.Name)
+				}
+			}
+			row, err := q.GetGatewayAgentForge(ctx, store.GetGatewayAgentForgeParams{OrgID: org, AgentID: agent})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(row.Failure).To(ContainSubstring("mint the code-host token"), "a new run start still sees the cause")
+
+			By("the mint works again: the next pass publishes the new seal on every route")
+			fail.Store(false)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			after := credOf(agent)
+			Expect(after).To(HaveLen(1))
+			Expect(after[0].Hash).NotTo(Equal(before.Hash))
+			for _, repo := range []string{"widgets", "gadgets"} {
+				for _, rt := range allowRoutes(repo) {
+					Expect(rt.Credential).To(Equal(after[0].Name), "%s", rt.Name)
+				}
+			}
+		})
+
+		It("keeps no credential when the binding moves to another connection and the mint fails", func(ctx SpecContext) {
+			start(ctx, time.Now().Add(time.Hour))
+			other := newCodeHostConnection(ctx, org, user, nil)
+			bindRead(ctx, org, user, agent, other, "acme/widgets")
+			fail.Store(true)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(credOf(agent)).To(BeEmpty(), "a token of one connection is never sent for another")
+		})
+
+		It("keeps no credential when the previous token has expired", func(ctx SpecContext) {
+			start(ctx, time.Now().Add(-time.Minute))
+			bindRead(ctx, org, user, agent, conn, "acme/widgets", "acme/gadgets")
+			fail.Store(true)
+			Expect(r.ReconcileAll(ctx)).To(Succeed())
+			Expect(credOf(agent)).To(BeEmpty(), "an expired token is not kept")
+		})
+
+		DescribeTable("keeps no credential when the previous token is not good for more than the margin",
+			func(ctx SpecContext, expires func() time.Time, why string) {
+				start(ctx, expires())
+				bindRead(ctx, org, user, agent, conn, "acme/widgets", "acme/gadgets")
+				fail.Store(true)
+				Expect(r.ReconcileAll(ctx)).To(Succeed())
+				Expect(credOf(agent)).To(BeEmpty(), why)
+			},
+			Entry("it expires within 1 minute", func() time.Time { return time.Now().Add(30 * time.Second) }, "a token inside the margin is not kept"),
+			Entry("it has no expiry", func() time.Time { return time.Time{} }, "a token with no expiry is not kept"),
+		)
+	})
+
 	It("delivers no credential without a gateway key source, so the forge routes fail closed", func(ctx SpecContext) {
 		r := newReconciler(nil)
 		org, agent := readAgent(ctx)
@@ -783,6 +878,55 @@ var _ = Describe("The forge credential of an agent (#1086 part C)", func() {
 		})
 	})
 })
+
+// newCodeHostConnection stores a GitHub connection of org; site adds its fields (baseUrl, caBundle) to the
+// connection's config.
+func newCodeHostConnection(ctx context.Context, org, user pgtype.UUID, site map[string]any) pgtype.UUID {
+	GinkgoHelper()
+	id := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	envelope, err := connections.SealFields(ring, org, id, map[string][]byte{connections.GitHubPrivateKeyField: []byte("unused")})
+	Expect(err).NotTo(HaveOccurred())
+	fields := map[string]any{"appId": 1, "installationId": 2}
+	maps.Copy(fields, site)
+	config, err := json.Marshal(fields)
+	Expect(err).NotTo(HaveOccurred())
+	conn, err := q.CreateConnectionWithEnvelope(ctx, store.CreateConnectionWithEnvelopeParams{
+		OrgID: org, ID: id, Connector: "github", DisplayName: "github", Config: config,
+		SecretEnvelope: envelope, Source: store.ConfigSourceUi, CreatedBy: user,
+	})
+	Expect(err).NotTo(HaveOccurred())
+	return conn.ID
+}
+
+// bindRead activates a new version of agent with a repo.read grant on conn for repos: the code-host binding of
+// the agent changes.
+func bindRead(ctx context.Context, org, user, agent, conn pgtype.UUID, repos ...string) {
+	GinkgoHelper()
+	raw, err := agentconfig.Config{
+		Instructions: "help",
+		Grants:       []templates.Grant{{Connector: "github", Scopes: []string{"repo.read"}, Preset: templates.PresetStandard}},
+		Bindings:     []agentconfig.Binding{{Connector: "github", ConnectionID: uuidOf(conn), Targets: repos}},
+	}.Marshal()
+	Expect(err).NotTo(HaveOccurred())
+	version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: agent, Config: raw, CreatedBy: user})
+	Expect(err).NotTo(HaveOccurred())
+	_, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent, VersionID: version.ID, ActivatedBy: user})
+	Expect(err).NotTo(HaveOccurred())
+}
+
+// faultyTokens is a code-host token minter whose mint fails while fail is set. Each token it mints names its
+// scope and expires at expires.
+type faultyTokens struct {
+	fail    *atomic.Bool
+	expires time.Time
+}
+
+func (t faultyTokens) ReadToken(_ context.Context, _ store.Connection, scope codehost.Scope) (codehost.Token, error) {
+	if t.fail.Load() {
+		return codehost.Token{}, errors.New("koinon_test_mint_unavailable")
+	}
+	return codehost.NewToken("koinon_test_not-a-real-token-"+strings.Join(scope.Repositories, "+"), t.expires, scope.Repositories), nil
+}
 
 // failingTokens is a code-host token minter that always fails, as GitHub does for a suspended installation.
 type failingTokens struct{}

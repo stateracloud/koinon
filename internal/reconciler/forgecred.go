@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +49,22 @@ type forgeSeal struct {
 	// run of the agent fails with it (forgeWant).
 	reseal, resealed bool
 	failure          gateway.FaultReason
+	// connID is the connection the token was minted from, and expires its expiry (zero: it does not expire).
+	// routes are the forge allow routes that named the credential in the last pass that published this seal,
+	// without their names. keptForge reads the three when a later mint or seal fails (#1775).
+	connID  string
+	expires time.Time
+	routes  []route.Route
 }
+
+// forgeKeepMargin is how long before its expiry a token is no longer kept after a mint that failed: a token
+// that expires while a request is in flight would only turn the 503 into a 401 of the code host.
+const forgeKeepMargin = time.Minute
+
+// pendingCredentialSuffix makes the credential name of a forge route whose token could not be minted yet
+// (keptForge). The State never holds a credential of that name, so the gateway refuses the route with
+// credential_unavailable, and the route still settles its host (ADR 0129 decision 3).
+const pendingCredentialSuffix = "/pending"
 
 // tokenRevision names a code-host token by its expiry or, for a token that does not expire, by its
 // revision. It never names the value.
@@ -62,7 +78,8 @@ func tokenRevision(tok codehost.Token) string {
 // forgeCredential seals the agent's code-host token to the gateway key (#1086 part C). The gateway
 // attaches it on the agent's forge routes only; the guest never holds it. It returns nil, with no
 // error, when the routes name no credential or the reconciler has no gateway key source. On an error
-// the agent gets no credential: its forge routes fail closed (503 credential_unavailable).
+// the agent gets no new credential: its forge routes fail closed (503 credential_unavailable), except the
+// routes on which agentEgress keeps the previous seal (keptForge).
 func (r *Reconciler) forgeCredential(ctx context.Context, w *work, read GitHubRead, routes []route.Route) (*gatewayplan.ForgeCredential, *staterev.Envelope, error) {
 	if r.cfg.ForgeRecipient == nil {
 		return nil, nil, nil
@@ -116,7 +133,7 @@ func (r *Reconciler) forgeCredential(ctx context.Context, w *work, read GitHubRe
 		// A seal that a fault asked for is the second seal of the same token: a second permanent fault fails
 		// the run. A seal for a changed token or scope starts over.
 		again := ok && s.reseal && s.scope == scope && s.rev == rev && s.keyID == pub.ID()
-		s = forgeSeal{scope: scope, rev: rev, keyID: pub.ID(), resealed: again, env: staterev.Envelope{
+		s = forgeSeal{scope: scope, rev: rev, keyID: pub.ID(), resealed: again, connID: read.ConnectionID, expires: tok.ExpiresAt, env: staterev.Envelope{
 			Ref:  gateway.SealedRef{OrgID: w.org.ID.String(), ID: forgecredfile.ID(w.agent.ID), Hash: forgecredfile.Hash(b)},
 			Kind: gateway.KindForge, RecipientKeyID: pub.ID(), Bytes: b,
 		}}
@@ -124,6 +141,14 @@ func (r *Reconciler) forgeCredential(ctx context.Context, w *work, read GitHubRe
 		r.forgeSeals[k] = s
 		r.mu.Unlock()
 	}
+	// The routes that this seal is served on now: a later mint that fails keeps it on these routes alone.
+	served := credentialRoutes(routes, name)
+	r.mu.Lock()
+	if cur, ok := r.forgeSeals[k]; ok && cur.env.Ref == s.env.Ref {
+		cur.routes = served
+		r.forgeSeals[k] = cur
+	}
+	r.mu.Unlock()
 	return &gatewayplan.ForgeCredential{
 		Name: name, OrgID: s.env.Ref.OrgID, ID: s.env.Ref.ID, Hash: s.env.Ref.Hash, Scheme: route.SchemeBasic, User: ForgeUser,
 	}, &s.env, nil
@@ -144,6 +169,66 @@ func scopeOf(read GitHubRead, hosts []string) string {
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)
 	return read.ConnectionID + "\x00" + strings.Join(repos, ",") + "\x00" + strings.Join(perms, ",") + "\x00" + strings.Join(hosts, ",")
+}
+
+// credentialRoutes returns the allow routes of routes that name the credential name, without their names: a
+// route is the same route when everything but its name is the same.
+func credentialRoutes(routes []route.Route, name string) []route.Route {
+	var out []route.Route
+	for _, rt := range routes {
+		if rt.Credential == name && !rt.Deny {
+			rt.Name = ""
+			out = append(out, rt)
+		}
+	}
+	return out
+}
+
+// keptForge is what the agent's forge routes carry when the reconciler cannot mint or seal the token for the
+// agent's binding (#1775). It keeps the previous seal of the agent, from the same connection, only on the routes
+// that this pass publishes and that the previous seal was served on: a token is sent only for the hosts, paths and
+// repositories that it was minted for, and only where the new binding allows a request. Every other allow route
+// that names the credential names a credential that the State does not hold, so the gateway refuses it with
+// credential_unavailable. The previous seal is not kept when its token has no expiry or expires within
+// forgeKeepMargin, when a
+// gateway copy reported a permanent fault for it, or when no route keeps it. ok is false then, and the routes
+// carry no credential, as before the first seal.
+//
+// The model is the kubelet's token manager, which serves a token whose refresh failed until it expires, and only
+// for the request it was made for; and the last good secret of Envoy SDS.
+func (r *Reconciler) keptForge(w *work, read GitHubRead, routes []route.Route) (out []route.Route, cred *gatewayplan.ForgeCredential, env *staterev.Envelope, ok bool) {
+	k := agentKey{w.org.ID, w.agent.ID}
+	r.mu.Lock()
+	s, had := r.forgeSeals[k]
+	r.mu.Unlock()
+	switch {
+	case !had || s.connID == "" || s.connID != read.ConnectionID:
+		return nil, nil, nil, false
+	case s.reseal || s.failure != "":
+		return nil, nil, nil, false
+	case s.expires.IsZero() || !r.cfg.Now().Before(s.expires.Add(-forgeKeepMargin)):
+		return nil, nil, nil, false
+	}
+	name := CodeHostCredentialName(agentRef(w.org, w.agent.ID))
+	out = slices.Clone(routes)
+	kept := 0
+	for i, rt := range out {
+		if rt.Credential != name || rt.Deny {
+			continue
+		}
+		rt.Name = ""
+		if slices.ContainsFunc(s.routes, func(o route.Route) bool { return reflect.DeepEqual(o, rt) }) {
+			kept++
+			continue
+		}
+		out[i].Credential = name + pendingCredentialSuffix
+	}
+	if kept == 0 {
+		return nil, nil, nil, false
+	}
+	return out, &gatewayplan.ForgeCredential{
+		Name: name, OrgID: s.env.Ref.OrgID, ID: s.env.Ref.ID, Hash: s.env.Ref.Hash, Scheme: route.SchemeBasic, User: ForgeUser,
+	}, &s.env, true
 }
 
 // forgeFault is what recordForge does with a permanent fault that a gateway copy reported for the envelope
