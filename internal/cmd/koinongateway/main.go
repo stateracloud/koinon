@@ -553,7 +553,11 @@ func run(ctx context.Context, cfg config) error {
 		return err
 	}
 	scRef.Store(sc)
-	if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
+	// The metrics listener serves until run returns, not only until SIGTERM (#1878): the drain and the last flush of
+	// the usage export come after it, and the records they drop are the figures an alert reads.
+	metricsCtx, stopMetrics := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopMetrics()
+	if err := metrics.Serve(metricsCtx, cfg.metricsAddr, reg, log); err != nil {
 		return err
 	}
 
@@ -706,6 +710,7 @@ func run(ctx context.Context, cfg config) error {
 		<-exp.Done()
 	}
 	stopHealth()
+	stopMetrics()
 	log.Info("stopped koinon-gateway")
 	return nil
 }

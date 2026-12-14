@@ -119,7 +119,8 @@ func (e *Exporter) trim() {
 	e.head += int64(i)
 }
 
-// Dropped is how many records the full queue has dropped.
+// Dropped is how many records the exporter has dropped: from the head of a full queue, refused by the receiver,
+// and still queued when the last flush at shutdown ended.
 func (e *Exporter) Dropped() int64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -154,6 +155,7 @@ func (e *Exporter) Run(ctx context.Context, flushTimeout time.Duration) {
 			for e.Queued() > 0 {
 				if err := e.drain(fctx); err != nil {
 					e.o.Logger.Warn("usage export: records lost at shutdown", "queued", e.Queued(), "err", err)
+					e.loseQueue()
 					return
 				}
 			}
@@ -181,6 +183,21 @@ func (e *Exporter) Run(ctx context.Context, flushTimeout time.Duration) {
 			e.o.Logger.Warn("usage export failed; records stay queued", "queued", e.Queued(), "err", err)
 		}
 	}
+}
+
+// loseQueue counts the records that are still queued as dropped and empties the queue: Run calls it when the last
+// flush at shutdown ends with records left, which are lost (#1878). A lost record is a lost charge. A taken record
+// behind a waiting one is already sent, so it is not counted. drain has returned, so no batch is in flight.
+func (e *Exporter) loseQueue() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.state {
+		if s != taken {
+			e.dropped++
+		}
+	}
+	e.head += int64(len(e.queue))
+	e.queue, e.state = nil, nil
 }
 
 // Done is closed once Run has returned.

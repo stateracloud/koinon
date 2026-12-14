@@ -505,6 +505,7 @@ tool_repo() {
 	GORELEASER) echo "goreleaser/goreleaser" ;;
 	COSIGN) echo "sigstore/cosign" ;;
 	KUBECONFORM) echo "yannh/kubeconform" ;;
+	PROMETHEUS) echo "prometheus/prometheus" ;; # promtool (#1878)
 	GOLANGCI_LINT) echo "golangci/golangci-lint" ;;
 	BUF) echo "bufbuild/buf" ;;
 	GOVULNCHECK) echo "golang/vuln" ;;
