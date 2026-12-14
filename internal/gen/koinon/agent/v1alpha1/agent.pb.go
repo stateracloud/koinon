@@ -2914,6 +2914,283 @@ func (x *RunAgentTriggerResponse) GetTaskId() string {
 	return ""
 }
 
+// ListAgentTriggerHoldsRequest names the agent.
+type ListAgentTriggerHoldsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	AgentId       string                 `protobuf:"bytes,2,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAgentTriggerHoldsRequest) Reset() {
+	*x = ListAgentTriggerHoldsRequest{}
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAgentTriggerHoldsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAgentTriggerHoldsRequest) ProtoMessage() {}
+
+func (x *ListAgentTriggerHoldsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAgentTriggerHoldsRequest.ProtoReflect.Descriptor instead.
+func (*ListAgentTriggerHoldsRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *ListAgentTriggerHoldsRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ListAgentTriggerHoldsRequest) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+// TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).
+type TriggerHold struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The trigger's ID in the agent's active version.
+	TriggerId string `protobuf:"bytes,1,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
+	// The MCP server whose sign-in the trigger waits for.
+	McpServerId   string                 `protobuf:"bytes,2,opt,name=mcp_server_id,json=mcpServerId,proto3" json:"mcp_server_id,omitempty"`
+	McpServerName string                 `protobuf:"bytes,3,opt,name=mcp_server_name,json=mcpServerName,proto3" json:"mcp_server_name,omitempty"`
+	HeldAt        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=held_at,json=heldAt,proto3" json:"held_at,omitempty"`
+	// The due times that the hold skipped. They do not fire when the hold ends.
+	Skipped       int32 `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TriggerHold) Reset() {
+	*x = TriggerHold{}
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriggerHold) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriggerHold) ProtoMessage() {}
+
+func (x *TriggerHold) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriggerHold.ProtoReflect.Descriptor instead.
+func (*TriggerHold) Descriptor() ([]byte, []int) {
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *TriggerHold) GetTriggerId() string {
+	if x != nil {
+		return x.TriggerId
+	}
+	return ""
+}
+
+func (x *TriggerHold) GetMcpServerId() string {
+	if x != nil {
+		return x.McpServerId
+	}
+	return ""
+}
+
+func (x *TriggerHold) GetMcpServerName() string {
+	if x != nil {
+		return x.McpServerName
+	}
+	return ""
+}
+
+func (x *TriggerHold) GetHeldAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.HeldAt
+	}
+	return nil
+}
+
+func (x *TriggerHold) GetSkipped() int32 {
+	if x != nil {
+		return x.Skipped
+	}
+	return 0
+}
+
+// ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.
+type ListAgentTriggerHoldsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Holds         []*TriggerHold         `protobuf:"bytes,1,rep,name=holds,proto3" json:"holds,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAgentTriggerHoldsResponse) Reset() {
+	*x = ListAgentTriggerHoldsResponse{}
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAgentTriggerHoldsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAgentTriggerHoldsResponse) ProtoMessage() {}
+
+func (x *ListAgentTriggerHoldsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAgentTriggerHoldsResponse.ProtoReflect.Descriptor instead.
+func (*ListAgentTriggerHoldsResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ListAgentTriggerHoldsResponse) GetHolds() []*TriggerHold {
+	if x != nil {
+		return x.Holds
+	}
+	return nil
+}
+
+// ReleaseAgentTriggerHoldRequest names the held trigger.
+type ReleaseAgentTriggerHoldRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	OrgId   string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	AgentId string                 `protobuf:"bytes,2,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`
+	// The trigger's ID in the agent's active version.
+	TriggerId     string `protobuf:"bytes,3,opt,name=trigger_id,json=triggerId,proto3" json:"trigger_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseAgentTriggerHoldRequest) Reset() {
+	*x = ReleaseAgentTriggerHoldRequest{}
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseAgentTriggerHoldRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseAgentTriggerHoldRequest) ProtoMessage() {}
+
+func (x *ReleaseAgentTriggerHoldRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseAgentTriggerHoldRequest.ProtoReflect.Descriptor instead.
+func (*ReleaseAgentTriggerHoldRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *ReleaseAgentTriggerHoldRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *ReleaseAgentTriggerHoldRequest) GetAgentId() string {
+	if x != nil {
+		return x.AgentId
+	}
+	return ""
+}
+
+func (x *ReleaseAgentTriggerHoldRequest) GetTriggerId() string {
+	if x != nil {
+		return x.TriggerId
+	}
+	return ""
+}
+
+// ReleaseAgentTriggerHoldResponse is empty.
+type ReleaseAgentTriggerHoldResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseAgentTriggerHoldResponse) Reset() {
+	*x = ReleaseAgentTriggerHoldResponse{}
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseAgentTriggerHoldResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseAgentTriggerHoldResponse) ProtoMessage() {}
+
+func (x *ReleaseAgentTriggerHoldResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseAgentTriggerHoldResponse.ProtoReflect.Descriptor instead.
+func (*ReleaseAgentTriggerHoldResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{45}
+}
+
 // ListAgentSummariesRequest names the org and the page.
 type ListAgentSummariesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2928,7 +3205,7 @@ type ListAgentSummariesRequest struct {
 
 func (x *ListAgentSummariesRequest) Reset() {
 	*x = ListAgentSummariesRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[41]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2940,7 +3217,7 @@ func (x *ListAgentSummariesRequest) String() string {
 func (*ListAgentSummariesRequest) ProtoMessage() {}
 
 func (x *ListAgentSummariesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[41]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2953,7 +3230,7 @@ func (x *ListAgentSummariesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentSummariesRequest.ProtoReflect.Descriptor instead.
 func (*ListAgentSummariesRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{41}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ListAgentSummariesRequest) GetOrgId() string {
@@ -2991,7 +3268,7 @@ type ListAgentSummariesResponse struct {
 
 func (x *ListAgentSummariesResponse) Reset() {
 	*x = ListAgentSummariesResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[42]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3003,7 +3280,7 @@ func (x *ListAgentSummariesResponse) String() string {
 func (*ListAgentSummariesResponse) ProtoMessage() {}
 
 func (x *ListAgentSummariesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[42]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3016,7 +3293,7 @@ func (x *ListAgentSummariesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentSummariesResponse.ProtoReflect.Descriptor instead.
 func (*ListAgentSummariesResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{42}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ListAgentSummariesResponse) GetAgents() []*AgentSummary {
@@ -3083,7 +3360,7 @@ type AgentSummary struct {
 
 func (x *AgentSummary) Reset() {
 	*x = AgentSummary{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[43]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3095,7 +3372,7 @@ func (x *AgentSummary) String() string {
 func (*AgentSummary) ProtoMessage() {}
 
 func (x *AgentSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[43]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3108,7 +3385,7 @@ func (x *AgentSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSummary.ProtoReflect.Descriptor instead.
 func (*AgentSummary) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{43}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *AgentSummary) GetAgentId() string {
@@ -3258,7 +3535,7 @@ type SetAgentPlacementRequest struct {
 
 func (x *SetAgentPlacementRequest) Reset() {
 	*x = SetAgentPlacementRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[44]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3270,7 +3547,7 @@ func (x *SetAgentPlacementRequest) String() string {
 func (*SetAgentPlacementRequest) ProtoMessage() {}
 
 func (x *SetAgentPlacementRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[44]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3283,7 +3560,7 @@ func (x *SetAgentPlacementRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAgentPlacementRequest.ProtoReflect.Descriptor instead.
 func (*SetAgentPlacementRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{44}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SetAgentPlacementRequest) GetOrgId() string {
@@ -3324,7 +3601,7 @@ type SetAgentPlacementResponse struct {
 
 func (x *SetAgentPlacementResponse) Reset() {
 	*x = SetAgentPlacementResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[45]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3336,7 +3613,7 @@ func (x *SetAgentPlacementResponse) String() string {
 func (*SetAgentPlacementResponse) ProtoMessage() {}
 
 func (x *SetAgentPlacementResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[45]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3349,7 +3626,7 @@ func (x *SetAgentPlacementResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAgentPlacementResponse.ProtoReflect.Descriptor instead.
 func (*SetAgentPlacementResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{45}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SetAgentPlacementResponse) GetAgent() *Agent {
@@ -3391,7 +3668,7 @@ type AgentDefinition struct {
 
 func (x *AgentDefinition) Reset() {
 	*x = AgentDefinition{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[46]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3403,7 +3680,7 @@ func (x *AgentDefinition) String() string {
 func (*AgentDefinition) ProtoMessage() {}
 
 func (x *AgentDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[46]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3416,7 +3693,7 @@ func (x *AgentDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentDefinition.ProtoReflect.Descriptor instead.
 func (*AgentDefinition) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{46}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *AgentDefinition) GetDisplayName() string {
@@ -3486,7 +3763,7 @@ type CreateAgentRequest struct {
 
 func (x *CreateAgentRequest) Reset() {
 	*x = CreateAgentRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[47]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3498,7 +3775,7 @@ func (x *CreateAgentRequest) String() string {
 func (*CreateAgentRequest) ProtoMessage() {}
 
 func (x *CreateAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[47]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3511,7 +3788,7 @@ func (x *CreateAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAgentRequest.ProtoReflect.Descriptor instead.
 func (*CreateAgentRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{47}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CreateAgentRequest) GetOrgId() string {
@@ -3538,7 +3815,7 @@ type CreateAgentResponse struct {
 
 func (x *CreateAgentResponse) Reset() {
 	*x = CreateAgentResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[48]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3550,7 +3827,7 @@ func (x *CreateAgentResponse) String() string {
 func (*CreateAgentResponse) ProtoMessage() {}
 
 func (x *CreateAgentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[48]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3563,7 +3840,7 @@ func (x *CreateAgentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateAgentResponse.ProtoReflect.Descriptor instead.
 func (*CreateAgentResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{48}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CreateAgentResponse) GetAgent() *Agent {
@@ -3592,7 +3869,7 @@ type UpdateAgentRequest struct {
 
 func (x *UpdateAgentRequest) Reset() {
 	*x = UpdateAgentRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[49]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3604,7 +3881,7 @@ func (x *UpdateAgentRequest) String() string {
 func (*UpdateAgentRequest) ProtoMessage() {}
 
 func (x *UpdateAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[49]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3617,7 +3894,7 @@ func (x *UpdateAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAgentRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{49}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *UpdateAgentRequest) GetOrgId() string {
@@ -3665,7 +3942,7 @@ type UpdateAgentResponse struct {
 
 func (x *UpdateAgentResponse) Reset() {
 	*x = UpdateAgentResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[50]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3677,7 +3954,7 @@ func (x *UpdateAgentResponse) String() string {
 func (*UpdateAgentResponse) ProtoMessage() {}
 
 func (x *UpdateAgentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[50]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3690,7 +3967,7 @@ func (x *UpdateAgentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateAgentResponse.ProtoReflect.Descriptor instead.
 func (*UpdateAgentResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{50}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *UpdateAgentResponse) GetAgent() *Agent {
@@ -3712,7 +3989,7 @@ type EnvironmentVar struct {
 
 func (x *EnvironmentVar) Reset() {
 	*x = EnvironmentVar{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[51]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3724,7 +4001,7 @@ func (x *EnvironmentVar) String() string {
 func (*EnvironmentVar) ProtoMessage() {}
 
 func (x *EnvironmentVar) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[51]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3737,7 +4014,7 @@ func (x *EnvironmentVar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvironmentVar.ProtoReflect.Descriptor instead.
 func (*EnvironmentVar) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{51}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *EnvironmentVar) GetName() string {
@@ -3790,7 +4067,7 @@ type EnvironmentEntry struct {
 
 func (x *EnvironmentEntry) Reset() {
 	*x = EnvironmentEntry{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[52]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3802,7 +4079,7 @@ func (x *EnvironmentEntry) String() string {
 func (*EnvironmentEntry) ProtoMessage() {}
 
 func (x *EnvironmentEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[52]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3815,7 +4092,7 @@ func (x *EnvironmentEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvironmentEntry.ProtoReflect.Descriptor instead.
 func (*EnvironmentEntry) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{52}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *EnvironmentEntry) GetId() string {
@@ -3937,7 +4214,7 @@ type EnvironmentCeiling struct {
 
 func (x *EnvironmentCeiling) Reset() {
 	*x = EnvironmentCeiling{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[53]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3949,7 +4226,7 @@ func (x *EnvironmentCeiling) String() string {
 func (*EnvironmentCeiling) ProtoMessage() {}
 
 func (x *EnvironmentCeiling) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[53]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3962,7 +4239,7 @@ func (x *EnvironmentCeiling) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvironmentCeiling.ProtoReflect.Descriptor instead.
 func (*EnvironmentCeiling) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{53}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *EnvironmentCeiling) GetAllowedHosts() []string {
@@ -4003,7 +4280,7 @@ type EnvironmentPreset struct {
 
 func (x *EnvironmentPreset) Reset() {
 	*x = EnvironmentPreset{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[54]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4015,7 +4292,7 @@ func (x *EnvironmentPreset) String() string {
 func (*EnvironmentPreset) ProtoMessage() {}
 
 func (x *EnvironmentPreset) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[54]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4028,7 +4305,7 @@ func (x *EnvironmentPreset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnvironmentPreset.ProtoReflect.Descriptor instead.
 func (*EnvironmentPreset) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{54}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *EnvironmentPreset) GetHosts() []string {
@@ -4051,7 +4328,7 @@ type AgentEnvironment struct {
 
 func (x *AgentEnvironment) Reset() {
 	*x = AgentEnvironment{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[55]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4063,7 +4340,7 @@ func (x *AgentEnvironment) String() string {
 func (*AgentEnvironment) ProtoMessage() {}
 
 func (x *AgentEnvironment) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[55]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4076,7 +4353,7 @@ func (x *AgentEnvironment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentEnvironment.ProtoReflect.Descriptor instead.
 func (*AgentEnvironment) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{55}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *AgentEnvironment) GetLevel() string {
@@ -4110,7 +4387,7 @@ type GetAgentEnvironmentRequest struct {
 
 func (x *GetAgentEnvironmentRequest) Reset() {
 	*x = GetAgentEnvironmentRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[56]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4122,7 +4399,7 @@ func (x *GetAgentEnvironmentRequest) String() string {
 func (*GetAgentEnvironmentRequest) ProtoMessage() {}
 
 func (x *GetAgentEnvironmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[56]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4135,7 +4412,7 @@ func (x *GetAgentEnvironmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentEnvironmentRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentEnvironmentRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{56}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetAgentEnvironmentRequest) GetOrgId() string {
@@ -4161,7 +4438,7 @@ type GetAgentEnvironmentResponse struct {
 
 func (x *GetAgentEnvironmentResponse) Reset() {
 	*x = GetAgentEnvironmentResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[57]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4173,7 +4450,7 @@ func (x *GetAgentEnvironmentResponse) String() string {
 func (*GetAgentEnvironmentResponse) ProtoMessage() {}
 
 func (x *GetAgentEnvironmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[57]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4186,7 +4463,7 @@ func (x *GetAgentEnvironmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentEnvironmentResponse.ProtoReflect.Descriptor instead.
 func (*GetAgentEnvironmentResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{57}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *GetAgentEnvironmentResponse) GetEnvironment() *AgentEnvironment {
@@ -4210,7 +4487,7 @@ type SetAgentEnvironmentRequest struct {
 
 func (x *SetAgentEnvironmentRequest) Reset() {
 	*x = SetAgentEnvironmentRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[58]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4222,7 +4499,7 @@ func (x *SetAgentEnvironmentRequest) String() string {
 func (*SetAgentEnvironmentRequest) ProtoMessage() {}
 
 func (x *SetAgentEnvironmentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[58]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4235,7 +4512,7 @@ func (x *SetAgentEnvironmentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAgentEnvironmentRequest.ProtoReflect.Descriptor instead.
 func (*SetAgentEnvironmentRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{58}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *SetAgentEnvironmentRequest) GetOrgId() string {
@@ -4289,7 +4566,7 @@ type SetAgentEnvironmentResponse struct {
 
 func (x *SetAgentEnvironmentResponse) Reset() {
 	*x = SetAgentEnvironmentResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[59]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4301,7 +4578,7 @@ func (x *SetAgentEnvironmentResponse) String() string {
 func (*SetAgentEnvironmentResponse) ProtoMessage() {}
 
 func (x *SetAgentEnvironmentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[59]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4314,7 +4591,7 @@ func (x *SetAgentEnvironmentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAgentEnvironmentResponse.ProtoReflect.Descriptor instead.
 func (*SetAgentEnvironmentResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{59}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *SetAgentEnvironmentResponse) GetEnvironment() *AgentEnvironment {
@@ -4337,7 +4614,7 @@ type DecideAgentEnvironmentEntryRequest struct {
 
 func (x *DecideAgentEnvironmentEntryRequest) Reset() {
 	*x = DecideAgentEnvironmentEntryRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[60]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4349,7 +4626,7 @@ func (x *DecideAgentEnvironmentEntryRequest) String() string {
 func (*DecideAgentEnvironmentEntryRequest) ProtoMessage() {}
 
 func (x *DecideAgentEnvironmentEntryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[60]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4362,7 +4639,7 @@ func (x *DecideAgentEnvironmentEntryRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use DecideAgentEnvironmentEntryRequest.ProtoReflect.Descriptor instead.
 func (*DecideAgentEnvironmentEntryRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{60}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DecideAgentEnvironmentEntryRequest) GetOrgId() string {
@@ -4409,7 +4686,7 @@ type DecideAgentEnvironmentEntryResponse struct {
 
 func (x *DecideAgentEnvironmentEntryResponse) Reset() {
 	*x = DecideAgentEnvironmentEntryResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[61]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4421,7 +4698,7 @@ func (x *DecideAgentEnvironmentEntryResponse) String() string {
 func (*DecideAgentEnvironmentEntryResponse) ProtoMessage() {}
 
 func (x *DecideAgentEnvironmentEntryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[61]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4434,7 +4711,7 @@ func (x *DecideAgentEnvironmentEntryResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use DecideAgentEnvironmentEntryResponse.ProtoReflect.Descriptor instead.
 func (*DecideAgentEnvironmentEntryResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{61}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *DecideAgentEnvironmentEntryResponse) GetEnvironment() *AgentEnvironment {
@@ -4456,7 +4733,7 @@ type RevokeAgentEnvironmentEntryRequest struct {
 
 func (x *RevokeAgentEnvironmentEntryRequest) Reset() {
 	*x = RevokeAgentEnvironmentEntryRequest{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[62]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4468,7 +4745,7 @@ func (x *RevokeAgentEnvironmentEntryRequest) String() string {
 func (*RevokeAgentEnvironmentEntryRequest) ProtoMessage() {}
 
 func (x *RevokeAgentEnvironmentEntryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[62]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4481,7 +4758,7 @@ func (x *RevokeAgentEnvironmentEntryRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RevokeAgentEnvironmentEntryRequest.ProtoReflect.Descriptor instead.
 func (*RevokeAgentEnvironmentEntryRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{62}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RevokeAgentEnvironmentEntryRequest) GetOrgId() string {
@@ -4521,7 +4798,7 @@ type RevokeAgentEnvironmentEntryResponse struct {
 
 func (x *RevokeAgentEnvironmentEntryResponse) Reset() {
 	*x = RevokeAgentEnvironmentEntryResponse{}
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[63]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4533,7 +4810,7 @@ func (x *RevokeAgentEnvironmentEntryResponse) String() string {
 func (*RevokeAgentEnvironmentEntryResponse) ProtoMessage() {}
 
 func (x *RevokeAgentEnvironmentEntryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[63]
+	mi := &file_koinon_agent_v1alpha1_agent_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4546,7 +4823,7 @@ func (x *RevokeAgentEnvironmentEntryResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use RevokeAgentEnvironmentEntryResponse.ProtoReflect.Descriptor instead.
 func (*RevokeAgentEnvironmentEntryResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{63}
+	return file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *RevokeAgentEnvironmentEntryResponse) GetEnvironment() *AgentEnvironment {
@@ -4755,7 +5032,25 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
 	"trigger_id\x18\x03 \x01(\tR\ttriggerId\"2\n" +
 	"\x17RunAgentTriggerResponse\x12\x17\n" +
-	"\atask_id\x18\x01 \x01(\tR\x06taskId\"n\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\"P\n" +
+	"\x1cListAgentTriggerHoldsRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
+	"\bagent_id\x18\x02 \x01(\tR\aagentId\"\xc7\x01\n" +
+	"\vTriggerHold\x12\x1d\n" +
+	"\n" +
+	"trigger_id\x18\x01 \x01(\tR\ttriggerId\x12\"\n" +
+	"\rmcp_server_id\x18\x02 \x01(\tR\vmcpServerId\x12&\n" +
+	"\x0fmcp_server_name\x18\x03 \x01(\tR\rmcpServerName\x123\n" +
+	"\aheld_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06heldAt\x12\x18\n" +
+	"\askipped\x18\x05 \x01(\x05R\askipped\"Y\n" +
+	"\x1dListAgentTriggerHoldsResponse\x128\n" +
+	"\x05holds\x18\x01 \x03(\v2\".koinon.agent.v1alpha1.TriggerHoldR\x05holds\"q\n" +
+	"\x1eReleaseAgentTriggerHoldRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
+	"\bagent_id\x18\x02 \x01(\tR\aagentId\x12\x1d\n" +
+	"\n" +
+	"trigger_id\x18\x03 \x01(\tR\ttriggerId\"!\n" +
+	"\x1fReleaseAgentTriggerHoldResponse\"n\n" +
 	"\x19ListAgentSummariesRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -4901,7 +5196,7 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x12MODEL_SOURCE_AGENT\x10\x01\x12\x18\n" +
 	"\x14MODEL_SOURCE_VERSION\x10\x02\x12\x1c\n" +
 	"\x18MODEL_SOURCE_ORG_DEFAULT\x10\x03\x12\x15\n" +
-	"\x11MODEL_SOURCE_NONE\x10\x042\xf0\x16\n" +
+	"\x11MODEL_SOURCE_NONE\x10\x042\x80\x19\n" +
 	"\fAgentService\x12\x88\x01\n" +
 	"\x17CreateAgentFromTemplate\x125.koinon.agent.v1alpha1.CreateAgentFromTemplateRequest\x1a6.koinon.agent.v1alpha1.CreateAgentFromTemplateResponse\x12`\n" +
 	"\bGetAgent\x12&.koinon.agent.v1alpha1.GetAgentRequest\x1a'.koinon.agent.v1alpha1.GetAgentResponse\"\x03\x90\x02\x01\x12f\n" +
@@ -4921,7 +5216,9 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x13SetAgentEnvironment\x121.koinon.agent.v1alpha1.SetAgentEnvironmentRequest\x1a2.koinon.agent.v1alpha1.SetAgentEnvironmentResponse\x12\x94\x01\n" +
 	"\x1bDecideAgentEnvironmentEntry\x129.koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest\x1a:.koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse\x12\x94\x01\n" +
 	"\x1bRevokeAgentEnvironmentEntry\x129.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest\x1a:.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse\x12p\n" +
-	"\x0fRunAgentTrigger\x12-.koinon.agent.v1alpha1.RunAgentTriggerRequest\x1a..koinon.agent.v1alpha1.RunAgentTriggerResponse\x12g\n" +
+	"\x0fRunAgentTrigger\x12-.koinon.agent.v1alpha1.RunAgentTriggerRequest\x1a..koinon.agent.v1alpha1.RunAgentTriggerResponse\x12\x82\x01\n" +
+	"\x15ListAgentTriggerHolds\x123.koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest\x1a4.koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse\x12\x88\x01\n" +
+	"\x17ReleaseAgentTriggerHold\x125.koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest\x1a6.koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse\x12g\n" +
 	"\fArchiveAgent\x12*.koinon.agent.v1alpha1.ArchiveAgentRequest\x1a+.koinon.agent.v1alpha1.ArchiveAgentResponse\x12\x8e\x01\n" +
 	"\x19ArchiveAgentWithoutBackup\x127.koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest\x1a8.koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse\x12~\n" +
 	"\x12ListAgentSummaries\x120.koinon.agent.v1alpha1.ListAgentSummariesRequest\x1a1.koinon.agent.v1alpha1.ListAgentSummariesResponse\"\x03\x90\x02\x01\x12v\n" +
@@ -4942,7 +5239,7 @@ func file_koinon_agent_v1alpha1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_koinon_agent_v1alpha1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_koinon_agent_v1alpha1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 65)
+var file_koinon_agent_v1alpha1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
 var file_koinon_agent_v1alpha1_agent_proto_goTypes = []any{
 	(AgentStatus)(0),                            // 0: koinon.agent.v1alpha1.AgentStatus
 	(ModelSource)(0),                            // 1: koinon.agent.v1alpha1.ModelSource
@@ -4987,165 +5284,176 @@ var file_koinon_agent_v1alpha1_agent_proto_goTypes = []any{
 	(*SetAgentToolSurfaceResponse)(nil),         // 40: koinon.agent.v1alpha1.SetAgentToolSurfaceResponse
 	(*RunAgentTriggerRequest)(nil),              // 41: koinon.agent.v1alpha1.RunAgentTriggerRequest
 	(*RunAgentTriggerResponse)(nil),             // 42: koinon.agent.v1alpha1.RunAgentTriggerResponse
-	(*ListAgentSummariesRequest)(nil),           // 43: koinon.agent.v1alpha1.ListAgentSummariesRequest
-	(*ListAgentSummariesResponse)(nil),          // 44: koinon.agent.v1alpha1.ListAgentSummariesResponse
-	(*AgentSummary)(nil),                        // 45: koinon.agent.v1alpha1.AgentSummary
-	(*SetAgentPlacementRequest)(nil),            // 46: koinon.agent.v1alpha1.SetAgentPlacementRequest
-	(*SetAgentPlacementResponse)(nil),           // 47: koinon.agent.v1alpha1.SetAgentPlacementResponse
-	(*AgentDefinition)(nil),                     // 48: koinon.agent.v1alpha1.AgentDefinition
-	(*CreateAgentRequest)(nil),                  // 49: koinon.agent.v1alpha1.CreateAgentRequest
-	(*CreateAgentResponse)(nil),                 // 50: koinon.agent.v1alpha1.CreateAgentResponse
-	(*UpdateAgentRequest)(nil),                  // 51: koinon.agent.v1alpha1.UpdateAgentRequest
-	(*UpdateAgentResponse)(nil),                 // 52: koinon.agent.v1alpha1.UpdateAgentResponse
-	(*EnvironmentVar)(nil),                      // 53: koinon.agent.v1alpha1.EnvironmentVar
-	(*EnvironmentEntry)(nil),                    // 54: koinon.agent.v1alpha1.EnvironmentEntry
-	(*EnvironmentCeiling)(nil),                  // 55: koinon.agent.v1alpha1.EnvironmentCeiling
-	(*EnvironmentPreset)(nil),                   // 56: koinon.agent.v1alpha1.EnvironmentPreset
-	(*AgentEnvironment)(nil),                    // 57: koinon.agent.v1alpha1.AgentEnvironment
-	(*GetAgentEnvironmentRequest)(nil),          // 58: koinon.agent.v1alpha1.GetAgentEnvironmentRequest
-	(*GetAgentEnvironmentResponse)(nil),         // 59: koinon.agent.v1alpha1.GetAgentEnvironmentResponse
-	(*SetAgentEnvironmentRequest)(nil),          // 60: koinon.agent.v1alpha1.SetAgentEnvironmentRequest
-	(*SetAgentEnvironmentResponse)(nil),         // 61: koinon.agent.v1alpha1.SetAgentEnvironmentResponse
-	(*DecideAgentEnvironmentEntryRequest)(nil),  // 62: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest
-	(*DecideAgentEnvironmentEntryResponse)(nil), // 63: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
-	(*RevokeAgentEnvironmentEntryRequest)(nil),  // 64: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
-	(*RevokeAgentEnvironmentEntryResponse)(nil), // 65: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
-	nil,                           // 66: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
-	(v1alpha1.Flavor)(0),          // 67: koinon.template.v1alpha1.Flavor
-	(*v1alpha1.Grant)(nil),        // 68: koinon.template.v1alpha1.Grant
-	(*v1alpha1.RunLimits)(nil),    // 69: koinon.template.v1alpha1.RunLimits
-	(*timestamppb.Timestamp)(nil), // 70: google.protobuf.Timestamp
-	(*v1alpha1.Trigger)(nil),      // 71: koinon.template.v1alpha1.Trigger
-	(v1alpha11.RunState)(0),       // 72: koinon.run.v1alpha1.RunState
-	(*fieldmaskpb.FieldMask)(nil), // 73: google.protobuf.FieldMask
+	(*ListAgentTriggerHoldsRequest)(nil),        // 43: koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest
+	(*TriggerHold)(nil),                         // 44: koinon.agent.v1alpha1.TriggerHold
+	(*ListAgentTriggerHoldsResponse)(nil),       // 45: koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse
+	(*ReleaseAgentTriggerHoldRequest)(nil),      // 46: koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest
+	(*ReleaseAgentTriggerHoldResponse)(nil),     // 47: koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse
+	(*ListAgentSummariesRequest)(nil),           // 48: koinon.agent.v1alpha1.ListAgentSummariesRequest
+	(*ListAgentSummariesResponse)(nil),          // 49: koinon.agent.v1alpha1.ListAgentSummariesResponse
+	(*AgentSummary)(nil),                        // 50: koinon.agent.v1alpha1.AgentSummary
+	(*SetAgentPlacementRequest)(nil),            // 51: koinon.agent.v1alpha1.SetAgentPlacementRequest
+	(*SetAgentPlacementResponse)(nil),           // 52: koinon.agent.v1alpha1.SetAgentPlacementResponse
+	(*AgentDefinition)(nil),                     // 53: koinon.agent.v1alpha1.AgentDefinition
+	(*CreateAgentRequest)(nil),                  // 54: koinon.agent.v1alpha1.CreateAgentRequest
+	(*CreateAgentResponse)(nil),                 // 55: koinon.agent.v1alpha1.CreateAgentResponse
+	(*UpdateAgentRequest)(nil),                  // 56: koinon.agent.v1alpha1.UpdateAgentRequest
+	(*UpdateAgentResponse)(nil),                 // 57: koinon.agent.v1alpha1.UpdateAgentResponse
+	(*EnvironmentVar)(nil),                      // 58: koinon.agent.v1alpha1.EnvironmentVar
+	(*EnvironmentEntry)(nil),                    // 59: koinon.agent.v1alpha1.EnvironmentEntry
+	(*EnvironmentCeiling)(nil),                  // 60: koinon.agent.v1alpha1.EnvironmentCeiling
+	(*EnvironmentPreset)(nil),                   // 61: koinon.agent.v1alpha1.EnvironmentPreset
+	(*AgentEnvironment)(nil),                    // 62: koinon.agent.v1alpha1.AgentEnvironment
+	(*GetAgentEnvironmentRequest)(nil),          // 63: koinon.agent.v1alpha1.GetAgentEnvironmentRequest
+	(*GetAgentEnvironmentResponse)(nil),         // 64: koinon.agent.v1alpha1.GetAgentEnvironmentResponse
+	(*SetAgentEnvironmentRequest)(nil),          // 65: koinon.agent.v1alpha1.SetAgentEnvironmentRequest
+	(*SetAgentEnvironmentResponse)(nil),         // 66: koinon.agent.v1alpha1.SetAgentEnvironmentResponse
+	(*DecideAgentEnvironmentEntryRequest)(nil),  // 67: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest
+	(*DecideAgentEnvironmentEntryResponse)(nil), // 68: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
+	(*RevokeAgentEnvironmentEntryRequest)(nil),  // 69: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
+	(*RevokeAgentEnvironmentEntryResponse)(nil), // 70: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
+	nil,                           // 71: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
+	(v1alpha1.Flavor)(0),          // 72: koinon.template.v1alpha1.Flavor
+	(*v1alpha1.Grant)(nil),        // 73: koinon.template.v1alpha1.Grant
+	(*v1alpha1.RunLimits)(nil),    // 74: koinon.template.v1alpha1.RunLimits
+	(*timestamppb.Timestamp)(nil), // 75: google.protobuf.Timestamp
+	(*v1alpha1.Trigger)(nil),      // 76: koinon.template.v1alpha1.Trigger
+	(v1alpha11.RunState)(0),       // 77: koinon.run.v1alpha1.RunState
+	(*fieldmaskpb.FieldMask)(nil), // 78: google.protobuf.FieldMask
 }
 var file_koinon_agent_v1alpha1_agent_proto_depIdxs = []int32{
-	0,  // 0: koinon.agent.v1alpha1.Agent.status:type_name -> koinon.agent.v1alpha1.AgentStatus
-	67, // 1: koinon.agent.v1alpha1.Agent.flavor:type_name -> koinon.template.v1alpha1.Flavor
-	68, // 2: koinon.agent.v1alpha1.Agent.proposed_grants:type_name -> koinon.template.v1alpha1.Grant
-	68, // 3: koinon.agent.v1alpha1.Agent.approved_grants:type_name -> koinon.template.v1alpha1.Grant
-	69, // 4: koinon.agent.v1alpha1.Agent.run_limits:type_name -> koinon.template.v1alpha1.RunLimits
-	70, // 5: koinon.agent.v1alpha1.Agent.created_at:type_name -> google.protobuf.Timestamp
-	70, // 6: koinon.agent.v1alpha1.Agent.activated_at:type_name -> google.protobuf.Timestamp
-	70, // 7: koinon.agent.v1alpha1.Agent.archived_at:type_name -> google.protobuf.Timestamp
-	70, // 8: koinon.agent.v1alpha1.Agent.unhealthy_at:type_name -> google.protobuf.Timestamp
-	71, // 9: koinon.agent.v1alpha1.Agent.proposed_triggers:type_name -> koinon.template.v1alpha1.Trigger
-	71, // 10: koinon.agent.v1alpha1.Agent.approved_triggers:type_name -> koinon.template.v1alpha1.Trigger
-	70, // 11: koinon.agent.v1alpha1.Agent.sandbox_archived_at:type_name -> google.protobuf.Timestamp
-	29, // 12: koinon.agent.v1alpha1.Agent.sandbox_resources:type_name -> koinon.agent.v1alpha1.SandboxResources
-	3,  // 13: koinon.agent.v1alpha1.Agent.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
-	67, // 14: koinon.agent.v1alpha1.CreateAgentFromTemplateRequest.flavor:type_name -> koinon.template.v1alpha1.Flavor
-	5,  // 15: koinon.agent.v1alpha1.CreateAgentFromTemplateRequest.grants:type_name -> koinon.agent.v1alpha1.GrantBinding
-	2,  // 16: koinon.agent.v1alpha1.CreateAgentFromTemplateResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 17: koinon.agent.v1alpha1.GetAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 18: koinon.agent.v1alpha1.ListAgentsResponse.agents:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 19: koinon.agent.v1alpha1.ActivateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 20: koinon.agent.v1alpha1.ResumeAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 21: koinon.agent.v1alpha1.ArchiveAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 22: koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	71, // 23: koinon.agent.v1alpha1.SetAgentTriggersRequest.triggers:type_name -> koinon.template.v1alpha1.Trigger
-	2,  // 24: koinon.agent.v1alpha1.SetAgentTriggersResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	1,  // 25: koinon.agent.v1alpha1.GetAgentModelResponse.source:type_name -> koinon.agent.v1alpha1.ModelSource
-	22, // 26: koinon.agent.v1alpha1.GetAgentModelResponse.available:type_name -> koinon.agent.v1alpha1.ServedModel
-	24, // 27: koinon.agent.v1alpha1.GetAgentModelResponse.thinking:type_name -> koinon.agent.v1alpha1.ThinkingState
-	23, // 28: koinon.agent.v1alpha1.SetAgentModelResponse.model:type_name -> koinon.agent.v1alpha1.GetAgentModelResponse
-	23, // 29: koinon.agent.v1alpha1.SetAgentThinkingResponse.model:type_name -> koinon.agent.v1alpha1.GetAgentModelResponse
-	30, // 30: koinon.agent.v1alpha1.SandboxBounds.cpu_request:type_name -> koinon.agent.v1alpha1.SandboxRange
-	30, // 31: koinon.agent.v1alpha1.SandboxBounds.cpu_limit:type_name -> koinon.agent.v1alpha1.SandboxRange
-	30, // 32: koinon.agent.v1alpha1.SandboxBounds.memory_request:type_name -> koinon.agent.v1alpha1.SandboxRange
-	30, // 33: koinon.agent.v1alpha1.SandboxBounds.memory_limit:type_name -> koinon.agent.v1alpha1.SandboxRange
-	29, // 34: koinon.agent.v1alpha1.SandboxResourcesState.override:type_name -> koinon.agent.v1alpha1.SandboxResources
-	29, // 35: koinon.agent.v1alpha1.SandboxResourcesState.template:type_name -> koinon.agent.v1alpha1.SandboxResources
-	29, // 36: koinon.agent.v1alpha1.SandboxResourcesState.effective:type_name -> koinon.agent.v1alpha1.SandboxResources
-	31, // 37: koinon.agent.v1alpha1.SandboxResourcesState.bounds:type_name -> koinon.agent.v1alpha1.SandboxBounds
-	33, // 38: koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse.state:type_name -> koinon.agent.v1alpha1.SandboxResourcesState
-	29, // 39: koinon.agent.v1alpha1.SetAgentSandboxResourcesRequest.resources:type_name -> koinon.agent.v1alpha1.SandboxResources
-	33, // 40: koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse.state:type_name -> koinon.agent.v1alpha1.SandboxResourcesState
-	2,  // 41: koinon.agent.v1alpha1.SetAgentKeepWarmResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	2,  // 42: koinon.agent.v1alpha1.SetAgentToolSurfaceResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	45, // 43: koinon.agent.v1alpha1.ListAgentSummariesResponse.agents:type_name -> koinon.agent.v1alpha1.AgentSummary
-	70, // 44: koinon.agent.v1alpha1.ListAgentSummariesResponse.day_start:type_name -> google.protobuf.Timestamp
-	0,  // 45: koinon.agent.v1alpha1.AgentSummary.status:type_name -> koinon.agent.v1alpha1.AgentStatus
-	3,  // 46: koinon.agent.v1alpha1.AgentSummary.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
-	70, // 47: koinon.agent.v1alpha1.AgentSummary.created_at:type_name -> google.protobuf.Timestamp
-	70, // 48: koinon.agent.v1alpha1.AgentSummary.unhealthy_at:type_name -> google.protobuf.Timestamp
-	72, // 49: koinon.agent.v1alpha1.AgentSummary.last_run_state:type_name -> koinon.run.v1alpha1.RunState
-	70, // 50: koinon.agent.v1alpha1.AgentSummary.last_run_at:type_name -> google.protobuf.Timestamp
-	70, // 51: koinon.agent.v1alpha1.AgentSummary.next_scheduled_at:type_name -> google.protobuf.Timestamp
-	3,  // 52: koinon.agent.v1alpha1.SetAgentPlacementRequest.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
-	2,  // 53: koinon.agent.v1alpha1.SetAgentPlacementResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	68, // 54: koinon.agent.v1alpha1.AgentDefinition.grants:type_name -> koinon.template.v1alpha1.Grant
-	71, // 55: koinon.agent.v1alpha1.AgentDefinition.triggers:type_name -> koinon.template.v1alpha1.Trigger
-	69, // 56: koinon.agent.v1alpha1.AgentDefinition.run_limits:type_name -> koinon.template.v1alpha1.RunLimits
-	48, // 57: koinon.agent.v1alpha1.CreateAgentRequest.definition:type_name -> koinon.agent.v1alpha1.AgentDefinition
-	2,  // 58: koinon.agent.v1alpha1.CreateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	48, // 59: koinon.agent.v1alpha1.UpdateAgentRequest.definition:type_name -> koinon.agent.v1alpha1.AgentDefinition
-	73, // 60: koinon.agent.v1alpha1.UpdateAgentRequest.update_mask:type_name -> google.protobuf.FieldMask
-	2,  // 61: koinon.agent.v1alpha1.UpdateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
-	70, // 62: koinon.agent.v1alpha1.EnvironmentEntry.expires_at:type_name -> google.protobuf.Timestamp
-	70, // 63: koinon.agent.v1alpha1.EnvironmentEntry.created_at:type_name -> google.protobuf.Timestamp
-	66, // 64: koinon.agent.v1alpha1.EnvironmentCeiling.presets:type_name -> koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
-	54, // 65: koinon.agent.v1alpha1.AgentEnvironment.entries:type_name -> koinon.agent.v1alpha1.EnvironmentEntry
-	55, // 66: koinon.agent.v1alpha1.AgentEnvironment.ceiling:type_name -> koinon.agent.v1alpha1.EnvironmentCeiling
-	57, // 67: koinon.agent.v1alpha1.GetAgentEnvironmentResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
-	53, // 68: koinon.agent.v1alpha1.SetAgentEnvironmentRequest.env:type_name -> koinon.agent.v1alpha1.EnvironmentVar
-	57, // 69: koinon.agent.v1alpha1.SetAgentEnvironmentResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
-	57, // 70: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
-	57, // 71: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
-	56, // 72: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry.value:type_name -> koinon.agent.v1alpha1.EnvironmentPreset
-	4,  // 73: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:input_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateRequest
-	7,  // 74: koinon.agent.v1alpha1.AgentService.GetAgent:input_type -> koinon.agent.v1alpha1.GetAgentRequest
-	9,  // 75: koinon.agent.v1alpha1.AgentService.ListAgents:input_type -> koinon.agent.v1alpha1.ListAgentsRequest
-	11, // 76: koinon.agent.v1alpha1.AgentService.ActivateAgent:input_type -> koinon.agent.v1alpha1.ActivateAgentRequest
-	19, // 77: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:input_type -> koinon.agent.v1alpha1.SetAgentTriggersRequest
-	13, // 78: koinon.agent.v1alpha1.AgentService.ResumeAgent:input_type -> koinon.agent.v1alpha1.ResumeAgentRequest
-	21, // 79: koinon.agent.v1alpha1.AgentService.GetAgentModel:input_type -> koinon.agent.v1alpha1.GetAgentModelRequest
-	25, // 80: koinon.agent.v1alpha1.AgentService.SetAgentModel:input_type -> koinon.agent.v1alpha1.SetAgentModelRequest
-	27, // 81: koinon.agent.v1alpha1.AgentService.SetAgentThinking:input_type -> koinon.agent.v1alpha1.SetAgentThinkingRequest
-	37, // 82: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:input_type -> koinon.agent.v1alpha1.SetAgentKeepWarmRequest
-	39, // 83: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:input_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceRequest
-	32, // 84: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:input_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesRequest
-	35, // 85: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:input_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesRequest
-	58, // 86: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:input_type -> koinon.agent.v1alpha1.GetAgentEnvironmentRequest
-	60, // 87: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:input_type -> koinon.agent.v1alpha1.SetAgentEnvironmentRequest
-	62, // 88: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest
-	64, // 89: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
-	41, // 90: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:input_type -> koinon.agent.v1alpha1.RunAgentTriggerRequest
-	15, // 91: koinon.agent.v1alpha1.AgentService.ArchiveAgent:input_type -> koinon.agent.v1alpha1.ArchiveAgentRequest
-	17, // 92: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:input_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest
-	43, // 93: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:input_type -> koinon.agent.v1alpha1.ListAgentSummariesRequest
-	46, // 94: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:input_type -> koinon.agent.v1alpha1.SetAgentPlacementRequest
-	49, // 95: koinon.agent.v1alpha1.AgentService.CreateAgent:input_type -> koinon.agent.v1alpha1.CreateAgentRequest
-	51, // 96: koinon.agent.v1alpha1.AgentService.UpdateAgent:input_type -> koinon.agent.v1alpha1.UpdateAgentRequest
-	6,  // 97: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:output_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateResponse
-	8,  // 98: koinon.agent.v1alpha1.AgentService.GetAgent:output_type -> koinon.agent.v1alpha1.GetAgentResponse
-	10, // 99: koinon.agent.v1alpha1.AgentService.ListAgents:output_type -> koinon.agent.v1alpha1.ListAgentsResponse
-	12, // 100: koinon.agent.v1alpha1.AgentService.ActivateAgent:output_type -> koinon.agent.v1alpha1.ActivateAgentResponse
-	20, // 101: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:output_type -> koinon.agent.v1alpha1.SetAgentTriggersResponse
-	14, // 102: koinon.agent.v1alpha1.AgentService.ResumeAgent:output_type -> koinon.agent.v1alpha1.ResumeAgentResponse
-	23, // 103: koinon.agent.v1alpha1.AgentService.GetAgentModel:output_type -> koinon.agent.v1alpha1.GetAgentModelResponse
-	26, // 104: koinon.agent.v1alpha1.AgentService.SetAgentModel:output_type -> koinon.agent.v1alpha1.SetAgentModelResponse
-	28, // 105: koinon.agent.v1alpha1.AgentService.SetAgentThinking:output_type -> koinon.agent.v1alpha1.SetAgentThinkingResponse
-	38, // 106: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:output_type -> koinon.agent.v1alpha1.SetAgentKeepWarmResponse
-	40, // 107: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:output_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceResponse
-	34, // 108: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse
-	36, // 109: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse
-	59, // 110: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:output_type -> koinon.agent.v1alpha1.GetAgentEnvironmentResponse
-	61, // 111: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:output_type -> koinon.agent.v1alpha1.SetAgentEnvironmentResponse
-	63, // 112: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
-	65, // 113: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
-	42, // 114: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:output_type -> koinon.agent.v1alpha1.RunAgentTriggerResponse
-	16, // 115: koinon.agent.v1alpha1.AgentService.ArchiveAgent:output_type -> koinon.agent.v1alpha1.ArchiveAgentResponse
-	18, // 116: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:output_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse
-	44, // 117: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:output_type -> koinon.agent.v1alpha1.ListAgentSummariesResponse
-	47, // 118: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:output_type -> koinon.agent.v1alpha1.SetAgentPlacementResponse
-	50, // 119: koinon.agent.v1alpha1.AgentService.CreateAgent:output_type -> koinon.agent.v1alpha1.CreateAgentResponse
-	52, // 120: koinon.agent.v1alpha1.AgentService.UpdateAgent:output_type -> koinon.agent.v1alpha1.UpdateAgentResponse
-	97, // [97:121] is the sub-list for method output_type
-	73, // [73:97] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	0,   // 0: koinon.agent.v1alpha1.Agent.status:type_name -> koinon.agent.v1alpha1.AgentStatus
+	72,  // 1: koinon.agent.v1alpha1.Agent.flavor:type_name -> koinon.template.v1alpha1.Flavor
+	73,  // 2: koinon.agent.v1alpha1.Agent.proposed_grants:type_name -> koinon.template.v1alpha1.Grant
+	73,  // 3: koinon.agent.v1alpha1.Agent.approved_grants:type_name -> koinon.template.v1alpha1.Grant
+	74,  // 4: koinon.agent.v1alpha1.Agent.run_limits:type_name -> koinon.template.v1alpha1.RunLimits
+	75,  // 5: koinon.agent.v1alpha1.Agent.created_at:type_name -> google.protobuf.Timestamp
+	75,  // 6: koinon.agent.v1alpha1.Agent.activated_at:type_name -> google.protobuf.Timestamp
+	75,  // 7: koinon.agent.v1alpha1.Agent.archived_at:type_name -> google.protobuf.Timestamp
+	75,  // 8: koinon.agent.v1alpha1.Agent.unhealthy_at:type_name -> google.protobuf.Timestamp
+	76,  // 9: koinon.agent.v1alpha1.Agent.proposed_triggers:type_name -> koinon.template.v1alpha1.Trigger
+	76,  // 10: koinon.agent.v1alpha1.Agent.approved_triggers:type_name -> koinon.template.v1alpha1.Trigger
+	75,  // 11: koinon.agent.v1alpha1.Agent.sandbox_archived_at:type_name -> google.protobuf.Timestamp
+	29,  // 12: koinon.agent.v1alpha1.Agent.sandbox_resources:type_name -> koinon.agent.v1alpha1.SandboxResources
+	3,   // 13: koinon.agent.v1alpha1.Agent.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
+	72,  // 14: koinon.agent.v1alpha1.CreateAgentFromTemplateRequest.flavor:type_name -> koinon.template.v1alpha1.Flavor
+	5,   // 15: koinon.agent.v1alpha1.CreateAgentFromTemplateRequest.grants:type_name -> koinon.agent.v1alpha1.GrantBinding
+	2,   // 16: koinon.agent.v1alpha1.CreateAgentFromTemplateResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 17: koinon.agent.v1alpha1.GetAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 18: koinon.agent.v1alpha1.ListAgentsResponse.agents:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 19: koinon.agent.v1alpha1.ActivateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 20: koinon.agent.v1alpha1.ResumeAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 21: koinon.agent.v1alpha1.ArchiveAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 22: koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	76,  // 23: koinon.agent.v1alpha1.SetAgentTriggersRequest.triggers:type_name -> koinon.template.v1alpha1.Trigger
+	2,   // 24: koinon.agent.v1alpha1.SetAgentTriggersResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	1,   // 25: koinon.agent.v1alpha1.GetAgentModelResponse.source:type_name -> koinon.agent.v1alpha1.ModelSource
+	22,  // 26: koinon.agent.v1alpha1.GetAgentModelResponse.available:type_name -> koinon.agent.v1alpha1.ServedModel
+	24,  // 27: koinon.agent.v1alpha1.GetAgentModelResponse.thinking:type_name -> koinon.agent.v1alpha1.ThinkingState
+	23,  // 28: koinon.agent.v1alpha1.SetAgentModelResponse.model:type_name -> koinon.agent.v1alpha1.GetAgentModelResponse
+	23,  // 29: koinon.agent.v1alpha1.SetAgentThinkingResponse.model:type_name -> koinon.agent.v1alpha1.GetAgentModelResponse
+	30,  // 30: koinon.agent.v1alpha1.SandboxBounds.cpu_request:type_name -> koinon.agent.v1alpha1.SandboxRange
+	30,  // 31: koinon.agent.v1alpha1.SandboxBounds.cpu_limit:type_name -> koinon.agent.v1alpha1.SandboxRange
+	30,  // 32: koinon.agent.v1alpha1.SandboxBounds.memory_request:type_name -> koinon.agent.v1alpha1.SandboxRange
+	30,  // 33: koinon.agent.v1alpha1.SandboxBounds.memory_limit:type_name -> koinon.agent.v1alpha1.SandboxRange
+	29,  // 34: koinon.agent.v1alpha1.SandboxResourcesState.override:type_name -> koinon.agent.v1alpha1.SandboxResources
+	29,  // 35: koinon.agent.v1alpha1.SandboxResourcesState.template:type_name -> koinon.agent.v1alpha1.SandboxResources
+	29,  // 36: koinon.agent.v1alpha1.SandboxResourcesState.effective:type_name -> koinon.agent.v1alpha1.SandboxResources
+	31,  // 37: koinon.agent.v1alpha1.SandboxResourcesState.bounds:type_name -> koinon.agent.v1alpha1.SandboxBounds
+	33,  // 38: koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse.state:type_name -> koinon.agent.v1alpha1.SandboxResourcesState
+	29,  // 39: koinon.agent.v1alpha1.SetAgentSandboxResourcesRequest.resources:type_name -> koinon.agent.v1alpha1.SandboxResources
+	33,  // 40: koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse.state:type_name -> koinon.agent.v1alpha1.SandboxResourcesState
+	2,   // 41: koinon.agent.v1alpha1.SetAgentKeepWarmResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	2,   // 42: koinon.agent.v1alpha1.SetAgentToolSurfaceResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	75,  // 43: koinon.agent.v1alpha1.TriggerHold.held_at:type_name -> google.protobuf.Timestamp
+	44,  // 44: koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse.holds:type_name -> koinon.agent.v1alpha1.TriggerHold
+	50,  // 45: koinon.agent.v1alpha1.ListAgentSummariesResponse.agents:type_name -> koinon.agent.v1alpha1.AgentSummary
+	75,  // 46: koinon.agent.v1alpha1.ListAgentSummariesResponse.day_start:type_name -> google.protobuf.Timestamp
+	0,   // 47: koinon.agent.v1alpha1.AgentSummary.status:type_name -> koinon.agent.v1alpha1.AgentStatus
+	3,   // 48: koinon.agent.v1alpha1.AgentSummary.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
+	75,  // 49: koinon.agent.v1alpha1.AgentSummary.created_at:type_name -> google.protobuf.Timestamp
+	75,  // 50: koinon.agent.v1alpha1.AgentSummary.unhealthy_at:type_name -> google.protobuf.Timestamp
+	77,  // 51: koinon.agent.v1alpha1.AgentSummary.last_run_state:type_name -> koinon.run.v1alpha1.RunState
+	75,  // 52: koinon.agent.v1alpha1.AgentSummary.last_run_at:type_name -> google.protobuf.Timestamp
+	75,  // 53: koinon.agent.v1alpha1.AgentSummary.next_scheduled_at:type_name -> google.protobuf.Timestamp
+	3,   // 54: koinon.agent.v1alpha1.SetAgentPlacementRequest.reports_to:type_name -> koinon.agent.v1alpha1.AgentReportsTo
+	2,   // 55: koinon.agent.v1alpha1.SetAgentPlacementResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	73,  // 56: koinon.agent.v1alpha1.AgentDefinition.grants:type_name -> koinon.template.v1alpha1.Grant
+	76,  // 57: koinon.agent.v1alpha1.AgentDefinition.triggers:type_name -> koinon.template.v1alpha1.Trigger
+	74,  // 58: koinon.agent.v1alpha1.AgentDefinition.run_limits:type_name -> koinon.template.v1alpha1.RunLimits
+	53,  // 59: koinon.agent.v1alpha1.CreateAgentRequest.definition:type_name -> koinon.agent.v1alpha1.AgentDefinition
+	2,   // 60: koinon.agent.v1alpha1.CreateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	53,  // 61: koinon.agent.v1alpha1.UpdateAgentRequest.definition:type_name -> koinon.agent.v1alpha1.AgentDefinition
+	78,  // 62: koinon.agent.v1alpha1.UpdateAgentRequest.update_mask:type_name -> google.protobuf.FieldMask
+	2,   // 63: koinon.agent.v1alpha1.UpdateAgentResponse.agent:type_name -> koinon.agent.v1alpha1.Agent
+	75,  // 64: koinon.agent.v1alpha1.EnvironmentEntry.expires_at:type_name -> google.protobuf.Timestamp
+	75,  // 65: koinon.agent.v1alpha1.EnvironmentEntry.created_at:type_name -> google.protobuf.Timestamp
+	71,  // 66: koinon.agent.v1alpha1.EnvironmentCeiling.presets:type_name -> koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
+	59,  // 67: koinon.agent.v1alpha1.AgentEnvironment.entries:type_name -> koinon.agent.v1alpha1.EnvironmentEntry
+	60,  // 68: koinon.agent.v1alpha1.AgentEnvironment.ceiling:type_name -> koinon.agent.v1alpha1.EnvironmentCeiling
+	62,  // 69: koinon.agent.v1alpha1.GetAgentEnvironmentResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
+	58,  // 70: koinon.agent.v1alpha1.SetAgentEnvironmentRequest.env:type_name -> koinon.agent.v1alpha1.EnvironmentVar
+	62,  // 71: koinon.agent.v1alpha1.SetAgentEnvironmentResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
+	62,  // 72: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
+	62,  // 73: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse.environment:type_name -> koinon.agent.v1alpha1.AgentEnvironment
+	61,  // 74: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry.value:type_name -> koinon.agent.v1alpha1.EnvironmentPreset
+	4,   // 75: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:input_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateRequest
+	7,   // 76: koinon.agent.v1alpha1.AgentService.GetAgent:input_type -> koinon.agent.v1alpha1.GetAgentRequest
+	9,   // 77: koinon.agent.v1alpha1.AgentService.ListAgents:input_type -> koinon.agent.v1alpha1.ListAgentsRequest
+	11,  // 78: koinon.agent.v1alpha1.AgentService.ActivateAgent:input_type -> koinon.agent.v1alpha1.ActivateAgentRequest
+	19,  // 79: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:input_type -> koinon.agent.v1alpha1.SetAgentTriggersRequest
+	13,  // 80: koinon.agent.v1alpha1.AgentService.ResumeAgent:input_type -> koinon.agent.v1alpha1.ResumeAgentRequest
+	21,  // 81: koinon.agent.v1alpha1.AgentService.GetAgentModel:input_type -> koinon.agent.v1alpha1.GetAgentModelRequest
+	25,  // 82: koinon.agent.v1alpha1.AgentService.SetAgentModel:input_type -> koinon.agent.v1alpha1.SetAgentModelRequest
+	27,  // 83: koinon.agent.v1alpha1.AgentService.SetAgentThinking:input_type -> koinon.agent.v1alpha1.SetAgentThinkingRequest
+	37,  // 84: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:input_type -> koinon.agent.v1alpha1.SetAgentKeepWarmRequest
+	39,  // 85: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:input_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceRequest
+	32,  // 86: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:input_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesRequest
+	35,  // 87: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:input_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesRequest
+	63,  // 88: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:input_type -> koinon.agent.v1alpha1.GetAgentEnvironmentRequest
+	65,  // 89: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:input_type -> koinon.agent.v1alpha1.SetAgentEnvironmentRequest
+	67,  // 90: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest
+	69,  // 91: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
+	41,  // 92: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:input_type -> koinon.agent.v1alpha1.RunAgentTriggerRequest
+	43,  // 93: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:input_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest
+	46,  // 94: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:input_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest
+	15,  // 95: koinon.agent.v1alpha1.AgentService.ArchiveAgent:input_type -> koinon.agent.v1alpha1.ArchiveAgentRequest
+	17,  // 96: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:input_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest
+	48,  // 97: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:input_type -> koinon.agent.v1alpha1.ListAgentSummariesRequest
+	51,  // 98: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:input_type -> koinon.agent.v1alpha1.SetAgentPlacementRequest
+	54,  // 99: koinon.agent.v1alpha1.AgentService.CreateAgent:input_type -> koinon.agent.v1alpha1.CreateAgentRequest
+	56,  // 100: koinon.agent.v1alpha1.AgentService.UpdateAgent:input_type -> koinon.agent.v1alpha1.UpdateAgentRequest
+	6,   // 101: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:output_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateResponse
+	8,   // 102: koinon.agent.v1alpha1.AgentService.GetAgent:output_type -> koinon.agent.v1alpha1.GetAgentResponse
+	10,  // 103: koinon.agent.v1alpha1.AgentService.ListAgents:output_type -> koinon.agent.v1alpha1.ListAgentsResponse
+	12,  // 104: koinon.agent.v1alpha1.AgentService.ActivateAgent:output_type -> koinon.agent.v1alpha1.ActivateAgentResponse
+	20,  // 105: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:output_type -> koinon.agent.v1alpha1.SetAgentTriggersResponse
+	14,  // 106: koinon.agent.v1alpha1.AgentService.ResumeAgent:output_type -> koinon.agent.v1alpha1.ResumeAgentResponse
+	23,  // 107: koinon.agent.v1alpha1.AgentService.GetAgentModel:output_type -> koinon.agent.v1alpha1.GetAgentModelResponse
+	26,  // 108: koinon.agent.v1alpha1.AgentService.SetAgentModel:output_type -> koinon.agent.v1alpha1.SetAgentModelResponse
+	28,  // 109: koinon.agent.v1alpha1.AgentService.SetAgentThinking:output_type -> koinon.agent.v1alpha1.SetAgentThinkingResponse
+	38,  // 110: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:output_type -> koinon.agent.v1alpha1.SetAgentKeepWarmResponse
+	40,  // 111: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:output_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceResponse
+	34,  // 112: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse
+	36,  // 113: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse
+	64,  // 114: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:output_type -> koinon.agent.v1alpha1.GetAgentEnvironmentResponse
+	66,  // 115: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:output_type -> koinon.agent.v1alpha1.SetAgentEnvironmentResponse
+	68,  // 116: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
+	70,  // 117: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
+	42,  // 118: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:output_type -> koinon.agent.v1alpha1.RunAgentTriggerResponse
+	45,  // 119: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:output_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse
+	47,  // 120: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:output_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse
+	16,  // 121: koinon.agent.v1alpha1.AgentService.ArchiveAgent:output_type -> koinon.agent.v1alpha1.ArchiveAgentResponse
+	18,  // 122: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:output_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse
+	49,  // 123: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:output_type -> koinon.agent.v1alpha1.ListAgentSummariesResponse
+	52,  // 124: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:output_type -> koinon.agent.v1alpha1.SetAgentPlacementResponse
+	55,  // 125: koinon.agent.v1alpha1.AgentService.CreateAgent:output_type -> koinon.agent.v1alpha1.CreateAgentResponse
+	57,  // 126: koinon.agent.v1alpha1.AgentService.UpdateAgent:output_type -> koinon.agent.v1alpha1.UpdateAgentResponse
+	101, // [101:127] is the sub-list for method output_type
+	75,  // [75:101] is the sub-list for method input_type
+	75,  // [75:75] is the sub-list for extension type_name
+	75,  // [75:75] is the sub-list for extension extendee
+	0,   // [0:75] is the sub-list for field type_name
 }
 
 func init() { file_koinon_agent_v1alpha1_agent_proto_init() }
@@ -5164,7 +5472,7 @@ func file_koinon_agent_v1alpha1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koinon_agent_v1alpha1_agent_proto_rawDesc), len(file_koinon_agent_v1alpha1_agent_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   65,
+			NumMessages:   70,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

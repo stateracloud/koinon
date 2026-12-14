@@ -19,6 +19,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/runpark"
 )
 
 // NotificationSignInRequired is the in-app notification kind for the org's owners and admins: an MCP server's
@@ -66,7 +67,7 @@ func SignInMessage(w SignInWait) string {
 // The run parks on w when it still cannot be used, else on the first other sign-in that cannot be used; with none, it
 // returns ErrSignInUsable and changes nothing. It returns ErrFenced when the run is fenced.
 func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error {
-	err := o.begin(ctx, func(q *store.Queries, _ audit.Batch, src int64) error {
+	err := o.begin(ctx, func(q *store.Queries, b audit.Batch, src int64) error {
 		run, err := q.LockRun(ctx, store.LockRunParams{OrgID: o.run.OrgID, ID: o.run.ID})
 		if err != nil {
 			return err
@@ -96,7 +97,7 @@ func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error
 			}
 		}
 		w = park
-		return o.parkOnSignInIn(ctx, q, src, park)
+		return o.parkOnSignInIn(ctx, q, b, src, park)
 	})
 	if errors.Is(err, ErrSignInUsable) {
 		return err
@@ -111,8 +112,8 @@ func (o *Owner) ParkOnSignIn(ctx context.Context, turn Turn, w SignInWait) error
 
 // parkOnSignInIn writes the park on the sign-in of w in the caller's transaction, under the run's row lock: the run
 // event, the park, the task event and its move to input-required, and the notification of the org's owners and
-// admins, once for each failure of the sign-in.
-func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, src int64, w SignInWait) error {
+// admins, once for each failure of the sign-in. A run that a trigger started also holds the trigger (holdTrigger).
+func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, b audit.Batch, src int64, w SignInWait) error {
 	org := o.run.OrgID
 	reason := store.RunParkReasonAuthorizationRequired
 	payload, _ := json.Marshal(map[string]any{
@@ -140,6 +141,9 @@ func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, src int64,
 	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
+	if err := o.holdTrigger(ctx, q, b, w); err != nil {
+		return err
+	}
 	users, err := q.ListOrgBudgetRecipients(ctx, org)
 	if err != nil {
 		return err
@@ -158,6 +162,35 @@ func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, src int64,
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// holdTrigger holds the trigger that started the run, when a trigger did (ADR 0096 A3.2): its due times start no
+// tasks until a sign-in, the removal of the server or the sweep releases the hold (runpark). A run of a direct
+// message is interactive and holds nothing. The first park of the trigger holds it; a later one keeps that hold.
+func (o *Owner) holdTrigger(ctx context.Context, q *store.Queries, b audit.Batch, w SignInWait) error {
+	if o.run.Origin != store.RunOriginScheduled {
+		return nil
+	}
+	task, err := q.GetTask(ctx, store.GetTaskParams{OrgID: o.run.OrgID, ID: o.run.TaskID})
+	if err != nil {
+		return err
+	}
+	if task.CreatedByKind != store.TaskCreatorKindTrigger || !task.CreatedByTriggerID.Valid {
+		return nil
+	}
+	h := store.TriggerSignInHold{
+		OrgID: o.run.OrgID, TriggerID: task.CreatedByTriggerID, AgentID: o.run.AgentID, McpServerID: w.ServerID,
+	}
+	n, err := q.HoldTrigger(ctx, store.HoldTriggerParams{
+		OrgID: h.OrgID, TriggerID: h.TriggerID, AgentID: h.AgentID, McpServerID: h.McpServerID,
+	})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		b.Org(runpark.HoldEvent(h))
 	}
 	return nil
 }

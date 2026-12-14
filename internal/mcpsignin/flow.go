@@ -391,7 +391,7 @@ func (f *Flows) audit(ctx context.Context, take func(q *store.Queries) ([]store.
 			} else if err != nil {
 				return err
 			}
-			if _, err := runpark.ResolveServer(ctx, q, r.OrgID, server); err != nil {
+			if _, err := runpark.ResolveServer(ctx, q, b, r.OrgID, server, "sign_in"); err != nil {
 				return err
 			}
 		}
@@ -558,21 +558,65 @@ type SignIn struct {
 // SignInWait is a server that parked runs wait for a sign-in to (ADR 0096 A3.1).
 type SignInWait struct {
 	ServerID string
-	// Runs is the number of runs that wait, and Since when the first began to wait.
+	// Runs is the number of runs that wait, and Since when the first run or hold began to wait.
 	Runs  int32
 	Since time.Time
+	// Held are the triggers that are held until the sign-in (ADR 0096 A3.2).
+	Held []HeldTrigger
 }
 
-// Waits returns the servers that parked runs of the org wait for a sign-in to, the longest wait first.
+// HeldTrigger is a trigger that is held until a sign-in, with the due times that it skipped.
+type HeldTrigger struct {
+	AgentID, AgentName, TriggerID string
+	Skipped                       int32
+}
+
+// Waits returns the servers that parked runs or held triggers of the org wait for a sign-in to, the longest wait
+// first. A hold whose trigger is no longer in the agent's active version is left out; the sweep releases it.
 func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error) {
-	rows, err := store.New(f.cfg.DB).ListMCPSignInWaits(ctx, org)
+	q := store.New(f.cfg.DB)
+	rows, err := q.ListMCPSignInWaits(ctx, org)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]SignInWait, 0, len(rows))
+	at := map[string]int{}
 	for _, r := range rows {
+		at[r.McpServerID.String()] = len(out)
 		out = append(out, SignInWait{ServerID: r.McpServerID.String(), Runs: r.Runs, Since: r.Since.Time})
 	}
+	holds, err := q.ListTriggerHoldsOfOrg(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	names := map[pgtype.UUID]map[pgtype.UUID]string{}
+	for _, h := range holds {
+		ids, ok := names[h.AgentID]
+		if !ok {
+			if ids, err = runpark.TriggerIDs(ctx, q, org, h.AgentID); err != nil {
+				ids = map[pgtype.UUID]string{} // a version that does not parse names no trigger
+			}
+			names[h.AgentID] = ids
+		}
+		trigger, ok := ids[h.TriggerID]
+		if !ok {
+			continue
+		}
+		server := h.McpServerID.String()
+		i, ok := at[server]
+		if !ok {
+			i = len(out)
+			at[server] = i
+			out = append(out, SignInWait{ServerID: server, Since: h.HeldAt.Time})
+		}
+		if h.HeldAt.Time.Before(out[i].Since) {
+			out[i].Since = h.HeldAt.Time
+		}
+		out[i].Held = append(out[i].Held, HeldTrigger{
+			AgentID: h.AgentID.String(), AgentName: h.AgentName, TriggerID: trigger, Skipped: h.Skipped,
+		})
+	}
+	slices.SortStableFunc(out, func(a, b SignInWait) int { return a.Since.Compare(b.Since) })
 	return out, nil
 }
 

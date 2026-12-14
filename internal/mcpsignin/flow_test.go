@@ -1505,8 +1505,8 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		signedIn(ctx)
 		r, _ := parkedOnServer(ctx) // parked after the sign-in: its resume did not see the run
 		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeFalse())
-		_, err := audit.InTx(ctx, app, func(q *store.Queries, _ audit.Batch) error {
-			_, err := runpark.ResolveUsableServers(ctx, q, org)
+		_, err := audit.InTx(ctx, app, func(q *store.Queries, b audit.Batch) error {
+			_, err := runpark.ResolveUsableServers(ctx, q, b, org)
 			return err
 		})
 		Expect(err).NotTo(HaveOccurred())

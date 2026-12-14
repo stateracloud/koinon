@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/durable"
 	"github.com/stateracloud/koinon/internal/questions"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/scheduler"
 	"github.com/stateracloud/koinon/internal/triggers"
 	"github.com/stateracloud/koinon/internal/wake"
@@ -102,6 +104,8 @@ type TriggeredTask struct {
 	Fire string
 	// FiredBy is the user who fired the trigger by hand; recorded with a manual fire.
 	FiredBy pgtype.UUID
+	// Actor is who fired the trigger by hand, for the audit event of a hold that Run now releases.
+	Actor audit.Actor
 	// Notify is the trigger's notify target, copied to the task (tasks.notify_*) so a later version
 	// change does not move the task's questions. Nil: the org's default.
 	Notify *templates.NotifyTarget
@@ -139,9 +143,29 @@ func (s *Server) CreateTriggeredTask(ctx context.Context, in TriggeredTask) (tas
 	if fire == "" {
 		fire = triggers.FireScheduled
 	}
+	held := false
 	err = s.commit(ctx, func(q *store.Queries, b audit.Batch) ([]durable.Notification, error) {
 		var notes []durable.Notification
+		if fire == triggers.FireManual {
+			// Run now on a held trigger checks the sign-in at once (ADR 0096 A3.6): it releases the hold and
+			// fires, or it is refused and the hold stays.
+			if err := releaseForRunNow(ctx, q, b, in); err != nil {
+				return nil, err
+			}
+		}
 		out, err := durable.Once(ctx, q, in.Org, in.Source, in.Key, func(q *store.Queries) (string, pgtype.UUID, error) {
+			if fire != triggers.FireManual && in.Trigger.Valid {
+				// A held trigger skips the due time: the claim and the count commit together, so a due time
+				// counts once, and a release later fires nothing that the hold skipped (ADR 0096 A3.2).
+				if _, err := q.GetTriggerHoldForUpdate(ctx, store.GetTriggerHoldForUpdateParams{OrgID: in.Org, TriggerID: in.Trigger}); err == nil {
+					if err := q.SkipHeldTrigger(ctx, store.SkipHeldTriggerParams{OrgID: in.Org, TriggerID: in.Trigger}); err != nil {
+						return "", pgtype.UUID{}, err
+					}
+					return effectHeld, in.Trigger, nil
+				} else if !errors.Is(err, pgx.ErrNoRows) {
+					return "", pgtype.UUID{}, err
+				}
+			}
 			agent, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: in.Org, ID: in.Agent})
 			if err != nil {
 				return "", pgtype.UUID{}, err
@@ -185,6 +209,10 @@ func (s *Server) CreateTriggeredTask(ctx context.Context, in TriggeredTask) (tas
 		if err != nil {
 			return nil, err
 		}
+		if out.EffectKind == effectHeld {
+			held = true // the claim and the count commit; the caller is told after the commit
+			return nil, nil
+		}
 		if !out.First && (out.EffectKind != "task" || !out.EffectID.Valid) {
 			return nil, fmt.Errorf("dedupe key %s/%s already used by %q", in.Source, in.Key, out.EffectKind)
 		}
@@ -198,7 +226,39 @@ func (s *Server) CreateTriggeredTask(ctx context.Context, in TriggeredTask) (tas
 		}
 		return notes, nil
 	})
+	if err == nil && held {
+		return store.Task{}, false, ErrTriggerHeld
+	}
 	return task, created, s.sendFailed(err, "waking the agent's sandbox for a triggered task failed")
+}
+
+// effectHeld is the dedupe effect of a due time that a held trigger skipped; its ID is the trigger.
+const effectHeld = "held"
+
+// ErrTriggerHeld means the trigger is held for an MCP sign-in (ADR 0096 A3.2): the due time is counted as skipped,
+// and no task is created. A replay of the due time gets it again.
+var ErrTriggerHeld = errors.New("the trigger is held until a sign-in to an MCP server")
+
+// releaseForRunNow ends the hold of a trigger that a person runs now, when the sign-in it waits for can be used again
+// (or its server is gone, or the agent may not use it), with an audit event by that person (ADR 0096 A3.6). While the
+// sign-in still cannot be used, it returns a triggers.SignInRequiredError and the hold stays.
+func releaseForRunNow(ctx context.Context, q *store.Queries, b audit.Batch, in TriggeredTask) error {
+	h, err := q.GetTriggerHoldForUpdate(ctx, store.GetTriggerHoldForUpdateParams{OrgID: in.Org, TriggerID: in.Trigger})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	r, err := q.ReleaseTriggerHoldIfUsable(ctx, store.ReleaseTriggerHoldIfUsableParams{OrgID: in.Org, TriggerID: in.Trigger})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &triggers.SignInRequiredError{ServerID: h.McpServerID.String(), ServerName: h.ServerName}
+	}
+	if err != nil {
+		return err
+	}
+	b.Org(runpark.ReleaseEvent(r, in.Actor, "run_now"))
+	return nil
 }
 
 // notifyKindOf, notifyUserOf and notifyRoleOf are the task columns of a trigger's notify target. A

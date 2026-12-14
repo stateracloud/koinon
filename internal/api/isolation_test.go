@@ -245,6 +245,16 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.RunAgentTrigger(ctx, &agentv1alpha1.RunAgentTriggerRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
 		},
 	},
+	agentv1alpha1connect.AgentServiceListAgentTriggerHoldsProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ListAgentTriggerHolds(ctx, &agentv1alpha1.ListAgentTriggerHoldsRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceReleaseAgentTriggerHoldProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ReleaseAgentTriggerHold(ctx, &agentv1alpha1.ReleaseAgentTriggerHoldRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceArchiveAgentProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.ArchiveAgent(ctx, &agentv1alpha1.ArchiveAgentRequest{OrgId: org, AgentId: f.agent.GetId()})

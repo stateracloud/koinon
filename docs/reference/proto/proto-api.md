@@ -24,7 +24,9 @@ org it acts in; IDs from another org are not found.
 | GetAgentModel | `koinon.agent.v1alpha1.GetAgentModelRequest` | `koinon.agent.v1alpha1.GetAgentModelResponse` | - | GetAgentModel says which model the agent's next run uses and where that choice comes from, and lists the models an admin may pick. Admins and owners only. |
 | GetAgentSandboxResources | `koinon.agent.v1alpha1.GetAgentSandboxResourcesRequest` | `koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse` | - | GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override, the template's values, what the next sandbox gets, and the platform bounds an override must stay inside (ADR 0083). Admins and owners only. |
 | ListAgentSummaries | `koinon.agent.v1alpha1.ListAgentSummariesRequest` | `koinon.agent.v1alpha1.ListAgentSummariesResponse` | - | ListAgentSummaries returns one page of the org's agents that are not archived, as cards (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what waits on the caller. The page comes from one database query. Ordered by team (agents with no team last), then oldest first. Viewers and above. |
+| ListAgentTriggerHolds | `koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest` | `koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse` | - | ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2). Admins and owners only. |
 | ListAgents | `koinon.agent.v1alpha1.ListAgentsRequest` | `koinon.agent.v1alpha1.ListAgentsResponse` | - | ListAgents returns one page of the org's agents, oldest first. Viewers and above. |
+| ReleaseAgentTriggerHold | `koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest` | `koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse` | - | ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the sign-in again (ADR 0096 A3.3). Audited. Admins and owners only. |
 | ResumeAgent | `koinon.agent.v1alpha1.ResumeAgentRequest` | `koinon.agent.v1alpha1.ResumeAgentResponse` | - | ResumeAgent clears the unhealthy state of an agent whose sandbox got stuck again and again (ADR 0054), so it takes runs again; its stuck sandbox is recreated. Audited. Admins and owners only. |
 | RevokeAgentEnvironmentEntry | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest` | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse` | - | RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only. |
 | RunAgentTrigger | `koinon.agent.v1alpha1.RunAgentTriggerRequest` | `koinon.agent.v1alpha1.RunAgentTriggerResponse` | - | RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited. Admins and owners only. |
@@ -405,6 +407,23 @@ ListAgentSummariesResponse lists one page of agent cards.
 | next_page_token | 2 | `string` | singular |  | next_page_token is empty on the last page. |
 | day_start | 3 | `google.protobuf.Timestamp` | singular |  | The start of today (UTC) for the spend and token fields. |
 
+### Message ListAgentTriggerHoldsRequest
+
+ListAgentTriggerHoldsRequest names the agent.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+
+### Message ListAgentTriggerHoldsResponse
+
+ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| holds | 1 | `koinon.agent.v1alpha1.TriggerHold` | repeated |  |  |
+
 ### Message ListAgentsRequest
 
 ListAgentsRequest names the org and the page.
@@ -423,6 +442,22 @@ ListAgentsResponse lists one page of the org's agents.
 | --- | --- | --- | --- | --- | --- |
 | agents | 1 | `koinon.agent.v1alpha1.Agent` | repeated |  |  |
 | next_page_token | 2 | `string` | singular |  | next_page_token is empty on the last page. |
+
+### Message ReleaseAgentTriggerHoldRequest
+
+ReleaseAgentTriggerHoldRequest names the held trigger.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| trigger_id | 3 | `string` | singular |  | The trigger's ID in the agent's active version. |
+
+### Message ReleaseAgentTriggerHoldResponse
+
+ReleaseAgentTriggerHoldResponse is empty.
+
+No fields.
 
 ### Message ResumeAgentRequest
 
@@ -687,6 +722,18 @@ ThinkingState is the agent's thinking setting and what it resolves to (ADR 0069 
 | always_thinks | 6 | `bool` | singular |  | Whether the effective model thinks whatever the setting. A UI then offers no off choice and says "this model always thinks"; setting "off" is refused with that message. |
 | off_overridden | 7 | `bool` | singular |  | Whether the setting resolves to off and the model thinks anyway (it always thinks). The setting is kept for a model that can stop; runs think. |
 | notice | 8 | `string` | singular |  | What a UI shows about the setting: "this model always thinks; your off setting doesn't apply" when off_overridden, empty otherwise. |
+
+### Message TriggerHold
+
+TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| trigger_id | 1 | `string` | singular |  | The trigger's ID in the agent's active version. |
+| mcp_server_id | 2 | `string` | singular |  | The MCP server whose sign-in the trigger waits for. |
+| mcp_server_name | 3 | `string` | singular |  |  |
+| held_at | 4 | `google.protobuf.Timestamp` | singular |  |  |
+| skipped | 5 | `int32` | singular |  | The due times that the hold skipped. They do not fire when the hold ends. |
 
 ### Message UpdateAgentRequest
 
@@ -3464,6 +3511,17 @@ No fields.
 | --- | --- | --- | --- | --- | --- |
 | catalog | 1 | `koinon.mcpserver.v1alpha1.SinkCatalog` | singular |  |  |
 
+### Message HeldTrigger
+
+HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| agent_id | 1 | `string` | singular |  |  |
+| agent_name | 2 | `string` | singular |  |  |
+| trigger_id | 3 | `string` | singular |  | The trigger's ID in the agent's active version. |
+| skipped | 4 | `int32` | singular |  | The due times that the hold skipped. They do not fire when the hold ends. |
+
 ### Message LinkServerSinkCatalogRequest
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3747,13 +3805,15 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 
 ### Message SignInWait
 
-SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).
+SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason
+authorization_required).
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | server_id | 1 | `string` | singular |  |  |
-| runs | 2 | `int32` | singular |  | runs is the number of runs that wait, and since when the first began to wait. |
+| runs | 2 | `int32` | singular |  | runs is the number of runs that wait, and since when the first run or hold began to wait. |
 | since | 3 | `google.protobuf.Timestamp` | singular |  |  |
+| held_triggers | 4 | `koinon.mcpserver.v1alpha1.HeldTrigger` | repeated |  | held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first. |
 
 ### Message SinkCatalog
 
@@ -4990,6 +5050,7 @@ buf:lint:ignore ENUM_VALUE_PREFIX
 | TEST_FAILED | 12 | The test trace was not accepted, so nothing was saved. |
 | PRICE_REFRESH_OFF | 13 | The price refresh is off on this install. |
 | CREDENTIAL_TOO_SHORT | 14 | The credential of an MCP server is too short. |
+| AUTHORIZATION_REQUIRED | 15 | The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096 A3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name. |
 
 ## koinon.remoteagent.v1alpha1
 

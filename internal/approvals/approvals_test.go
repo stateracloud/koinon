@@ -556,7 +556,12 @@ var _ = Describe("Service", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		By("a sign-in after the expiry does not resume the run")
-		n, err := runpark.ResolveServer(ctx, q, f.org, server)
+		var n int
+		_, err = audit.InTx(ctx, pool, func(tq *store.Queries, b audit.Batch) error {
+			var rerr error
+			n, rerr = runpark.ResolveServer(ctx, tq, b, f.org, server, "sign_in")
+			return rerr
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(BeZero())
 		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse())
