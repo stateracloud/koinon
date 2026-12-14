@@ -200,14 +200,16 @@ func (s *Server) DeleteServer(ctx context.Context, req *mcpserverv1alpha1.Delete
 		return nil, err
 	}
 	res := &mcpserverv1alpha1.DeleteServerResponse{}
+	// One request ID for the audit events of the revocation and of the delete.
+	rctx := requestCtx(ctx)
 	// A deleted server revokes its sign-in at the provider first (ADR 0096 A4.1): the delete of the server would
 	// remove the sign-in row with it, and its tokens with no revocation.
 	if s.signIns != nil {
 		// A refused delete must not cost the server its sign-in: check first.
-		if err := s.mcp.CheckDelete(ctx, c.org, req.GetServerId()); err != nil {
+		if err := s.mcp.CheckDelete(rctx, c.org, req.GetServerId()); err != nil {
 			return nil, s.mcpError(err)
 		}
-		r, ok, err := s.signIns.RevokeServer(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId())
+		r, ok, err := s.signIns.RevokeServer(rctx, c.org, c.auditActor(), req.GetServerId())
 		if err != nil {
 			return nil, s.signInError(err)
 		}
@@ -215,7 +217,7 @@ func (s *Server) DeleteServer(ctx context.Context, req *mcpserverv1alpha1.Delete
 			res.RevocationWarning = revocationWarningProto(*r.Warning)
 		}
 	}
-	if err := s.mcp.Delete(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId()); err != nil {
+	if err := s.mcp.Delete(rctx, c.org, c.auditActor(), req.GetServerId()); err != nil {
 		return nil, s.mcpError(err)
 	}
 	return res, nil

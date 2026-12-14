@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { ConfirmAction } from '@/components/confirm-action'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { InlineError } from '@/components/ui/inline-error'
+import { InlineError, QueryError } from '@/components/ui/inline-error'
 import { McpServerService, type Server } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { signInStatusText, signInText } from '@/lib/mcp-sign-in'
 import { useOrg } from '@/lib/org-context'
@@ -25,6 +25,7 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
   const [warning, setWarning] = useState<string>()
   const [error, setError] = useState<string>()
   const signIn = list.data?.signIns.find((s) => s.serverId === server.id)
+  if (list.error) return <QueryError error={list.error} />
   if (!signIn) {
     return warning ? <Alert variant="destructive"><AlertDescription>{warning}</AlertDescription></Alert> : null
   }
