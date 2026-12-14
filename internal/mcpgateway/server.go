@@ -305,6 +305,11 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 			return g.o.Scrub.Tools(agent.Org, tools), nil
 		}
 		u.release()
+		if signInErrorOf(lastErr) != nil {
+			// The sign-in cannot be used: a second session would send the same requests again (ADR 0096,
+			// amendment of 2026-12-14, item 7). The session itself is not lost.
+			return nil, lastErr
+		}
 		if ctx.Err() == nil {
 			g.evict(u)
 		}
@@ -350,6 +355,11 @@ func signInErrorOf(err error) *SignInError {
 	var se *SignInError
 	if errors.As(err, &se) {
 		return se
+	}
+	// An answer of the server is never taken for the gateway's own error: only a transport error is read.
+	var je *jsonrpc.Error
+	if errors.As(err, &je) {
+		return nil
 	}
 	msg := err.Error()
 	if i := strings.Index(msg, ReasonAuthorizationRequired+": "); i >= 0 {

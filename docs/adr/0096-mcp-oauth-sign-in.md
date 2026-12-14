@@ -1020,6 +1020,8 @@ the amendment of 2026-12-09.
    _(Changed: migration 00138 adds the ID of the sign-in as the first argument, and refuses another ID than the
    one of the server's sign-in with SQLSTATE `40001`. See the [amendment of 2026-12-10 for #1799](#amendment-2026-12-10-the-sign-in-flow-1799)
    below.)_
+   _(Changed: the function takes the client ID of the token request as its last argument and stores it. See the
+   [amendment of 2026-12-14 for #1800](#amendment-2026-12-14-delivery-and-refresh-in-the-gateway-1800) below.)_
    **Design rule:** the stored `resource` of a sign-in is the resource that the gateway sent to the AS. A1.5 relies
    on this check: koinon-api writes the flow rows, so the store function does not trust a flow row that changed
    after the gateway read it. The check does not cover the signer, or the scopes when the gateway passes NULL (the
@@ -1331,8 +1333,10 @@ verifier, and reads every other input itself.
 ## Amendment 2026-12-14: delivery and refresh in the gateway (#1800)
 
 Slice 4 (issue #1800) builds the delivery and the refresh of sign-in tokens in koinon-gateway (A1.5, A1.6). It
-settles these points that A1.5, A1.6 and A10 left open. None changes a decision above. An OAuth MCP server is still
-refused when it is added (`internal/mcpservers/diagnose.go`), until slice 9, so no agent uses a sign-in yet.
+settles these points that A1.5, A1.6 and A10 left open. It adds to A1.5 (the State names the server of a target)
+and to the store function of the amendment for #1796, item 4 (a last argument, the client ID); the markers there
+point here. It changes no other decision above. An OAuth MCP server is still refused when it is added
+(`internal/mcpservers/diagnose.go`), until slice 9, so no agent uses a sign-in yet.
 
 1. **How the gateway finds the sign-in of a target.** The State names the org and the server of an org's target
    (`MCPTarget.org_id` and `server_id`, two UUIDs, no secret). A target with these IDs and no static credential
@@ -1349,7 +1353,11 @@ refused when it is added (`internal/mcpservers/diagnose.go`), until slice 9, so 
    no expiry is not refreshed before a 401. While another copy holds the lease, a copy serves its current token if
    that token has not expired, and else waits for the lease: it reads the row every 250 ms, at most for the lease
    and the token request (30 s and 10 s). Inside one copy, one refresh runs for each sign-in, and the other requests
-   wait for it.
+   wait for it; a refresh after a 401 does not share a refresh that may serve the current token.
+   **What the lease covers.** The copy reads the metadata of the AS and the client before it takes the lease, so the
+   lease covers only the token request and the write. The token request has a time limit of 10 s and less than
+   three quarters of the lease. The lease UPDATE matches only the refresh version whose refresh token the copy
+   opened, so a copy never sends the refresh token of a newer sign-in.
 4. **The refresh request** goes through the client of `mcpsignin.NewHTTPClient` (the URL policy, no proxy, no
    redirect), to the token endpoint of the checked metadata of the stored issuer, with `resource` (RFC 8707). A new
    refresh token replaces the stored one; an answer without one keeps it. Only a `Bearer` answer is taken. No error
@@ -1365,10 +1373,13 @@ refused when it is added (`internal/mcpservers/diagnose.go`), until slice 9, so 
 7. **A 401.** The copy reads the row again. A newer token that another copy stored is used for one retry. Else the
    copy refreshes under the lease and retries once. A 401 to the retry gives the clean error, with no third request.
    The retry sends the same request body again, so it is sent only when the request can be read again.
-8. **Scrub and metrics.** The scrub records the access token and the refresh token each time a copy opens or
+8. **Cost.** Each upstream request to an org's server with no static credential reads the small state of its
+   sign-in from Postgres, also for a server with no sign-in (A1.5). The guard of an org target already needs the
+   database, so an outage of the database already stops these calls.
+9. **Scrub and metrics.** The scrub records the access token and the refresh token each time a copy opens or
    refreshes them, in the texts of the org (A5.6). The counter `koinon_gateway_mcp_sign_in_refreshes_total` has one
    label, `outcome`: `ok`, `invalid_grant`, `error`, `not_stored` or `client_changed` (ADR 0023).
-9. **The lease holder** is the pod name and a random boot nonce, so a restarted pod does not take the lease of its
+10. **The lease holder** is the pod name and a random boot nonce, so a restarted pod does not take the lease of its
    earlier run for its own.
 
 **Prior art.** Read on 2026-12-14 in the source repositories.

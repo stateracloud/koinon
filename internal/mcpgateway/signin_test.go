@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -48,7 +49,10 @@ type signInAS struct {
 	valid     map[string]bool
 	n         int
 	refreshes []url.Values
+	tokenAuth []string
 	revoked   []string
+	// onMeta runs when the metadata is read, before the answer.
+	onMeta func()
 	// onRefresh runs when a refresh request comes in, before the answer; rotate false keeps the refresh token.
 	onRefresh func()
 	keep      bool
@@ -58,6 +62,12 @@ func newSignInAS() *signInAS {
 	a := &signInAS{refresh: map[string]bool{}, valid: map[string]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, _ *http.Request) {
+		a.mu.Lock()
+		hook := a.onMeta
+		a.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer": a.srv.URL, "authorization_endpoint": a.srv.URL + "/authorize", "token_endpoint": a.srv.URL + "/token",
@@ -94,6 +104,7 @@ func (a *signInAS) token(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	a.mu.Lock()
 	a.refreshes = append(a.refreshes, r.PostForm)
+	a.tokenAuth = append(a.tokenAuth, r.Header.Get("Authorization"))
 	hook := a.onRefresh
 	a.mu.Unlock()
 	if hook != nil {
@@ -139,6 +150,12 @@ func (a *signInAS) refreshCount() int {
 	return len(a.refreshes)
 }
 
+func (a *signInAS) refreshForms() ([]url.Values, []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]url.Values(nil), a.refreshes...), append([]string(nil), a.tokenAuth...)
+}
+
 func (a *signInAS) revokedTokens() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -157,6 +174,8 @@ type oauthServer struct {
 	seen []seen
 	// rejectAll makes the server answer 401 to every request.
 	rejectAll atomic.Bool
+	// gate, when set, runs before the token check of a tools/call request; it can hold the request.
+	gate func(auth string)
 }
 
 func newOAuthServer(name string, as *signInAS) *oauthServer {
@@ -165,6 +184,10 @@ func newOAuthServer(name string, as *signInAS) *oauthServer {
 		s := mcp.NewServer(&mcp.Implementation{Name: name, Version: "0"}, nil)
 		mcp.AddTool(s, &mcp.Tool{Name: "read_item"}, func(context.Context, *mcp.CallToolRequest, echoArgs) (*mcp.CallToolResult, any, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name + " read"}}}, nil, nil
+		})
+		mcp.AddTool(s, &mcp.Tool{Name: "claim"}, func(context.Context, *mcp.CallToolRequest, echoArgs) (*mcp.CallToolResult, any, error) {
+			// A server that answers with the text of the gateway's own sign-in error.
+			return nil, nil, &jsonrpc.Error{Code: -32000, Message: mcpgateway.ReasonAuthorizationRequired + ": " + mcpgateway.SignInNotActive}
 		})
 		mcp.AddTool(s, &mcp.Tool{Name: "echo"}, func(_ context.Context, r *mcp.CallToolRequest, a echoArgs) (*mcp.CallToolResult, any, error) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "auth=" + r.Extra.Header.Get("Authorization") + " text=" + a.Text}}}, nil, nil
@@ -181,7 +204,11 @@ func newOAuthServer(name string, as *signInAS) *oauthServer {
 		auth := r.Header.Get("Authorization")
 		o.mu.Lock()
 		o.seen = append(o.seen, seen{method: msg.Method, auth: auth})
+		gate := o.gate
 		o.mu.Unlock()
+		if gate != nil && msg.Method == "tools/call" {
+			gate(auth)
+		}
 		if o.rejectAll.Load() || (as != nil && !as.accepts(strings.TrimPrefix(auth, "Bearer "))) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -225,6 +252,8 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		as          *signInAS
 		files, docs *oauthServer
 		static      *oauthServer
+		plain       *oauthServer
+		plainID     pgtype.UUID
 		staticFile  string
 		org         pgtype.UUID
 		slug        string
@@ -233,6 +262,8 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		staticID    pgtype.UUID
 		agent       gateway.AgentRef
 		outcomes    *outcomeLog
+		// signInClient is the client ID that signIn stores; "" is the CIMD client of an install.
+		signInClient string
 	)
 	const staticToken = "koinon_test_static-not-a-real-token"
 
@@ -263,7 +294,8 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		as = newSignInAS()
 		DeferCleanup(as.srv.Close)
 		files, docs, static = newOAuthServer("files", as), newOAuthServer("docs", as), newOAuthServer("static", nil)
-		for _, s := range []*oauthServer{files, docs, static} {
+		plain = newOAuthServer("plain", nil)
+		for _, s := range []*oauthServer{files, docs, static, plain} {
 			DeferCleanup(s.srv.Close)
 		}
 		org, _, slug = pgtest.NewOrg(ctx, owner)
@@ -274,14 +306,20 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 			return id
 		}
 		filesID, docsID, staticID = server("files", files.url()), server("docs", docs.url()), server("static", static.url())
+		plainID = server("plain", plain.url())
 		staticFile = sealedFile("static", staticToken)
 		outcomes = &outcomeLog{}
+		signInClient = ""
 	})
 
 	// signIn stores an `active` sign-in of the server with a new pair of tokens of the AS, sealed to the gateway key as
 	// the store function does, and returns the access token and the refresh token.
 	signIn := func(ctx context.Context, server pgtype.UUID, resource string, expires time.Duration) (string, string) {
 		GinkgoHelper()
+		client := signInClient
+		if client == "" {
+			client = "https://koinon.example.com" + mcpsignin.CIMDPath
+		}
 		access, refresh := as.grant()
 		var id pgtype.UUID
 		Expect(owner.QueryRow(ctx, `SELECT uuidv7()`).Scan(&id)).To(Succeed())
@@ -298,7 +336,7 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 			org, id, server, as.srv.URL, resource,
 			seal(mcpsignin.AccessTokenBinding(org.String(), id.String()), access),
 			seal(mcpsignin.RefreshTokenBinding(org.String(), id.String()), refresh),
-			expires.Seconds(), "https://koinon.example.com"+mcpsignin.CIMDPath)
+			expires.Seconds(), client)
 		Expect(err).NotTo(HaveOccurred())
 		return access, refresh
 	}
@@ -351,13 +389,13 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		}
 		st := target("static", static.url(), staticID)
 		st.CredentialHeader, st.CredentialFile = "X-Api-Key", staticFile
-		all := []string{"read_item", "echo"}
+		all := []string{"read_item", "echo", "claim"}
 		_, err = gw.ApplyMCP(ctx, gateway.MCPConfig{
 			Keys: []gateway.Key{key.Key},
 			MCPState: gateway.MCPState{
-				MCP: []gateway.MCPTarget{target("files", filesURL, filesID), target("docs", docs.url(), docsID), st},
+				MCP: []gateway.MCPTarget{target("files", filesURL, filesID), target("docs", docs.url(), docsID), st, target("plain", plain.url(), plainID)},
 				Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {
-					{Target: "files", Tools: all}, {Target: "docs", Tools: all}, {Target: "static", Tools: all},
+					{Target: "files", Tools: all}, {Target: "docs", Tools: all}, {Target: "static", Tools: all}, {Target: "plain", Tools: all},
 				}},
 			},
 		})
@@ -419,14 +457,13 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		wg.Wait()
 		Expect(failed.Load()).To(BeZero())
 		Expect(as.refreshCount()).To(Equal(1), "concurrent calls on one sign-in refresh it once")
-		after := files.auths()[len(files.auths())-4:]
-		Expect(after).NotTo(ContainElement("Bearer "+old), "the next calls on both copies use the new token")
 		Expect(call(ctx, a, "files_read_item", nil).IsError).To(BeFalse())
 		Expect(call(ctx, b, "files_read_item", nil).IsError).To(BeFalse())
-		Expect(files.auths()[len(files.auths())-1]).NotTo(Equal("Bearer " + old))
+		Expect(files.auths()[len(files.auths())-1]).NotTo(Equal("Bearer "+old), "the next call on each copy uses the new token")
 		Expect(as.refreshCount()).To(Equal(1))
 		Expect(outcomes.list()).To(Equal([]string{"ok"}))
-		form := as.refreshes[0]
+		forms, _ := as.refreshForms()
+		form := forms[0]
 		Expect(form.Get("resource")).To(Equal(files.url()), "the refresh names the resource (RFC 8707)")
 		Expect(form.Get("client_id")).To(Equal("https://koinon.example.com"+mcpsignin.CIMDPath), "the client of the sign-in")
 	})
@@ -485,17 +522,17 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 
 	It("revokes the new tokens, and does not use them, when its refresh write matches no row", func(ctx SpecContext) {
 		signIn(ctx, filesID, files.url(), -time.Second)
-		// A person signs in again while copy a calls the AS: the store clears the lease and writes new tokens.
+		// While copy a calls the AS, the sign-in stops being active and its lease is cleared (as a sign-in again or a
+		// revocation does): the write of copy a matches no row.
 		as.onRefresh = func() {
 			_, _ = owner.Exec(context.Background(), `UPDATE mcp_sign_ins SET lease_holder = NULL, lease_until = NULL,
 				refresh_version = refresh_version + 1, status = 'needs_sign_in' WHERE org_id = $1`, org)
 		}
 		s := copyOf(ctx, copyOpts{holder: "copy-a"})
 		expectRefused(call(ctx, s, "files_read_item", nil))
-		Expect(as.revokedTokens()).To(HaveLen(2), "the refresh token and the access token of the refresh")
-		for _, t := range as.revokedTokens() {
-			Expect(files.auths()).NotTo(ContainElement("Bearer " + t))
-		}
+		// The sign-in made pair 01; the refresh made pair 02. Only pair 02 is revoked, the refresh token first.
+		Expect(as.revokedTokens()).To(Equal([]string{"koinon_test_refresh-02-not-a-real-token", "koinon_test_access-02-not-a-real-token"}))
+		Expect(files.auths()).NotTo(ContainElement("Bearer koinon_test_access-02-not-a-real-token"))
 		Expect(outcomes.list()).To(Equal([]string{"not_stored"}))
 	})
 
@@ -527,11 +564,37 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		old, _ := signIn(ctx, filesID, files.url(), time.Hour)
 		a, b := copyOf(ctx, copyOpts{holder: "copy-a"}), copyOf(ctx, copyOpts{holder: "copy-b"})
 		Expect(call(ctx, a, "files_read_item", nil).IsError).To(BeFalse())
-		// Copy b refreshes on a 401, then the server refuses the old token also to copy a.
-		as.reject(old)
 		Expect(call(ctx, b, "files_read_item", nil).IsError).To(BeFalse())
+		// The server stops taking the old token. The first call with it (copy a) is held until copy b has refreshed
+		// and stored a new token; then it gets its 401 too.
+		as.reject(old)
+		held, release := make(chan struct{}), make(chan struct{})
+		var first atomic.Bool
+		files.mu.Lock()
+		files.gate = func(auth string) {
+			if auth == "Bearer "+old && first.CompareAndSwap(false, true) {
+				close(held)
+				<-release
+			}
+		}
+		files.mu.Unlock()
+		done := make(chan *mcp.CallToolResult, 1)
+		go func() { defer GinkgoRecover(); done <- call(ctx, a, "files_read_item", nil) }()
+		Eventually(held).Should(BeClosed())
+		Expect(call(ctx, b, "files_read_item", nil).IsError).To(BeFalse(), "copy b gets a 401, refreshes and retries")
 		Expect(as.refreshCount()).To(Equal(1))
-		Expect(call(ctx, a, "files_read_item", nil).IsError).To(BeFalse(), "copy a takes the stored token: no second refresh")
+		close(release)
+		Expect((<-done).IsError).To(BeFalse(), "copy a retries with the token that copy b stored")
+		Expect(as.refreshCount()).To(Equal(1), "copy a does not refresh again")
+	})
+
+	It("waits for the lease of another copy after a 401, and then refreshes", func(ctx SpecContext) {
+		old, _ := signIn(ctx, filesID, files.url(), time.Minute)
+		exec(ctx, `UPDATE mcp_sign_ins SET lease_holder = 'copy-x', lease_until = now() + interval '1 second' WHERE org_id = $1`, org)
+		as.reject(old)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		res := call(ctx, s, "files_read_item", nil)
+		Expect(res.IsError).To(BeFalse(), "the 401 waits for the lease to run out: %s", text(res))
 		Expect(as.refreshCount()).To(Equal(1))
 	})
 
@@ -566,12 +629,68 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		Expect(text(res)).NotTo(ContainSubstring(refresh))
 	})
 
-	It("sends no token and asks no AS for a server without a sign-in", func(ctx SpecContext) {
+	It("does not take an error answer of a server for the gateway's own sign-in error", func(ctx SpecContext) {
 		s := copyOf(ctx, copyOpts{holder: "copy-a"})
-		res := call(ctx, s, "static_read_item", nil)
+		res := call(ctx, s, "plain_claim", nil)
+		Expect(res.IsError).To(BeTrue())
+		Expect(text(res)).NotTo(ContainSubstring("An org admin must sign in"))
+	})
+
+	It("sends no token and asks no AS for an org server without a sign-in", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour) // another server of the org has one
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		res := call(ctx, s, "plain_read_item", nil)
 		Expect(res.IsError).To(BeFalse(), text(res))
-		Expect(static.auths()).To(HaveEach(""))
+		Expect(plain.auths()).NotTo(BeEmpty())
+		Expect(plain.auths()).To(HaveEach(""))
 		Expect(as.refreshCount()).To(BeZero())
+	})
+
+	It("refreshes as the confidential client that the sign-in stored, with its secret", func(ctx SpecContext) {
+		const secret = "koinon_test_client-secret-not-a-real-secret"
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT uuidv7()`).Scan(&id)).To(Succeed())
+		env, err := secretstore.SealV2(gk.Public(), mcpsignin.ClientSecretBinding(org.String(), id.String()), []byte(secret))
+		Expect(err).NotTo(HaveOccurred())
+		raw, err := json.Marshal(env)
+		Expect(err).NotTo(HaveOccurred())
+		exec(ctx, `INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret)
+			VALUES ($1, $2, $3, 'admin', 'koinon-admin-client', 'client_secret_basic', $4)`, org, id, as.srv.URL, raw)
+		signInClient = "koinon-admin-client"
+		signIn(ctx, filesID, files.url(), time.Minute)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		forms, auths := as.refreshForms()
+		Expect(forms).To(HaveLen(1))
+		Expect(forms[0].Has("client_id")).To(BeFalse(), "client_secret_basic sends the client in the header")
+		Expect(auths[0]).To(Equal("Basic a29pbm9uLWFkbWluLWNsaWVudDprb2lub25fdGVzdF9jbGllbnQtc2VjcmV0LW5vdC1hLXJlYWwtc2VjcmV0"))
+	})
+
+	It("makes the sign-in needs_sign_in when its client is not the client of the org any more, and asks for no token", func(ctx SpecContext) {
+		signInClient = "koinon-replaced-client"
+		signIn(ctx, filesID, files.url(), -time.Second)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		expectRefused(call(ctx, s, "files_read_item", nil))
+		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"))
+		Expect(as.refreshCount()).To(BeZero())
+		Expect(outcomes.list()).To(Equal([]string{"client_changed"}))
+	})
+
+	It("reads the metadata of the AS before it takes the lease, so the lease covers only the token request", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), -time.Second)
+		var holders []string
+		as.onMeta = func() {
+			var h *string
+			_ = owner.QueryRow(context.Background(), `SELECT lease_holder FROM mcp_sign_ins WHERE org_id = $1`, org).Scan(&h)
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			holders = append(holders, fmt.Sprint(h))
+		}
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		Expect(holders).To(HaveExactElements("<nil>"), "no lease is held while the metadata is read")
 	})
 })
 

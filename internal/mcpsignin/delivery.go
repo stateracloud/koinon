@@ -62,6 +62,8 @@ const (
 	RefreshBefore = 5 * time.Minute
 	// leasePoll is how often a copy that waits for the lease of another copy reads the sign-in again.
 	leasePoll = 250 * time.Millisecond
+	// maxExpiresIn is the longest expires_in, in seconds, that the gateway takes: one year.
+	maxExpiresIn = 365 * 24 * 60 * 60
 	// maxTokenAnswer is the most of a token answer that the gateway reads.
 	maxTokenAnswer = 64 << 10
 )
@@ -94,15 +96,25 @@ type Delivery struct {
 
 	mu      sync.Mutex
 	opened  map[signInKey]opened
-	flights map[signInKey]*flight
+	flights map[flightKey]*flight
 }
 
 var _ mcpgateway.SignInTokens = (*Delivery)(nil)
 
-type signInKey struct{ org, id pgtype.UUID }
+// signInKey names the sign-in of a server of an org.
+type signInKey struct{ org, server pgtype.UUID }
 
-// opened is the opened tokens of one refresh version of a sign-in. It lives in memory only.
+// flightKey names one kind of refresh of a sign-in in this copy: a refresh that may serve the current token while
+// another copy holds the lease, and one that must wait (after a 401, or for an expired token), do not share a flight.
+type flightKey struct {
+	signInKey
+	canServe bool
+}
+
+// opened is the opened tokens of one refresh version of a sign-in row. It lives in memory only, and it is dropped
+// when the sign-in is not active, is gone, or names another URL.
 type opened struct {
+	id              pgtype.UUID
 	version         int64
 	access, refresh string
 	keyID           string
@@ -136,7 +148,7 @@ func NewDelivery(cfg DeliveryConfig) (*Delivery, error) {
 	return &Delivery{
 		db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c},
 		holder: cfg.Holder, lease: cfg.Lease, onRefresh: cfg.OnRefresh, log: cfg.Log, now: time.Now,
-		opened: map[signInKey]opened{}, flights: map[signInKey]*flight{},
+		opened: map[signInKey]opened{}, flights: map[flightKey]*flight{},
 	}, nil
 }
 
@@ -187,37 +199,51 @@ func (d *Delivery) usable(ctx context.Context, org, server, resource string) (st
 	if orgID.Scan(org) != nil || !orgID.Valid || serverID.Scan(server) != nil || !serverID.Valid {
 		return store.GetMCPSignInStateForGatewayRow{}, mcpgateway.ErrNoSignIn
 	}
+	k := signInKey{org: orgID, server: serverID}
 	st, err := store.New(d.db).GetMCPSignInStateForGateway(ctx, store.GetMCPSignInStateForGatewayParams{OrgID: orgID, McpServerID: serverID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		d.forget(k)
 		return st, mcpgateway.ErrNoSignIn
 	case err != nil:
 		return st, fmt.Errorf("mcpsignin: read the sign-in of the server: %w", err)
 	case st.Status != "active":
+		d.forget(k)
 		return st, refused(mcpgateway.SignInNotActive)
 	case st.Resource != resource:
 		// The token is for another URL (RFC 8707): it goes nowhere, and a person signs in again (A1.5).
+		d.forget(k)
 		d.markNeedsSignIn(ctx, orgID, st.ID, mcpgateway.SignInURLChanged)
 		return st, refused(mcpgateway.SignInURLChanged)
 	}
 	return st, nil
 }
 
-func (d *Delivery) key(org, id pgtype.UUID) signInKey { return signInKey{org: org, id: id} }
+// keyOf is the key of the sign-in of st.
+func keyOf(st store.GetMCPSignInStateForGatewayRow) signInKey {
+	return signInKey{org: st.OrgID, server: st.McpServerID}
+}
+
+// forget drops the opened tokens of k from memory.
+func (d *Delivery) forget(k signInKey) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.opened, k)
+}
 
 // open gives the opened tokens of the version of st, from memory when this copy opened that version already.
 func (d *Delivery) open(ctx context.Context, st store.GetMCPSignInStateForGatewayRow) (opened, error) {
-	return d.openRow(ctx, st.OrgID, st.ID, st.RefreshVersion)
+	return d.openRow(ctx, st, st.RefreshVersion)
 }
 
-// openRow gives the opened tokens of the sign-in (org, id) at version, and reads and opens the row when this copy
-// has not opened that version.
-func (d *Delivery) openRow(ctx context.Context, org, id pgtype.UUID, version int64) (opened, error) {
-	k := d.key(org, id)
+// openRow gives the opened tokens of the sign-in row of st at version, and reads and opens the row when this copy
+// has not opened that version. The row can hold a newer version than asked for: the caller compares.
+func (d *Delivery) openRow(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, version int64) (opened, error) {
+	org, id, k := st.OrgID, st.ID, keyOf(st)
 	d.mu.Lock()
 	o, ok := d.opened[k]
 	d.mu.Unlock()
-	if ok && o.version == version {
+	if ok && o.id == id && o.version == version {
 		return o, nil
 	}
 	row, err := store.New(d.db).GetMCPSignInTokensForGateway(ctx, store.GetMCPSignInTokensForGatewayParams{OrgID: org, ID: id})
@@ -234,7 +260,7 @@ func (d *Delivery) openRow(ctx context.Context, org, id pgtype.UUID, version int
 		d.log.Warn("mcp sign-in: the access token does not open with the gateway keys", "org", org.String(), "sign_in", id.String())
 		return opened{}, refused(mcpgateway.SignInUnreadable)
 	}
-	o = opened{version: row.RefreshVersion, access: access, keyID: keyID}
+	o = opened{id: id, version: row.RefreshVersion, access: access, keyID: keyID}
 	if len(row.RefreshToken) > 0 {
 		if o.refresh, _, err = d.openToken(RefreshTokenBinding(org.String(), id.String()), row.RefreshToken); err != nil {
 			d.log.Warn("mcp sign-in: the refresh token does not open with the gateway keys", "org", org.String(), "sign_in", id.String())
@@ -249,7 +275,7 @@ func (d *Delivery) openRow(ctx context.Context, org, id pgtype.UUID, version int
 func (d *Delivery) keep(k signInKey, o opened) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if cur, ok := d.opened[k]; !ok || cur.version <= o.version {
+	if cur, ok := d.opened[k]; !ok || cur.id != o.id || cur.version <= o.version {
 		d.opened[k] = o
 	}
 }
@@ -310,7 +336,7 @@ var errLeaseBusy = errors.New("another copy holds the refresh lease")
 // single runs one refresh of the sign-in in this copy: a request that comes while it runs waits for it and takes
 // its result.
 func (d *Delivery) single(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, canServe bool) (mcpgateway.SignInToken, error) {
-	k := d.key(st.OrgID, st.ID)
+	k := flightKey{signInKey: keyOf(st), canServe: canServe}
 	d.mu.Lock()
 	f, running := d.flights[k]
 	if !running {
@@ -338,9 +364,39 @@ func (d *Delivery) single(ctx context.Context, st store.GetMCPSignInStateForGate
 }
 
 // refresh takes the lease of the row and refreshes, or waits for the refresh of the copy that holds the lease and
-// takes its token (A1.6). A copy waits at most the lease and the token request; a copy that may serve its current
-// token does not wait.
+// takes its token (A1.6). The metadata of the AS and the client are read before the lease, so the lease covers only
+// the token request and the write. A copy waits at most the lease and the token request; a copy that may serve its
+// current token does not wait.
 func (d *Delivery) refresh(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, canServe bool) (mcpgateway.SignInToken, error) {
+	if canServe && d.leasedByOther(st) {
+		return mcpgateway.SignInToken{}, errLeaseBusy
+	}
+	// The refresh token of the version that the lease is taken on: the lease UPDATE matches only that version, so
+	// a copy never sends the refresh token of a newer sign-in.
+	o, err := d.openRow(ctx, st, st.RefreshVersion)
+	switch {
+	case err != nil:
+		return mcpgateway.SignInToken{}, err
+	case o.version != st.RefreshVersion:
+		return o.token(), nil // another copy or a sign-in again stored newer tokens
+	case o.refresh == "":
+		d.markNeedsSignIn(ctx, st.OrgID, st.ID, mcpgateway.SignInExpired)
+		return mcpgateway.SignInToken{}, refused(mcpgateway.SignInExpired)
+	}
+	meta, err := d.disc.AuthServerMetadata(ctx, st.Issuer)
+	if err != nil {
+		d.onRefresh(RefreshError)
+		return mcpgateway.SignInToken{}, fmt.Errorf("the metadata of the authorization server: %w", err)
+	}
+	cl, err := d.refreshClient(ctx, st, meta)
+	if errors.Is(err, errClientChanged) {
+		d.onRefresh(RefreshClientChanged)
+		d.markNeedsSignIn(ctx, st.OrgID, st.ID, mcpgateway.SignInClientChanged)
+		return mcpgateway.SignInToken{}, refused(mcpgateway.SignInClientChanged)
+	} else if err != nil {
+		d.onRefresh(RefreshError)
+		return mcpgateway.SignInToken{}, err
+	}
 	q := store.New(d.db)
 	deadline := d.now().Add(d.lease + RefreshTimeout)
 	for {
@@ -349,7 +405,7 @@ func (d *Delivery) refresh(ctx context.Context, st store.GetMCPSignInStateForGat
 			OrgID: st.OrgID, ID: st.ID, RefreshVersion: st.RefreshVersion,
 		})
 		if err == nil {
-			return d.refreshHeld(ctx, st)
+			return d.refreshHeld(ctx, st, o, meta, cl)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return mcpgateway.SignInToken{}, fmt.Errorf("take the refresh lease: %w", err)
@@ -365,7 +421,7 @@ func (d *Delivery) refresh(ctx context.Context, st store.GetMCPSignInStateForGat
 			return mcpgateway.SignInToken{}, refused(mcpgateway.SignInNotActive)
 		case cur.RefreshVersion != st.RefreshVersion:
 			// Another copy stored new tokens, or a person signed in again: use them.
-			o, err := d.openRow(ctx, st.OrgID, st.ID, cur.RefreshVersion)
+			o, err := d.openRow(ctx, cur, cur.RefreshVersion)
 			if err != nil {
 				return mcpgateway.SignInToken{}, err
 			}
@@ -385,10 +441,21 @@ func (d *Delivery) refresh(ctx context.Context, st store.GetMCPSignInStateForGat
 	}
 }
 
+// leasedByOther says the row of st has a lease of another copy that has not run out.
+func (d *Delivery) leasedByOther(st store.GetMCPSignInStateForGatewayRow) bool {
+	return st.LeaseHolder.Valid && st.LeaseHolder.String != d.holder && st.LeaseUntil.Valid && d.now().Before(st.LeaseUntil.Time)
+}
+
+// heldLimit bounds the token request under the lease: at most RefreshTimeout, and less than the lease, so the copy
+// writes before another copy can take the lease.
+func (d *Delivery) heldLimit() time.Duration {
+	return min(RefreshTimeout, d.lease-d.lease/4)
+}
+
 // refreshHeld refreshes the sign-in under the lease that this copy holds: the token request outside any
 // transaction, then one UPDATE that stores the new tokens only while the row is `active` and this copy still holds
 // the lease. New tokens that are not stored are revoked and not used (A1.6).
-func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateForGatewayRow) (tok mcpgateway.SignInToken, err error) {
+func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, o opened, meta *oauthex.AuthServerMeta, cl gatewayClient) (tok mcpgateway.SignInToken, err error) {
 	q := store.New(d.db)
 	held := true
 	defer func() {
@@ -399,30 +466,6 @@ func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateFo
 			})
 		}
 	}()
-	o, err := d.openRow(ctx, st.OrgID, st.ID, st.RefreshVersion)
-	if err != nil {
-		return tok, err
-	}
-	if o.refresh == "" {
-		held = false
-		d.markNeedsSignIn(ctx, st.OrgID, st.ID, mcpgateway.SignInExpired)
-		return tok, refused(mcpgateway.SignInExpired)
-	}
-	meta, err := d.disc.AuthServerMetadata(ctx, st.Issuer)
-	if err != nil {
-		d.onRefresh(RefreshError)
-		return tok, fmt.Errorf("the metadata of the authorization server: %w", err)
-	}
-	cl, err := d.refreshClient(ctx, st, meta)
-	if errors.Is(err, errClientChanged) {
-		held = false
-		d.onRefresh(RefreshClientChanged)
-		d.markNeedsSignIn(ctx, st.OrgID, st.ID, mcpgateway.SignInClientChanged)
-		return tok, refused(mcpgateway.SignInClientChanged)
-	} else if err != nil {
-		d.onRefresh(RefreshError)
-		return tok, err
-	}
 	got, oauthErr, err := d.tokenRequest(ctx, meta, cl, o.refresh, st.Resource)
 	switch {
 	case oauthErr == "invalid_grant":
@@ -452,14 +495,14 @@ func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateFo
 	}
 	held = false
 	d.onRefresh(RefreshOK)
-	n := opened{version: version, access: got.access, refresh: got.refresh, keyID: o.keyID}
+	n := opened{id: st.ID, version: version, access: got.access, refresh: got.refresh, keyID: o.keyID}
 	if n.refresh == "" {
 		n.refresh = o.refresh // the AS did not rotate it, and the row keeps it
 	}
 	if pub, perr := d.recipient.Current(); perr == nil {
 		n.keyID = pub.ID()
 	}
-	d.keep(d.key(st.OrgID, st.ID), n)
+	d.keep(keyOf(st), n)
 	return n.token(), nil
 }
 
@@ -470,7 +513,7 @@ func (d *Delivery) after(ctx context.Context, st store.GetMCPSignInStateForGatew
 	if err != nil || cur.Status != "active" || cur.ID != st.ID || cur.RefreshVersion == st.RefreshVersion {
 		return mcpgateway.SignInToken{}, refused(mcpgateway.SignInNotActive)
 	}
-	o, err := d.openRow(ctx, st.OrgID, st.ID, cur.RefreshVersion)
+	o, err := d.openRow(ctx, cur, cur.RefreshVersion)
 	if err != nil {
 		return mcpgateway.SignInToken{}, err
 	}
@@ -569,7 +612,7 @@ func (d *Delivery) tokenRequest(ctx context.Context, meta *oauthex.AuthServerMet
 			form.Set("client_secret", cl.secret)
 		}
 	}
-	rctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
+	rctx, cancel := context.WithTimeout(ctx, d.heldLimit())
 	defer cancel()
 	// The endpoint is from the checked metadata of the issuer, and the client dials through the URL policy.
 	req, err := http.NewRequestWithContext(rctx, http.MethodPost, meta.TokenEndpoint, strings.NewReader(form.Encode()))
@@ -617,7 +660,8 @@ func (d *Delivery) tokenRequest(ctx context.Context, meta *oauthex.AuthServerMet
 	}
 	out := token{access: a.AccessToken, refresh: a.RefreshToken, scopes: strings.Fields(a.Scope)}
 	if a.ExpiresIn > 0 {
-		out.expiry = d.now().Add(time.Duration(a.ExpiresIn) * time.Second)
+		// Held to one year, so a large value cannot overflow the duration.
+		out.expiry = d.now().Add(time.Duration(min(a.ExpiresIn, maxExpiresIn)) * time.Second)
 	}
 	return out, "", nil
 }
