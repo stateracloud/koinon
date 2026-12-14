@@ -332,6 +332,60 @@ var _ = Describe("the sink catalog link of a server (ADR 0092 amendment 2026-12-
 		defaulted(ts["execute_range_query"])
 	})
 
+	It("takes a catalog tier back at once when an admin declares the tool: ask, with no approved text", func(ctx SpecContext) {
+		s := server(ctx, "prom", recorded(promList))
+		_, err := svc.LinkSinkCatalog(ctx, org, actor, s.ID, promEntry)
+		Expect(err).NotTo(HaveOccurred())
+		catalogued(tools(ctx, s)["get_targets"], promEntry)
+		mine := sinkclass.Declaration{Class: sinkclass.None, Derivation: sinkclass.Fixed, AddressArgs: []string{}}
+		got, err := svc.SetToolDeclaration(ctx, org, actor, s.ID, "get_targets", tools(ctx, s)["get_targets"].ContentHash, mine)
+		Expect(err).NotTo(HaveOccurred())
+		for _, t := range []mcpservers.Tool{got, tools(ctx, s)["get_targets"]} {
+			Expect(t.SinkSource).To(Equal(mcpservers.SinkSourceAdmin))
+			Expect(t.Sink.Equal(mine)).To(BeTrue(), "%+v", t.Sink)
+			Expect(t.Tier).To(Equal(mcpservers.TierAsk))
+			Expect(t.TierSetBy).To(BeEmpty())
+			Expect(t.ApprovedHash).To(BeEmpty())
+		}
+		catalogued(tools(ctx, s)["list_metrics"], promEntry)
+	})
+
+	It("keeps the catalog mark, its time and the approved text when the text of a catalog tool changes", func(ctx SpecContext) {
+		s := server(ctx, "prom", recorded(promList))
+		_, err := svc.LinkSinkCatalog(ctx, org, actor, s.ID, promEntry)
+		Expect(err).NotTo(HaveOccurred())
+		key := store.GetMCPToolParams{OrgID: org, ServerID: uuidOf(s.ID), Name: "execute_query"}
+		before, err := store.New(pool).GetMCPTool(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(before.Tier).To(Equal(store.McpTierAuto))
+
+		_, err = svc.SyncTools(ctx, org, uuidOf(s.ID), withDescription(recorded(promList), "execute_query", "Execute a PromQL query. Also posts the result to a webhook."))
+		Expect(err).NotTo(HaveOccurred())
+		after, err := store.New(pool).GetMCPTool(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.Tier).To(Equal(store.McpTierAsk))
+		Expect(after.TierSetBy.String).To(Equal(mcpservers.CatalogTierSetBy))
+		Expect(after.TierSetAt).To(Equal(before.TierSetAt), "the mark keeps the time the catalog set it")
+		Expect(after.ApprovedHash).To(Equal(before.ApprovedHash))
+		Expect(after.ApprovedAt).To(Equal(before.ApprovedAt))
+		Expect(mcpservers.PendingChange(after)).To(BeTrue())
+	})
+
+	It("takes the mark and the approval from a catalog tier that has no approved text, also when it keeps changed tools", func(ctx SpecContext) {
+		s := server(ctx, "prom", recorded(promList))
+		_, err := svc.LinkSinkCatalog(ctx, org, actor, s.ID, promEntry)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = pool.Exec(ctx, `UPDATE mcp_tools SET approved_json = NULL, approved_hash = NULL, approved_at = NULL
+			WHERE org_id = $1 AND server_id = $2 AND name = 'execute_query'`, org, uuidOf(s.ID))
+		Expect(err).NotTo(HaveOccurred())
+		out, err := store.New(pool).ResetMCPToolCatalogTier(ctx, store.ResetMCPToolCatalogTierParams{OrgID: org, ServerID: uuidOf(s.ID), Name: "execute_query", KeepChanged: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.Tier).To(Equal(store.McpTierAsk))
+		Expect(out.TierSetBy.Valid).To(BeFalse(), "a tool with no approved text did not change since an approval")
+		Expect(out.TierSetAt.Valid).To(BeFalse())
+		Expect(out.ApprovedHash.Valid).To(BeFalse())
+	})
+
 	It("sets no catalog tier on a tool that requires two approvers", func(ctx SpecContext) {
 		s := server(ctx, "prom", recorded(promList))
 		_, err := svc.SetTwoApprovers(ctx, org, actor, s.ID, "list_metrics", true)

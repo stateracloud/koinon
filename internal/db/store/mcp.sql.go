@@ -1731,15 +1731,20 @@ func (q *Queries) ResetMCPToolCatalogDeclaration(ctx context.Context, arg ResetM
 const resetMCPToolCatalogTier = `-- name: ResetMCPToolCatalogTier :one
 UPDATE mcp_tools
 SET tier = 'ask',
-    tier_set_by = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+    tier_set_by = CASE WHEN $1::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN tier_set_by END,
-    tier_set_at = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+    tier_set_at = CASE WHEN $1::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN tier_set_at END,
-    approved_json = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+    approved_json = CASE WHEN $1::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                              AND approved_hash <> tool_hash
                          THEN approved_json END,
-    approved_hash = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+    approved_hash = CASE WHEN $1::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                              AND approved_hash <> tool_hash
                          THEN approved_hash END,
-    approved_at = CASE WHEN $1::boolean AND approved_hash <> tool_hash
+    approved_at = CASE WHEN $1::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN approved_at END
 WHERE org_id = $2 AND server_id = $3 AND name = $4
   AND tier_set_by = 'koinon (sink catalog)'
@@ -1755,9 +1760,9 @@ type ResetMCPToolCatalogTierParams struct {
 
 // A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
 // before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
-// a tool whose text changed since the catalog approved it keeps the approved text and the mark: it
-// waits for a new review, as a changed tool an admin approved does (mcpservers.PendingChange), and an
-// unlink still takes the approval back. A tier an admin set is not touched: no row.
+// a changed tool (an approved text and a current text, and they differ) keeps the mark, the mark's
+// time and the approved text: the rule "A text change" in docs/dev/sink-catalog.md. Any other tool
+// goes back to unreviewed. A tier an admin set is not touched: no row.
 func (q *Queries) ResetMCPToolCatalogTier(ctx context.Context, arg ResetMCPToolCatalogTierParams) (McpTool, error) {
 	row := q.db.QueryRow(ctx, resetMCPToolCatalogTier,
 		arg.KeepChanged,
@@ -2020,7 +2025,9 @@ type SetMCPToolDeclarationParams struct {
 }
 
 // What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
-// every source. The sink catalog does not write over it.
+// every source. The sink catalog does not write over it. The caller applies the catalog again in the
+// same transaction (mcpservers.SetToolDeclaration): a tier the catalog set goes back to ask, with no
+// approved text. A changed tool follows the text-change rule (docs/dev/sink-catalog.md).
 func (q *Queries) SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDeclarationParams) (McpTool, error) {
 	row := q.db.QueryRow(ctx, setMCPToolDeclaration,
 		arg.SinkClass,
@@ -2476,11 +2483,12 @@ SET description = $1, input_schema = $2, content_hash = $3,
     sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
     result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL,
     tier = CASE WHEN tier = 'auto' THEN 'ask'::mcp_tier ELSE tier END,
-    -- A tier the sink catalog set keeps its mark, so the catalog sets it again when it reviewed the
-    -- new text (mcpservers.CatalogTierSetBy).
+    -- A tier the sink catalog set keeps its mark, the mark's time and the approved text: the rule
+    -- "A text change" in docs/dev/sink-catalog.md (mcpservers.CatalogTierSetBy).
     tier_set_by = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
                        THEN 'koinon (the tool changed)' ELSE tier_set_by END,
-    tier_set_at = CASE WHEN tier = 'auto' THEN now() ELSE tier_set_at END
+    tier_set_at = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
+                       THEN now() ELSE tier_set_at END
 WHERE org_id = $11 AND server_id = $12 AND name = $13
 RETURNING org_id, server_id, name, description, input_schema, content_hash, read_only_hint, tier, review_reason, present, first_seen_at, last_seen_at, requires_two_approvers, tier_set_by, tier_set_at, description_original_length, description_capped, description_cleaned, sink_class, sink_derivation, address_args, result_untrusted_input, result_private_data, tool_json, tool_hash, approved_json, approved_hash, approved_at, declaration_source
 `

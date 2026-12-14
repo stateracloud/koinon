@@ -1785,9 +1785,9 @@ type Querier interface {
 	ResetMCPToolCatalogDeclaration(ctx context.Context, arg ResetMCPToolCatalogDeclarationParams) (McpTool, error)
 	// A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
 	// before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
-	// a tool whose text changed since the catalog approved it keeps the approved text and the mark: it
-	// waits for a new review, as a changed tool an admin approved does (mcpservers.PendingChange), and an
-	// unlink still takes the approval back. A tier an admin set is not touched: no row.
+	// a changed tool (an approved text and a current text, and they differ) keeps the mark, the mark's
+	// time and the approved text: the rule "A text change" in docs/dev/sink-catalog.md. Any other tool
+	// goes back to unreviewed. A tier an admin set is not touched: no row.
 	ResetMCPToolCatalogTier(ctx context.Context, arg ResetMCPToolCatalogTierParams) (McpTool, error)
 	// The server's URL changed: every tool of it goes back to the default declaration. Returns the tools
 	// whose declaration was not the default already, with what they had, so the caller can audit each.
@@ -1935,7 +1935,9 @@ type Querier interface {
 	// admin declared the tool: the admin's declaration wins.
 	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)
 	// What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
-	// every source. The sink catalog does not write over it.
+	// every source. The sink catalog does not write over it. The caller applies the catalog again in the
+	// same transaction (mcpservers.SetToolDeclaration): a tier the catalog set goes back to ask, with no
+	// approved text. A changed tool follows the text-change rule (docs/dev/sink-catalog.md).
 	SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDeclarationParams) (McpTool, error)
 	SetMCPToolTier(ctx context.Context, arg SetMCPToolTierParams) (McpTool, error)
 	SetMCPToolTwoApprovers(ctx context.Context, arg SetMCPToolTwoApproversParams) (McpTool, error)

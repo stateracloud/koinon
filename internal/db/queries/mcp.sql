@@ -260,11 +260,12 @@ SET description = @description, input_schema = @input_schema, content_hash = @co
     sink_class = 'external-high', sink_derivation = 'fixed', address_args = '{}',
     result_untrusted_input = NULL, result_private_data = NULL, declaration_source = NULL,
     tier = CASE WHEN tier = 'auto' THEN 'ask'::mcp_tier ELSE tier END,
-    -- A tier the sink catalog set keeps its mark, so the catalog sets it again when it reviewed the
-    -- new text (mcpservers.CatalogTierSetBy).
+    -- A tier the sink catalog set keeps its mark, the mark's time and the approved text: the rule
+    -- "A text change" in docs/dev/sink-catalog.md (mcpservers.CatalogTierSetBy).
     tier_set_by = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
                        THEN 'koinon (the tool changed)' ELSE tier_set_by END,
-    tier_set_at = CASE WHEN tier = 'auto' THEN now() ELSE tier_set_at END
+    tier_set_at = CASE WHEN tier = 'auto' AND tier_set_by IS DISTINCT FROM 'koinon (sink catalog)'
+                       THEN now() ELSE tier_set_at END
 WHERE org_id = @org_id AND server_id = @server_id AND name = @name
 RETURNING *;
 
@@ -305,7 +306,9 @@ RETURNING *;
 
 -- name: SetMCPToolDeclaration :one
 -- What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
--- every source. The sink catalog does not write over it.
+-- every source. The sink catalog does not write over it. The caller applies the catalog again in the
+-- same transaction (mcpservers.SetToolDeclaration): a tier the catalog set goes back to ask, with no
+-- approved text. A changed tool follows the text-change rule (docs/dev/sink-catalog.md).
 UPDATE mcp_tools
 SET sink_class = @sink_class, sink_derivation = @sink_derivation, address_args = @address_args::text[],
     result_untrusted_input = sqlc.narg(result_untrusted_input), result_private_data = sqlc.narg(result_private_data),
@@ -336,20 +339,25 @@ RETURNING *;
 -- name: ResetMCPToolCatalogTier :one
 -- A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
 -- before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
--- a tool whose text changed since the catalog approved it keeps the approved text and the mark: it
--- waits for a new review, as a changed tool an admin approved does (mcpservers.PendingChange), and an
--- unlink still takes the approval back. A tier an admin set is not touched: no row.
+-- a changed tool (an approved text and a current text, and they differ) keeps the mark, the mark's
+-- time and the approved text: the rule "A text change" in docs/dev/sink-catalog.md. Any other tool
+-- goes back to unreviewed. A tier an admin set is not touched: no row.
 UPDATE mcp_tools
 SET tier = 'ask',
-    tier_set_by = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+    tier_set_by = CASE WHEN @keep_changed::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN tier_set_by END,
-    tier_set_at = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+    tier_set_at = CASE WHEN @keep_changed::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN tier_set_at END,
-    approved_json = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+    approved_json = CASE WHEN @keep_changed::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                              AND approved_hash <> tool_hash
                          THEN approved_json END,
-    approved_hash = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+    approved_hash = CASE WHEN @keep_changed::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                              AND approved_hash <> tool_hash
                          THEN approved_hash END,
-    approved_at = CASE WHEN @keep_changed::boolean AND approved_hash <> tool_hash
+    approved_at = CASE WHEN @keep_changed::boolean AND approved_hash IS NOT NULL AND tool_hash IS NOT NULL
+                            AND approved_hash <> tool_hash
                        THEN approved_at END
 WHERE org_id = @org_id AND server_id = @server_id AND name = @name
   AND tier_set_by = 'koinon (sink catalog)'

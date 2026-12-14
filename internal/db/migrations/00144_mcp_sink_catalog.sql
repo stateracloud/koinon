@@ -9,8 +9,11 @@
 --
 -- mcp_tools.declaration_source says who set the declaration of a tool: 'admin' (the API), 'catalog'
 -- (a linked catalog entry) or NULL (the default). The catalog never writes over an admin's
--- declaration. Rows whose declaration is not the default were set by an admin before this column
--- existed, so they get 'admin'.
+-- declaration. Every query that writes a default declaration (a new tool, a text change, a change
+-- of the server's URL) writes external-high, fixed, no address arguments and the server's legs. Only
+-- an admin (the admin or Connect API) wrote any other declaration before this column existed, so
+-- those rows get 'admin'. An admin's declaration that is the default stays NULL: it cannot be told
+-- from the default.
 --
 -- Expand only (ADR 0085): a new table and a nullable column.
 

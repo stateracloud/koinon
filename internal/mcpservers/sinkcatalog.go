@@ -32,16 +32,14 @@ import (
 //   - Any other tool keeps the default: external-high, the server's legs, ask. A tool whose
 //     declaration or tier came from the catalog and that no longer matches (its text changed, or the
 //     catalog of a new release dropped its hash) goes back to the default declaration and to ask.
-//   - A tool whose text changed after the catalog approved it is a changed tool, as one an admin
-//     approved: it goes to ask, keeps the approved text, waits for a new review and stays out of the
-//     tool list (PendingChange). The catalog takes its approval back only on unlink, on a change of
-//     the server's URL, or when the approved text is the tool's current text. An admin who approves
-//     the new text owns the approval: the catalog does not take it back.
+//   - A text change: see the rule "A text change" in docs/dev/sink-catalog.md. The
+//     UpdateMCPToolContent and ResetMCPToolCatalogTier queries and unapplyTier follow it.
 //   - Unlinking, and a change of the server's URL, put every tool the catalog declared back to the
 //     default, and every tier it set back to ask with no approved text: the tool is unreviewed again.
 //
 // The catalog is applied when the server is linked, after each sync of its tools, and after a
-// change of the server's data class or of a tool's two-approver setting.
+// change of the server's data class, of a tool's two-approver setting or of a tool's declaration by
+// an admin, in the same transaction as the change.
 
 // Sources of a tool's declaration (Tool.SinkSource).
 const (
@@ -359,17 +357,16 @@ func unapplyTool(ctx context.Context, q *store.Queries, b audit.Batch, org pgtyp
 }
 
 // unapplyTier takes back a tier the catalog set: the tool goes to ask. Audited. A tier an admin set
-// is not touched. On unlink (ReasonCatalogUnlinked, also for a change of the URL), and when the
-// approved text is the tool's current text, the approved text and the tier mark go too: the tool is
-// unreviewed, as before the link. A tool whose text changed since the catalog approved it keeps the
-// approved text and the mark: it waits for a new review and stays out of the tool list, as a changed
-// tool an admin approved does (PendingChange), and an unlink still takes the approval back.
+// is not touched. On unlink (ReasonCatalogUnlinked, also for a change of the URL) the approved text
+// and the tier mark go too: the tool is unreviewed, as before the link. Otherwise the rule "A text
+// change" in docs/dev/sink-catalog.md applies: a changed tool (catalogChanged) keeps the mark, the
+// mark's time and the approved text, and waits for a new review; any other tool is unreviewed.
 func unapplyTier(ctx context.Context, q *store.Queries, b audit.Batch, org pgtype.UUID, actor audit.Actor, srv store.McpServer, t store.McpTool, reason string) error {
 	if t.TierSetBy.String != CatalogTierSetBy {
 		return nil
 	}
 	keep := reason != ReasonCatalogUnlinked
-	if keep && PendingChange(t) && t.Tier == store.McpTierAsk {
+	if keep && catalogChanged(t) && t.Tier == store.McpTierAsk {
 		return nil // it waits for a new review already: nothing to change
 	}
 	out, err := q.ResetMCPToolCatalogTier(ctx, store.ResetMCPToolCatalogTierParams{
@@ -387,4 +384,10 @@ func unapplyTier(ctx context.Context, q *store.Queries, b audit.Batch, org pgtyp
 		After:  map[string]any{"server": srv.Name, "tool": t.Name, "tier": TierAsk, "approvedHash": out.ApprovedHash.String, "reason": reason},
 	})
 	return nil
+}
+
+// catalogChanged reports whether t has an approved text and a current text, and they differ. It is
+// the keep_changed test of the ResetMCPToolCatalogTier query.
+func catalogChanged(t store.McpTool) bool {
+	return t.ApprovedHash.Valid && t.ToolHash.Valid && t.ApprovedHash.String != t.ToolHash.String
 }

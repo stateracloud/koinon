@@ -34,20 +34,25 @@ The rules:
   tier and it does not require two approvers. That approves its current text.
 - Any other tool keeps the default: `external-high`, the server's legs, the `ask` tier.
 - An admin's declaration (`PUT .../tools/{tool}/sink`) and an admin's tier always win. When an
-  admin declares a tool, a tier that the catalog set goes.
+  admin declares a tool, a tier that the catalog set goes back to `ask` with no approved text, in
+  the same transaction as the declaration. A changed tool follows "A text change" below.
 - When a tool's text changes, it goes back to the default declaration and to `ask`. The entry
   applies again only to a reviewed hash.
-- A tool whose text changed after the catalog approved it is a changed tool, as one that an admin
-  approved. It keeps the approved text and waits for a new review. It stays out of the tool list,
-  also on a server that shows unreviewed tools. An admin who approves the new text owns that
-  approval: the catalog does not take it back.
+- **A text change.** A tier that the catalog set has the mark `koinon (sink catalog)` in
+  `tierSetBy`. When the text of such a tool changes, the tool goes to `ask`. It keeps the mark, the
+  time of the mark (`tierSetAt`) and the approved text. It is a changed tool, as one that an admin
+  approved: it waits for a new review, and it stays out of the tool list, also on a server that
+  shows unreviewed tools. It keeps the mark and the approved text until unlinking or a change of the
+  server's URL. A changed tool has an approved text and a current text, and they differ.
+  A catalog tier on any other tool that no longer matches goes back to unreviewed: no mark and no
+  approved text. An admin who approves the new text owns that approval: the catalog does not take
+  it back.
 - An admin who approves the text of a tool that has the catalog's `auto` tier keeps the catalog's
   tier. If a later catalog no longer lists that text's hash, the tool goes back to unreviewed and
   needs a new review.
 - Unlinking, a change of the server's URL (audited with the reason `url_changed`) and a tool that
   no longer matches put back what the catalog set: the default declaration, and the tool unreviewed
-  in the `ask` tier, as before the link. A changed tool keeps its approved text until unlinking or a
-  change of the server's URL.
+  in the `ask` tier, as before the link.
 
 ## The files
 
