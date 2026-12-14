@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/audit"
@@ -36,8 +37,11 @@ type ForgetResult struct {
 	Orgs int
 	// NewEpochs is how many agents got a new home repository epoch.
 	NewEpochs int
-	// Platform is whether the platform's trace destination was sealed with the KEK.
+	// Platform is whether a platform row (the platform trace destination, the passport pairwise secret) was
+	// sealed with the KEK.
 	Platform bool
+	// PlatformNotices are the Lost.Notice lines of the platform rows that were marked lost.
+	PlatformNotices []string
 }
 
 // Forget gives up on a KEK that is lost (ADR 0085 decision 13): no copy of it exists any more, so
@@ -201,95 +205,112 @@ func (t *Tool) forget(ctx context.Context, c *Change, ring *secretstore.Keyring,
 		}
 	}
 	if err := t.forgetPlatform(ctx, c, id, &res); err != nil {
-		errs = append(errs, fmt.Errorf("platform trace destination: %w", err))
+		errs = append(errs, fmt.Errorf("platform: %w", err))
 	}
 	return res, errors.Join(errs...)
 }
 
-// forgetPlatform marks the platform's trace destination lost when id sealed it, and ends c. It belongs
-// to no org, so it is one event in the install audit chain (ADR 0100 decision 3), and it follows the
-// pattern of the other key commands (Tool.begin, Auditor.Baseline, Change.Record, Change.Commit): c
-// has held the key events' advisory lock since before the org parts; it writes keys.observed with the
-// command's actor when the live KEKs differed from the last recorded state (a change whose event was
-// lost, as when the KEK was removed from the Secret by hand), and then updates the row and writes its
-// own event. It needs no platform admin, because the install chain has none to name (decision 1.4).
-// Each org's part is audited in that org's own chain by forgetOrg.
+// forgetPlatform marks the platform rows lost that id sealed (the platform trace destination, the passport
+// pairwise secret), and ends c. They belong to no org, so they make one event in the install audit chain (ADR 0100
+// decision 3), and it follows the pattern of the other key commands (Tool.begin, Auditor.Baseline, Change.Record,
+// Change.Commit): c has held the key events' advisory lock since before the org parts; it writes keys.observed
+// with the command's actor when the live KEKs differed from the last recorded state (a change whose event was
+// lost, as when the KEK was removed from the Secret by hand), and then updates the rows and writes their one
+// event. It needs no platform admin, because the install chain has none to name (decision 1.4). Each org's part
+// is audited in that org's own chain by forgetOrg.
 func (t *Tool) forgetPlatform(ctx context.Context, c *Change, id string, res *ForgetResult) error {
-	platform, ok := t.platformColumn()
-	if !ok {
-		return c.Commit(ctx)
-	}
-	changed, err := t.markPlatformLost(ctx, c, platform, id)
+	changed, err := t.markPlatformLost(ctx, c, t.platformColumns(), id)
 	if err != nil {
-		// Only the update and its event are undone, in their savepoint; the keys.observed this command
+		// Only the updates and their event are undone, in their savepoint; the keys.observed this command
 		// found is still written by Commit.
 		return errors.Join(err, c.Commit(ctx))
 	}
 	if err := c.Commit(ctx); err != nil {
 		return err
 	}
-	if changed {
+	for _, platform := range changed {
 		res.Platform = true
 		res.Lost[platform.Lost.Summary]++
+		if platform.Lost.Notice != "" {
+			res.PlatformNotices = append(res.PlatformNotices, platform.Lost.Notice)
+		}
 	}
 	return nil
 }
 
-// platformColumn is the set's platform column: the one row that belongs to no org.
-func (t *Tool) platformColumn() (sealed.Column, bool) {
+// platformColumns are the set's platform columns: each is one row that belongs to no org (the platform trace
+// destination, the passport pairwise secret).
+func (t *Tool) platformColumns() []sealed.Column {
+	var out []sealed.Column
 	for _, c := range t.set().Columns() {
 		if c.Platform {
-			return c, true
+			out = append(out, c)
 		}
 	}
-	return sealed.Column{}, false
+	return out
 }
 
-// markPlatformLost updates the platform row and records keys.forget in one savepoint of c's
-// transaction: the row change and its event stand or fall together. The row is locked first, in c's
-// transaction, and the pending keys.observed written after it and before the savepoint opens: the
-// order of decision 1.7 (a row lock, then the install head, as SetPlatformDestination takes them), and
-// a failure in the savepoint leaves the keys.observed alone.
-func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platform sealed.Column, id string) (changed bool, err error) {
-	rows, err := c.tx.Query(ctx, fmt.Sprintf(`SELECT 1 FROM %s WHERE %s->>'kek_id' = $1 FOR UPDATE`, platform.Table, platform.Column), id)
-	if err != nil {
-		return false, err
+// markPlatformLost updates the platform rows that id sealed and records one keys.forget in one savepoint of c's
+// transaction: the row changes and their event stand or fall together. The rows are locked first, in c's
+// transaction, and the pending keys.observed written after them and before the savepoint opens: the order of
+// decision 1.7 (a row lock, then the install head, as SetPlatformDestination takes them), and a failure in the
+// savepoint leaves the keys.observed alone. It returns the columns whose row it marked lost.
+func (t *Tool) markPlatformLost(ctx context.Context, c *Change, platforms []sealed.Column, id string) (changed []sealed.Column, err error) {
+	var sealedWith []sealed.Column
+	for _, platform := range platforms {
+		rows, err := c.tx.Query(ctx, fmt.Sprintf(`SELECT 1 FROM %s WHERE %s->>'kek_id' = $1 FOR UPDATE`, platform.Table, platform.Column), id)
+		if err != nil {
+			return nil, err
+		}
+		locked, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+		if err != nil {
+			return nil, err
+		}
+		if len(locked) > 0 {
+			sealedWith = append(sealedWith, platform)
+		}
 	}
-	locked, err := pgx.CollectRows(rows, pgx.RowTo[int32])
-	if err != nil {
-		return false, err
-	}
-	if len(locked) == 0 {
-		return false, nil // not sealed with id; Commit writes a pending keys.observed
+	if len(sealedWith) == 0 {
+		return nil, nil // not sealed with id; Commit writes a pending keys.observed
 	}
 	// The pending keys.observed goes in before the savepoint, so undoing it cannot take it along.
 	if err := c.flush(ctx); err != nil {
-		return false, err
+		return nil, err
 	}
 	sp, err := c.tx.Begin(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() {
 		if err != nil {
 			_ = sp.Rollback(ctx)
 		}
 	}()
-	tag, err := sp.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s->>'kek_id' = $1`,
-		platform.Table, platform.LostSet(), platform.Column), id)
-	if err != nil {
-		return false, err
+	lost := map[string][]string{}
+	for _, platform := range sealedWith {
+		// err is the named result, so the deferred rollback sees a failed update.
+		var tag pgconn.CommandTag
+		tag, err = sp.Exec(ctx, fmt.Sprintf(`UPDATE %s SET %s WHERE %s->>'kek_id' = $1`,
+			platform.Table, platform.LostSet(), platform.Column), id)
+		if err != nil {
+			err = fmt.Errorf("%s: %w", platform.Lost.Summary, err)
+			return nil, err
+		}
+		if tag.RowsAffected() > 0 {
+			changed = append(changed, platform)
+			lost[platform.Lost.Summary] = []string{sealed.PlatformName}
+		}
 	}
-	if tag.RowsAffected() == 0 {
-		return false, sp.Commit(ctx)
+	if len(changed) == 0 {
+		return nil, sp.Commit(ctx)
 	}
 	if err = c.Record(ctx, Event{
 		Command: "forget", Action: ForgetAction, TargetKind: "kek", TargetID: id,
-		After: map[string]any{"lost": map[string][]string{platform.Lost.Summary: {sealed.PlatformName}}},
+		After: map[string]any{"lost": lost},
 	}); err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, sp.Commit(ctx)
+	return changed, sp.Commit(ctx)
 }
 
 // orgsSealedWith lists the orgs with a value sealed with id.
@@ -450,8 +471,8 @@ func (t *Tool) reportForget(id string, res ForgetResult) {
 	if total > 0 {
 		_, _ = fmt.Fprintln(t.Out, "Org admins see \"credential lost\" on each provider, connection, MCP server and trace destination concerned; enter those credentials again.")
 	}
-	if res.Platform {
-		_, _ = fmt.Fprintln(t.Out, "The platform's trace destination lost its credentials: a platform admin enters them again. (Recorded in the install audit log.)")
+	for _, n := range res.PlatformNotices {
+		_, _ = fmt.Fprintln(t.Out, n)
 	}
 }
 
