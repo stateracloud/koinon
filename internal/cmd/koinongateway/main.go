@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -144,6 +145,9 @@ type config struct {
 	drain time.Duration
 	// maxStream is the maximum stream length of the model path (#1835).
 	maxStream time.Duration
+	// modelMaxCalls and modelMaxMiB cap the model calls in flight of this copy and the bytes that they hold (#1836).
+	modelMaxCalls int
+	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
 }
@@ -206,6 +210,11 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice), with the model path at least --max-stream")
 	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
 		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
+	fs.IntVar(&c.modelMaxCalls, "model-max-calls", modelgateway.DefaultMaxCalls,
+		"the most model calls that this copy serves at the same time, open streams included; a call over it gets 503 with Retry-After, before the provider is called")
+	fs.IntVar(&c.modelMaxMiB, "model-max-mib", modelgateway.DefaultMaxBytes>>20,
+		"the byte budget of the model path of this copy, in MiB: request bodies, JSON answers that the gateway reads whole and open stream events, of all calls together; "+
+			"a request body that does not fit gets 503 with Retry-After, and an answer that does not fit passes through as it comes. From "+strconv.Itoa(modelgateway.MinMaxBytes>>20)+" to "+strconv.Itoa(1<<20))
 }
 
 // defaultDrain is the default --drain-timeout: the longer of the MCP drain minimum and the maximum stream length of
@@ -285,6 +294,14 @@ func (c *config) validate() error {
 	// A model call is bounded by the maximum stream length, and the drain lets every call in flight end (#1835).
 	if c.modelPath && c.drain < c.maxStream {
 		return fmt.Errorf("--drain-timeout (%s) must be at least --max-stream (%s), the maximum stream length: a model call in flight at SIGTERM would be cut", c.drain, c.maxStream)
+	}
+	// The caps of the model path (#1836). One call alone must fit with its largest request body and buffered answer.
+	if c.modelMaxCalls < 1 {
+		return errors.New("--model-max-calls must be at least 1: the gateway has no unbounded mode")
+	}
+	if c.modelMaxMiB < modelgateway.MinMaxBytes>>20 || c.modelMaxMiB > 1<<20 {
+		return fmt.Errorf("--model-max-mib (%d) must be from %d to %d: one call must fit with its largest request body and buffered answer",
+			c.modelMaxMiB, modelgateway.MinMaxBytes>>20, 1<<20)
 	}
 	return nil
 }
@@ -526,6 +543,8 @@ func run(ctx context.Context, cfg config) error {
 			Copies: cfg.modelCopies,
 			// Each call ends at the bound, so the drain (at least the bound) never cuts one (#1835).
 			MaxStream: cfg.maxStream,
+			// The caps of the copy: a call over one gets 503 with Retry-After (#1836).
+			MaxCalls: cfg.modelMaxCalls, MaxBytes: int64(cfg.modelMaxMiB) << 20,
 			// A copy whose share is spent asks the caller to wait for the next push of the ledger.
 			PushInterval: cfg.budgetPushInterval,
 		}

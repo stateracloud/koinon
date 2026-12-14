@@ -22,13 +22,14 @@ import (
 )
 
 // loadConfig is the config of a replica of the load suite. The caps on tool calls in flight (#1359) are
-// off: the suite measures the gateway, not the cap (the 2026-11 baseline had none). The actor JWT check is
-// on, as in every koinon-gateway, but no call carries a JWT.
+// off, and the caps of the model path (#1836) are too high to reach: the suite measures the gateway, not the
+// caps (the 2026-11 baseline had none). The actor JWT check is on, as in every koinon-gateway, but no call
+// carries a JWT.
 func loadConfig(stateURL, tokenFile string) config {
 	return config{
 		actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
 		listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: stateURL, stateTokenFile: tokenFile,
-		podUID: fakePodUID, maxCallsPerOrg: -1, maxCalls: -1,
+		podUID: fakePodUID, maxCallsPerOrg: -1, maxCalls: -1, modelMaxCalls: 1 << 20, modelMaxMiB: 1 << 20,
 	}
 }
 

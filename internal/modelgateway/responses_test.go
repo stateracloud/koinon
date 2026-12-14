@@ -485,6 +485,22 @@ var _ = Describe("the responses format (#1824)", func() {
 		Expect(tools).To(Equal([]struct{ Name string }{{"custom"}, {"untyped"}}))
 	})
 
+	// A null tools value is an empty list: the upstream gets an empty tools list.
+	DescribeTable("sends a null tools value as an empty list",
+		func(ctx SpecContext, path, body string) {
+			if path == "/v1/messages" {
+				answer = `{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+			}
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, path, body)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			Expect(upstreamCalls()[0].body).To(HaveKeyWithValue("tools", json.RawMessage(`[]`)))
+		},
+		Entry("messages", "/v1/messages", `{"model":"claude-x","max_tokens":8,"messages":[],"tools":null}`),
+		Entry("responses", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","tools":null}`),
+	)
+
 	It("records max_output_tokens as the request's output limit", func(ctx SpecContext) {
 		url, material := serve(ctx)
 		status, _ := post(ctx, url, material, "/v1/responses", `{"model":"gpt-6-astra","input":"hi","max_output_tokens":4096}`)
