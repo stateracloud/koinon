@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
+	"github.com/stateracloud/koinon/internal/tracing/scrub"
 )
 
 // Progress notifications of a tool call (#1744, ADR 0097 amendment 2026-12-10). A tools/call whose _meta carries a
@@ -278,15 +279,16 @@ func clipUTF8(s string, n int) string {
 }
 
 // progressText is the message of a progress notification that an agent of org gets: scrubbed with the values
-// recorded for org, as Result scrubs a tool result, and cut to maxProgressMessage bytes. Only the start of a long
-// message is scrubbed: maxProgressMessage bytes plus the longest value, so every value that begins in the kept
-// part is matched whole.
+// recorded for org and the vendor credential shapes, as Result scrubs a tool result, and cut to maxProgressMessage
+// bytes. Only the start of a long message is scrubbed: maxProgressMessage bytes plus the longest value or vendor
+// key, so every value or key that begins in the kept part is matched whole. A message the vendor shape mask
+// cannot finish (its work budget) becomes empty.
 func (s *CredentialScrub) progressText(org, in string) string {
-	set := s.sets.Load().orgRedactor(org)
-	if in == "" || set.empty() {
-		return clipUTF8(in, maxProgressMessage)
+	set := s.sets.Load().orgRedactor(org).forAgent()
+	if in == "" {
+		return in
 	}
-	longest := 0
+	longest := scrub.VendorShapeMaxLen()
 	for _, v := range set.sets {
 		longest = max(longest, v.MaxLen())
 	}
@@ -294,7 +296,12 @@ func (s *CredentialScrub) progressText(org, in string) string {
 	if cut {
 		in = clipUTF8(in, maxProgressMessage+longest)
 	}
-	out := set.Redact(in)
+	out, ok := set.redact(in)
+	if !ok {
+		// The vendor shape mask could not finish: the agent gets no message rather than one that may hold a key.
+		s.metrics.Load().redacted(redactAgent)
+		return ""
+	}
 	if out != in {
 		s.metrics.Load().redacted(redactAgent)
 	}

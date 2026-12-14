@@ -130,24 +130,48 @@ func (ss *scrubSets) allRedactor() redactor {
 	return r
 }
 
-// redactor applies one or more matchers in turn, then the shapes of the [credkind.ByShape] kinds when shapes is set.
+// redactor applies one or more matchers in turn, then the shapes of the [credkind.ByShape] kinds when shapes is set,
+// then the vendor credential shapes when vendor is set.
 type redactor struct {
 	sets   []*scrub.Secrets
 	shapes bool
+	// vendor masks the vendor credential shapes of the pinned gitleaks set ([scrub.MaskVendorShapes]) in what an
+	// agent gets from a tool call: the bytes of a result's blobs and its progress (ADR 0091, amendment
+	// 2026-12-13); Result masks the strings of a result itself (maskVendorJSON). It needs no recorded value.
+	vendor bool
+}
+
+// forAgent returns r with the vendor credential shapes added: the redactor of what an agent gets from a call.
+func (r redactor) forAgent() redactor {
+	r.vendor = true
+	return r
 }
 
 func (r redactor) Redact(in string) string {
+	out, ok := r.redact(in)
+	if !ok {
+		return scrub.Replacement(scrub.KindAPIKey)
+	}
+	return out
+}
+
+// redact is Redact that reports a text the vendor shape mask could not finish (its work budget): ok is false and
+// the caller fails closed.
+func (r redactor) redact(in string) (string, bool) {
 	for _, s := range r.sets {
 		in = s.Redact(in)
 	}
 	if r.shapes {
 		in = redactShapes(in)
 	}
-	return in
+	if r.vendor {
+		return scrub.MaskVendorShapes(in)
+	}
+	return in, true
 }
 
 func (r redactor) empty() bool {
-	if r.shapes {
+	if r.shapes || r.vendor {
 		return false
 	}
 	for _, s := range r.sets {
@@ -670,28 +694,205 @@ func (s *CredentialScrub) short(org, target string) {
 	}
 }
 
-// Result scrubs everything an agent of org gets from a tool call, with the values recorded for org. It scrubs the
-// bytes of each blob (an embedded resource, an image, an audio clip) as text, then the JSON form of the whole
-// result, so every field is covered, including fields a later SDK adds. A result with no match is returned
-// unchanged. If the scrubbed JSON does not decode, or a content block is of a type the scrub does not know, the
-// agent gets an error result rather than the value.
+// Result scrubs everything an agent of org gets from a tool call, with the values recorded for org, and masks the
+// vendor credential shapes of the pinned gitleaks set with no value recorded (ADR 0091, amendment 2026-12-13). It
+// scrubs the bytes of each blob (an embedded resource, an image, an audio clip) as text, then the JSON form of the
+// whole result, so every field is covered, including fields a later SDK adds. The vendor shapes are masked in each
+// string of the result as the agent reads it (decoded, not in its JSON form), and in the bytes of each blob: a
+// key shape that ends at a quote is found also inside JSON text, and the base64 form of a blob is left whole. A
+// result with no match is returned unchanged. If the scrubbed JSON does not decode, a content block is of a type
+// the scrub does not know, or the vendor shape mask cannot finish (its work budget), the agent gets an error
+// result rather than the value.
 func (s *CredentialScrub) Result(org string, res *mcp.CallToolResult) *mcp.CallToolResult {
 	set := s.sets.Load().orgRedactor(org)
-	if res == nil || set.empty() {
+	if res == nil {
 		return res
 	}
 	changed := false
-	if !redactBlobs(set, res.Content, &changed) {
+	if !redactBlobs(set.forAgent(), res.Content, &changed) || !maskVendorTexts(set.forAgent(), res.Content, &changed) {
+		s.countRedacted(changed)
 		return scrubbedResult()
 	}
-	clean, ok := scrubJSON(set, res, &changed)
-	if changed {
-		s.metrics.Load().redacted(redactAgent)
+	clean, ok := res, true
+	if !set.empty() {
+		clean, ok = scrubJSON(set, res, &changed)
 	}
+	if ok {
+		clean, ok = maskVendorJSON(clean, &changed)
+	}
+	s.countRedacted(changed)
 	if !ok {
 		return scrubbedResult()
 	}
 	return clean
+}
+
+func (s *CredentialScrub) countRedacted(changed bool) {
+	if changed {
+		s.metrics.Load().redacted(redactAgent)
+	}
+}
+
+// maskVendorJSON masks the vendor credential shapes in every string of res as the agent reads it: each string
+// value and object key of its JSON form, decoded. The base64 of a blob (the data of an image or an audio clip,
+// the blob of an embedded resource) is skipped: redactBlobs masked its bytes. It returns res itself when nothing
+// matched, and ok false when the mask could not finish or the masked result does not decode.
+func maskVendorJSON(res *mcp.CallToolResult, changed *bool) (*mcp.CallToolResult, bool) {
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return nil, false
+	}
+	if !scrub.HasVendorKeyword(string(raw)) {
+		return res, true // no keyword of any rule: no string can match
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.UseNumber()
+	var doc map[string]any
+	if dec.Decode(&doc) != nil {
+		return nil, false
+	}
+	m := vendorMask{}
+	for k, v := range doc {
+		if k == "content" {
+			doc[k] = m.content(v)
+		} else {
+			doc[k] = m.value(v)
+		}
+	}
+	if m.failed {
+		return nil, false
+	}
+	if !m.changed {
+		return res, true
+	}
+	*changed = true
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, false
+	}
+	clean := new(mcp.CallToolResult)
+	if json.Unmarshal(out, clean) != nil {
+		return nil, false
+	}
+	return clean, true
+}
+
+// maskVendorTexts scrubs, in place, the text of each text block and embedded resource of content with set, the
+// redactor of what an agent gets (forAgent): the large strings of most results, masked before the JSON form is
+// built, so that form most often holds no keyword and maskVendorJSON need not read it apart. set applies the
+// recorded values before the vendor shapes, so a recorded value that holds a vendor key is still masked whole. It
+// returns false when the mask could not finish.
+func maskVendorTexts(set redactor, content []mcp.Content, changed *bool) bool {
+	mask := func(s *string) bool {
+		if *s == "" {
+			return true
+		}
+		out, ok := set.redact(*s)
+		if ok && out != *s {
+			*s, *changed = out, true
+		}
+		return ok
+	}
+	for _, c := range content {
+		switch c := c.(type) {
+		case *mcp.TextContent:
+			if !mask(&c.Text) {
+				return false
+			}
+		case *mcp.EmbeddedResource:
+			if c.Resource != nil && !mask(&c.Resource.Text) {
+				return false
+			}
+		case *mcp.ToolResultContent: //nolint:staticcheck // as in redactBlobs
+			if !maskVendorTexts(set, c.Content, changed) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// vendorMask masks the vendor credential shapes in a decoded JSON value.
+type vendorMask struct{ changed, failed bool }
+
+func (m *vendorMask) text(s string) string {
+	out, ok := scrub.MaskVendorShapes(s)
+	if !ok {
+		m.failed = true
+		return s
+	}
+	if out != s {
+		m.changed = true
+	}
+	return out
+}
+
+// value masks every string of v: string values and object keys. Two keys that the mask makes equal fail closed.
+func (m *vendorMask) value(v any) any {
+	switch v := v.(type) {
+	case string:
+		return m.text(v)
+	case []any:
+		for i := range v {
+			v[i] = m.value(v[i])
+		}
+	case map[string]any:
+		return m.object(v, nil)
+	}
+	return v
+}
+
+// object masks the keys and values of o. member, when set, handles the value of a member itself: it returns the
+// value and true, or false to mask the value as any other.
+func (m *vendorMask) object(o map[string]any, member func(key string, v any) (any, bool)) map[string]any {
+	out := make(map[string]any, len(o))
+	for k, v := range o {
+		if member == nil {
+			v = m.value(v)
+		} else if mv, ok := member(k, v); ok {
+			v = mv
+		} else {
+			v = m.value(v)
+		}
+		mk := m.text(k)
+		if _, dup := out[mk]; dup {
+			m.failed = true
+		}
+		out[mk] = v
+	}
+	return out
+}
+
+// content masks a list of content blocks, without the base64 of their blobs.
+func (m *vendorMask) content(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return m.value(v)
+	}
+	for i, b := range list {
+		block, ok := b.(map[string]any)
+		if !ok {
+			list[i] = m.value(b)
+			continue
+		}
+		typ, _ := block["type"].(string)
+		list[i] = m.object(block, func(key string, v any) (any, bool) {
+			switch {
+			case (typ == "image" || typ == "audio") && key == "data":
+				return v, true
+			case typ == "resource" && key == "resource":
+				r, ok := v.(map[string]any)
+				if !ok {
+					return nil, false
+				}
+				return m.object(r, func(k string, v any) (any, bool) { return v, k == "blob" }), true
+			case typ == "tool_result" && key == "content":
+				return m.content(v), true
+			}
+			return nil, false
+		})
+	}
+	return list
 }
 
 // Tools scrubs the tools a target of org listed, with the values recorded for org: each tool's name, title,
@@ -765,39 +966,46 @@ func scrubJSON[T any](set redactor, v *T, changed *bool) (_ *T, ok bool) {
 // base64, where the scrub of the JSON cannot see them. It returns false for a content type it does not
 // know, which can hold bytes of its own: the caller then fails closed.
 func redactBlobs(set redactor, content []mcp.Content, changed *bool) bool {
+	ok := true
 	for _, c := range content {
 		switch c := c.(type) {
 		case *mcp.EmbeddedResource:
 			if c.Resource != nil {
-				c.Resource.Blob = redactBytes(set, c.Resource.Blob, changed)
+				c.Resource.Blob, ok = redactBytes(set, c.Resource.Blob, changed)
 			}
 		case *mcp.ImageContent:
-			c.Data = redactBytes(set, c.Data, changed)
+			c.Data, ok = redactBytes(set, c.Data, changed)
 		case *mcp.AudioContent:
-			c.Data = redactBytes(set, c.Data, changed)
+			c.Data, ok = redactBytes(set, c.Data, changed)
 		case *mcp.ToolResultContent: //nolint:staticcheck // a target can still send it, so the scrub covers it
-			if !redactBlobs(set, c.Content, changed) {
-				return false
-			}
+			ok = redactBlobs(set, c.Content, changed)
 		case *mcp.TextContent, *mcp.ResourceLink, *mcp.ToolUseContent: //nolint:staticcheck // ToolUseContent: as above
 			// No bytes: the scrub of the JSON form covers every field.
 		default:
+			return false
+		}
+		if !ok {
 			return false
 		}
 	}
 	return true
 }
 
-// redactBytes returns b with every value of set in its text replaced, or b itself when it holds none.
-func redactBytes(set redactor, b []byte, changed *bool) []byte {
+// redactBytes returns b with every value of set in its text replaced, or b itself when it holds none. ok is false
+// when the vendor shape mask could not finish.
+func redactBytes(set redactor, b []byte, changed *bool) ([]byte, bool) {
 	if len(b) == 0 {
-		return b
+		return b, true
 	}
-	if out := set.Redact(string(b)); out != string(b) {
+	out, ok := set.redact(string(b))
+	if !ok {
+		return nil, false
+	}
+	if out != string(b) {
 		*changed = true
-		return []byte(out)
+		return []byte(out), true
 	}
-	return b
+	return b, true
 }
 
 func scrubbedResult() *mcp.CallToolResult {

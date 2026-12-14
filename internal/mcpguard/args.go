@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/stateracloud/koinon/internal/sinkclass"
+	"github.com/stateracloud/koinon/internal/tracing/scrub"
 )
 
 // Args is one call's arguments split by ADR 0091 decision 7: the address arguments, which decide
@@ -51,6 +53,41 @@ func (a Args) PayloadBytes() int {
 		n += len(p)
 	}
 	return n
+}
+
+// SecretShape returns the ID of the gitleaks rule of a vendor credential shape that the call's arguments hold, or
+// "" (ADR 0091, amendment 2026-12-13). It reads every payload string and every address value on its own, and the
+// payload strings joined as the text match joins them (leakguard.TaintChecker.CheckJoins): in call order, and in
+// each reading of Canonical, Values and CallValues, so a key split across members is found whatever order the
+// encoder used. ok is false when the check could not finish (its work budget): the caller fails closed.
+func (a Args) SecretShape() (id string, ok bool) {
+	names := slices.Sorted(maps.Keys(a.Address))
+	texts := make([]string, 0, len(a.Payload)+len(names)+4)
+	texts = append(texts, a.Payload...)
+	for _, n := range names {
+		texts = append(texts, a.Address[n])
+	}
+	if len(a.Payload) > 1 {
+		texts = append(texts, strings.Join(a.Payload, ""))
+		for _, order := range [][]int{a.Canonical, a.Values, a.CallValues} {
+			texts = append(texts, a.joined(order))
+		}
+	}
+	for _, t := range texts {
+		if id, ok := scrub.FindVendorShape(t); !ok || id != "" {
+			return id, ok
+		}
+	}
+	return "", true
+}
+
+// joined is the payload strings at the indices of order, joined.
+func (a Args) joined(order []int) string {
+	var b strings.Builder
+	for _, i := range order {
+		b.WriteString(a.Payload[i])
+	}
+	return b.String()
 }
 
 // ErrAmbiguousAddress refuses a call whose address the guard and the server could read differently

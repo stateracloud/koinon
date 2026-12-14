@@ -5,6 +5,7 @@ package scrub_test
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,6 +160,45 @@ func TestGitleaksExemptions(t *testing.T) {
 	} {
 		if out := s.Text(in); out != in {
 			t.Errorf("%s: changed: %q", name, out)
+		}
+	}
+}
+
+// A redacted key keeps the delimiter after it, also for a rule whose expression ends with that byte and has no
+// group around the key.
+func TestGitleaksRedactedKeyKeepsTheDelimiterAfterIt(t *testing.T) {
+	s := scrub.New(scrub.Config{Level: scrub.LevelFull})
+	for _, d := range []string{";", "\"", " ", ","} {
+		in := "t=" + sentryOrgToken + d + "x"
+		if got, want := s.Text(in), "t=[redacted:api-key]"+d+"x"; got != want {
+			t.Errorf("sentry org token before %q: %q, want %q", d, got, want)
+		}
+	}
+	if got, want := s.Text("t="+sentryOrgToken), "t=[redacted:api-key]"; got != want {
+		t.Errorf("sentry org token at the end: %q, want %q", got, want)
+	}
+	// The rules of the pinned set with no group whose expression ends with a delimiter. A bump that changes the
+	// list shows here.
+	if got, want := scrub.GitleaksKeyGroupRules(), []string{"sentry-org-token"}; !slices.Equal(got, want) {
+		t.Errorf("rules with a delimiter at the end of the expression: %q, want %q", got, want)
+	}
+}
+
+func TestGitleaksKeyGroupTakesOnlyADelimiterOrTheEnd(t *testing.T) {
+	for _, tc := range []struct {
+		expr string
+		want bool
+	}{
+		{`abc[0-9]{30}(?:[^0-9a-z]|\z)`, true},
+		{`abc[0-9]{30}(?:[;"]|$)`, true},
+		{`abc[0-9]{30}[a-f]`, false},
+		{`abc[0-9]{30}=`, false},
+		{`abc([0-9]{30})(?:[^0-9]|\z)`, false},
+		{`abc[0-9]{30}(?:[^0-9])+`, false},
+		{`abc[0-9]{30}\z`, false},
+	} {
+		if _, got := scrub.KeyGroup(tc.expr); got != tc.want {
+			t.Errorf("%s: key group %v, want %v", tc.expr, got, tc.want)
 		}
 	}
 }

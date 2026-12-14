@@ -17,7 +17,7 @@ var (
 	reasons = []string{
 		ReasonInternal, ReasonClean, ReasonBothLegs, ReasonTaint, ReasonURLRule, ReasonSearchCeiling, ReasonCheck,
 		ReasonError, ReasonAmbiguous, ReasonIdentity, ReasonNoRun, ReasonToolChanged, ReasonExempt, ReasonAskTarget, ReasonFeedStalled,
-		ReasonReplyUnseen,
+		ReasonReplyUnseen, ReasonSecretShape,
 	}
 	// classUnknown labels a decision taken before the class was known (identity, errors).
 	classUnknown = "unknown"

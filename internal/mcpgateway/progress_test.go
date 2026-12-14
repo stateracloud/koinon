@@ -389,6 +389,34 @@ var _ = Describe("progress notifications of a tool call", func() {
 		Expect(e.guard.progressTool("withhold-me 1")).To(Equal("progress"))
 	}, SpecTimeout(20*time.Second))
 
+	// ADR 0091, amendment 2026-12-13: the agent gets neither the result nor the progress of a call with a vendor
+	// credential shape in it, with no value recorded.
+	It("masks a vendor credential shape in the result and the progress of a call", func(ctx SpecContext) {
+		e := setup(ctx, mcpgateway.Options{})
+		var got progressLog
+		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
+		res := call(ctx, s, "progress", "p", progressArgs{Steps: 1, Text: "key " + fakeVendorKey})
+		Expect(text(res)).To(Equal("done key [redacted:api-key]"))
+		Eventually(got.messages, racescale.D(5*time.Second)).Should(Equal([]string{"key [redacted:api-key] 1"}))
+	}, SpecTimeout(20*time.Second))
+
+	It("leaves no part of a vendor credential shape that the cut before the scrub split", func(ctx SpecContext) {
+		e := setup(ctx, mcpgateway.Options{})
+		var got progressLog
+		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
+		// Each message puts the key across the cut at 1 KiB, at its start, middle and end.
+		starts := []int{1<<10 - 4, 1<<10 - 20, 1<<10 - len(fakeVendorKey) + 2}
+		for _, at := range starts {
+			call(ctx, s, "progress", "p", progressArgs{Steps: 1, Text: strings.Repeat("y", at-1) + " " + fakeVendorKey + " " + strings.Repeat("z", 500)})
+		}
+		Eventually(got.count, racescale.D(5*time.Second)).Should(Equal(len(starts)))
+		for i, m := range got.messages() {
+			Expect(m).NotTo(ContainSubstring("ghp_"), "message %d", i)
+			Expect(m).NotTo(ContainSubstring("abab"), "message %d", i)
+			Expect(len(m)).To(BeNumerically("<=", 1<<10), "message %d", i)
+		}
+	}, SpecTimeout(racescale.D(20*time.Second)))
+
 	It("limits the progress of one call to a burst of 10, then 10 a second, and counts what it drops", func(ctx SpecContext) {
 		e := setup(ctx, mcpgateway.Options{})
 		var got progressLog
@@ -582,7 +610,7 @@ var _ = Describe("progress notifications of a tool call", func() {
 
 	It("leaves no part of a passport that the cut before the scrub split, wherever the cut falls", func(ctx SpecContext) {
 		e := setup(ctx, mcpgateway.Options{})
-		// A passport is scrubbed by its shape, so the scrub reads only the first 1 KiB: the cut falls in the passport.
+		// A passport is scrubbed by its shape, so no recorded value lengthens what the scrub reads past 1 KiB.
 		e.scrub.Record(credkind.Passport, "acme", fakePassport(1))
 		var got progressLog
 		s := connectProgress(ctx, e.front.URL, e.key.Material, &got)
@@ -596,11 +624,13 @@ var _ = Describe("progress notifications of a tool call", func() {
 			call(ctx, s, "progress", "p", progressArgs{Steps: 1, Text: strings.Repeat("y", at-1) + " " + p + " " + strings.Repeat("z", 500)})
 		}
 		Eventually(got.count, racescale.D(5*time.Second)).Should(Equal(len(starts)))
-		// A passport cut in its header or payload goes whole; one cut in its signature is masked.
-		Expect(got.messages()).To(Equal([]string{
-			strings.Repeat("y", starts[0]-1) + " ",
-			strings.Repeat("y", starts[1]-1) + " ",
-			strings.Repeat("y", starts[2]-1) + " [redacted:secret]",
-		}))
+		// The scrub reads 1 KiB plus the longest vendor key (ADR 0091, amendment 2026-12-13), so it sees the whole
+		// passport in each message and masks it; the cut at 1 KiB then falls after it, in the mask or the text
+		// that followed.
+		want := make([]string, len(starts))
+		for i, at := range starts {
+			want[i] = (strings.Repeat("y", at-1) + " [redacted:secret] " + strings.Repeat("z", 500))[:1<<10]
+		}
+		Expect(got.messages()).To(Equal(want))
 	}, SpecTimeout(racescale.D(20*time.Second)))
 })

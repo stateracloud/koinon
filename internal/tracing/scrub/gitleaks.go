@@ -5,6 +5,8 @@ package scrub
 import (
 	mathbits "math/bits"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"strings"
 	"sync"
 
@@ -246,11 +248,33 @@ func gitleaks() *glSet {
 	return glAll
 }
 
+// gitleaksKeepFloor lists the fixed-shape rules that keep their entropy floor in a trace. The
+// MCP path's vendor secret check leaves them out: it applies no floor (vendor.go).
+var gitleaksKeepFloor = map[string]struct{}{
+	// The prefix is the base64 of ordinary text ("ref"), not a vendor marker: any base64 of text that starts
+	// that way has the shape, and the floor is what tells a token apart.
+	"artifactory-reference-token": {},
+}
+
 func compileGitleaks() *glSet {
 	set, err := gitleaksrules.Load()
 	if err != nil {
 		panic(err) // the embedded file is checked by a test
 	}
+	return compileRules(set, func(r gitleaksrules.Rule) (float64, bool) {
+		if _, skip := gitleaksExcluded[r.ID]; skip {
+			return 0, false
+		}
+		if _, ok := gitleaksNoFloor[r.ID]; ok {
+			return 0, true
+		}
+		return r.Entropy, true
+	})
+}
+
+// compileRules compiles the rules of set that use keeps, each with the entropy floor use gives, and the global
+// allowlists. A rule whose expression or allowlist does not compile is listed in skipped.
+func compileRules(set *gitleaksrules.Set, use func(gitleaksrules.Rule) (floor float64, keep bool)) *glSet {
 	g := &glSet{}
 	for _, a := range set.Global {
 		ca, ok := compileAllow(a, true)
@@ -262,7 +286,8 @@ func compileGitleaks() *glSet {
 	}
 	var kws [][]string
 	for _, r := range set.Rules {
-		if _, skip := gitleaksExcluded[r.ID]; skip {
+		floor, keep := use(r)
+		if !keep {
 			continue
 		}
 		re, err := regexp.Compile(r.Regex)
@@ -270,9 +295,9 @@ func compileGitleaks() *glSet {
 			g.skipped = append(g.skipped, r.ID)
 			continue
 		}
-		cr := glRule{id: r.ID, re: re, group: r.SecretGroup, entropy: r.Entropy}
-		if _, ok := gitleaksNoFloor[r.ID]; ok {
-			cr.entropy = 0
+		cr := glRule{id: r.ID, re: re, group: r.SecretGroup, entropy: floor}
+		if expr, ok := keyGroup(r.Regex); ok {
+			cr.re, cr.group = regexp.MustCompile(expr), 1
 		}
 		for _, a := range r.Allowlists {
 			_, contains := gitleaksStopContains[r.ID]
@@ -325,6 +350,61 @@ func compileAllow(a gitleaksrules.Allowlist, stopsWhole bool) (glAllow, bool) {
 		out.stops = append(out.stops, strings.ToLower(w))
 	}
 	return out, true
+}
+
+// keyGroup returns expr with a group around all of it but its last part, for an expression with no group whose
+// last part is a delimiter: one character after the key, or the end of the text (sentry-org-token ends with
+// (?:[^a-zA-Z0-9+/]|\z)). The group is the key, so the span of a match ends where the key ends. A group does not
+// change what the expression matches; the parsed form of the result is checked to be expr with that one group.
+func keyGroup(expr string) (string, bool) {
+	re, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil || re.MaxCap() > 0 || re.Op != syntax.OpConcat || len(re.Sub) < 2 {
+		return "", false
+	}
+	n := len(re.Sub)
+	if !isDelimiter(re.Sub[n-1]) {
+		return "", false
+	}
+	body := &syntax.Regexp{Op: syntax.OpConcat, Flags: re.Flags, Sub: slices.Clone(re.Sub[:n-1])}
+	key := &syntax.Regexp{Op: syntax.OpCapture, Cap: 1, Sub: []*syntax.Regexp{body}}
+	out := (&syntax.Regexp{Op: syntax.OpConcat, Flags: re.Flags, Sub: []*syntax.Regexp{key, re.Sub[n-1]}}).String()
+	// The check: out parses to a group around the first parts of expr, then its last part.
+	back, err := syntax.Parse(out, syntax.Perl)
+	if err != nil || back.Op != syntax.OpConcat || len(back.Sub) != 2 || back.Sub[0].Op != syntax.OpCapture {
+		return "", false
+	}
+	inner := back.Sub[0].Sub[0]
+	parts := []*syntax.Regexp{inner}
+	if inner.Op == syntax.OpConcat {
+		parts = inner.Sub
+	}
+	same := &syntax.Regexp{Op: syntax.OpConcat, Flags: re.Flags, Sub: append(slices.Clone(parts), back.Sub[1])}
+	if !same.Equal(re) {
+		return "", false
+	}
+	return out, true
+}
+
+// isDelimiter reports whether n is a choice between one character and the end of the text (or line), with at
+// least one branch of each kind: the form of a delimiter after a key. A last part that is only a character is part
+// of the key.
+func isDelimiter(n *syntax.Regexp) bool {
+	if n.Op != syntax.OpAlternate {
+		return false
+	}
+	char, end := false, false
+	for _, b := range n.Sub {
+		switch {
+		case b.Op == syntax.OpCharClass || b.Op == syntax.OpAnyChar || b.Op == syntax.OpAnyCharNotNL ||
+			b.Op == syntax.OpLiteral && len(b.Rune) == 1:
+			char = true
+		case b.Op == syntax.OpEndText || b.Op == syntax.OpEndLine:
+			end = true
+		default:
+			return false
+		}
+	}
+	return char && end
 }
 
 // allows reports whether the allowlist drops a finding with this secret, whole match and line.
@@ -380,30 +460,38 @@ func findGitleaks(in string, spans []span) []span {
 
 func (r *glRule) find(g *glSet, in string, spans []span) []span {
 	for _, m := range r.re.FindAllStringSubmatchIndex(in, -1) {
-		a, b := m[0], m[1]
-		if r.group > 0 {
-			a, b = m[2*r.group], m[2*r.group+1]
-		} else {
-			for i := 1; 2*i+1 < len(m); i++ {
-				if m[2*i] >= 0 && m[2*i] != m[2*i+1] {
-					a, b = m[2*i], m[2*i+1]
-					break
-				}
-			}
+		if sp, ok := r.span(g, in, m); ok {
+			spans = append(spans, sp)
 		}
-		if a < 0 || a >= b {
-			continue
-		}
-		secret := in[a:b]
-		if r.entropy > 0 && entropy(secret) <= r.entropy {
-			continue
-		}
-		if r.allowed(g, in, m[0], m[1], secret) {
-			continue
-		}
-		spans = append(spans, span{a, b, KindAPIKey})
 	}
 	return spans
+}
+
+// span returns the secret of the match m of r in in (its indices into in), unless the floor or an allowlist
+// lets it pass.
+func (r *glRule) span(g *glSet, in string, m []int) (span, bool) {
+	a, b := m[0], m[1]
+	if r.group > 0 {
+		a, b = m[2*r.group], m[2*r.group+1]
+	} else {
+		for i := 1; 2*i+1 < len(m); i++ {
+			if m[2*i] >= 0 && m[2*i] != m[2*i+1] {
+				a, b = m[2*i], m[2*i+1]
+				break
+			}
+		}
+	}
+	if a < 0 || a >= b {
+		return span{}, false
+	}
+	secret := in[a:b]
+	if r.entropy > 0 && entropy(secret) <= r.entropy {
+		return span{}, false
+	}
+	if r.allowed(g, in, m[0], m[1], secret) {
+		return span{}, false
+	}
+	return span{a, b, KindAPIKey}, true
 }
 
 func (r *glRule) allowed(g *glSet, in string, ms, me int, secret string) bool {
@@ -556,4 +644,17 @@ func (m *kwMatcher) scan(in string, buf []uint64) []uint64 {
 		}
 	}
 	return bits
+}
+
+// each calls f with the index of the last byte of every keyword in in and the rules of the keywords that end
+// there, until f returns false.
+func (m *kwMatcher) each(in string, f func(end int, rules []int32) bool) {
+	state := int32(0)
+	classes := int32(m.classes) //nolint:gosec // at most 64, checked in newKwMatcher
+	for i := 0; i < len(in); i++ {
+		state = m.next[state*classes+int32(m.class[in[i]])]
+		if o := m.out[state]; o != nil && !f(i, o) {
+			return
+		}
+	}
 }

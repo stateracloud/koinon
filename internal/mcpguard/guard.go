@@ -640,6 +640,19 @@ func (g *Guard) assess(ctx context.Context, c caller, decl sinkclass.Declaration
 		a.verdict = Decide(Facts{Class: a.class})
 		return a, nil
 	}
+	a.destHost = destHost(args)
+	// A vendor credential shape in the arguments refuses the call before anything else is read: it needs no
+	// legs and no text match (ADR 0091, amendment 2026-12-13). A check that cannot finish refuses it too.
+	id, checked := args.SecretShape()
+	if !checked {
+		o := refuse(ReasonCheck, "refused by the leak guard: the check for credential formats could not finish on these arguments")
+		a.refused = &o
+		return a, nil
+	}
+	if id != "" {
+		a.verdict = Decide(Facts{Class: a.class, SecretShape: id})
+		return a, nil
+	}
 	gen, ok, err := Generation(ctx, g.q, c.org.ID, c.agent.ID)
 	if err != nil {
 		return a, err
@@ -700,7 +713,6 @@ func (g *Guard) assess(ctx context.Context, c caller, decl sinkclass.Declaration
 	}
 	f := Facts{Class: a.class, BothLegs: a.legs.Both(), Taint: taint}
 	f.Search, f.UntrustedHost = pol.destination(c.server, args)
-	a.destHost = destHost(args)
 	if a.class != sinkclass.ExternalLow || !charge {
 		a.verdict = a.stallMarked(Decide(f))
 		return a, nil

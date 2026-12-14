@@ -41,6 +41,13 @@ var _ = Describe("the decision table (ADR 0091 decision 5)", func() {
 		Entry("external-high, both legs", mcpguard.Facts{Class: sinkclass.ExternalHigh, Taint: clean, BothLegs: true}, mcpguard.NeedsDecision, mcpguard.ReasonBothLegs),
 		Entry("an unknown class is external-high", mcpguard.Facts{Class: "", Taint: clean, BothLegs: true}, mcpguard.NeedsDecision, mcpguard.ReasonBothLegs),
 		Entry("a check that could not finish refuses", mcpguard.Facts{Class: sinkclass.ExternalHigh, Taint: broken}, mcpguard.Refuse, mcpguard.ReasonCheck),
+		// ADR 0091, amendment 2026-12-13: a vendor credential shape refuses an external call before the other rules.
+		Entry("external-low, a vendor shape, with no leg", mcpguard.Facts{Class: sinkclass.ExternalLow, Taint: clean, SecretShape: "github-pat"}, mcpguard.Refuse, mcpguard.ReasonSecretShape),
+		Entry("external-low, a vendor shape before the URL rule", mcpguard.Facts{Class: sinkclass.ExternalLow, Taint: clean, URLChecked: true, URL: urlNo, SecretShape: "github-pat"}, mcpguard.Refuse, mcpguard.ReasonSecretShape),
+		Entry("external-high, a vendor shape with both legs and a match", mcpguard.Facts{Class: sinkclass.ExternalHigh, Taint: taint, BothLegs: true, SecretShape: "github-pat"}, mcpguard.Refuse, mcpguard.ReasonSecretShape),
+		Entry("an unknown class with a vendor shape is external-high", mcpguard.Facts{Class: "", SecretShape: "github-pat"}, mcpguard.Refuse, mcpguard.ReasonSecretShape),
+		Entry("internal passes a vendor shape", mcpguard.Facts{Class: sinkclass.Internal, SecretShape: "github-pat"}, mcpguard.Pass, mcpguard.ReasonInternal),
+		Entry("none passes a vendor shape", mcpguard.Facts{Class: sinkclass.None, SecretShape: "github-pat"}, mcpguard.Pass, mcpguard.ReasonInternal),
 	)
 
 	It("puts both legs and a match on one decision", func() {

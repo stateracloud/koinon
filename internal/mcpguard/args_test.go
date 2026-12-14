@@ -5,6 +5,7 @@ package mcpguard_test
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -68,6 +69,21 @@ var _ = Describe("splitting a call's arguments (ADR 0091 decision 7)", func() {
 		Expect(a.Payload).To(Equal([]string{"general", "text", "hello"}))
 		Expect(a.PayloadBytes()).To(Equal(len("general") + len("text") + len("hello")))
 	})
+
+	// ADR 0091, amendment 2026-12-13: the arguments are checked for a vendor credential shape.
+	DescribeTable("finds a vendor credential shape in the arguments of a call",
+		func(raw, rule string) {
+			d := sinkclass.Declaration{Class: sinkclass.ExternalLow, Derivation: sinkclass.Fixed}
+			a, err := split(raw, d, nil)
+			Expect(err).NotTo(HaveOccurred())
+			id, ok := a.SecretShape()
+			Expect(ok).To(BeTrue())
+			Expect(id).To(Equal(rule))
+		},
+		Entry("a github key in two members", `{"b":"`+strings.Repeat("ab", 18)+`","a":"ghp_"}`, "github-pat"),
+		Entry("an npm key in a member name and its value", `{"z":"q","npm_":"`+strings.Repeat("a", 36)+` "}`, "npm-access-token"),
+		Entry("no key", `{"z":"q","note":"`+strings.Repeat("a", 36)+` "}`, ""),
+	)
 
 	Describe("the canonical order of the payload (#256)", func() {
 		plain := sinkclass.Declaration{Class: sinkclass.ExternalHigh, Derivation: sinkclass.Fixed}

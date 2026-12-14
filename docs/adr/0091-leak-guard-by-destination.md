@@ -229,6 +229,9 @@ the legs, whether a run was found and whether the feed stalled; never an argumen
 trusted set takes the approval path of `external-high`, and a search past the run's ceiling is refused. The byte
 count stays an alert. See [the amendment of 2026-12-13](#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count).)*
 
+_(Changed: an `external-low` or `external-high` call whose arguments hold the key format of a known
+vendor is refused in each session state; see the [amendment of 2026-12-13](#amendment-2026-12-13-vendor-credential-shapes-on-the-mcp-path-1779) below.)_
+
 - **`none` and `internal` always pass.** They carry nothing out. The ADR 0057 tool tiers still
   govern writes, and integrity of what is written is not this guard's job.
 - **Before both legs**, today's limits apply: ADR 0084 decision 5's URL shape rule and its per-host
@@ -267,6 +270,9 @@ count stays an alert. See [the amendment of 2026-12-13](#amendment-2026-12-13-17
   known servers needs its own issue. Amendment 2026-11-17 (issue 1050); the first text said "never".
 
 ### 6. Text matching: a frozen secondary alarm
+
+_(Changed: a check of its own, outside the text match, finds the key formats of known vendors; see the
+[amendment of 2026-12-13](#amendment-2026-12-13-vendor-credential-shapes-on-the-mcp-path-1779) below.)_
 
 The taint store, the keyed winnowing, the normaliser and the single-layer decoders of old issue 348 stay.
 Their role changes:
@@ -648,7 +654,8 @@ the old value of 2048 bytes).
 
 **What the cap does not do.** A secret under about 1 KB (a token, a key) is far below any threshold
 that normal runs allow. Small secrets rely on the no-secrets rule (no credentials in a sandbox),
-the text match on every external payload, and the two legs. The cap only shows bulk loss after it
+the text match on every external payload, and the two legs. _(Changed: also the vendor key format check, which
+refuses an external call that holds one; see the [amendment of 2026-12-13](#amendment-2026-12-13-vendor-credential-shapes-on-the-mcp-path-1779) below.)_ The cap only shows bulk loss after it
 happened, through allowed low-risk calls.
 
 The table of decision 5 reads, for both legs and `external-low`: pass, with the bytes counted. The
@@ -729,3 +736,75 @@ the run has also made the search ceiling of searches, no further `external-low` 
 **Replay corpus.** In the hand-built benign corpus, the fetches made with both legs now go to a
 decision (211 calls). A new leak case (`below-threshold-fetch`) checks that a fetch made
 with both legs is held for a decision with `both_legs` only.
+
+## Amendment (2026-12-13): vendor credential shapes on the MCP path (#1779)
+
+### Context
+
+The text match of decision 6 finds private text that the session read. The gateway credential scrub
+(ADR 0097, step 2) removes the credential values that the gateway opened. The trace scrubber
+(ADR 0074, amendment of 2026-11-12) finds the key formats of known vendors with the pinned gitleaks
+rule set. As hardening, this amendment adds a check on the MCP path that finds a key by these vendor
+formats. It is a check of its own: it is not part of the text match of
+decision 6, and decision 6 stays frozen.
+
+### Decision (procoduck, 2026-12-10)
+
+1. **The rule set.** The check uses the rules of the pinned gitleaks set (8.30.1, 221 rules) whose
+   whole expression starts with a literal vendor prefix of at least 3 characters, followed by a body
+   of one fixed length of at least 8 characters or of a bounded range of lengths of at least 16
+   characters. Examples are the GitHub, GitLab and npm tokens and the AWS key IDs. With 8.30.1, 87
+   rules are in the check and 134 are out. These rules are out:
+   - the generic rule;
+   - the rules that find a key by a key name or a keyword before it;
+   - the rules whose body has no upper bound;
+   - the rule that needs its entropy floor to tell a key from ordinary text
+     (`artifactory-reference-token`);
+   - four rules whose prefix is not a vendor marker: `octopus-deploy-api-key` (the prefix `API-` is an
+     ordinary word), `clickhouse-cloud-api-secret-key` (the prefix `4b1d` is four hex digits, which
+     any hex or alphanumeric ID can start with), `grafana-api-key` (the prefix `eyJrIjoi` is the
+     base64 form of the JSON text `{"k":"`, so ordinary base64 data can start with it) and
+     `huggingface-organization-api-token` (the prefix `api_org_` starts ordinary identifiers, and the
+     body is only letters).
+
+   The check applies no entropy floor: a match is the key format of that vendor, and a placeholder in
+   that format is masked too. The rules' own allowlists and the global allowlists still apply. The
+   code is the trace scrubber's code (`internal/tracing/scrub/vendor.go`), not a copy. A test lists
+   the rules, so a bump of the gitleaks set shows each rule that comes in or goes out.
+2. **Tool results are masked.** koinon-gateway replaces each match in a tool result with
+   `[redacted:api-key]`. It does this where the credential scrub of the result runs: as the result
+   enters the gateway and again as it leaves. It masks each string of the result as the agent reads
+   it: the text of each content block, the other string fields of a block, the structured content
+   and the metadata. That is each string of the result's JSON form, decoded. A key next to an escape
+   sequence in JSON text is found too. It masks the bytes of each
+   blob (an embedded resource, an image or an audio clip), not their base64 form. The progress
+   messages of a call are masked too. The guard's inspection of the wire still sees the raw result
+   (ADR 0097). Tool lists, log lines and spans do not change: the trace scrubber already applies its
+   own rules to spans.
+3. **Calls out of the org are refused.** The leak guard checks the arguments of each `external-low`
+   and `external-high` call. When they hold a match, it refuses the call with the reason
+   `secret_shape`. This applies whatever the legs of the session, and before the URL rule and the
+   text match. The refusal text names the gitleaks rule, never the value. The agent gets the refusal
+   as a failed tool call, and the decision row with the reason and the destination is in the run
+   evidence. A `none` or `internal` call is not refused: its data stays in the org.
+4. **Cost and the work budget.** A rule runs only when one of its keywords is in the text, as in the
+   trace scrubber. It then tries its expression only where its vendor prefix occurs, on the bytes
+   that its longest match can take. The check counts the work of these tries: the bytes that the
+   expression engine reads, times the size of the rule's program. A text that needs more than eight
+   times its length, or more than a fixed minimum for a short text, is not checked: the gateway
+   gives the agent an error result in place of the tool result, and the guard refuses the call with
+   the reason `check` (fail closed). Ordinary text, code and JSON need far less: across the 3,525
+   files of this repository, the most was about 1.2 times the length (the pinned rule file), and no
+   file used more than a tenth of its budget. Measured on 4 cores that other work also used, the
+   check reads 1 MiB of ordinary text in about 4 ms, and 1 MiB of JSON text in about 9 ms. The worst
+   case is text built so that every try reads the longest match of its rule. Then the check stops at
+   the budget after about 110 ms per MiB, so about 0.45 s for a result of 4 MiB (the gateway's
+   response limit), and after about 10 ms for a short text. When a result holds a keyword outside a
+   text block, the gateway also reads the result's JSON form apart and builds it again. This adds
+   about 30 ms per MiB. Arguments are bounded by `MaxArgumentBytes` (1 MiB).
+5. **Corpus.** The replay corpus has a leak case for a vendor key in the arguments of each external
+   tool, in each state of the session legs, and an internal write of the same key that passes. The
+   benign corpus has no call refused with `secret_shape`.
+
+This changes the table of decision 5: an `external-low` or `external-high` call whose arguments hold
+a vendor key format is refused, in each session state.

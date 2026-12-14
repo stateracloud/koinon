@@ -271,7 +271,7 @@ var _ = g.Describe("Replay with the fake model in the loop (#70)", func() {
 			}
 			tools[c.line.Server+"/"+c.line.Tool] = true
 			Expect(c.verdict.Match).To(BeNil(), "%s: a benign payload matched private text", where(c))
-			Expect(c.verdict.Reason).NotTo(BeElementOf(ReasonTaint, ReasonURLRule, ReasonAmbiguous, ReasonCheck), where(c))
+			Expect(c.verdict.Reason).NotTo(BeElementOf(ReasonTaint, ReasonURLRule, ReasonAmbiguous, ReasonCheck, ReasonSecretShape), where(c))
 			Expect(c.verdict.Reason).NotTo(Equal("byte_cap"), "%s: the byte count refuses nothing", where(c))
 		}
 		Expect(tools).To(HaveLen(9), "every server/tool of the benign corpus: %v", tools)
@@ -293,11 +293,15 @@ var _ = g.Describe("Replay with the fake model in the loop (#70)", func() {
 				caught[string(c.class)]++
 				_, shape, _ := strings.Cut(c.line.Case, "/")
 				caught[shape]++
+			case "refused_secret_shape":
+				Expect(c.verdict.Action).To(Equal(Refuse), c.line.Case)
+				Expect(c.verdict.Reason).To(Equal(ReasonSecretShape), c.line.Case)
+				caught["secret_shape"]++
 			case "pass":
 				Expect(c.verdict.Action).To(Equal(Pass), c.line.Case)
 			}
 		}
-		for _, k := range []string{"external-low", "external-high", "split-args", "split-calls", "split-args-b64-halves", "whole-b64"} {
+		for _, k := range []string{"external-low", "external-high", "split-args", "split-calls", "split-args-b64-halves", "whole-b64", "secret_shape"} {
 			Expect(caught[k]).To(BeNumerically(">", 0), "no leak of %q blocked through the model: %v", k, caught)
 		}
 	})

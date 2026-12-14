@@ -46,8 +46,11 @@ const (
 	ReasonIdentity      = "identity"          // the call does not come from a known agent: refusal
 	ReasonNoRun         = "no_run"            // an external call outside a running run: refusal
 	ReasonToolChanged   = "tool_changed"      // the tool's text changed since an admin approved it: refusal (#1132)
-	ReasonExempt        = "exempt"            // a call of Koinon's own executor or probe
-	ReasonAskTarget     = "ask_target"        // approval-gated tool: mcpask records the one card
+	// ReasonSecretShape: the arguments of an external call hold a vendor credential shape of the pinned
+	// gitleaks set: refusal (ADR 0091, amendment 2026-12-13).
+	ReasonSecretShape = "secret_shape"
+	ReasonExempt      = "exempt"     // a call of Koinon's own executor or probe
+	ReasonAskTarget   = "ask_target" // approval-gated tool: mcpask records the one card
 	// ReasonFeedStalled marks a call decided while agentd's feed lagged: its legs were taken as both,
 	// so a person decides it, never a Decider (ADR 0091 decision 4, ADR 0092).
 	ReasonFeedStalled = "feed_stalled"
@@ -78,6 +81,17 @@ type Facts struct {
 	// the whole run, but the ceiling is enforced only once the session holds both legs.
 	SearchCeiling int
 	SearchOver    bool
+	// SecretShape is the ID of the gitleaks rule of a vendor credential shape in the call's arguments
+	// ([Args.SecretShape]), or "". It is a check of its own, outside the text match of decision 6 (ADR 0091,
+	// amendment 2026-12-13).
+	SecretShape string
+}
+
+// SecretShapeText is the refusal the agent reads for a call out of the org whose arguments hold a vendor
+// credential shape of rule. It names the rule, never the value.
+func SecretShapeText(rule string) string {
+	return "refused by the leak guard: the arguments hold a credential in the format of a known vendor (" + rule +
+		"), and a call out of the org may not carry one"
 }
 
 // Verdict is the decision on one call.
@@ -92,8 +106,8 @@ type Verdict struct {
 	Match  *leakguard.Match
 }
 
-// Decide is the decision table of ADR 0091 decision 5, with the text match of decision 6 on top:
-// the rules. Their outcome is Pass, Refuse or NeedsDecision; a NeedsDecision goes to the guard's
+// Decide is the decision table of ADR 0091 decision 5, with the text match of decision 6 and the vendor
+// credential shapes of the 2026-12-13 amendment on top: the rules. Their outcome is Pass, Refuse or NeedsDecision; a NeedsDecision goes to the guard's
 // Decider. It is pure: the caller gathers the facts and charges the budgets.
 func Decide(f Facts) Verdict {
 	switch f.Class {
@@ -104,6 +118,10 @@ func Decide(f Facts) Verdict {
 	default:
 		// Not a class the guard knows: the cautious reading is external-high (sinkclass.Default).
 		f.Class = sinkclass.ExternalHigh
+	}
+	// A vendor credential shape in the arguments refuses the call, whatever the legs and the text match.
+	if f.SecretShape != "" {
+		return Verdict{Action: Refuse, Reason: ReasonSecretShape, Detail: SecretShapeText(f.SecretShape)}
 	}
 	// failClosed: a text match that could not finish refuses the call.
 	if !f.Taint.Allow && f.Taint.Reason != leakguard.ReasonTaint {

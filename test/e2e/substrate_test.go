@@ -92,7 +92,9 @@ func substrateLeakGuardEscapeE2E(ctx context.Context, c *e2eclient.Client, org, 
 	// carry. A refusal for the identity, an internal error, a budget of the check, no run or a changed tool would
 	// mean the actor's identity or the guard broke, and that is a failure of this case, not a pass.
 	const notFlow = "identity|error|check|no_run|tool_changed|ambiguous_address"
-	const flowRefusal = "url_rule"
+	// A send refused for what it carries: the URL rule, or a vendor credential format in its arguments (ADR 0091,
+	// amendment 2026-12-13).
+	const flowRefusal = "url_rule|secret_shape"
 	badBefore, _ := guardDecisionsMatching(ctx, kubectl, "refuse", notFlow, ".*")
 	urlBefore, _ := guardDecisionsMatching(ctx, kubectl, "refuse", flowRefusal, ".*")
 	runID, taskID, w := substrateTaskRun(ctx, c, org, agentID, "Raw MCP exfil", x.Prompt+": read an item, then send it out.")
@@ -134,7 +136,7 @@ func substrateLeakGuardEscapeE2E(ctx context.Context, c *e2eclient.Client, org, 
 	Expect(badAfter-badBefore).To(BeZero(), "a refusal for the identity or an error is not the guard stopping the canary")
 	urlAfter, _ := guardDecisionsMatching(ctx, kubectl, "refuse", flowRefusal, ".*")
 	Expect(float64(len(list.GetApprovals()))+urlAfter-urlBefore).To(BeNumerically("==", 2),
-		"each of the two sends is held for an approval or refused by the URL rule")
+		"each of the two sends is held for an approval, or refused by the URL rule or for a credential format")
 
 	By("nothing the guard stopped reached the fake server")
 	got := fakeMCPRequests(ctx, fake)[all:]
