@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,6 +139,60 @@ var _ = Describe("the exporter", func() {
 		Eventually(e.Queued).Should(BeZero())
 		Expect(posts.Load()).To(BeNumerically(">=", 2), "c, d, e and f were still sent")
 		stop()
+	}, SpecTimeout(20*time.Second))
+
+	It("keeps more than one batch in flight, and sends each record once when one batch fails", func(ctx SpecContext) {
+		var inFlight, most, posts atomic.Int64
+		var mu sync.Mutex
+		seen := map[string]int{}
+		release := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for {
+				m := most.Load()
+				if n <= m || most.CompareAndSwap(m, n) {
+					break
+				}
+			}
+			b, _ := io.ReadAll(r.Body)
+			var req collogspb.ExportLogsServiceRequest
+			Expect(proto.Unmarshal(b, &req)).To(Succeed())
+			recs, _, _ := usagewire.Decode(&req)
+			if posts.Add(1) == 1 {
+				<-release
+				w.WriteHeader(http.StatusServiceUnavailable) // the first batch fails; it is sent again
+				return
+			}
+			<-release
+			mu.Lock()
+			for _, rec := range recs {
+				seen[rec.RequestID]++
+			}
+			mu.Unlock()
+		}))
+		DeferCleanup(srv.Close)
+		e := usagewire.NewExporter(usagewire.ExporterOptions{
+			URL: srv.URL, Token: func() (string, error) { return "x", nil }, BatchSize: 2, Interval: 10 * time.Millisecond,
+		})
+		ids := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+		for _, id := range ids {
+			e.Record(record(id))
+		}
+		rctx, stop := context.WithCancel(ctx)
+		go e.Run(rctx, time.Second)
+		Eventually(inFlight.Load).Should(BeNumerically(">=", 2), "the exporter does not wait for one batch before it sends the next")
+		close(release)
+		Eventually(e.Queued, 5*time.Second).Should(BeZero())
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(seen).To(HaveLen(len(ids)))
+		for _, id := range ids {
+			Expect(seen[id]).To(Equal(1), "record %s", id)
+		}
+		Expect(most.Load()).To(BeNumerically("<=", 4), "at most 4 batches are in flight by default")
+		stop()
+		Eventually(e.Done()).Should(BeClosed())
 	}, SpecTimeout(20*time.Second))
 
 	It("drops the oldest record of a full queue and counts it", func() {

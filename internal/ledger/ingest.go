@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
@@ -21,6 +22,7 @@ import (
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/providerusage"
 	"github.com/stateracloud/koinon/internal/scheduler"
+	"github.com/stateracloud/koinon/internal/spendsum"
 )
 
 // Ingester records entries in spend_entries.
@@ -78,41 +80,110 @@ type Result struct {
 
 var errUnattributed = errors.New("unknown org or agent")
 
-// Ingest records each entry in its own transaction: the entry, the run's token
-// usage (reported, not enforced) and, when the agent's
-// recorded spend reaches its limit, the run's cancel. An entry that fails CheckRecord is counted
-// as rejected and skipped. A replayed entry changes
-// nothing. It stops at the first database error; entries before it stay
-// recorded, and replaying the whole batch is safe.
+// Ingest records a batch of entries in one transaction (#1877): each entry, the run's token usage (reported,
+// not enforced) and, when a recorded spend reaches a limit, the stop. Each entry is checked on its own, in
+// the order of the batch, as if it came alone. The spend sums of the checks are read once in the batch and
+// carried forward (package spendsum). An entry that fails CheckRecord is counted as rejected and skipped, and
+// an entry of an unknown org or agent is counted as unattributed. A replayed entry changes nothing. A
+// database error rolls the whole batch back: nothing of it is recorded, and replaying it is safe. A deadlock
+// or a serialization failure is retried a few times.
 func (in *Ingester) Ingest(ctx context.Context, entries []Entry) (Result, error) {
-	var res Result
-	for _, e := range entries {
-		// Every driver is held to the same rules, whether or not it checked the record itself.
-		if kind, _ := CheckRecord(e); kind != "" {
-			res.Rejected++
-			in.Metrics.Reject(kind)
-			continue
+	var (
+		res  Result
+		outs []outcome
+		err  error
+	)
+	for attempt := 0; ; attempt++ {
+		res, outs, err = in.ingestBatch(ctx, entries)
+		if err == nil || attempt >= batchRetries || !retryable(err) {
+			break
 		}
-		recorded, err := in.ingest(ctx, e)
+		in.log().Warn("spend ledger: batch retried", "entries", len(entries), "attempt", attempt+1, "err", err)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	// The metrics count what the commit recorded, once.
+	for _, o := range outs {
 		switch {
-		case errors.Is(err, errUnattributed):
-			res.Unattributed++
+		case o.reject != "":
+			in.Metrics.Reject(o.reject)
+		case o.unattributed:
 			if in.Metrics != nil {
 				in.Metrics.Rejected.WithLabelValues(rejectUnattributed).Inc()
 			}
-		case err != nil:
-			return res, err
-		case recorded:
-			res.Recorded++
+		case o.recorded:
 			if in.Metrics != nil {
-				in.Metrics.Ingested.WithLabelValues(principalOf(e)).Inc()
-				in.Metrics.IngestLag.Observe(max(in.now().Sub(e.Time), 0).Seconds())
+				in.Metrics.Ingested.WithLabelValues(principalOf(o.e)).Inc()
+				in.Metrics.IngestLag.Observe(max(in.now().Sub(o.e.Time), 0).Seconds())
 			}
-		default:
-			res.Duplicates++
 		}
 	}
 	return res, nil
+}
+
+// batchRetries is how many times a batch is tried again after a deadlock or a serialization failure.
+const batchRetries = 3
+
+// retryable reports a failure that a new transaction of the same batch can pass: a deadlock (40P01) or a
+// serialization failure (40001).
+func retryable(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "40P01" || pe.Code == "40001")
+}
+
+// outcome is what the batch did with one entry, for the metrics after the commit.
+type outcome struct {
+	e                      Entry
+	reject                 string
+	unattributed, recorded bool
+}
+
+func (in *Ingester) ingestBatch(ctx context.Context, entries []Entry) (Result, []outcome, error) {
+	var (
+		res   Result
+		outs  []outcome
+		valid []Entry
+	)
+	// Every driver is held to the same rules, whether or not it checked the record itself. A batch of rejected
+	// records only opens no transaction.
+	for _, e := range entries {
+		if kind, _ := CheckRecord(e); kind != "" {
+			res.Rejected++
+			outs = append(outs, outcome{e: e, reject: kind})
+		} else {
+			valid = append(valid, e)
+		}
+	}
+	if len(valid) == 0 {
+		return res, outs, nil
+	}
+	rejected, checked := res, len(outs)
+	err := pgx.BeginFunc(ctx, in.DB, func(tx pgx.Tx) error {
+		res, outs = rejected, outs[:checked]
+		c := newBatchCache(tx)
+		ctx := spendsum.With(ctx, spendsum.NewBatch())
+		if err := c.lockRuns(ctx, valid); err != nil {
+			return err
+		}
+		for _, e := range valid {
+			recorded, err := in.ingest(ctx, c, e)
+			switch {
+			case errors.Is(err, errUnattributed):
+				res.Unattributed++
+				outs = append(outs, outcome{e: e, unattributed: true})
+			case err != nil:
+				return err
+			case recorded:
+				res.Recorded++
+				outs = append(outs, outcome{e: e, recorded: true})
+			default:
+				res.Duplicates++
+			}
+		}
+		return nil
+	})
+	return res, outs, err
 }
 
 func principalOf(e Entry) string {
@@ -135,27 +206,23 @@ const (
 	PrincipalSystem = "system"
 )
 
-func (in *Ingester) ingest(ctx context.Context, e Entry) (bool, error) {
+func (in *Ingester) ingest(ctx context.Context, c *batchCache, e Entry) (bool, error) {
 	if gateway.IsSystemAgent(e.Agent) {
-		return in.ingestSystem(ctx, e)
+		return in.ingestSystem(ctx, c, e)
 	}
 	var agentID pgtype.UUID
 	if err := agentID.Scan(e.Agent.Name); err != nil {
 		return false, errUnattributed
 	}
 	var recorded bool
-	err := pgx.BeginFunc(ctx, in.DB, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		org, err := q.GetOrgBySlug(ctx, e.Agent.Org)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnattributed
-		} else if err != nil {
+	tx, q := c.tx, c.q
+	err := func() error {
+		org, err := c.org(ctx, e.Agent.Org)
+		if err != nil {
 			return err
 		}
-		agent, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org.ID, ID: agentID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnattributed
-		} else if err != nil {
+		agent, err := c.agent(ctx, org.ID, agentID)
+		if err != nil {
 			return err
 		}
 		at := pgtype.Timestamptz{Time: e.Time, Valid: true}
@@ -237,6 +304,11 @@ func (in *Ingester) ingest(ctx context.Context, e Entry) (bool, error) {
 			return fmt.Errorf("insert spend entry: %w", err)
 		}
 		recorded = true
+		spendsum.AddTo(ctx, spendsum.Entry{
+			Org: org.ID, Agent: agent.ID, Run: run.ID, At: e.Time, Cost: pr.cost, Reserve: pr.reserve,
+			Input: pr.totalIn(), Output: pr.totalOut(), CacheRead: pr.cacheRead, CacheWrite: pr.cacheWrite,
+			Reasoning: pr.reasoning, Estimated: pr.estimated,
+		})
 		if provisional {
 			deadline := e.Time.Add(SettleWindow)
 			next := in.now().Add(settleBackoff(0))
@@ -271,7 +343,7 @@ func (in *Ingester) ingest(ctx context.Context, e Entry) (bool, error) {
 		return enforce(ctx, tx, in.Notifier, in.now(), enforcement{
 			org: org.ID, agent: agent.ID, version: run.AgentVersionID, run: run.ID, at: e.Time, delta: pr.cost,
 		})
-	})
+	}()
 	return recorded, err
 }
 
@@ -313,14 +385,12 @@ func billedLater(e Entry, pr priced) bool {
 // key's own daily budget bounds it, and the reconciler, woken when a level is crossed, takes the key
 // out of the gateway at zero. A spent org-wide limit stops the org's runs, as any entry that reaches
 // it does.
-func (in *Ingester) ingestSystem(ctx context.Context, e Entry) (bool, error) {
+func (in *Ingester) ingestSystem(ctx context.Context, c *batchCache, e Entry) (bool, error) {
 	var recorded bool
-	err := pgx.BeginFunc(ctx, in.DB, func(tx pgx.Tx) error {
-		q := store.New(tx)
-		org, err := q.GetOrgBySlug(ctx, e.Agent.Org)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errUnattributed
-		} else if err != nil {
+	tx, q := c.tx, c.q
+	err := func() error {
+		org, err := c.org(ctx, e.Agent.Org)
+		if err != nil {
 			return err
 		}
 		pr, err := in.price(ctx, q, org.ID, e)
@@ -353,6 +423,11 @@ func (in *Ingester) ingestSystem(ctx context.Context, e Entry) (bool, error) {
 			return fmt.Errorf("insert spend entry: %w", err)
 		}
 		recorded = true
+		spendsum.AddTo(ctx, spendsum.Entry{
+			Org: org.ID, System: true, At: e.Time, Cost: pr.cost,
+			Input: pr.totalIn(), Output: pr.totalOut(), CacheRead: pr.cacheRead, CacheWrite: pr.cacheWrite,
+			Reasoning: pr.reasoning, Estimated: pr.estimated,
+		})
 		if provisional {
 			if err := q.InsertSpendSettlement(ctx, store.InsertSpendSettlementParams{
 				OrgID: org.ID, EntryID: entryID, ProviderID: pr.model.ProviderID, ProviderType: pr.model.ProviderType,
@@ -364,7 +439,7 @@ func (in *Ingester) ingestSystem(ctx context.Context, e Entry) (bool, error) {
 			}
 		}
 		return enforceSystem(ctx, tx, in.Notifier, in.now(), org.ID, e.Time, pr.cost)
-	})
+	}()
 	return recorded, err
 }
 

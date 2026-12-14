@@ -24,6 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/spendsum"
 )
 
 // Kind names a run limit. The values are the fixed label set of the metrics that count stops by
@@ -102,7 +103,7 @@ func (u Usage) Tokens() int64 { return u.Input + u.Output }
 
 // ReadUsage sums the run's ledger entries.
 func ReadUsage(ctx context.Context, q *store.Queries, org, run pgtype.UUID) (Usage, error) {
-	row, err := q.GetRunUsage(ctx, store.GetRunUsageParams{OrgID: org, RunID: run})
+	row, err := spendsum.RunUsage(ctx, q, org, run)
 	if err != nil {
 		return Usage{}, err
 	}

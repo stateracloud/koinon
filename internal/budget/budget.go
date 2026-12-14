@@ -38,6 +38,7 @@ import (
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/runlimits"
+	"github.com/stateracloud/koinon/internal/spendsum"
 )
 
 // Levels, in the order they are checked.
@@ -275,7 +276,7 @@ func RunLevel(ctx context.Context, q *store.Queries, run store.Run) (Level, bool
 	if err != nil || !ok {
 		return Level{}, false, err
 	}
-	u, err := q.GetRunUsage(ctx, store.GetRunUsageParams{OrgID: run.OrgID, RunID: run.ID})
+	u, err := spendsum.RunUsage(ctx, q, run.OrgID, run.ID)
 	if err != nil {
 		return Level{}, false, err
 	}
@@ -308,20 +309,11 @@ func RunSpendLimit(run store.Run) (money.USD, bool, error) {
 // agent version's template limit (0 for none).
 func Compute(ctx context.Context, q *store.Queries, org, agent pgtype.UUID, fallback money.USD, now time.Time) (Status, error) {
 	st := Status{Org: org, Agent: agent}
-	spent := func(since time.Time, fn func() (string, error)) (money.USD, error) {
-		s, err := fn()
-		if err != nil {
-			return 0, err
-		}
-		return money.ParseNumeric(s)
-	}
 	if limit, ok, err := AgentDailyLimit(ctx, q, org, agent, fallback); err != nil {
 		return st, err
 	} else if ok {
 		since := DayStart(now)
-		sp, err := spent(since, func() (string, error) {
-			return q.GetAgentSpendSince(ctx, store.GetAgentSpendSinceParams{OrgID: org, AgentID: agent, Since: pgtype.Timestamptz{Time: since, Valid: true}})
-		})
+		sp, err := spendsum.AgentSince(ctx, q, org, agent, since)
 		if err != nil {
 			return st, err
 		}
@@ -343,11 +335,7 @@ func orgLevels(ctx context.Context, q *store.Queries, org pgtype.UUID, now time.
 		return nil, nil
 	}
 	since := MonthStart(now)
-	s, err := q.GetOrgSpendSince(ctx, store.GetOrgSpendSinceParams{OrgID: org, Since: pgtype.Timestamptz{Time: since, Valid: true}})
-	if err != nil {
-		return nil, err
-	}
-	sp, err := money.ParseNumeric(s)
+	sp, err := spendsum.OrgSince(ctx, q, org, since)
 	if err != nil {
 		return nil, err
 	}
@@ -366,11 +354,7 @@ func orgLevels(ctx context.Context, q *store.Queries, org pgtype.UUID, now time.
 func ComputeSystem(ctx context.Context, q *store.Queries, org pgtype.UUID, now time.Time) (Status, error) {
 	st := Status{Org: org}
 	since := DayStart(now)
-	s, err := q.GetSystemSpendSince(ctx, store.GetSystemSpendSinceParams{OrgID: org, Since: pgtype.Timestamptz{Time: since, Valid: true}})
-	if err != nil {
-		return st, err
-	}
-	sp, err := money.ParseNumeric(s)
+	sp, err := spendsum.SystemSince(ctx, q, org, since)
 	if err != nil {
 		return st, err
 	}
