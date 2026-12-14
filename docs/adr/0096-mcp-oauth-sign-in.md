@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09 and 2026-12-10 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -32,7 +32,8 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendment
+  2026-12-14: #1800
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -324,7 +325,7 @@ These are checked in the build stages named in the table; a failed check leads t
 | Point | How it is answered |
 |---|---|
 | How the gateway's refresh row lock behaves under load (lock wait, a replica that dies mid-refresh) | ADR 0097 step 2 tests: concurrent calls on one sign-in refresh once; a killed refresher leaves the old refresh token usable |
-| How the refresh lease behaves under load (a copy that waits for the lease, a copy that dies while it holds the lease) (amendment of 2026-12-09, A1.6) | Slice 4 tests (A10): concurrent calls on one sign-in refresh once; a killed refresher leaves the old refresh token usable unless the AS rotated it, and then the sign-in becomes `needs_sign_in` |
+| How the refresh lease behaves under load (a copy that waits for the lease, a copy that dies while it holds the lease) (amendment of 2026-12-09, A1.6) | Slice 4 tests (A10): concurrent calls on one sign-in refresh once; a killed refresher leaves the old refresh token usable unless the AS rotated it, and then the sign-in becomes `needs_sign_in`. _(Answered by the specs of #1800: see the [amendment of 2026-12-14](#amendment-2026-12-14-delivery-and-refresh-in-the-gateway-1800).)_ |
 | Cloudflare's access-token lifetime, and whether a refresh token comes without `offline_access` | Stage C: record `expires_in` and the refresh behaviour over a day |
 | Cloudflare accepts a redirect URI on a private hostname | Stage C: CIMD with a private callback; fall back to a public callback if refused |
 | Pocket ID supports RFC 8707 `resource` (and DCR) | Stage B: a live check of the authorize and token requests with `resource` |
@@ -474,6 +475,9 @@ decisions above stays as it was decided; a marker at each changed decision point
 
    Sign-ins do not go through the State stream (ADR 0132 decision 6) or a Secret. Each refresh would make a new
    State revision or a Secret write (section 4, "Never rewrite the gateway Secret on refresh").
+   _(Changed: the State names the org and the server of a target, and a refresh uses the client that the sign-in
+   stored. See the [amendment of 2026-12-14 for #1800](#amendment-2026-12-14-delivery-and-refresh-in-the-gateway-1800)
+   below.)_
 6. **Refresh is single-flight across gateway copies: a lease.** The refresh has three steps:
    - The copy takes the lease on the row with one short UPDATE. The UPDATE matches only when the status is
      `active` and the lease is free or has run out.
@@ -498,6 +502,8 @@ decisions above stays as it was decided; a marker at each changed decision point
    that call. The lease does not. The reason for single-flight: an AS that rotates refresh tokens treats a second
    use of a spent refresh token as theft. It then revokes the whole grant (OAuth 2.1 section 4.3.1, A9). The MCP
    specification requires rotation for public clients.
+   _(Changed: the lease length, the wait and the time limits are fixed in the [amendment of 2026-12-14 for
+   #1800](#amendment-2026-12-14-delivery-and-refresh-in-the-gateway-1800) below.)_
 7. **The keys tools.**
    - `keys forget` (ADR 0085 decision 13) and `keys reencrypt` (decision 14) act on values under a KEK. They skip v2
      values (`internal/sealed/sealed.go`: `notV2` at lines 90-92, `isV2` at 277, 311 and 341-343, and the `kek_id`
@@ -1322,6 +1328,66 @@ What Koinon does differently: the browser part and the token part run in two pro
 a token, a client secret or a registration access token; the gateway gets the flow ID, the code and the
 verifier, and reads every other input itself.
 
+## Amendment 2026-12-14: delivery and refresh in the gateway (#1800)
+
+Slice 4 (issue #1800) builds the delivery and the refresh of sign-in tokens in koinon-gateway (A1.5, A1.6). It
+settles these points that A1.5, A1.6 and A10 left open. None changes a decision above. An OAuth MCP server is still
+refused when it is added (`internal/mcpservers/diagnose.go`), until slice 9, so no agent uses a sign-in yet.
+
+1. **How the gateway finds the sign-in of a target.** The State names the org and the server of an org's target
+   (`MCPTarget.org_id` and `server_id`, two UUIDs, no secret). A target with these IDs and no static credential
+   gets the token of the server's sign-in (`mcpgateway.SignInCredentials`, `mcpsignin.Delivery`). A server with no
+   sign-in gets no credential, as before. A platform, ask or built-in target has no IDs and never gets a sign-in
+   token. The sign-in still does not go through the State (A1.5): only the IDs do.
+2. **The client of a refresh.** The authorization server checks that a refresh token was issued to the client that
+   sends it (RFC 6749 section 6). The pending flow names the CIMD client by its redirect URI, and the flow is gone
+   after the store. So the sign-in row records the client ID of the token request (`mcp_sign_ins.client_id`, not a
+   secret), and `mcp_sign_in_store` takes it as its last argument. A refresh uses the org's client of the issuer
+   when it has that client ID, with its method and its secret; else, for a CIMD client ID of an install, a public
+   client (`none`). Another client ID (an admin replaced the client) makes the sign-in `needs_sign_in`.
+3. **When the gateway refreshes.** When less than 5 minutes remain before `expires_at` (section 3). A sign-in with
+   no expiry is not refreshed before a 401. While another copy holds the lease, a copy serves its current token if
+   that token has not expired, and else waits for the lease: it reads the row every 250 ms, at most for the lease
+   and the token request (30 s and 10 s). Inside one copy, one refresh runs for each sign-in, and the other requests
+   wait for it.
+4. **The refresh request** goes through the client of `mcpsignin.NewHTTPClient` (the URL policy, no proxy, no
+   redirect), to the token endpoint of the checked metadata of the stored issuer, with `resource` (RFC 8707). A new
+   refresh token replaces the stored one; an answer without one keeps it. Only a `Bearer` answer is taken. No error
+   or log line quotes the answer.
+5. **What ends a sign-in.** `invalid_grant`, a changed server URL, a changed client, and an expired access token
+   with no refresh token set the sign-in `needs_sign_in`, with a fixed last error. The tokens stay in the row until a
+   sign-in again replaces them or koinon-api deletes the row (A4). A network error or another error answer of the
+   AS does not change the status: the copy gives the lease back, serves a token that has not expired, and else gives
+   the clean error.
+6. **The clean error** (check 3). A sign-in that cannot be used gives the agent a tool error whose text starts with
+   `authorization_required:` and a fixed detail. Nothing goes upstream. The audit row has the outcome
+   `upstream_error` and the verdict `authorization_required`; slice 5 parks the run on it.
+7. **A 401.** The copy reads the row again. A newer token that another copy stored is used for one retry. Else the
+   copy refreshes under the lease and retries once. A 401 to the retry gives the clean error, with no third request.
+   The retry sends the same request body again, so it is sent only when the request can be read again.
+8. **Scrub and metrics.** The scrub records the access token and the refresh token each time a copy opens or
+   refreshes them, in the texts of the org (A5.6). The counter `koinon_gateway_mcp_sign_in_refreshes_total` has one
+   label, `outcome`: `ok`, `invalid_grant`, `error`, `not_stored` or `client_changed` (ADR 0023).
+9. **The lease holder** is the pod name and a random boot nonce, so a restarted pod does not take the lease of its
+   earlier run for its own.
+
+**Prior art.** Read on 2026-12-14 in the source repositories.
+
+- LibreChat (`packages/api/src/mcp/oauth/tokens.ts` at `e431522`): an in-process map of refreshes in flight, and a
+  lease across replicas of twice the 60 s limit of the request, with no heartbeat. A copy that waits reads the row
+  every 250 ms, for 15 s by default, and takes the token of the other copy. The refresh uses the client stored
+  with the token. On `invalid_grant` it asks for a new sign-in; a refresh that it cannot store is dropped, not
+  revoked.
+- MCP TypeScript SDK (`packages/client/src/client/auth.ts`, `streamableHttp.ts` at `afbf9de`) and go-sdk v1.9.1
+  (`mcp/streamable.go`): on a 401 they authorize again and retry once; a second 401 is an error.
+- `golang.org/x/oauth2` (`token.go`, `oauth2.go` at `0f01e82`): a refresh 10 s before the expiry, one lock in one
+  process, and no refresh for a token without an expiry. Spring Security (`RefreshTokenOAuth2AuthorizedClientProvider`
+  at `2d74e6b`): 60 s before the expiry, with the client registration stored with the token; `invalid_grant`
+  removes the authorized client.
+
+What Koinon does differently: it refreshes 5 minutes before the expiry (section 3), the lease is in Postgres so
+every copy shares it, and new tokens that a copy cannot store are revoked (A1.6).
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1368,6 +1434,10 @@ verifier, and reads every other input itself.
   v1.9.0 module cache (`auth/authorization_code.go`, `oauthex/dcr.go`); LibreChat `01941b5`
   (`packages/api/src/mcp/oauth/callback.ts`, `packages/api/src/mcp/oauth/handler.ts`). RFC 9207, RFC 7591 and
   RFC 7009 could not be fetched (network policy); they are cited.
+- 2026-12-14 (amendment for #1800): LibreChat `e431522` (`packages/api/src/mcp/oauth/tokens.ts`); MCP TypeScript SDK
+  `afbf9de` (`packages/client/src/client/auth.ts`, `streamableHttp.ts`); go-sdk v1.9.1 (`mcp/streamable.go`,
+  `auth/authorization_code.go`); golang/oauth2 `0f01e82` (`token.go`, `oauth2.go`, `transport.go`); spring-security
+  `2d74e6b` (`RefreshTokenOAuth2AuthorizedClientProvider.java`, `RemoveAuthorizedClientOAuth2AuthorizationFailureHandler.java`).
 
 ## Links
 
@@ -1384,6 +1454,7 @@ verifier, and reads every other input itself.
 - Amendment 2026-12-10 (keys): issue #1804; [0097](0097-koinon-owned-gateway.md) (decision 12.4 and 12.6),
   [0131](0131-sealed-columns-declared-by-owner.md)
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
+- Amendment 2026-12-14 (delivery and refresh): issue #1800
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
