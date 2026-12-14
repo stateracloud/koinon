@@ -8,7 +8,7 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096", "0097"
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746); amended 2026-12-11 (below, #1758)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746); amended 2026-12-11 (below, #1758); amended 2026-12-14 (below, #1747)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
@@ -155,6 +155,8 @@ procoduck decided the open points on 2026-10-28.
      `backendAuth` key CEL expression then copies the token for that target's audience into a header.
      The header is `x-koinon-passport`, or `Authorization` when the server has no static credential.
      Plain RFC 8693 `oauthTokenExchange` against the service is the fallback.
+     _(Changed 2026-12-14, #1747: koinon-gateway builds each upstream request itself and sends the passport in the
+     header `Koinon-Passport`, never in `Authorization` – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D1.)_
    - **Spike first.** One `/mcp` request fans out to many targets (`prefixMode: Always`). A spike on
      kind with agentgateway v1.7.0 must show that a different token per target works through ext_authz
      metadata and per-target CEL before anything is built on it. This is not yet tested.
@@ -179,7 +181,8 @@ procoduck decided the open points on 2026-10-28.
    - The agent's budgets stay keyed by agent, not by key ID, so a new run does not start a fresh
      budget window.
 
-8. **Opt-in per receiver.**
+8. **Opt-in per receiver.** _(Changed 2026-12-14, #1747: off for every server that an org registers, because the
+   record cannot tell a server that the org runs from a third party's – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D2.)_
    - The passport is on by default for Koinon's own tool servers and for servers the org runs itself.
    - It is off for third-party and registry servers until an admin turns it on. Sending a run, user
      and approval to someone else's server is a disclosure in itself.
@@ -795,3 +798,106 @@ accepted this on 2026-12-10 (#1758). The full rule is in
   [0056, amendment of 2026-12-11](0056-model-providers-pricing-and-budgets-per-org.md#amendment-2026-12-11-a-streamed-record-with-no-run-is-cut-by-its-agents-cancel-1758)).
 - The binding of the actor to its run (decision 7 and item 2), the passport's `run` claim (decision 3)
   and the budgets by agent do not change.
+
+## Amendment 2026-12-14: the passport on the MCP path (#1747)
+
+- Status: **Accepted** (2026-12-14). The maintainer decided D1 to D4 on #1747 after a research run.
+- Issue #1747, part of #1354. It decides the four open points of #1747 and how koinon-gateway delivers the passport
+  that the token service (P2) and the signer (#1848) make. The markers at decisions 6 and 8 point here.
+
+**What exists on the branch of #1746.** The token service (`internal/passportmint`, `GatewayPassportService.Mint`),
+the signer and its client (`internal/gateway/passportroute`), the key table and the keeper (`internal/passportkeys`),
+the verifier (`internal/passport`), and the passport setting of an org's server (`mcp_servers.passport`,
+`mcpservers.SetPassport`, `gateway.MCPTarget.WantsPassport`). Nothing on the MCP path calls the client yet.
+
+### D1. The header
+
+1. koinon-gateway sends the passport in the header `Koinon-Passport`, always: next to the static credential or the
+   sign-in token of a server, and alone when a server has none. It never puts a passport in `Authorization`. This
+   replaces the header rule of decision 6.
+2. The gateway builds each upstream request itself, so a header that the agent sends never reaches a server, a
+   `Koinon-Passport` header included.
+3. The configuration check refuses a server credential whose header name is `Koinon-Passport` (any case), so a
+   credential never takes the place of the passport.
+
+**Why.** `Authorization` belongs to the server's own sign-in: an MCP server "**MUST** only accept tokens specifically
+intended for themselves" in it, and the passport is not a token for the server's own authorization. One header for
+every server gives server owners one rule.
+
+**What we borrow.** The OAuth Transaction Tokens draft
+([`draft-ietf-oauth-transaction-tokens.md`](https://github.com/oauth-wg/oauth-transaction-tokens/blob/main/draft-ietf-oauth-transaction-tokens.md),
+section "Txn-Token HTTP Header"): "the standard HTTP `Authorization` header MUST NOT be used because that may be used
+by the workloads for other purposes", and the token goes in its own header, "The value of this header MUST be exactly
+one Txn-Token." The MCP specification 2025-11-25, Authorization (`docs/specification/2025-11-25/basic/authorization.mdx`
+in modelcontextprotocol/modelcontextprotocol): the server accepts only tokens meant for itself, and token passthrough
+is forbidden. RFC 6648: no `X-` prefix for a new header, as Koinon's `Koinon-Actor-Token`.
+
+**What differs.** The header has its own name, not `Txn-Token`: a passport is not a transaction token (its `aud` is one
+server, not a trust domain, and it carries an agent, a run and an approval).
+
+### D2. The setting of an org's server
+
+1. The passport is off for every server that an org registers. An org admin turns it on for one server; each change
+   writes the org audit event `mcp_server.passport.set`, and the Servers page shows it.
+2. Koinon's own tool servers always get a passport: the GitHub tools, the agent tools (`ask_user`) and the
+   approval-gated proxy of an org's server. A built-in target, which runs in the gateway itself, gets none
+   (`MCPTarget.WantsPassport`).
+
+**Why.** The server record cannot tell a server that the org runs from a third party's, and a passport names the
+agent, the run and who asked for the work.
+
+**What we borrow.** GitHub Actions: an OIDC token is made only for a job that asks for `id-token: write`. Kubernetes:
+a projected service account token is a volume that a pod asks for, with an explicit audience.
+
+### D3. The approval passport
+
+1. The executor's call names its approval in `_meta["dev.koinon/approval"]`, as today. The gateway reads that value
+   only on a call made with the org's executor key (`<org>/mcp-exec`), and drops it from every other caller.
+2. The gateway hashes `mcpask.Canonical(received arguments)` with SHA-256, not the raw bytes: the transport may encode
+   the arguments again, and `Canonical` gives the same bytes for the same object. It passes the approval ID and the
+   hash to Mint.
+3. The token service gives an approval passport only for an approval of the same org that is `approved` and not
+   expired, whose target is the server of the audience, whose tool is the called tool, and whose `args_sha256` equals
+   the hash. It refuses one for an approval that is `executed`, so a call that already ran gets no new passport. A
+   retry before the call was sent finds the approval still `approved`.
+4. The passport: `sub` is the asking agent (pairwise for an org's server), `run` is the run of the approval row (the
+   executor has no run), `act` is `{"sub": <the executor>}` at the top level (RFC 8693), and the Koinon claims get
+   `approval`: the approval ID, the scope ID and kind when the call runs under an approval scope, the approver IDs,
+   the expiry and `args_sha256`. An `allow` decision (a Trusted preset, no person) gives the kind `allow` and no
+   approver IDs. Pairwise rules of P4 apply to every ID in it.
+5. The passport cache key includes the approval ID (D4.3), so an approval passport never serves another call.
+
+**Why.** The token service decides from its own records; the caller only names the approval. The executor key is
+held by koinon-api alone, and the hash binds the passport to the one approved call.
+
+**What we borrow.** Transaction Tokens: the token service "is authoritative for the set of claims", and a replacement
+"MUST NOT enable modification to asserted values that expand the scope of permitted actions". RFC 8693: `act` names
+the party that acts for the subject.
+
+**What differs.** The approval is a claim in the `koinon.dev` object, not an RFC 9396 `authorization_details` entry:
+it records a decision that was made, not a request for one.
+
+### D4. `scope` and the tool
+
+1. `scope` is `tools/call` for a tool call and `tools/list` for a list. RFC 8693 reads `scope` as a list of
+   space-separated values, so no tool name goes inside it.
+2. The Koinon claims get `tool`: the exact name of the called tool, on a `tools/call` passport only.
+3. The gateway keeps a passport for each (run, audience, scope, tool, approval) and asks again at 75 % of its
+   lifetime (P2.5).
+
+### What the delivery does
+
+- The run of the actor token reaches the credential source of each upstream request. A request with no run gets no
+  passport. A call to a target that wants one is then refused with a fixed reason, and nothing goes upstream.
+- On one `tools/list` that fans out to several targets, each target gets only its own passport, and a target that
+  wants none gets none.
+- A refusal of the token service or of the signer refuses the call; nothing goes upstream.
+- No log line, span, audit row or `mcp_call_log` row holds a passport. They may hold its `jti`.
+- Koinon's own tool servers accept a call only with a valid passport for their audience whose `agent` is the agent of
+  the agent header.
+
+### What stays
+
+- P1 to P5, the token service, the signer and the keys do not change, except the new `tool` and `approval` claims and
+  the approval check of the token service.
+- Decision 11 (`on_behalf_of`, v0.2) and the audit actor fields of decision 10 stay out of scope.
