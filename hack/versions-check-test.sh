@@ -55,7 +55,8 @@ log_call() { # log_call <rc> <output file>: one entry of the parity log
 	calls=$((calls + 1))
 	{
 		echo "== rc=$1 call=$calls"
-		sed -E "s#$tmp/w\.[A-Za-z0-9]+#W#g" "$2" # ko-config.sh names the fixture's path in its messages
+		# ko-config.sh names the fixture's path in its messages; the Go form cleans a doubled slash of TMPDIR
+		sed -E -e "s#$tmp/w\.[A-Za-z0-9]+#W#g" -e "s#${tmp//\/\//\/}/w\.[A-Za-z0-9]+#W#g" "$2"
 	} >>"$VERSIONS_CHECK_PARITY"
 }
 
