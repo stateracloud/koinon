@@ -117,7 +117,8 @@ export function AgentPage() {
   )
   const summary = (
     <section aria-label="Agent summary" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+      {/* One column below sm, so a long term such as the fetch hosts one wraps at 320px; term and value side by side from sm. */}
+      <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-4 gap-y-1 sm:grid-cols-[max-content_minmax(0,1fr)]">
         <dt className="text-muted-foreground">Template</dt>
         <dd>{a.templateSlug || 'none'}</dd>
         <dt className="text-muted-foreground">Harness</dt>
@@ -135,7 +136,7 @@ export function AgentPage() {
           {a.activeVersion > 0 && a.activeVersion !== a.latestVersion && ` (active: ${a.activeVersion})`}
         </dd>
         <dt className="text-muted-foreground">Fetch hosts without the both-legs approval</dt>
-        <dd>
+        <dd className="break-words">
           {fetchHosts.length === 0 ? 'None' : fetchHosts.join(', ')}
           {fetchHosts.length > 0 && (
             <span className="text-muted-foreground block text-xs">
