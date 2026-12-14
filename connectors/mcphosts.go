@@ -163,6 +163,31 @@ func ParseMCPHost(s string) (string, error) {
 	return h, nil
 }
 
+// ParseMCPHosts validates a whole list of extra MCP hosts, as a declared connection's Secret gives it
+// (#644): each entry by ParseMCPHost, and at most MaxExtraMCPHosts after duplicates are merged. A
+// blank or whitespace-only entry is skipped. It returns the hosts sorted, each once; an empty list
+// is an empty slice, never nil.
+func ParseMCPHosts(entries []string) ([]string, error) {
+	out := []string{}
+	for _, e := range entries {
+		if strings.TrimSpace(e) == "" {
+			continue
+		}
+		h, err := ParseMCPHost(e)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	if len(out) > MaxExtraMCPHosts {
+		return nil, fmt.Errorf("a connection has at most %d extra MCP hosts, not %d", MaxExtraMCPHosts, len(out))
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 // isNumberLabel is true for a label of only digits, or a 0x hexadecimal number.
 func isNumberLabel(l string) bool {
 	if l == "" {

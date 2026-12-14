@@ -1124,18 +1124,155 @@ var _ = Describe("Importer", func() {
 					Expect(imp.Sync(ctx)).To(Succeed())
 					Expect(refused(ctx)).To(BeTrue())
 
-					By("the connection's own list holds the new host")
+					By("the Secret's own list holds the new host")
 					_, err := pool.Exec(ctx, `UPDATE connections SET mcp_hosts = '{}' WHERE org_id = $1 AND display_name = 'forge'`, org)
 					Expect(err).NotTo(HaveOccurred())
-					_, err = pool.Exec(ctx, `UPDATE connections SET mcp_hosts = ARRAY['git3.example.com'] WHERE org_id = $1 AND source = 'secret'`, org)
-					Expect(err).NotTo(HaveOccurred())
 					d["baseUrl"] = "https://git3.example.com"
+					d["mcpHosts"] = "git3.example.com"
 					put(ctx, "gt", declarative.TypeConnection, slug, d)
 					Expect(imp.Sync(ctx)).To(Succeed())
 
 					var base string
 					Expect(pool.QueryRow(ctx, `SELECT config->>'baseUrl' FROM connections WHERE org_id = $1 AND source = 'secret'`, org).Scan(&base)).To(Succeed())
 					Expect(base).To(Equal("https://git.example.com/gitea"), "the row keeps its old host")
+				})
+
+				Describe("the mcpHosts key of a connection Secret (#644)", func() {
+					hostsOf := func(ctx SpecContext) []string {
+						var hosts []string
+						Expect(pool.QueryRow(ctx, `SELECT mcp_hosts FROM connections WHERE org_id = $1 AND source = 'secret'`, org).Scan(&hosts)).To(Succeed())
+						return hosts
+					}
+					refusedFor := func(ctx SpecContext, part string) bool {
+						for _, e := range events(ctx) {
+							if strings.Contains(e.Message, "mcpHosts") && strings.Contains(e.Message, part) {
+								return true
+							}
+						}
+						return false
+					}
+					linked := func(ctx SpecContext, name string) bool {
+						var ok bool
+						Expect(pool.QueryRow(ctx, `SELECT code_host_connection_id IS NOT NULL FROM mcp_servers WHERE org_id = $1 AND name = $2`, org, name).Scan(&ok)).To(Succeed())
+						return ok
+					}
+					link := func(ctx SpecContext, name, u string) {
+						_, err := pool.Exec(ctx, `INSERT INTO mcp_servers (org_id, name, url, code_host_connection_id)
+						SELECT $1, $2, $3, id FROM connections WHERE org_id = $1 AND source = 'secret'`, org, name, u)
+						Expect(err).NotTo(HaveOccurred())
+					}
+					// resetReason is the reason of the unlink audit row of the server name.
+					resetReason := func(ctx SpecContext, name string) string {
+						var reason string
+						Expect(pool.QueryRow(ctx, `SELECT summary->'after'->>'reason' FROM audit_events
+						WHERE org_id = $1 AND action = 'mcp_server.data_class.reset' AND summary->'after'->>'name' = $2`, org, name).Scan(&reason)).To(Succeed())
+						return reason
+					}
+
+					It("imports the Secret's hosts, and on each apply the Secret's list replaces the stored list, audited", func(ctx SpecContext) {
+						d := giteaConn()
+						d["mcpHosts"] = "Zeta-MCP.example.com\nalpha-mcp.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(hostsOf(ctx)).To(Equal([]string{"alpha-mcp.example.com", "zeta-mcp.example.com"}))
+						Expect(string(auditOf(ctx, "connection.declare")[0].Summary)).To(ContainSubstring("zeta-mcp.example.com"))
+
+						By("a host written past the Secret is replaced at the next apply")
+						_, err := pool.Exec(ctx, `UPDATE connections SET mcp_hosts = ARRAY['other-mcp.example.com'] WHERE org_id = $1 AND source = 'secret'`, org)
+						Expect(err).NotTo(HaveOccurred())
+						d["mcpHosts"] = "alpha-mcp.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(hostsOf(ctx)).To(Equal([]string{"alpha-mcp.example.com"}))
+
+						By("a Secret without the key declares no extra hosts")
+						delete(d, "mcpHosts")
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(hostsOf(ctx)).To(BeEmpty())
+					})
+
+					DescribeTable("refuses a list that the API refuses too, and writes nothing",
+						func(ctx SpecContext, hosts, part string) {
+							other(ctx, "taken-mcp.example.com")
+							d := giteaConn()
+							d["mcpHosts"] = hosts
+							put(ctx, "gt", declarative.TypeConnection, slug, d)
+							Expect(imp.Sync(ctx)).To(Succeed())
+							rows, _ := store.New(pool).ListConnections(ctx, org)
+							Expect(rows).To(HaveLen(1), "only the UI connection")
+							Expect(refusedFor(ctx, part)).To(BeTrue())
+						},
+						Entry("an IP address", "10.0.0.5", "IP address"),
+						Entry("a port", "mcp.example.com:8443", "not a plain host name"),
+						Entry("a wildcard", "*.example.com", "not a plain host name"),
+						Entry("a host of another connector", "api.githubcopilot.com", "GitHub"),
+						Entry("the web host of another connection", "forge.example.test", "forge"),
+						Entry("an extra host of another connection", "taken-mcp.example.com", "forge"),
+						Entry("the connection's own host", "git.example.com", "this connection"),
+					)
+
+					It("keeps the stored list and the links when a new list is refused", func(ctx SpecContext) {
+						d := giteaConn()
+						d["mcpHosts"] = "gitea-mcp.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						link(ctx, "extra", "https://gitea-mcp.example.com/mcp")
+						d["mcpHosts"] = "github.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(hostsOf(ctx)).To(Equal([]string{"gitea-mcp.example.com"}))
+						Expect(linked(ctx, "extra")).To(BeTrue())
+					})
+
+					It("unlinks, each audited with its own reason, the servers a changed list no longer serves", func(ctx SpecContext) {
+						d := giteaConn()
+						d["mcpHosts"] = "gitea-mcp.example.com, kept-mcp.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						link(ctx, "extra", "https://gitea-mcp.example.com/mcp")
+						link(ctx, "kept", "https://kept-mcp.example.com/mcp")
+						link(ctx, "own", "https://git.example.com/mcp")
+
+						By("a host dropped from the list unlinks its server, and only that one")
+						d["mcpHosts"] = "kept-mcp.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(linked(ctx, "extra")).To(BeFalse())
+						Expect(linked(ctx, "kept")).To(BeTrue())
+						Expect(linked(ctx, "own")).To(BeTrue())
+						Expect(auditOf(ctx, "mcp_server.data_class.reset")).To(HaveLen(1))
+						Expect(resetReason(ctx, "extra")).To(Equal("connection_declared_mcp_hosts_changed"))
+						Expect(auditOf(ctx, "mcp_server.data_class.reset")[0].ActorID).To(Equal("gt"), "the Secret that changed the list")
+
+						By("one apply that moves the host and drops a host gives each unlink the reason of its own change")
+						d["baseUrl"] = "https://git2.example.com"
+						d["mcpHosts"] = ""
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(linked(ctx, "own")).To(BeFalse())
+						Expect(linked(ctx, "kept")).To(BeFalse())
+						Expect(resetReason(ctx, "own")).To(Equal("connection_host_changed"), "only the old host served it")
+						Expect(resetReason(ctx, "kept")).To(Equal("connection_declared_mcp_hosts_changed"), "only the dropped extra host served it")
+
+						By("the old host as an extra host keeps its server linked")
+						link(ctx, "previous", "https://git2.example.com/mcp")
+						d["baseUrl"] = "https://git3.example.com"
+						d["mcpHosts"] = "git2.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(linked(ctx, "previous")).To(BeTrue())
+
+						By("a host change alone keeps its reason")
+						link(ctx, "moved", "https://git3.example.com/mcp")
+						d["baseUrl"] = "https://git4.example.com"
+						put(ctx, "gt", declarative.TypeConnection, slug, d)
+						Expect(imp.Sync(ctx)).To(Succeed())
+						Expect(linked(ctx, "moved")).To(BeFalse())
+						Expect(linked(ctx, "previous")).To(BeTrue())
+						Expect(resetReason(ctx, "moved")).To(Equal("connection_host_changed"))
+						Expect(auditOf(ctx, "mcp_server.data_class.reset")).To(HaveLen(4))
+					})
 				})
 			})
 

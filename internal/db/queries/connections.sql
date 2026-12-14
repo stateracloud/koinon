@@ -109,8 +109,8 @@ WHERE connector = ANY(@connectors::text[]) AND removed_at IS NULL AND credential
 ORDER BY org_id;
 
 -- name: SetConnectionMCPHosts :one
--- The admin's extra MCP hosts of a connection (#240). The caller holds the row (GetConnectionForUpdate)
--- and has validated and de-duplicated the hosts.
+-- The extra MCP hosts of a connection (#240, #644): an admin's add or remove, or a declared connection's
+-- Secret. The caller holds the row (GetConnectionForUpdate) and has validated and de-duplicated the hosts.
 UPDATE connections SET mcp_hosts = @mcp_hosts::text[]
 WHERE org_id = @org_id AND id = @id
 RETURNING *;

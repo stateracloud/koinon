@@ -670,42 +670,6 @@ func (s *Server) RemoveConnectionMCPHost(ctx context.Context, req *connectionv1a
 	return res, nil
 }
 
-// claimedMCPHost says why host cannot be an extra MCP host of connection self: it is a host of an
-// embedded connector type, or the web or API host or an extra host of another connection of the org
-// (#240). One host name is one operator, so it serves one code host; the caller holds the org's MCP host
-// lock, so two adds cannot both pass. Empty means free.
-func claimedMCPHost(ctx context.Context, q *store.Queries, org pgtype.UUID, self pgtype.UUID, host string) (string, error) {
-	if name, ok := connectors.ReservedMCPHost(host); ok {
-		return fmt.Sprintf("%s is a host of the %s connector", host, name), nil
-	}
-	rows, err := q.ListConnections(ctx, org)
-	if err != nil {
-		return "", err
-	}
-	for _, other := range rows {
-		// A removed declared connection keeps its hosts and returns with its Secret: it still claims them.
-		if other.ID == self {
-			continue
-		}
-		t, ok := connectors.Get(other.Connector)
-		if !ok || t.Spec.Capabilities == nil {
-			continue
-		}
-		site, err := codehost.SiteOf(other.Config)
-		if err != nil {
-			return "", fmt.Errorf("the connection %q has no readable host: %w", other.DisplayName, err)
-		}
-		loc, err := site.Location(t)
-		if err != nil {
-			return "", fmt.Errorf("the connection %q has no readable host: %w", other.DisplayName, err)
-		}
-		if slices.Contains(t.MCPHosts(loc, other.McpHosts), host) {
-			return fmt.Sprintf("%s is already a host of the connection %q", host, other.DisplayName), nil
-		}
-	}
-	return "", nil
-}
-
 // changeMCPHosts adds or removes one host of a connection's extra MCP hosts (#240), for an admin. The
 // change and its audit row are one transaction. A removal also unlinks the MCP servers the connection
 // no longer serves, each audited, and returns them; with dryRun it writes nothing and returns the
@@ -744,23 +708,17 @@ func (s *Server) changeMCPHosts(ctx context.Context, orgID, connectionID, host s
 		if row.RemovedAt.Valid {
 			return connect.NewError(connect.CodeFailedPrecondition, "this connection was removed")
 		}
-		if _, ok := connectors.Get(row.Connector); !ok {
+		t, ok := connectors.Get(row.Connector)
+		if !ok {
 			return connect.NewError(connect.CodeFailedPrecondition, "this connection is not a code-host connection")
+		}
+		// A declared connection's Secret sets its extra MCP hosts, and the Secret wins (#644).
+		if row.Source == store.ConfigSourceSecret {
+			return connect.NewError(connect.CodeFailedPrecondition, "this connection is declared by the Kubernetes Secret "+row.ManagedBySecret.String+"; set its extra MCP hosts in the mcpHosts key of that Secret")
 		}
 		present := slices.Contains(row.McpHosts, host)
 		if present == add {
 			return nil
-		}
-		if add {
-			// The connection's own web or API host is served already; as an extra host it would outlive a
-			// base URL change and keep servers of the old code host linked.
-			if t, ok := connectors.Get(row.Connector); ok {
-				if site, err := codehost.SiteOf(row.Config); err == nil {
-					if loc, err := site.Location(t); err == nil && slices.Contains(t.MCPHosts(loc, nil), host) {
-						return connect.NewError(connect.CodeInvalidArgument, "host: "+host+" is already a host of this connection (its own web or API host)")
-					}
-				}
-			}
 		}
 		hosts := slices.Clone(row.McpHosts)
 		action := "connection.mcp_host.remove"
@@ -768,7 +726,14 @@ func (s *Server) changeMCPHosts(ctx context.Context, orgID, connectionID, host s
 			if len(hosts) >= connectors.MaxExtraMCPHosts {
 				return connect.NewError(connect.CodeFailedPrecondition, fmt.Sprintf("a connection has at most %d extra MCP hosts; remove one first", connectors.MaxExtraMCPHosts))
 			}
-			why, err := claimedMCPHost(rctx, q, c.org, id, host)
+			// The connection's own web or API host is served already (an unreadable host has none here).
+			var own []string
+			if site, err := codehost.SiteOf(row.Config); err == nil {
+				if loc, err := site.Location(t); err == nil {
+					own = t.MCPHosts(loc, nil)
+				}
+			}
+			why, err := mcpservers.ExtraHostClaim(rctx, q, c.org, id, own, host)
 			if err != nil {
 				return err
 			}

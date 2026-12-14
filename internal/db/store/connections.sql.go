@@ -639,8 +639,8 @@ type SetConnectionMCPHostsParams struct {
 	ID       pgtype.UUID
 }
 
-// The admin's extra MCP hosts of a connection (#240). The caller holds the row (GetConnectionForUpdate)
-// and has validated and de-duplicated the hosts.
+// The extra MCP hosts of a connection (#240, #644): an admin's add or remove, or a declared connection's
+// Secret. The caller holds the row (GetConnectionForUpdate) and has validated and de-duplicated the hosts.
 func (q *Queries) SetConnectionMCPHosts(ctx context.Context, arg SetConnectionMCPHostsParams) (Connection, error) {
 	row := q.db.QueryRow(ctx, setConnectionMCPHosts, arg.McpHosts, arg.OrgID, arg.ID)
 	var i Connection

@@ -564,29 +564,31 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 	}
 	_, err = audit.InPgTx(ctx, i.Pool, func(tx pgx.Tx, b audit.Batch) error {
 		tq := store.New(tx)
-		// The org's MCP host lock first (before the connection and its servers), so an admin adding an
-		// extra MCP host cannot race this apply (#240). The Secret's own hosts must not be an extra host
-		// of another connection, nor of this one (a base URL change would leave it redundant and keep
-		// servers of the old code host linked): the apply is refused, nothing is dropped silently.
+		// The org's MCP host lock first (before the connection and its servers), so no other change of
+		// an extra MCP host in the org runs at the same time as this apply (#240). The Secret's own hosts
+		// must not be an extra host of another connection, nor of its own list (a base URL change would
+		// leave it redundant and keep servers of the old code host linked); its mcpHosts pass the checks
+		// of the admin's API (#644). A refusal refuses the whole apply: nothing is dropped silently.
 		if err := tq.LockOrgMCPHosts(ctx, org); err != nil {
 			return err
 		}
 		self := pgtype.UUID{}
-		var ownExtra []string
 		if cur != nil {
-			// Read under the lock: the extra list changes only under it and the connection's row lock.
-			fresh, err := tq.GetConnectionForUpdate(ctx, store.GetConnectionForUpdateParams{OrgID: org, ID: cur.ID})
-			if err != nil {
-				return err
-			}
-			self, ownExtra = fresh.ID, fresh.McpHosts
+			self = cur.ID
 		}
 		if t, ok := connectors.Get(d.Connector); ok {
 			loc, err := d.Site.Location(t)
 			if err != nil {
 				return &invalidError{fmt.Errorf("%s: %w", KeyBaseURL, err)}
 			}
-			why, err := mcpservers.OwnHostClash(ctx, tq, org, self, t, loc, ownExtra)
+			why, err := mcpservers.ExtraHostsClaim(ctx, tq, org, self, t, loc, d.MCPHosts)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				return &invalidError{fmt.Errorf("%s: %s; one host name is one operator and serves one code host", KeyMCPHosts, why)}
+			}
+			why, err = mcpservers.OwnHostClash(ctx, tq, org, self, t, loc, d.MCPHosts)
 			if err != nil {
 				return err
 			}
@@ -597,11 +599,12 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 		after := map[string]any{
 			"connector": d.Connector, "displayName": d.DisplayName, "appId": d.AppID,
 			"installationId": d.InstallationID, "baseUrl": d.Site.BaseURL, "ciDirs": d.Site.CIDirs, "keyFingerprint": d.Fingerprint, "source": "secret",
+			"mcpHosts": d.MCPHosts,
 		}
 		if d.Connector == gitea.HostID {
 			after = map[string]any{
 				"connector": d.Connector, "displayName": d.DisplayName, "baseUrl": d.Site.BaseURL, "ciDirs": d.Site.CIDirs,
-				"fingerprints": d.Fingerprint, "source": "secret",
+				"fingerprints": d.Fingerprint, "source": "secret", "mcpHosts": d.MCPHosts,
 			}
 		}
 		if cur == nil {
@@ -619,6 +622,11 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 				ManagedBySecret: pgtype.Text{String: sec.Name, Valid: true}, DeclaredVersion: pgtype.Text{String: version, Valid: true},
 			}); err != nil {
 				return err
+			}
+			if len(d.MCPHosts) > 0 {
+				if _, err := tq.SetConnectionMCPHosts(ctx, store.SetConnectionMCPHostsParams{OrgID: org, ID: id, McpHosts: d.MCPHosts}); err != nil {
+					return err
+				}
 			}
 			b.Org(audit.Event{Org: org, Actor: actor, Action: "connection.declare", TargetKind: "connection", TargetID: id.String(), After: after})
 			return i.disableDeclared(ctx, tx, b, org, outward.CodeHostConnection, sec.Name, disabled)
@@ -644,6 +652,13 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 		if err != nil {
 			return err
 		}
+		// The Secret's list replaces the stored one (#644): the Secret wins for a declared connection.
+		hostsChanged := !slices.Equal(locked.McpHosts, d.MCPHosts)
+		if hostsChanged {
+			if updated, err = tq.SetConnectionMCPHosts(ctx, store.SetConnectionMCPHostsParams{OrgID: org, ID: cur.ID, McpHosts: d.MCPHosts}); err != nil {
+				return err
+			}
+		}
 		// A new secret or site reaches other repositories than the old one read (#244).
 		if locked.SecretFingerprint != d.Fingerprint || !bytes.Equal(locked.Config, updated.Config) {
 			if err := orgsettings.ClearCodeHostScope(ctx, tq, org, cur.ID); err != nil {
@@ -652,10 +667,9 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 		}
 		b.Org(audit.Event{
 			Org: org, Actor: actor, Action: "connection.declare", TargetKind: "connection", TargetID: cur.ID.String(),
-			Before: map[string]any{"displayName": cur.DisplayName, "keyFingerprint": cur.SecretFingerprint}, After: after,
+			Before: map[string]any{"displayName": cur.DisplayName, "keyFingerprint": cur.SecretFingerprint, "mcpHosts": nonNil(locked.McpHosts)}, After: after,
 		})
-		// A new baseUrl can leave MCP servers linked to a host that is no longer the connection's (#117).
-		if _, err := mcpservers.UnlinkMismatchedServers(ctx, tq, b, actor, updated, "connection_host_changed"); err != nil {
+		if err := unlinkDeclared(ctx, tq, b, actor, locked.McpHosts, updated, hostsChanged); err != nil {
 			return err
 		}
 		return i.disableDeclared(ctx, tx, b, org, outward.CodeHostConnection, sec.Name, disabled)
@@ -666,6 +680,35 @@ func (i *Importer) applyConnection(ctx context.Context, org pgtype.UUID, sec *co
 	i.log().Info("applied a declarative connection", "secret", sec.Name, "org", sec.Labels[LabelOrg], "key_fingerprint", d.Fingerprint)
 	i.event(ctx, sec, corev1.EventTypeNormal, ReasonApplied, "Connection "+d.DisplayName+" imported for org "+sec.Labels[LabelOrg])
 	return nil
+}
+
+// unlinkDeclared unlinks, each audited, the MCP servers that the applied connection conn no longer
+// serves. A new baseUrl (#117) and a changed mcpHosts list (#644) each give their own reason: the
+// servers that the new host does not serve, even with both the old and the new extra hosts, are
+// connection_host_changed; the servers that only a dropped extra host served are
+// connection_declared_mcp_hosts_changed.
+func unlinkDeclared(ctx context.Context, tq *store.Queries, b audit.Batch, actor audit.Actor, oldHosts []string, conn store.Connection, hostsChanged bool) error {
+	both := conn
+	if hostsChanged {
+		both.McpHosts = append(slices.Clone(conn.McpHosts), oldHosts...)
+	}
+	if _, err := mcpservers.UnlinkMismatchedServers(ctx, tq, b, actor, both, "connection_host_changed"); err != nil {
+		return err
+	}
+	if hostsChanged {
+		if _, err := mcpservers.UnlinkMismatchedServers(ctx, tq, b, actor, conn, "connection_declared_mcp_hosts_changed"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// nonNil is hosts for an audit payload: an empty list is [], not null.
+func nonNil(hosts []string) []string {
+	if hosts == nil {
+		return []string{}
+	}
+	return hosts
 }
 
 // absentItem is one thing a deleted Secret declared, with the call that removes it.

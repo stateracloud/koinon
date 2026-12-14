@@ -88,9 +88,10 @@ func MismatchedServers(ctx context.Context, q *store.Queries, conn store.Connect
 
 // UnlinkMismatchedServers clears the code-host link of every server of org linked to conn that conn,
 // as it is now, does not serve: called in the transaction that changed the connection's hosts (a
-// declared connection's baseUrl, or an admin's extra MCP host removed, #240), after the change. Each
-// unlink is audited as mcp_server.data_class.reset with the given reason (connection_host_changed,
-// connection_mcp_host_removed); the servers' kind and legs stay. It returns the servers it unlinked.
+// declared connection's baseUrl or mcpHosts, or an admin's extra MCP host removed, #240, #644), after
+// the change. Each unlink is audited as mcp_server.data_class.reset with the given reason
+// (connection_host_changed, connection_declared_mcp_hosts_changed, connection_mcp_host_removed); the
+// servers' kind and legs stay. It returns the servers it unlinked.
 func UnlinkMismatchedServers(ctx context.Context, q *store.Queries, b audit.Batch, actor audit.Actor, conn store.Connection, reason string) ([]store.McpServer, error) {
 	mismatched, err := MismatchedServers(ctx, q, conn)
 	if err != nil {
@@ -115,6 +116,62 @@ func UnlinkMismatchedServers(ctx context.Context, q *store.Queries, b audit.Batc
 		})
 	}
 	return mismatched, nil
+}
+
+// ExtraHostClaim says why host, parsed by connectors.ParseMCPHost, cannot be an extra MCP host of the
+// connection self (#240): it is one of own (the connection's own web and API hosts, which it serves
+// already; as an extra host it would outlive a base URL change and keep servers of the old code host
+// linked), a host of an embedded connector type, or the web or API host or an extra host of another
+// connection of the org, removed ones included (a removed declared connection returns with its
+// Secret). One host name is one operator, so it serves one code host. The admin's API and the
+// declarative importer both check each host with it; the caller holds the org's MCP host lock
+// (LockOrgMCPHosts), so two changes cannot both pass. Empty means free.
+func ExtraHostClaim(ctx context.Context, q *store.Queries, org, self pgtype.UUID, own []string, host string) (string, error) {
+	if slices.Contains(own, host) {
+		return fmt.Sprintf("%s is already a host of this connection (its own web or API host)", host), nil
+	}
+	if name, ok := connectors.ReservedMCPHost(host); ok {
+		return fmt.Sprintf("%s is a host of the %s connector", host, name), nil
+	}
+	rows, err := q.ListConnections(ctx, org)
+	if err != nil {
+		return "", err
+	}
+	for _, other := range rows {
+		if other.ID == self {
+			continue
+		}
+		t, ok := connectors.Get(other.Connector)
+		if !ok || t.Spec.Capabilities == nil {
+			continue
+		}
+		site, err := codehost.SiteOf(other.Config)
+		if err != nil {
+			return "", fmt.Errorf("the connection %q has no readable host: %w", other.DisplayName, err)
+		}
+		loc, err := site.Location(t)
+		if err != nil {
+			return "", fmt.Errorf("the connection %q has no readable host: %w", other.DisplayName, err)
+		}
+		if slices.Contains(t.MCPHosts(loc, other.McpHosts), host) {
+			return fmt.Sprintf("%s is already a host of the connection %q", host, other.DisplayName), nil
+		}
+	}
+	return "", nil
+}
+
+// ExtraHostsClaim checks a whole list of extra MCP hosts (connectors.ParseMCPHosts made it) for the
+// connection self of type t at loc, with ExtraHostClaim: the reason for the first host that is
+// taken, or empty.
+func ExtraHostsClaim(ctx context.Context, q *store.Queries, org, self pgtype.UUID, t *connectors.Type, loc connectors.Location, hosts []string) (string, error) {
+	own := t.MCPHosts(loc, nil)
+	for _, h := range hosts {
+		why, err := ExtraHostClaim(ctx, q, org, self, own, h)
+		if why != "" || err != nil {
+			return why, err
+		}
+	}
+	return "", nil
 }
 
 // OwnHostClash says why a connection of type t at loc cannot own the hosts it would serve (#240): one

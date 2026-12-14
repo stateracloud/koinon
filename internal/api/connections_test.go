@@ -628,6 +628,35 @@ var _ = Describe("ConnectionService", func() {
 			Expect(count(ctx, e, `SELECT cardinality(mcp_hosts) FROM connections WHERE org_id = $1 AND id = $2`, org, id)).To(Equal(1))
 		})
 
+		It("refuses to change the hosts of a declared connection: its Secret sets them (#644)", func(ctx SpecContext) {
+			_, err := add(owner, "gitea-mcp")
+			Expect(err).NotTo(HaveOccurred())
+			// What the importer does for a declared connection.
+			_, err = e.pool.Exec(ctx, `UPDATE connections SET source = 'secret', managed_by_secret = 'gt' WHERE id = $1`, id)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = add(owner, "second-mcp")
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			Expect(err.Error()).To(ContainSubstring("Secret gt"))
+			Expect(err.Error()).To(ContainSubstring("mcpHosts"))
+			_, err = owner.conns.RemoveConnectionMCPHost(ctx, &connectionv1alpha1.RemoveConnectionMCPHostRequest{OrgId: org, ConnectionId: id, Host: "gitea-mcp", DryRun: true})
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition), "a dry run too")
+			_, err = remove(owner, "gitea-mcp")
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			Expect(count(ctx, e, `SELECT cardinality(mcp_hosts) FROM connections WHERE org_id = $1 AND id = $2`, org, id)).To(Equal(1))
+			Expect(audited(ctx, "connection.mcp_host.remove")).To(BeZero())
+		})
+
+		It("refuses on a declared connection an add of a host it has, and a remove of a host it lacks (#644)", func(ctx SpecContext) {
+			_, err := add(owner, "gitea-mcp")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = e.pool.Exec(ctx, `UPDATE connections SET source = 'secret', managed_by_secret = 'gt' WHERE id = $1`, id)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = add(owner, "gitea-mcp")
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition), "the answer does not depend on the stored list")
+			_, err = remove(owner, "absent-mcp")
+			Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		})
+
 		It("unlinks, audited, the servers that lose their host on removal, and keeps the others (the link check uses the list)", func(ctx SpecContext) {
 			_, err := add(owner, "gitea-mcp.corp.example")
 			Expect(err).NotTo(HaveOccurred())

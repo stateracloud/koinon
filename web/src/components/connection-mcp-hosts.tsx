@@ -14,9 +14,11 @@ import { describeError } from '@/lib/api-error'
  * ConnectionMcpHosts lists the extra MCP hosts of a code-host connection (#240): host names besides
  * the connection's own and its connector's, where an MCP server may act through the connection. Every
  * member sees the list; admins and owners add and remove hosts. The server checks the host, so the
- * form only shows its refusal.
+ * form only shows its refusal. A declared connection's Secret sets the list (#644): declaredBy names
+ * that Secret, and the list is read-only.
  */
-export function ConnectionMcpHosts({ orgId, connectionId, hosts, canEdit }: { orgId: string; connectionId: string; hosts: string[]; canEdit: boolean }) {
+export function ConnectionMcpHosts({ orgId, connectionId, hosts, canEdit: mayEdit, declaredBy }: { orgId: string; connectionId: string; hosts: string[]; canEdit: boolean; declaredBy?: string }) {
+  const canEdit = mayEdit && declaredBy === undefined
   const id = useId()
   const queryClient = useQueryClient()
   const [host, setHost] = useState('')
@@ -45,6 +47,7 @@ export function ConnectionMcpHosts({ orgId, connectionId, hosts, canEdit }: { or
         An MCP server can be linked to this connection only when its https URL names this connection&apos;s host, its connector&apos;s MCP host, or one of
         the hosts below. A host matches by exact name, without the port.
       </p>
+      {declaredBy !== undefined && <p className="text-muted-foreground text-sm">Set by the mcpHosts key of the Secret {declaredBy}. Change that Secret to change this list.</p>}
       {hosts.length === 0 ? (
         <p className="text-muted-foreground text-sm">No extra hosts.</p>
       ) : (
