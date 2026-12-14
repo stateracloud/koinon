@@ -146,7 +146,7 @@ procoduck decided the open points on 2026-10-28.
    - 5 minutes by default, 15 minutes at most. There is no refresh token.
    - Receivers allow 60 seconds of clock skew.
    - Tokens are cached per (run, audience, scope) and replaced at 75 % of their lifetime.
-     _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
+     _(Changed 2026-12-14, #1747: the key is (org, subject, run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 
 6. **A Koinon token service mints it, and the gateway attaches it.** _(Changed 2026-12-10: the token service in
    koinon-api checks the request and builds the claims; koinon-gateway checks them and signs them with a key that
@@ -580,7 +580,7 @@ leak.
    again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
    which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
    koinon-api does not answer, the gateway uses the cached passport until its `exp`, and no longer.
-   _(Changed 2026-12-14, #1747: the key is (run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
+   _(Changed 2026-12-14, #1747: the key is (org, subject, run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 6. **The mint row.** Each mint writes one row of `passport_mints`: `jti`, org, agent, run, audience, `iat` and
    `exp`. No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
    (0097 step 2, ADR 0100).
@@ -901,7 +901,7 @@ a projected service account token is a volume that a pod asks for, with an expli
 
    The approval ID is not a claim, and the server does not get it: koinon-gateway sends no `_meta` of the caller
    upstream. A server owner binds a passport to a call by `args_sha256`. P4 applies to every ID in `approval` (P4.1 labels below).
-7. The passport cache key includes the approval ID (D4.4), so an approval passport never serves another call.
+7. The passport cache key holds the approval ID (D4.4), and an approval passport is not cached.
 
 **Why.** The token service decides from its own records; the caller only names the approval. Only koinon-api uses the
 executor key, and the hash binds the passport to the one approved call.
@@ -921,8 +921,9 @@ it records a decision that was made, not a request for one.
    `ping`) carry none, and a receiver does not refuse them for that: the gateway pools the session for each target
    and agent, so these messages do not belong to one call or one run.
 3. The Koinon claims get `tool`: the exact name of the called tool, on a `tools/call` passport only.
-4. The gateway keeps a passport for each (run, audience, scope, tool, approval) and asks again at 75 % of its
-   lifetime (P2.5).
+4. The key of the gateway's passport cache holds every claim that can differ between two passports, the org and the
+   subject first: (org, subject, run, audience, scope, tool, approval). The gateway reuses a cached passport only for
+   a request whose key is equal in all of them, and asks again at 75 % of its lifetime (P2.5).
 
 ### D5. Calls with no run
 
@@ -984,7 +985,7 @@ and the install binding (ADR 0110) of local and test installs.
 ### What changes elsewhere in this ADR
 
 - Decision 3: `scope` holds the method (D4.1), not the allowed tools; `act` is `{"sub": "mcp-exec"}` (D3.6).
-- Decision 5 and P2.5: the cache key is (run, audience, scope, tool, approval) (D4.4).
+- Decision 5 and P2.5: the cache key is (org, subject, run, audience, scope, tool, approval) (D4.4).
 - Decision 6 and the diagram: the header is `Koinon-Passport`, and koinon-gateway builds it, not ext_authz (D1).
 - Decision 12.4: the passport is on for Koinon's own tool servers. An org's server, org-run included, gets it when an
   admin turns it on (D2).
