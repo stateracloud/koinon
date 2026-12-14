@@ -75,6 +75,36 @@ var _ = Describe("the platform price list", func() {
 		Expect(resolve(ctx, svc, defaultList("2000-01-01.1", other), other).Source).To(Equal(prices.SourceDefault))
 	})
 
+	// One clock: the writer's (#1763). A version takes its created_at and its default valid_from from the
+	// koinon-api clock, not the database's. A resolve on that clock right after the write finds the version, also
+	// when the database clock is ahead.
+	It("finds a version just written when the database clock is ahead of koinon-api's", func(ctx SpecContext) {
+		m := uniq()
+		src := defaultList("2000-01-01.1", m)
+		svc := prices.New(db, slog.Default(), src)
+		behind := func() time.Time { return time.Now().Add(-time.Second) } // the database clock is 1 s ahead
+		svc.SetClockForTest(behind)
+
+		before := behind()
+		v, err := svc.SetPlatformForTest(ctx, []pricing.Entry{platformEntry("platform-"+strings.ReplaceAll(m, "/", "-"), m, "5", "10", "")})
+		Expect(err).NotTo(HaveOccurred())
+		after := behind()
+		Expect(v.CreatedAt).To(BeTemporally(">=", before.Truncate(time.Microsecond)))
+		Expect(v.CreatedAt).To(BeTemporally("<=", after))
+		Expect(v.ValidFrom).To(Equal(v.CreatedAt), "the version starts when it is written, on the writer's clock")
+
+		got, ok, err := svc.PlatformVersionAt(ctx, after)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue(), "the version just written is valid at the writer's clock")
+		Expect(got.Version).To(Equal(v.Version))
+
+		By("a version that starts later is accepted on the writer's clock too")
+		later := behind().Add(time.Minute)
+		w, err := svc.SetPlatformForTest(ctx, []pricing.Entry{platformEntry("platform-"+strings.ReplaceAll(m, "/", "-"), m, "6", "10", "")}, later)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.ValidFrom).To(BeTemporally("~", later, time.Microsecond))
+	})
+
 	It("refuses a version that starts in the past", func(ctx SpecContext) {
 		m := uniq()
 		svc := prices.New(db, slog.Default(), defaultList("2000-01-01.1", m))

@@ -224,9 +224,11 @@ type versionWrite struct {
 }
 
 // writeVersion validates entries, writes the next version and audits it in the same
-// transaction as q. The caller holds the platform lock (LockPlatformPrices).
-func writeVersion(ctx context.Context, q *store.Queries, b audit.Batch, w versionWrite) (PlatformVersion, error) {
-	if !w.ValidFrom.IsZero() && w.ValidFrom.Before(time.Now().Add(-time.Second)) {
+// transaction as q. The caller holds the platform lock (LockPlatformPrices). now is the writer's
+// clock, read here once: the version's created_at and default valid_from (#1763).
+func writeVersion(ctx context.Context, q *store.Queries, b audit.Batch, now func() time.Time, w versionWrite) (PlatformVersion, error) {
+	at := now()
+	if !w.ValidFrom.IsZero() && w.ValidFrom.Before(at.Add(-time.Second)) {
 		return PlatformVersion{}, &InvalidError{Msg: "a platform price version cannot start in the past: backdating would change what charged requests cost"}
 	}
 	seen := map[string]bool{}
@@ -240,7 +242,8 @@ func writeVersion(ctx context.Context, q *store.Queries, b audit.Batch, w versio
 		}
 	}
 	vw := store.InsertPlatformPriceVersionParams{
-		Actor: w.Actor.String(), Reason: w.Reason, RuleSetVersion: w.RuleSet, ProposalIds: w.ProposalIDs,
+		CreatedAt: pgtype.Timestamptz{Time: at, Valid: true},
+		Actor:     w.Actor.String(), Reason: w.Reason, RuleSetVersion: w.RuleSet, ProposalIds: w.ProposalIDs,
 	}
 	if vw.ProposalIds == nil {
 		vw.ProposalIds = []pgtype.UUID{}
@@ -337,7 +340,7 @@ func (s *Service) Rollback(ctx context.Context, actor audit.Actor, version int64
 		if err != nil {
 			return err
 		}
-		out, err = writeVersion(ctx, q, b, versionWrite{
+		out, err = writeVersion(ctx, q, b, s.now, versionWrite{
 			Actor: actor, Action: "platform_price.rollback", Reason: fmt.Sprintf("rollback to version %d", version),
 			RestoredFrom: version, Entries: old.Entries, Changed: changedIDs(cur.Entries, old.Entries), Dropped: old.BadEntries,
 		})
@@ -415,7 +418,7 @@ func (s *Service) RetireCaughtUp(ctx context.Context) ([]string, error) {
 		if len(retired) == 0 {
 			return nil
 		}
-		_, err = writeVersion(ctx, q, b, versionWrite{
+		_, err = writeVersion(ctx, q, b, s.now, versionWrite{
 			Actor: AutoActor, Action: "platform_price.retired", Reason: "default price list " + list.Version + " caught up",
 			Entries: keep, Changed: retired,
 		})

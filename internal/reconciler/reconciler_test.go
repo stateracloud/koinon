@@ -348,6 +348,21 @@ var _ = Describe("Reconciler", func() {
 		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=model_served ms=\d+`))
 	})
 
+	// The agent's create time comes from the database clock and the end of a phase from the reconciler's clock.
+	// When the database clock is ahead, the difference is negative: it is logged as 0 (#1763).
+	It("never logs a negative start phase duration when the database clock is ahead of the reconciler's", Label(ownGatewayCopies), func(ctx SpecContext) {
+		id := uniq("hand-gw-skew") + "/boot1"
+		DeferCleanup(func() { _ = staterev.ForgetCopy(context.Background(), pool, id, id) })
+		Expect(staterev.TouchCopy(ctx, pool, id, id, true)).To(Succeed())
+		syncCopy(ctx, id)
+		r := newReconciler()
+		advance(-2 * time.Second) // the reconciler's clock is 2 s behind the database's
+		newAgent(ctx, org, user)
+		pass(ctx, r)
+		Expect(logs.String()).To(MatchRegexp(`msg="agent start phase" phase=key_issued ms=\d+ since_create_ms=0`))
+		Expect(logs.String()).NotTo(MatchRegexp(`msg="agent start phase" [^\n]*ms=-`))
+	})
+
 	Describe("an active agent", func() {
 		var (
 			r     *reconciler.Reconciler

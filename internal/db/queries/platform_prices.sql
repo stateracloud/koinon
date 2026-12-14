@@ -22,13 +22,14 @@ SELECT COALESCE(MAX(version), 0)::bigint FROM platform_price_versions;
 SELECT * FROM platform_price_versions ORDER BY version DESC LIMIT @max_rows;
 
 -- name: InsertPlatformPriceVersion :one
--- valid_from NULL means now; a value before created_at violates the no-backdating check. The clock
--- is read once, after the writer holds the platform lock, so versions are written in time order.
-WITH t AS (SELECT clock_timestamp() AS ts)
+-- created_at is the writer's clock (koinon-api's), read once after it holds the platform lock: one
+-- clock, the writer's, never the database clock, so a resolve on the writer's clock finds the version
+-- at once (#1763). The version number orders the versions. valid_from NULL means created_at; a value
+-- before created_at violates the no-backdating check.
 INSERT INTO platform_price_versions (version, created_at, valid_from, actor, reason, rule_set_version, proposal_ids, restored_from)
-SELECT (SELECT COALESCE(MAX(version), 0) + 1 FROM platform_price_versions), t.ts, COALESCE(sqlc.narg(valid_from)::timestamptz, t.ts),
+SELECT COALESCE(MAX(version), 0) + 1, @created_at::timestamptz, COALESCE(sqlc.narg(valid_from)::timestamptz, @created_at::timestamptz),
        @actor, @reason, @rule_set_version, @proposal_ids::uuid[], sqlc.narg(restored_from)::bigint
-FROM t
+FROM platform_price_versions
 RETURNING *;
 
 -- name: InsertPlatformPriceEntry :exec

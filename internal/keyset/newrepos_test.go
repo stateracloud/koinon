@@ -169,7 +169,11 @@ var _ = Describe("koinon-api keys new-repositories", func() {
 			Expect(e.Reason).To(Equal(checkpoint.ReasonKeyCompromised))
 			Expect(e.SeedFromEpoch).To(Equal(pgtype.Int4{Int32: c.epoch - 1, Valid: true}))
 			Expect(e.SeedAfter.Valid).To(BeTrue())
-			Expect(e.SeedAfter.Time).To(BeTemporally("<=", time.Now()))
+			// seed_after is the database clock (now()), and the seeder compares it with now() too: compare it
+			// with the database clock, not with this process's, which may be behind (#1763).
+			var dbNow time.Time
+			Expect(pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&dbNow)).To(Succeed())
+			Expect(e.SeedAfter.Time).To(BeTemporally("<=", dbNow))
 			Expect(e.SeededAt.Valid || e.SeedFailedAt.Valid).To(BeFalse())
 			Expect(e.SeedAttempts).To(BeZero())
 			cur, err := pw.Current(ctx, c.org, c.agent)
