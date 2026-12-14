@@ -114,7 +114,12 @@ func (ix *toolIndex) search(query string, limit int) []*mcp.Tool {
 			}
 			df := float64(ix.df[w])
 			idf := math.Log(1 + (n-df+0.5)/(df+0.5))
-			norm := 1 - bm25B + bm25B*float64(d.len)/ix.avgLen
+			// A tool with a term frequency has words, so avgLen is above 0 here. The guard keeps a score a number
+			// if that ever changes: a length norm of 1 is the norm of a tool of the average length.
+			norm := 1.0
+			if ix.avgLen > 0 {
+				norm = 1 - bm25B + bm25B*float64(d.len)/ix.avgLen
+			}
 			score += idf * tf * (bm25K1 + 1) / (tf + bm25K1*norm)
 		}
 		if score > 0 {
@@ -134,14 +139,16 @@ func (ix *toolIndex) search(query string, limit int) []*mcp.Tool {
 	return out
 }
 
-// words splits text into lower-case words. A word ends at a character that is not a letter or a digit, and at a
-// change from a lower-case to an upper-case letter (dueDate is due and date). A plural folds to its singular
-// (issues is issue, entries is entry). Stop words are left out.
+// words splits text into lower-case words. A word ends at a character that is not a letter or a digit, at a
+// change from a lower-case letter or a digit to an upper-case letter (dueDate is due and date), and before the last
+// capital of a run of two or more capitals that a lower-case letter follows (HTTPGet is http and get, IDToken is id
+// and token). A single capital before a capitalised word stays with it (OAuthToken is oauth and token). A plural
+// folds to its singular (issues is issue, entries is entry). Stop words are left out.
 func words(text string) []string {
 	var (
-		out  []string
-		cur  []rune
-		prev rune
+		out []string
+		cur []rune
+		run int // the capitals at the end of cur
 	)
 	flush := func() {
 		if len(cur) > 0 {
@@ -150,18 +157,30 @@ func words(text string) []string {
 			}
 			cur = cur[:0]
 		}
+		run = 0
 	}
-	for _, r := range text {
-		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			if unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
+	rs := []rune(text)
+	for i, r := range rs {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			flush()
+			continue
+		}
+		if unicode.IsUpper(r) {
+			nextLower := i+1 < len(rs) && unicode.IsLower(rs[i+1])
+			switch {
+			case len(cur) > 0 && run == 0:
+				// A lower-case letter or a digit before a capital: a new word.
+				flush()
+			case run >= 2 && nextLower:
+				// The last capital of a run starts the next word: HTTP|Get.
 				flush()
 			}
 			cur = append(cur, unicode.ToLower(r))
-		default:
-			flush()
+			run++
+			continue
 		}
-		prev = r
+		cur = append(cur, unicode.ToLower(r))
+		run = 0
 	}
 	flush()
 	return out

@@ -115,6 +115,29 @@ var _ = Describe("the tool search index (#1918)", func() {
 		Expect(mcpgateway.SearchIndex([]*mcp.Tool{{Name: "t_noschema", Description: "invoice"}}, "invoice", 5)).To(Equal([]string{"t_noschema"}))
 	})
 
+	It("splits a run of capitals before a capitalised word", func() {
+		tools := []*mcp.Tool{
+			searchTool("t_HTTPGet", "x", nil), searchTool("t_URLPath", "x", nil),
+			searchTool("t_IDToken", "x", nil), searchTool("t_OAuthToken", "x", nil),
+			searchTool("t_XMLHttpRequest", "x", nil),
+		}
+		for q, want := range map[string][]string{
+			"get": {"t_HTTPGet"}, "http": {"t_HTTPGet", "t_XMLHttpRequest"},
+			"path": {"t_URLPath"}, "url": {"t_URLPath"},
+			"id": {"t_IDToken"}, "oauth": {"t_OAuthToken"},
+			"token": {"t_IDToken", "t_OAuthToken"},
+			"xml":   {"t_XMLHttpRequest"}, "request": {"t_XMLHttpRequest"},
+		} {
+			Expect(mcpgateway.SearchIndex(tools, q, 5)).To(ConsistOf(want), q)
+		}
+	})
+
+	It("ranks a real tool in a corpus of tools with no words", func() {
+		empty := []*mcp.Tool{{Name: "_"}, {Name: "the"}, {Name: "a_of", Description: "to the"}}
+		Expect(mcpgateway.SearchIndex(append(empty, searchTool("t_real", "a real tool", nil)), "real tool", 5)).To(Equal([]string{"t_real"}))
+		Expect(mcpgateway.SearchIndex(empty, "real", 5)).To(BeEmpty())
+	})
+
 	It("skips only an argument schema it cannot read, and indexes the other arguments", func() {
 		odd := &mcp.Tool{Name: "t_odd", Description: "x", InputSchema: json.RawMessage(`{"type":"object","properties":{
 			"payee":{"type":"string","description":"Who gets the payment."},
