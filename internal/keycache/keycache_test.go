@@ -115,7 +115,7 @@ var _ = Describe("Cache", func() {
 				errs <- err
 			}()
 		}
-		Eventually(c.Waiters).Should(Equal(n - 1))
+		Eventually(keycache.Waiters(c)).Should(Equal(n - 1))
 		close(gate)
 		for range n {
 			Eventually(errs).Should(Receive(BeNil()))
@@ -137,7 +137,7 @@ var _ = Describe("Cache", func() {
 			_, err := c.Key(ctx, "k1")
 			waiter <- err
 		}()
-		Eventually(c.Waiters).Should(Equal(1))
+		Eventually(keycache.Waiters(c)).Should(Equal(1))
 		close(gate)
 		Eventually(reader).Should(Receive(Not(BeNil())), "the panic goes on to the request that read")
 		var err error
@@ -189,7 +189,7 @@ var _ = Describe("Cache", func() {
 			_, err := c.Key(wctx, "k1")
 			done <- err
 		}()
-		Eventually(c.Waiters).Should(Equal(1))
+		Eventually(keycache.Waiters(c)).Should(Equal(1))
 		cancel()
 		var err error
 		Eventually(done).Should(Receive(&err))

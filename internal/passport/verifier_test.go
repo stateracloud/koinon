@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -25,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/keycache"
 	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passport/passporttest"
 )
@@ -314,6 +316,13 @@ var _ = Describe("Verifier", func() {
 			clk.Add(passport.KeyRefetchInterval)
 			Expect(verify(tok)).To(Succeed())
 			Expect(keys.Reads()).To(Equal(2))
+		})
+
+		It("takes a read error that wraps the cache's unknown-key error as unavailable, not as an unknown key", func() {
+			keys.Fail(fmt.Errorf("koinon test: %w", keycache.ErrUnknownKey))
+			err := verify(mint(claims()))
+			Expect(err).To(MatchError(passport.ErrUnavailable))
+			Expect(err).NotTo(MatchError(passport.ErrUnknownKey))
 		})
 
 		It("refuses with ErrUnavailable when the keys are stale and a read fails", func() {

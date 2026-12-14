@@ -133,14 +133,6 @@ func (c *Cache[K]) Key(ctx context.Context, kid string) (K, error) {
 	return zero, ErrUnknownKey
 }
 
-// Waiters returns how many requests wait for the read in flight now. Specs use it to see that requests share a
-// read.
-func (c *Cache[K]) Waiters() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.waiters
-}
-
 // refresh reads the keys, keeps them, and ends the read in flight: it clears inflight and closes done in a
 // deferred call, so a panic in the key source cannot leave the requests that wait for it stuck. The panic goes on
 // to the request that read.
