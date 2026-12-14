@@ -119,7 +119,11 @@ func New(cfg Config) (*Service, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Service{db: cfg.DB, keys: cfg.Keys, issuer: cfg.Issuer, lifetime: life, audiences: cfg.Audiences, now: now}, nil
+	keys := cfg.Keys
+	if noKeys(keys) {
+		keys = nil
+	}
+	return &Service{db: cfg.DB, keys: keys, issuer: cfg.Issuer, lifetime: life, audiences: cfg.Audiences, now: now}, nil
 }
 
 // Principal is who asked for the work: its kind stays clear, its ID is pairwise for an org's server.
@@ -232,8 +236,9 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 
 // kind decides from koinon-api's own records which kind of audience aud is for the org org (P2.3).
 func (s *Service) kind(ctx context.Context, org, aud string) (AudienceKind, error) {
-	// One audience, as one exact string: no wildcard, and no list in one string.
-	if aud == "" || strings.ContainsAny(aud, "*, \t\r\n") {
+	// One audience, as one exact string. Only an exact match below accepts it, so a wildcard, a list in one
+	// string and any other value that is not a known audience are refused.
+	if aud == "" {
 		return 0, ErrAudienceRefused
 	}
 	if aud == s.audiences.GitHubTools || aud == s.audiences.KoinonTools {

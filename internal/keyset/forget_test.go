@@ -289,7 +289,7 @@ var _ = Describe("koinon-api keys forget", func() {
 			ContainSubstring("Forgot KEK "+lostKEK+": 13 value(s) marked lost in 2 org(s)."),
 			ContainSubstring("2 agent(s) start a new home repository"),
 			ContainSubstring("platform's trace destination lost its credentials"),
-			ContainSubstring("passport pairwise secret was lost"),
+			ContainSubstring(passportmint.SealedColumns()[0].Lost.Notice),
 		))
 		Expect(usage(ctx)).To(Equal(map[string]int{nextKEK: 3}), "only the new repositories' and agent3's passwords remain")
 
@@ -307,6 +307,12 @@ var _ = Describe("koinon-api keys forget", func() {
 		var pairwiseLost bool
 		Expect(pool.QueryRow(ctx, `SELECT lost_at IS NOT NULL AND secret IS NULL FROM passport_pairwise_secret`).Scan(&pairwiseLost)).To(Succeed())
 		Expect(pairwiseLost).To(BeTrue(), "the pairwise secret is lost, and the next mint makes a new one")
+		platformRows, err := pool.Query(ctx, `SELECT summary->'after'->'lost' FROM install_audit_events WHERE action = $1 AND target_id = $2`, keyset.ForgetAction, lostKEK)
+		Expect(err).NotTo(HaveOccurred())
+		platformEvents, err := pgx.CollectRows(platformRows, pgx.RowTo[map[string]any])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(platformEvents).To(ConsistOf(And(HaveKey("platformTraceDestination"), HaveKey("passportPairwise"))),
+			"one install event names both platform rows")
 		Expect(lost("mcp_servers", "org_id = $1 AND name = $2", org, mcp.Name)).To(BeTrue())
 		Expect(lost("remote_agents", "org_id = $1 AND id = $2", org, ra.ID)).To(BeTrue())
 		var prefix string

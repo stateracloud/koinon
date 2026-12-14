@@ -182,6 +182,30 @@ var _ = Describe("the token service claims", func() {
 			Expect(summary).To(HaveKeyWithValue("after", HaveKeyWithValue("version", BeNumerically("==", 2))))
 		})
 
+		It("refuses a stored secret whose version is not the version of its row", func(ctx SpecContext) {
+			_, err := service().Claims(ctx, request(serverURL))
+			Expect(err).NotTo(HaveOccurred())
+			var v1 []byte
+			Expect(pool.QueryRow(ctx, `SELECT secret FROM passport_pairwise_secret`).Scan(&v1)).To(Succeed())
+			_, err = passportmint.RotatePairwise(ctx, pool, keys, audit.CLI("keys passport-pairwise-rotate"))
+			Expect(err).NotTo(HaveOccurred())
+			// The envelope of v1 opens with the same binding, but the row now says version 2.
+			_, err = pool.Exec(ctx, `UPDATE passport_pairwise_secret SET secret = $1`, v1)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = passportmint.CurrentPairwise(ctx, pool, keys)
+			Expect(err).To(MatchError(ContainSubstring("version 1, its row says 2")))
+			_, err = service().Claims(ctx, request(serverURL))
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("refuses an org's server without KEKs, also with a nil keyring", func(ctx SpecContext) {
+			var none *secretstore.Keyring
+			_, err := service(func(c *passportmint.Config) { c.Keys = none }).Claims(ctx, request(serverURL))
+			Expect(err).To(MatchError(ContainSubstring("no key-encryption keys")))
+			_, err = service(func(c *passportmint.Config) { c.Keys = none }).Claims(ctx, request(ghTools))
+			Expect(err).NotTo(HaveOccurred(), "Koinon's own audiences need no pairwise secret")
+		})
+
 		It("makes a new secret with a new label when the stored one was lost", func(ctx SpecContext) {
 			first, err := service().Claims(ctx, request(serverURL))
 			Expect(err).NotTo(HaveOccurred())
@@ -199,18 +223,24 @@ var _ = Describe("the token service claims", func() {
 		})
 
 		It("makes one secret when two mints start at once", func(ctx SpecContext) {
-			a, b := service(), service()
-			done := make(chan passportmint.Minted, 2)
-			for _, s := range []*passportmint.Service{a, b} {
+			type result struct {
+				m   passportmint.Minted
+				err error
+			}
+			done := make(chan result, 2)
+			for _, s := range []*passportmint.Service{service(), service()} {
 				go func() {
-					defer GinkgoRecover()
 					m, err := s.Claims(ctx, request(serverURL))
-					Expect(err).NotTo(HaveOccurred())
-					done <- m
+					done <- result{m, err}
 				}()
 			}
-			t1, _ := decode(<-done)
-			t2, _ := decode(<-done)
+			var r1, r2 result
+			Eventually(done).WithTimeout(30 * time.Second).Should(Receive(&r1))
+			Eventually(done).WithTimeout(30 * time.Second).Should(Receive(&r2))
+			Expect(r1.err).NotTo(HaveOccurred())
+			Expect(r2.err).NotTo(HaveOccurred())
+			t1, _ := decode(r1.m)
+			t2, _ := decode(r2.m)
 			Expect(t1["sub"]).To(Equal(t2["sub"]))
 		})
 
@@ -282,7 +312,28 @@ var _ = Describe("the token service claims", func() {
 		Expect(err).To(MatchError(passportmint.ErrAudienceRefused))
 		_, err = s.Claims(ctx, request("/wiki"))
 		Expect(err).To(MatchError(passportmint.ErrAudienceRefused))
+		_, err = s.Claims(ctx, request(ghTools))
+		Expect(err).To(MatchError(passportmint.ErrAudienceRefused))
+		_, err = s.Claims(ctx, request(askBase+"wiki"))
+		Expect(err).To(MatchError(passportmint.ErrAudienceRefused))
 	})
+
+	DescribeTable("refuses an org or an agent that is not a UUID",
+		func(ctx SpecContext, org, agent string) {
+			r := request(serverURL)
+			if org != "" {
+				r.Org = org
+			}
+			if agent != "" {
+				r.Agent = agent
+			}
+			_, err := service().Claims(ctx, r)
+			Expect(err).To(MatchError(passportmint.ErrInvalidRequest))
+		},
+		Entry("an org slug", "acme", ""),
+		Entry("an agent name", "", "reviewer"),
+		Entry("an org with a colon", "a:b", ""),
+	)
 
 	It("refuses a scope over 1 KiB", func(ctx SpecContext) {
 		r := request(serverURL)

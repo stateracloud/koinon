@@ -57,6 +57,12 @@ type Keys interface {
 	Open(b secretstore.Binding, env secretstore.Envelope) ([]byte, error)
 }
 
+// noKeys tells whether keys is nil, also a nil *secretstore.Keyring in the interface.
+func noKeys(keys Keys) bool {
+	k, ok := keys.(*secretstore.Keyring)
+	return keys == nil || (ok && k == nil)
+}
+
 // Secret is one version of the install's pairwise secret (P4.4).
 type Secret struct {
 	version int
@@ -103,7 +109,7 @@ type DB interface {
 // version when keys forget cleared the stored one. Two calls at once make one secret: the second reads the
 // first one's row.
 func CurrentPairwise(ctx context.Context, db DB, keys Keys) (Secret, error) {
-	if keys == nil {
+	if noKeys(keys) {
 		return Secret{}, errors.New("passportmint: no key-encryption keys are configured, so the pairwise secret cannot be read")
 	}
 	for range 3 {
@@ -133,7 +139,7 @@ func CurrentPairwise(ctx context.Context, db DB, keys Keys) (Secret, error) {
 // same transaction (P4.7). From the next mint every pairwise value changes. It returns the new version. On an
 // install with no secret yet it makes version 2, so a rotate always gives a label that no value had before.
 func RotatePairwise(ctx context.Context, db audit.Beginner, keys Keys, actor audit.Actor) (int, error) {
-	if keys == nil {
+	if noKeys(keys) {
 		return 0, errors.New("passportmint: no key-encryption keys are configured, so the pairwise secret cannot be made")
 	}
 	var next int
