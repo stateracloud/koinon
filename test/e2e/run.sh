@@ -147,6 +147,7 @@ e1_env=(env "PATH=$OUT/bin:$PATH" "E1_WORKDIR=$OUT/quickstart" "E1_FILE=$root/te
 e1() { "${e1_env[@]}" "$root/hack/docs-e1.sh" run "$1"; }
 
 pids=()
+followers=()
 status=1
 summary=()
 step() { echo "== $(date -u +%H:%M:%SZ) $*"; ts=$(date +%s); }
@@ -161,11 +162,12 @@ diagnostics() {
   mkdir -p "$d"
   "${K[@]}" get pods -A -o wide >"$d/pods.txt" 2>&1 || true
   "${K[@]}" get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
-  for c in api reconciler agentd gateway; do
+  for c in api reconciler agentd; do
     "${K[@]}" -n "$NS" logs "deploy/koinon-$c" --all-containers --tail=-1 >"$d/koinon-$c.log" 2>&1 || true
   done
   # koinon-mcp-gateway runs two replicas at least, and a request can reach any of them: every pod's log,
-  # each line prefixed with its pod.
+  # each line prefixed with its pod. These are the pods that run now. The log of each gateway pod since the Helm
+  # install, also of a pod that a later step replaced, is in $OUT/pod-logs (kind/follow-logs.sh, #1792).
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=mcp-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-mcp-gateway.log" 2>&1 || true
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
@@ -193,6 +195,8 @@ diagnostics() {
 
 cleanup() {
   for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  # A log follower stops its follows on TERM and exits: wait, so the pod logs are whole before diagnostics.
+  for p in ${followers[@]+"${followers[@]}"}; do wait "$p" 2>/dev/null || true; done
   # The image build has children (ko, go, docker): stop its whole process group, not only the bash.
   if [[ -n ${build_pid:-} ]]; then kill -- "-$build_pid" 2>/dev/null || true; fi
   if [[ $status -ne 0 ]]; then diagnostics; fi
@@ -364,6 +368,15 @@ step "quickstart: helm install"
 T0=$(date +%s)
 e1 install
 done_step "helm install --wait"
+
+# Follow the log of each gateway pod for the rest of the run, one file a pod in $OUT/pod-logs (#1792): a later step
+# can replace a pod, and diagnostics() reads only the pods that run at the end. The egress listener is in
+# koinon-mcp-gateway.
+for c in mcp-gateway model-gateway; do
+  KUBECTL="${K[*]}" "$here/kind/follow-logs.sh" "$OUT/pod-logs" "$NS" "app.kubernetes.io/component=$c" "koinon-$c" &
+  pids+=($!)
+  followers+=($!)
+done
 
 "${e1_env[@]}" "$root/hack/docs-e1.sh" run open >"$OUT/pf-api.log" 2>&1 &
 pids+=($!)

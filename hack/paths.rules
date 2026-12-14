@@ -259,6 +259,7 @@ script-check - inputs=hack/harness-apt-base.sh,harnesses/base/Dockerfile,harness
 script-check - inputs=hack/release-harness-test.sh,hack/release-harness.sh,hack/harness-apt-base.sh hack/release-harness-test.sh
 script-check - inputs=hack/fetch-pinned-test.sh,hack/fetch-pinned.sh hack/fetch-pinned-test.sh
 script-check - inputs=hack/e2e-parts-test.sh,test/e2e/kind/parts.sh hack/e2e-parts-test.sh
+script-check - inputs=hack/e2e-follow-logs-test.sh,test/e2e/kind/follow-logs.sh hack/e2e-follow-logs-test.sh
 script-check - inputs=hack/apt-retries-test.sh hack/apt-retries-test.sh --self-test
 script-check - inputs=guard hack/apt-retries-test.sh
 script-check - inputs=hack/e2e-docker-test.sh,hack/e2e-docker.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh hack/e2e-docker-test.sh
