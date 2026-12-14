@@ -971,6 +971,9 @@ and the install binding (ADR 0110) of local and test installs.
   passport for the last caller of the pooled session.
 - When koinon-api does not answer, the cache serves the passport it holds until its `exp`, and asks again at most
   every 10 seconds.
+- An approval passport is never cached: the token service checks each call of an approval, so a call that already
+  ran gets no passport (D3.3). The executor's approved call does not read the tool list again: the approval bound the
+  tool's content hash, and koinon-api checks that hash before the call.
 - The executor's call learns a refusal on the passport step as a JSON-RPC error: `-32600` (Invalid Request) for a
   refusal with a fixed reason, which is final, and the gateway code `-32003` (not sent) when koinon-api or the signer
   did not answer, so koinon-api tries the call again (D3.5).
