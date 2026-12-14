@@ -149,6 +149,9 @@ policy of the sandbox allows only Koinon's gateway listeners
    ([0091](0091-leak-guard-by-destination.md) has no fixed sinks to reason about for it). The agent shows the badge of
    [0113](0113-agent-package-access.md) decision 6, and each grant of `*` is audited. Credentials stay out of
    the sandbox, so `*` lets an agent send its own data out, not a secret.
+   _(Changed 2026-12-14, issue #1748: the badge is the field `unrestricted_network` that the server computes.
+   It is true for an active `*` entry while the platform enables the unrestricted level, at every level but off.
+   See the amendment of 2026-12-14 in [0113](0113-agent-package-access.md).)_
 10. **Promotion.** An org admin can promote an agent's spec into a template or the org default (ADR 0015 keeps
     this), and sees which requests were auto-approved most.
 
