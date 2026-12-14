@@ -26,7 +26,7 @@ import (
 
 // preflight: the repo gates that a change can affect, run before a push; it replaced the
 // bash form (ADR 0118 group port, #1688; deleted in #1690). Same arguments, environment, log and pid files,
-// --stop, verdict-reuse files (reuse.go) and exit codes; the usage text below holds the contract.
+// --stop, verdict-reuse files (reuse.go) and exit codes, except as listed below; the usage text below holds the contract.
 // hack/preflight-test.sh and hack/preflight-stop-test.sh test it.
 //
 // The gate rules come from hack/internal/pathrules over HACK_PATHS_RULES, else hack/paths.rules of the
@@ -38,13 +38,14 @@ import (
 // a process group of its own and gets the signal; no later gate starts, no gate line or summary is
 // printed for the stopped run, the run frees its pid files and the process ends by the same signal.
 // SIGQUIT is ignored. --stop finds the run through its pid files and sends SIGTERM to its process
-// tree (children by parent pid, never by name), so it stops a run of either form.
+// tree (children by parent pid, never by name).
 //
 // Deliberate differences from the bash form: a run is stopped as above (the bash form prints a FAIL
 // line for the gate a signal ended and may start the next gate); a pid file whose process answers
 // kill -0 with EPERM (alive, in another sandbox) is held, not taken over; the changed files and the
 // script-check inputs are sorted by bytes, not by the locale; a path with a space is one argument; the
-// go gate runs `gates go-test` (this binary), as the bash form did not.
+// go gate runs `gates go-test` (this binary), as the bash form did not; --stop exits 1 and names the pid
+// file when a run refuses it (EPERM), and removes orphan pid.tmp files (#1690).
 //
 // Test hook (env): KOINON_GO_TEST names the command the go gate runs in place of `gates go-test`.
 
@@ -63,6 +64,7 @@ AGENTS.md name; this picks them from the changed files so nobody runs them by ha
                 (CI=true or KOINON_GATE_REUSE=0 do the same)
   --stop        stop every run of this worktree (one pid file per gate in its log directory) and
                 exit; never touches another worktree's run. Do not pkill/pgrep by name instead.
+                Exits 1 when a run of this worktree cannot be stopped (EPERM).
 One pid file per gate (` + "`preflight.<gate>.pid`" + `): two runs of different gates in one worktree do not
 block each other (go tool gates lane runs its gates in parallel); two runs of one gate do.
 
