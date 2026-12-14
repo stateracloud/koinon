@@ -303,6 +303,9 @@ var _ = Describe("secret material", func() {
 		"MCP[].Builtin", "MCP[].HandleKeyFile",
 		// The ask target flag (#1315), reviewed 2026-11-25: it says the target is Koinon's mcpask proxy.
 		"MCP[].Ask",
+		// The IDs of an org's server (#1800), reviewed 2026-12-14: two UUIDs that name the server's sign-in row,
+		// never a token.
+		"MCP[].OrgID", "MCP[].ServerID",
 		"MCP[].RemoteAgents[].Agents[]", "MCP[].RemoteAgents[].CAFile", "MCP[].RemoteAgents[].CardHash", "MCP[].RemoteAgents[].CardURL",
 		"MCP[].RemoteAgents[].CredentialFile", "MCP[].RemoteAgents[].CredentialHeader", "MCP[].RemoteAgents[].CredentialPrefix",
 		"MCP[].RemoteAgents[].ID", "MCP[].RemoteAgents[].InsecureSkipVerify", "MCP[].RemoteAgents[].Name",

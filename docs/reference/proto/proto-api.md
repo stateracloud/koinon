@@ -2917,6 +2917,8 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | ask | 13 | `bool` | singular |  | ask marks Koinon's approval-gated proxy for the ask-tier tools of an org's server (internal/mcpask). The gateway sends it the agent header; an org's own server never gets that header. |
 | credential_id | 14 | `string` | singular |  | credential_id and credential_hash name the credential in a fault of the acknowledgement (see EgressCredential). Empty until the MCP slice of #1610. |
 | credential_hash | 15 | `string` | singular |  |  |
+| org_id | 16 | `string` | singular |  | org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in target. |
+| server_id | 17 | `string` | singular |  |  |
 
 ### Message Model
 

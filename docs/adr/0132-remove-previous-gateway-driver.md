@@ -10,7 +10,8 @@ relates: ["0119", "0120"]
 
 - Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
   previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two
-  koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client)
+  koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
+  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -271,7 +272,9 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      counter is the in-path stop; the ledger is the record. A gateway-held credential, such as a Copilot token,
      is a provider credential of koinon-gateway (ADR 0114).
    - **ADR 0014, the MCP gateway (its amendment by ADR 0040), and ADR 0040 decision 2.** koinon-gateway is
-     Koinon's MCP gateway (`internal/mcpgateway`). It serves the one progressive endpoint of each agent. A
+     Koinon's MCP gateway (`internal/mcpgateway`). It serves the one progressive endpoint of each agent _(Changed
+     by the [amendment of 2026-12-14, issue #1918](#amendment-2026-12-14-issue-1918-a-per-agent-tool-surface-full-or-progressive):
+     the endpoint of each agent is `full` by default, or `progressive` by a per-agent setting.)_ A
      Substrate guest holds only a placeholder: the execution layer adds the actor identity token outside the
      guest, and koinon-gateway checks it (ADR 0119). koinon-gateway also takes a gateway key. It lists and calls
      only the tools that the grants of the agent allow, from tool lists pinned to the approved hash (ADR 0097
@@ -772,6 +775,64 @@ Kubernetes documents that a budget protects only voluntary evictions, and that a
 would go below the budget. gRPC backs off a failed connection from 1 s by a factor of 1.6 with a jitter of 0.2, and
 client-go leader election adds a jitter factor of 1.2 to its retry period. Go's `net.Dialer.Timeout` bounds a dial,
 the DNS lookup included. The links and commits are in the pull request of #1837.
+
+## Amendment (2026-12-14, issue #1918): a per-agent tool surface, full or progressive
+
+- Status: Proposed (issue #1918; parent #1917). It changes the item for ADR 0014, ADR 0040 decision 2 and ADR
+  0048 decision 8 in decision 7 ("It serves the one progressive endpoint of each agent."). The code comes after
+  this amendment is accepted.
+
+**Problem.** koinon-gateway gives each agent the full `tools/list` of all its granted targets. A target can have up
+to 256 tools. With many targets, the list fills the model's context, and the model chooses tools less well. Decision
+7 says that the gateway serves a progressive endpoint for each agent (tool search and call). The gateway does not
+have it, and an agent with few tools does not need it.
+
+**Decision.**
+
+1. **Each agent has the setting `toolSurface`: `full` or `progressive`. The default is `full`.** `full` is the
+   surface as it is now: `tools/list` gives every tool that the agent may call, and `tools/call` calls one by its
+   real name (`<target>_<tool>`). The setting is per agent, not per org or per target.
+2. **A progressive agent gets two fixed tools in `tools/list`, and only these: `search_tools` and `call_tool`.**
+3. **`search_tools` finds tools.** It takes `query` (text, at most 500 characters) and `limit` (1 to 20, default
+   5). It gives the best matches, best first. Each match has the real name, the description and the full input
+   schema of the tool, so the agent can call it with no other step.
+   - The gateway ranks with BM25 over an index in its own process. The index has the tool name, the description,
+     and the name and description of each argument.
+   - The index of an agent holds only the tools that the agent may call: the tools that `tools/list` of a `full`
+     agent gives (granted, own org, vetted against the pinned list, not left out; ADR 0097 section 13, ADR 0125).
+     A tool that the agent may not call is never in a result. The index follows the vetted lists: when a list
+     changes, the next search uses the new list.
+   - The query stays in the gateway: it goes to no target. It is in no log line and no audit row. The audit row of
+     a `search_tools` call names the tool `search_tools` and the number of matches.
+4. **`call_tool` calls a tool by its real name.** It takes `name` (the real name) and `arguments`. It runs the
+   chain of a direct `tools/call` with no change: the grant check, the pin recheck, the refusal of a left-out tool,
+   the ask tier and the leak call check (ADR 0042, ADR 0084), the cap on calls in flight, and the audit row with
+   the real tool name. For the same tool and arguments, `call_tool` and `tools/call` give the same result, the
+   same refusal and the same audit row.
+5. **A progressive agent can also call a tool directly with `tools/call` and its real name.** The checks are the
+   same as for a `full` agent. A model that knows a name from an earlier turn needs no search.
+6. **The two fixed names win on a progressive surface.** A real tool can have the name `search_tools` or
+   `call_tool` (a target `search` with a tool `tools`, or a target `call` with a tool `tool`). On a progressive
+   surface, `tools/call` with such a name calls the fixed tool; `call_tool` with that name calls the real tool. A
+   `full` surface has no fixed tools.
+7. **What does not change.** The grants, the pinned lists, the ask tier, the leak guard, the call caps and the
+   audit. The model path. The tools of a local MCP server in the sandbox.
+
+**Cost.** A progressive agent needs one more model turn to find a tool before it calls it. The search is a lexical
+match: a query in other words than the tool's description can miss the tool. Embedding search is not part of this
+amendment; a later decision can add it from the numbers of an evaluation.
+
+**Prior art.**
+- The ToolHive vMCP optimizer replaces the full tool list with `find_tool` and `call_tool`. It returns up to 8
+  matches by default. Its first tier searches keywords only; the other tiers add embeddings.
+- Anthropic's tool search tool has a BM25 variant and a regex variant. Both search the tool names, the
+  descriptions, and the argument names and descriptions. The default limit is 5 matches.
+- Claude Code, GitHub Copilot CLI and Kiro search MCP tools and load a definition when the model needs it. Each
+  has a setting to load all tools.
+- The MCP client best practices advise progressive discovery when the tool definitions fill a large part of the
+  context.
+
+The links are in the pull request of #1918.
 
 ## Prior art
 

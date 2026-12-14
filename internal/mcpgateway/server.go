@@ -305,6 +305,11 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 			return g.o.Scrub.Tools(agent.Org, tools), nil
 		}
 		u.release()
+		if signInErrorOf(lastErr) != nil {
+			// The sign-in cannot be used: a second session would send the same requests again (ADR 0096,
+			// amendment of 2026-12-14, item 7). The session itself is not lost.
+			return nil, lastErr
+		}
 		if ctx.Err() == nil {
 			g.evict(u)
 		}
@@ -331,6 +336,40 @@ func errKind(err error) string {
 		return "timeout"
 	}
 	return "error"
+}
+
+// signInRefused is the clean error of a call whose sign-in cannot be used (ADR 0096 check 3). The text starts with
+// [ReasonAuthorizationRequired]; it names no token. The outcome is upstream_error, with the reason as the verdict.
+func (g *Gateway) signInRefused(se *SignInError, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
+	row.Verdict = ReasonAuthorizationRequired
+	finish(OutcomeUpstreamError)
+	return refusedResult(se.Error() + ". An org admin must sign in to this MCP server again.")
+}
+
+// signInErrorOf finds a [*SignInError] in err. The SDK can wrap a transport error in its own text, so the text is
+// read too: the fixed reason and a fixed detail, never a token.
+func signInErrorOf(err error) *SignInError {
+	if err == nil {
+		return nil
+	}
+	var se *SignInError
+	if errors.As(err, &se) {
+		return se
+	}
+	// An answer of the server is never taken for the gateway's own error: only a transport error is read.
+	var je *jsonrpc.Error
+	if errors.As(err, &je) {
+		return nil
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, ReasonAuthorizationRequired+": "); i >= 0 {
+		for _, d := range signInDetails {
+			if strings.HasPrefix(msg[i+len(ReasonAuthorizationRequired)+2:], d) {
+				return &SignInError{Detail: d}
+			}
+		}
+	}
+	return nil
 }
 
 func refusedResult(text string) *mcp.CallToolResult {
@@ -417,6 +456,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		if errors.As(err, &oe) {
 			row.RecipientKeyID = oe.KeyID
 		}
+		// A sign-in that cannot be used: a clean error, and nothing goes upstream (ADR 0096 check 3).
+		var se *SignInError
+		if errors.As(err, &se) {
+			row.CredKind = CredentialSignIn.String()
+			return g.signInRefused(se, &row, finish)
+		}
 	}
 
 	// The call check is the ask tier and the request-side checks (ADR 0097 decision 5). It runs after
@@ -478,9 +523,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 			res = g.o.Scrub.Result(agent.Org, res)
 		}
 		var je *jsonrpc.Error
-		if err != nil && !errors.As(err, &je) && cctx.Err() == nil {
+		var se *SignInError
+		if err != nil && !errors.As(err, &je) && !errors.As(err, &se) && cctx.Err() == nil {
 			g.evict(u) // a lost connection: the next call connects again
 		}
+	}
+	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
+	// check 3, not "the MCP server did not answer".
+	if se := signInErrorOf(err); se != nil {
+		return g.signInRefused(se, &row, finish)
 	}
 	switch {
 	case err == nil && res.IsError:
