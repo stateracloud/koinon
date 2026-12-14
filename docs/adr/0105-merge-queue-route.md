@@ -454,4 +454,4 @@ label-only anyway: a fork's run must not spend a runner or the cluster budget wi
 
 ## Correction (2026-12-14, #1902): a ruleset ID and local paths removed
 
-The ID of the repository ruleset and the local backup and scratch file paths that this ADR named are replaced by placeholders. They are lab details that a reader does not need. No decision changes.
+The ID of the repository ruleset is removed: the API paths show `<ruleset-id>` and the text says "the `main` ruleset". The local backup file path is replaced by `<backup file>`, and the two local scratch file paths by "a local file" and "a second local file". They are lab details that a reader does not need. No decision changes.

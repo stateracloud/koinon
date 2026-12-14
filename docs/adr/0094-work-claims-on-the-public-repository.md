@@ -397,7 +397,7 @@ No result changes a decision.
 
 1. **Merge queue rule: decision 4 stands.**
    - On `stateracloud/koinon`: `POST rulesets` with `enforcement: "disabled"` and one `merge_queue`
-     rule answered 201 (ruleset 26632458). `DELETE` answered 204, and koinon's rulesets are unchanged.
+     rule answered 201. `DELETE` answered 204, and koinon's rulesets are unchanged.
      The 2026-11-02 refusal was the private repository.
    - On the probe repository, with an active queue (`MERGE`, 5 built, 1 merged, 60 minutes):
      - `gh pr merge --auto --merge` enqueues the pull request.
@@ -499,6 +499,6 @@ tested the pushed tree. The route itself (what admin merges may still do) is unc
 pull request that makes the queue the single route (decisions on `--admin`, the single e2e proof and the
 break-glass path) carries its own ADR.
 
-## Correction (2026-12-14, #1902): a ruleset ID removed
+## Correction (2026-12-14, #1902): ruleset IDs removed
 
-The ID of the repository ruleset that this ADR named is replaced by a placeholder. It is a lab detail that a reader does not need. No decision changes.
+The IDs of the `main`, `claims` and probe rulesets are removed. They are lab details that a reader does not need. No decision changes.

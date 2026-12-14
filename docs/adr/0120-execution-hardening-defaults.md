@@ -911,7 +911,7 @@ root payload from two tiers and leaves the third as it was.
 
 ### Proof
 
-- **Lab (gVisor worker).** With the template set above and `user.mode=require`,
+- **Lab, 2026-11-26 (gVisor worker).** With the template set above and `user.mode=require`,
   the launcher drops the payload to uid 10001. `CapEff` is 0. `NoNewPrivs` is 1. `setuid(0)` returns `EPERM`, also
   in child processes.
 - **The guest front on port 80.** The front keeps its listener on port 80 without `NET_BIND_SERVICE`. The gVisor
@@ -931,7 +931,7 @@ root payload from two tiers and leaves the third as it was.
   none. The command reads every byte of stdin, so the exec stdin cap (about 4 MiB that the command does not read)
   does not apply. The home restore in `internal/agentd/checkpoint.go` uses the same Upload path. The `-log-dir` of
   the front must not be a directory that the payload can write.
-- **Lab proof run (gVisor worker).** Head `41a2400b5`, through the real Substrate
+- **Lab proof run, 2026-11-26 (gVisor worker).** Head `41a2400b5`, through the real Substrate
   driver and the real front image. The run showed:
   - runsc network mode `--network=sandbox`;
   - Exec in `/sandbox` as uid 10001 with `CapEff` 0;
@@ -1242,4 +1242,4 @@ fallback (keep it off and warn) is not taken.
 
 ## Correction (2026-12-14, #1902): lab run labels removed
 
-The two lab proof entries in "Proof" no longer name the lab cluster or the time of day of the run. The measured results do not change, and no decision changes.
+The two lab proof entries in "Proof" no longer name the lab cluster (`koinon-lab`) or the time of day of the run. The dates, the head and the measured results do not change, and no decision changes.

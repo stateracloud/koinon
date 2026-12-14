@@ -34,8 +34,8 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 - A criterion that fails and passes on re-run after a platform fix is recorded as **pass after
   platform fix**, keeps its fail history, and the fix becomes a Koinon install requirement.
 - Claude asks procoduck before any cluster-level change not listed here, including temporary ones.
-- The spike starts once procoduck reports that a container registry and **OpenBao** are
-  installed and gives the go-ahead. Nothing cluster-wide changes
+- The spike starts once procoduck reports that the spike registry and **OpenBao** are
+  installed (both running since 2026-10-21) and gives the go-ahead. Nothing cluster-wide changes
   beyond the CRDs and namespaces listed below.
 - No paid model calls. Models come from a local Ollama.
 - Throwaway spike code lives in `hack/spike/`; nothing there is product code.
@@ -49,10 +49,10 @@ approval for risky actions.** Each step below has pass/fail criteria. A result i
 | CNI | Cilium (Koinon must not depend on it; only standard NetworkPolicy is used) |
 | Storage | the default storage class |
 | Platform | Managed by a maintainer's GitOps setup; the spike does not modify it |
-| Registry | A container registry reachable from the cluster (a placeholder here) |
+| Registry | A registry at `registry.example.invalid` |
 | Secret store | OpenBao (raft); OpenShell `vault` credential driver |
-| Models | a local Ollama (address not recorded here), model `qwen3.5:4b`, OpenAI-compatible `/v1` |
-| Git target | The platform's Gitea (in-cluster). The spike works only inside a Gitea org `koinon-spike` |
+| Models | Ollama at `http://ollama.example.invalid:11434`, model `qwen3.5:4b`, OpenAI-compatible `/v1` |
+| Git target | The platform's Gitea (in-cluster, also at `git.example.invalid`). The spike works only inside a Gitea org `koinon-spike` |
 
 ### Components installed by the spike
 
@@ -112,7 +112,7 @@ Created by procoduck on 2026-10-21; the spike changes nothing else in OpenBao.
   platform's secret store. A dedicated policy (create, read, update on
   `<mount>/data/openshell/provider-credentials/*`, delete on the matching metadata path) is
   bound through a dedicated Kubernetes auth role to service account `openshell/openshell`.
-  The driver requires HTTPS, so it uses an HTTPS address. (Revised during
+  The driver requires HTTPS, so it uses `https://secrets.example.invalid`. (Revised during
   step 1; see `hack/spike/results/1-install.md`.)
 - A dedicated admin policy (create, read, update, delete on that path only) backs an orphan token
   with a 7-day TTL in a local secret store. Setup, rotation (2.7) and teardown
