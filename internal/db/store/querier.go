@@ -886,6 +886,7 @@ type Querier interface {
 	// decision costs one round trip. No argument, payload or matched text is stored.
 	InsertLeakGuardDecision(ctx context.Context, arg InsertLeakGuardDecisionParams) error
 	// One row per tool call the gateway served. No arguments, results or token values (ADR 0097).
+	// matches is the number of tools of a search_tools call, NULL for every other call.
 	InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogParams) error
 	InsertMCPTool(ctx context.Context, arg InsertMCPToolParams) (McpTool, error)
 	// One notification per user, kind and window: a repeat does nothing.
@@ -1877,6 +1878,8 @@ type Querier interface {
 	SetAgentSandboxResources(ctx context.Context, arg SetAgentSandboxResourcesParams) (Agent, error)
 	// An agent's thinking setting (NULL: use the version's value, then the default, on). Not a new version.
 	SetAgentThinking(ctx context.Context, arg SetAgentThinkingParams) (Agent, error)
+	// The tool surface of the agent (#1920): 'full' or 'progressive'. A setting of the agent, not a new version.
+	SetAgentToolSurface(ctx context.Context, arg SetAgentToolSurfaceParams) (Agent, error)
 	// The reconciler's decision on keep-warm requests (#100): sets keep_warm_granted of the named agents of
 	// one org. Only rows that change are written.
 	SetAgentsKeepWarmGranted(ctx context.Context, arg SetAgentsKeepWarmGrantedParams) error

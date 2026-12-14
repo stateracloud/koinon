@@ -173,6 +173,8 @@ type snapshot struct {
 	// nothing; a granted call to one is refused with gateway.GuardUnconfiguredReason, so the agent and
 	// the operator learn the cause and not "not granted" (ADR 0097: the guard fails closed).
 	guardless map[string]gateway.MCPTarget
+	// progressive holds the agents whose tool surface is progressive (#1920).
+	progressive map[gateway.AgentRef]bool
 }
 
 // ErrInvalidConfig means ApplyMCP refused the config; the gateway keeps the one it had.
@@ -190,10 +192,11 @@ func (g *Gateway) ApplyMCP(ctx context.Context, c gateway.MCPConfig) (gateway.Re
 	}
 	seen := map[string]bool{}
 	s := &snapshot{
-		keys:      map[string]gateway.Key{},
-		targets:   map[string]gateway.MCPTarget{},
-		grants:    map[gateway.AgentRef][]gateway.ToolGrant{},
-		guardless: map[string]gateway.MCPTarget{},
+		keys:        map[string]gateway.Key{},
+		targets:     map[string]gateway.MCPTarget{},
+		grants:      map[gateway.AgentRef][]gateway.ToolGrant{},
+		guardless:   map[string]gateway.MCPTarget{},
+		progressive: map[gateway.AgentRef]bool{},
 	}
 	for _, k := range c.Keys {
 		if k.ID == "" || !strings.HasPrefix(k.Hash, "sha256:") {
@@ -248,8 +251,14 @@ func (g *Gateway) ApplyMCP(ctx context.Context, c gateway.MCPConfig) (gateway.Re
 		}
 		s.grants[a] = cp
 	}
+	for a, on := range c.Progressive {
+		if on {
+			s.progressive[a] = true
+		}
+	}
 	// The revision names what serves: a dropped target changes it.
 	applied.Tools = c.Tools
+	applied.Progressive = s.progressive
 	s.rev = revisionOf(applied)
 	if err := ctx.Err(); err != nil { // the deadline passed: the old config keeps serving
 		return "", err
@@ -286,7 +295,20 @@ func revisionOf(c gateway.MCPConfig) gateway.Revision {
 	for _, a := range agents {
 		grants = append(grants, []any{a.String(), c.Tools[a]})
 	}
-	b, _ := json.Marshal([]any{keys, targets, grants})
+	parts := []any{keys, targets, grants}
+	// The surfaces are in the revision only when an agent is progressive, so a config with no progressive agent
+	// keeps the revision it had before the setting existed.
+	var progressive []string
+	for a, on := range c.Progressive {
+		if on {
+			progressive = append(progressive, a.String())
+		}
+	}
+	if len(progressive) > 0 {
+		sort.Strings(progressive)
+		parts = append(parts, progressive)
+	}
+	b, _ := json.Marshal(parts)
 	sum := sha256.Sum256(b)
 	return gateway.Revision("mcp-" + hex.EncodeToString(sum[:8]))
 }

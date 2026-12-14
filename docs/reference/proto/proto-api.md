@@ -34,6 +34,7 @@ org it acts in; IDs from another org are not found.
 | SetAgentPlacement | `koinon.agent.v1alpha1.SetAgentPlacementRequest` | `koinon.agent.v1alpha1.SetAgentPlacementResponse` | - | SetAgentPlacement sets the agent's team and whom it reports to (ADR 0126 section 4). An agent parent must be an agent of the same org that is not archived, and must not make a cycle; a person must be a member of the org. Audited as agent.placement.set. Admins and owners only. |
 | SetAgentSandboxResources | `koinon.agent.v1alpha1.SetAgentSandboxResourcesRequest` | `koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse` | - | SetAgentSandboxResources sets the agent's sandbox resource override, or clears the values left empty so the template's value and then the platform default apply. A value outside the platform bounds is refused with INVALID_ARGUMENT and a message that names the bounds. Like the model it is a setting of the agent, not a new version; a change recreates the sandbox at the next run (the size is part of the sandbox spec hash). Audited, with the old and the new override. Admins and owners only. |
 | SetAgentThinking | `koinon.agent.v1alpha1.SetAgentThinkingRequest` | `koinon.agent.v1alpha1.SetAgentThinkingResponse` | - | SetAgentThinking sets whether the agent's model thinks: "on" or "off", or clears the setting with an empty value so the version's value (a template's spec.model.thinking) and then the default, on, apply. Thinking is on unless somebody turns it off (ADR 0069 amendment 2026-10-29). Like the model it is a setting of the agent, not a new version, and applies to the next run. A model that cannot think ignores it (GetAgentModel says so). Audited, with the old and the new value. Admins and owners only. |
+| SetAgentToolSurface | `koinon.agent.v1alpha1.SetAgentToolSurfaceRequest` | `koinon.agent.v1alpha1.SetAgentToolSurfaceResponse` | - | SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132, amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and call_tool; it can still call a granted tool by its real name. Like the model it is a setting of the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited, with the old and the new value. Fails with InvalidArgument on another value and with FailedPrecondition on an archived agent. Admins and owners only. |
 | SetAgentTriggers | `koinon.agent.v1alpha1.SetAgentTriggersRequest` | `koinon.agent.v1alpha1.SetAgentTriggersResponse` | - | SetAgentTriggers proposes a new version with the given triggers (everything else carried over from the latest version). The triggers fire nothing until ActivateAgent activates that version; an active agent keeps running its active version meanwhile. Audited. Admins and owners only. |
 | UpdateAgent | `koinon.agent.v1alpha1.UpdateAgentRequest` | `koinon.agent.v1alpha1.UpdateAgentResponse` | - | UpdateAgent changes the fields that update_mask names. A change to a version field (instructions, model, grants, triggers, run_limits) adds a new version with everything else carried over from the latest one. On an active agent the new version is proposed: the agent keeps running its active version, with its approved grants and triggers, until ActivateAgent activates the new one (ADR 0066). display_name changes the agent at once; harness changes only before the first activation, within the template's allowed harnesses, and adds a version, so an activation of the version reviewed before the change fails. Audited, with the old and the new values. Admins and owners update any agent of the org; a member updates only a draft that they created. |
 
@@ -97,6 +98,7 @@ Agent is an agent and the definition it runs.
 | sandbox_wait_cause | 32 | `string` | singular |  | Why the agent's sandbox does not run yet, from the fixed set of sandbox wait causes (ADR 0020 amendment 2026-11-30): "no_nodes" while no worker has room for it ("waiting for a free worker"). Empty when nothing waits. It is not a lifecycle state: `status` never changes for it. The reconciler writes the reason on the sandbox row and the API only reads it. |
 | proposed_fetch_hosts | 33 | `string` | repeated |  | The fetch hosts the latest version declares (AgentDefinition.fetch_hosts); they have no effect until it is activated. |
 | approved_fetch_hosts | 34 | `string` | repeated |  | The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts). |
+| tool_surface | 35 | `string` | singular |  | The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918): "full" (the default: tools/list gives every tool the agent may call) or "progressive" (tools/list gives only search_tools and call_tool). |
 
 ### Message AgentDefinition
 
@@ -630,6 +632,24 @@ SetAgentThinkingResponse holds the result, as GetAgentModel would return it.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | model | 1 | `koinon.agent.v1alpha1.GetAgentModelResponse` | singular |  |  |
+
+### Message SetAgentToolSurfaceRequest
+
+SetAgentToolSurfaceRequest sets the agent's MCP tool surface.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| tool_surface | 3 | `string` | singular |  | "full" or "progressive". |
+
+### Message SetAgentToolSurfaceResponse
+
+SetAgentToolSurfaceResponse holds the agent as GetAgent would return it.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| agent | 1 | `koinon.agent.v1alpha1.Agent` | singular |  |  |
 
 ### Message SetAgentTriggersRequest
 
@@ -2893,6 +2913,7 @@ Limit is a per-agent spend limit (gateway.Limit).
 | --- | --- | --- | --- | --- | --- |
 | targets | 1 | `koinon.gateway.v1alpha1.MCPTarget` | repeated |  |  |
 | tools | 2 | `koinon.gateway.v1alpha1.AgentTools` | repeated |  |  |
+| progressive | 3 | `koinon.gateway.v1alpha1.AgentRef` | repeated |  | progressive are the agents whose tool surface is progressive (#1920): their tools/list has only search_tools and call_tool. Every other agent has the full surface. A gateway that does not know the field serves the full surface to every agent. |
 
 ### Message MCPTarget
 

@@ -803,7 +803,8 @@ have it, and an agent with few tools does not need it.
      A tool that the agent may not call is never in a result. The index follows the vetted lists: when a list
      changes, the next search uses the new list.
    - The query stays in the gateway: it goes to no target. It is in no log line and no audit row. The audit row of
-     a `search_tools` call names the tool `search_tools` and the number of matches.
+     a `search_tools` call names the tool `search_tools` and the number of matches. _(#1920: the row has no target,
+     and the number is in `mcp_call_log.matches`, which is NULL for every other call.)_
 4. **`call_tool` calls a tool by its real name.** It takes `name` (the real name) and `arguments`. It runs the
    chain of a direct `tools/call` with no change: the grant check, the pin recheck, the refusal of a left-out tool,
    the ask tier and the leak call check (ADR 0042, ADR 0084), the cap on calls in flight, and the audit row with

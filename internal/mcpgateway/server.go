@@ -182,11 +182,25 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 			}
 			switch method {
 			case "tools/list":
+				if g.snapOf(ctx).progressive[agent] {
+					return &mcp.ListToolsResult{Tools: fixedTools()}, nil
+				}
 				return g.o.Scrub.ToolList(agent.Org, g.listTools(ctx, agent)), nil
 			case "tools/call":
 				r, ok := req.(*mcp.CallToolRequest)
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
+				}
+				// On a progressive surface the two fixed names win over a real tool of that name (ADR 0132,
+				// amendment of 2026-12-14 for #1918, decision 6). call_tool is the whole call: it writes no row
+				// and takes no slot of its own, only the call of the tool it names does.
+				if r.Params != nil && g.snapOf(ctx).progressive[agent] {
+					switch r.Params.Name {
+					case SearchToolsName:
+						return g.serveSearch(ctx, agent, r.Params.Arguments), nil
+					case CallToolName:
+						return g.serveCallTool(ctx, agent, r), nil
+					}
 				}
 				return g.serveCall(ctx, agent, r, func(ctx context.Context, slot *func()) *mcp.CallToolResult {
 					return g.callTool(ctx, agent, r.Params, slot)
