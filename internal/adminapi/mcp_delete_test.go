@@ -3,6 +3,7 @@
 package adminapi_test
 
 import (
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -40,8 +41,29 @@ var _ = Describe("DELETE /mcp-servers/{id} of a server with a sign-in", func() {
 			VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', 'needs_sign_in', 'koinon')`, e.org, server)
 		Expect(err).NotTo(HaveOccurred())
 
+		By("the server says that it asks each user to sign in (signInRequired)")
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET sign_in_required = true WHERE org_id = $1 AND id = $2`, e.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		code, raw = e.call(ctx, e.token, http.MethodGet, "/mcp-servers/"+server.String(), nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		var got struct {
+			SignInRequired *bool `json:"signInRequired"`
+		}
+		Expect(json.Unmarshal(raw, &got)).To(Succeed())
+		Expect(got.SignInRequired).To(HaveValue(BeTrue()))
+
+		By("the delete answers the warning of the revocation that the provider did not confirm")
 		code, raw = e.call(ctx, e.token, http.MethodDelete, "/mcp-servers/"+server.String(), nil)
-		Expect(code).To(Equal(http.StatusNoContent), string(raw))
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		var del struct {
+			RevocationWarning struct {
+				ServerName, Issuer, IssuerHost, Reason, Text string
+			} `json:"revocationWarning"`
+		}
+		Expect(json.Unmarshal(raw, &del)).To(Succeed())
+		Expect(del.RevocationWarning.ServerName).To(Equal("files"))
+		Expect(del.RevocationWarning.IssuerHost).To(Equal("as.example.com"))
+		Expect(del.RevocationWarning.Text).To(Equal(mcpsignin.WarningText("https://as.example.com")))
 		var warnings, revoked int
 		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_revocation_warnings WHERE org_id = $1 AND server_name = 'files'`, e.org).
 			Scan(&warnings)).To(Succeed())

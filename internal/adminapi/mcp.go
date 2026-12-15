@@ -57,6 +57,10 @@ func toMcpServer(m mcpservers.Server) McpServer {
 		t := true
 		out.ShowUnreviewedTools = &t
 	}
+	if m.SignInRequired {
+		t := true
+		out.SignInRequired = &t
+	}
 	out.DisabledReason, out.ManagedBySecret, out.HealthReason = str(m.DisabledReason), str(m.ManagedBySecret), str(m.HealthReason)
 	if m.Removed {
 		t := true
@@ -211,17 +215,23 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req DeleteMcpServerRequest
 	}
 	p, actor := s.actor(ctx)
 	// The shared delete revokes the sign-in of the server first (ADR 0096 A4.1). A warning of a revocation that
-	// the provider did not confirm is kept, and ListSignIns gives it.
-	del := func() error { return s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId)) }
+	// the provider did not confirm is kept, ListSignIns gives it, and the answer of the delete carries it too.
+	var warning *mcpsignin.RevocationWarning
+	var err error
 	if s.deleter != nil {
-		del = func() error {
-			_, err := s.deleter.DeleteMCPServer(ctx, p.Org, actor, uid(req.ServerId))
-			return err
-		}
+		warning, err = s.deleter.DeleteMCPServer(ctx, p.Org, actor, uid(req.ServerId))
+	} else {
+		err = s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId))
 	}
-	if err := del(); err != nil {
+	if err != nil {
 		st, e := s.problem(err)
 		return DeleteMcpServerdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	if warning != nil {
+		return DeleteMcpServer200JSONResponse{RevocationWarning: RevocationWarning{
+			ServerName: warning.ServerName, Issuer: warning.Issuer, IssuerHost: warning.IssuerHost,
+			Reason: RevocationWarningReason(warning.Reason), Text: warning.Text,
+		}}, nil
 	}
 	return DeleteMcpServer204Response{}, nil
 }
