@@ -535,7 +535,10 @@ type Tool struct {
 	ToolJson string `protobuf:"bytes,20,opt,name=tool_json,json=toolJson,proto3" json:"tool_json,omitempty"`
 	// approved_hash is the hash of the text an admin approved. Empty while no admin approved one. When
 	// tool_hash differs, the text is pending: the gateway does not serve it until an admin approves it.
-	ApprovedHash  string `protobuf:"bytes,21,opt,name=approved_hash,json=approvedHash,proto3" json:"approved_hash,omitempty"`
+	ApprovedHash string `protobuf:"bytes,21,opt,name=approved_hash,json=approvedHash,proto3" json:"approved_hash,omitempty"`
+	// sink_source says who set sink: "admin" for a declaration made with SetToolSink, "catalog" for a linked sink
+	// catalog entry. Empty for the default.
+	SinkSource    string `protobuf:"bytes,22,opt,name=sink_source,json=sinkSource,proto3" json:"sink_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -713,6 +716,13 @@ func (x *Tool) GetToolJson() string {
 func (x *Tool) GetApprovedHash() string {
 	if x != nil {
 		return x.ApprovedHash
+	}
+	return ""
+}
+
+func (x *Tool) GetSinkSource() string {
+	if x != nil {
+		return x.SinkSource
 	}
 	return ""
 }
@@ -3075,6 +3085,676 @@ func (x *SignIn) GetSignerLeft() bool {
 	return false
 }
 
+// SinkCatalog is the sink catalog built into this release.
+type SinkCatalog struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// version identifies the catalog; it changes whenever an entry does.
+	Version       string              `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	Entries       []*SinkCatalogEntry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SinkCatalog) Reset() {
+	*x = SinkCatalog{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SinkCatalog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SinkCatalog) ProtoMessage() {}
+
+func (x *SinkCatalog) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SinkCatalog.ProtoReflect.Descriptor instead.
+func (*SinkCatalog) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *SinkCatalog) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *SinkCatalog) GetEntries() []*SinkCatalogEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+// SinkCatalogEntry is one reviewed server of the sink catalog.
+type SinkCatalogEntry struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// id is what LinkServerSinkCatalog takes.
+	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// source is where the server's code is published.
+	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	// releases are the server releases whose tool lists were recorded and reviewed.
+	Releases []string `protobuf:"bytes,4,rep,name=releases,proto3" json:"releases,omitempty"`
+	// required_urls, when not empty, are the only server URLs the entry applies to (exact match).
+	RequiredUrls  []string           `protobuf:"bytes,5,rep,name=required_urls,json=requiredUrls,proto3" json:"required_urls,omitempty"`
+	Tools         []*SinkCatalogTool `protobuf:"bytes,6,rep,name=tools,proto3" json:"tools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SinkCatalogEntry) Reset() {
+	*x = SinkCatalogEntry{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SinkCatalogEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SinkCatalogEntry) ProtoMessage() {}
+
+func (x *SinkCatalogEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SinkCatalogEntry.ProtoReflect.Descriptor instead.
+func (*SinkCatalogEntry) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *SinkCatalogEntry) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SinkCatalogEntry) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *SinkCatalogEntry) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SinkCatalogEntry) GetReleases() []string {
+	if x != nil {
+		return x.Releases
+	}
+	return nil
+}
+
+func (x *SinkCatalogEntry) GetRequiredUrls() []string {
+	if x != nil {
+		return x.RequiredUrls
+	}
+	return nil
+}
+
+func (x *SinkCatalogEntry) GetTools() []*SinkCatalogTool {
+	if x != nil {
+		return x.Tools
+	}
+	return nil
+}
+
+// SinkCatalogTool is one reviewed tool of a sink catalog entry.
+type SinkCatalogTool struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// hashes are the reviewed tool hashes (Tool.tool_hash).
+	Hashes []string  `protobuf:"bytes,2,rep,name=hashes,proto3" json:"hashes,omitempty"`
+	Sink   *ToolSink `protobuf:"bytes,3,opt,name=sink,proto3" json:"sink,omitempty"`
+	// tier is the suggested tier: TIER_ASK or TIER_AUTO.
+	Tier          Tier `protobuf:"varint,4,opt,name=tier,proto3,enum=koinon.mcpserver.v1alpha1.Tier" json:"tier,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SinkCatalogTool) Reset() {
+	*x = SinkCatalogTool{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[44]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SinkCatalogTool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SinkCatalogTool) ProtoMessage() {}
+
+func (x *SinkCatalogTool) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[44]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SinkCatalogTool.ProtoReflect.Descriptor instead.
+func (*SinkCatalogTool) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{44}
+}
+
+func (x *SinkCatalogTool) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SinkCatalogTool) GetHashes() []string {
+	if x != nil {
+		return x.Hashes
+	}
+	return nil
+}
+
+func (x *SinkCatalogTool) GetSink() *ToolSink {
+	if x != nil {
+		return x.Sink
+	}
+	return nil
+}
+
+func (x *SinkCatalogTool) GetTier() Tier {
+	if x != nil {
+		return x.Tier
+	}
+	return Tier_TIER_UNSPECIFIED
+}
+
+// SinkCatalogLink is a server's link to a sink catalog entry.
+type SinkCatalogLink struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ServerId string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	Entry    string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
+	// linked_by is who linked the server, as the audit log names them.
+	LinkedBy string                 `protobuf:"bytes,3,opt,name=linked_by,json=linkedBy,proto3" json:"linked_by,omitempty"`
+	LinkedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=linked_at,json=linkedAt,proto3" json:"linked_at,omitempty"`
+	// catalog_version is the version of the sink catalog built into this release.
+	CatalogVersion string `protobuf:"bytes,5,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *SinkCatalogLink) Reset() {
+	*x = SinkCatalogLink{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[45]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SinkCatalogLink) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SinkCatalogLink) ProtoMessage() {}
+
+func (x *SinkCatalogLink) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[45]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SinkCatalogLink.ProtoReflect.Descriptor instead.
+func (*SinkCatalogLink) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{45}
+}
+
+func (x *SinkCatalogLink) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *SinkCatalogLink) GetEntry() string {
+	if x != nil {
+		return x.Entry
+	}
+	return ""
+}
+
+func (x *SinkCatalogLink) GetLinkedBy() string {
+	if x != nil {
+		return x.LinkedBy
+	}
+	return ""
+}
+
+func (x *SinkCatalogLink) GetLinkedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LinkedAt
+	}
+	return nil
+}
+
+func (x *SinkCatalogLink) GetCatalogVersion() string {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return ""
+}
+
+type GetSinkCatalogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSinkCatalogRequest) Reset() {
+	*x = GetSinkCatalogRequest{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[46]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSinkCatalogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSinkCatalogRequest) ProtoMessage() {}
+
+func (x *GetSinkCatalogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[46]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSinkCatalogRequest.ProtoReflect.Descriptor instead.
+func (*GetSinkCatalogRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{46}
+}
+
+func (x *GetSinkCatalogRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+type GetSinkCatalogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Catalog       *SinkCatalog           `protobuf:"bytes,1,opt,name=catalog,proto3" json:"catalog,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSinkCatalogResponse) Reset() {
+	*x = GetSinkCatalogResponse{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSinkCatalogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSinkCatalogResponse) ProtoMessage() {}
+
+func (x *GetSinkCatalogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSinkCatalogResponse.ProtoReflect.Descriptor instead.
+func (*GetSinkCatalogResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *GetSinkCatalogResponse) GetCatalog() *SinkCatalog {
+	if x != nil {
+		return x.Catalog
+	}
+	return nil
+}
+
+type GetServerSinkCatalogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ServerId      string                 `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetServerSinkCatalogRequest) Reset() {
+	*x = GetServerSinkCatalogRequest{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetServerSinkCatalogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetServerSinkCatalogRequest) ProtoMessage() {}
+
+func (x *GetServerSinkCatalogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetServerSinkCatalogRequest.ProtoReflect.Descriptor instead.
+func (*GetServerSinkCatalogRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *GetServerSinkCatalogRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *GetServerSinkCatalogRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+type GetServerSinkCatalogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Link          *SinkCatalogLink       `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetServerSinkCatalogResponse) Reset() {
+	*x = GetServerSinkCatalogResponse{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetServerSinkCatalogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetServerSinkCatalogResponse) ProtoMessage() {}
+
+func (x *GetServerSinkCatalogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetServerSinkCatalogResponse.ProtoReflect.Descriptor instead.
+func (*GetServerSinkCatalogResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{49}
+}
+
+func (x *GetServerSinkCatalogResponse) GetLink() *SinkCatalogLink {
+	if x != nil {
+		return x.Link
+	}
+	return nil
+}
+
+type LinkServerSinkCatalogRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	OrgId    string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ServerId string                 `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	// entry is the id of a sink catalog entry (GetSinkCatalog).
+	Entry         string `protobuf:"bytes,3,opt,name=entry,proto3" json:"entry,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkServerSinkCatalogRequest) Reset() {
+	*x = LinkServerSinkCatalogRequest{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkServerSinkCatalogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkServerSinkCatalogRequest) ProtoMessage() {}
+
+func (x *LinkServerSinkCatalogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkServerSinkCatalogRequest.ProtoReflect.Descriptor instead.
+func (*LinkServerSinkCatalogRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *LinkServerSinkCatalogRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *LinkServerSinkCatalogRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *LinkServerSinkCatalogRequest) GetEntry() string {
+	if x != nil {
+		return x.Entry
+	}
+	return ""
+}
+
+type LinkServerSinkCatalogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Link          *SinkCatalogLink       `protobuf:"bytes,1,opt,name=link,proto3" json:"link,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkServerSinkCatalogResponse) Reset() {
+	*x = LinkServerSinkCatalogResponse{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkServerSinkCatalogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkServerSinkCatalogResponse) ProtoMessage() {}
+
+func (x *LinkServerSinkCatalogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkServerSinkCatalogResponse.ProtoReflect.Descriptor instead.
+func (*LinkServerSinkCatalogResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *LinkServerSinkCatalogResponse) GetLink() *SinkCatalogLink {
+	if x != nil {
+		return x.Link
+	}
+	return nil
+}
+
+type UnlinkServerSinkCatalogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ServerId      string                 `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnlinkServerSinkCatalogRequest) Reset() {
+	*x = UnlinkServerSinkCatalogRequest{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnlinkServerSinkCatalogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnlinkServerSinkCatalogRequest) ProtoMessage() {}
+
+func (x *UnlinkServerSinkCatalogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnlinkServerSinkCatalogRequest.ProtoReflect.Descriptor instead.
+func (*UnlinkServerSinkCatalogRequest) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *UnlinkServerSinkCatalogRequest) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
+	}
+	return ""
+}
+
+func (x *UnlinkServerSinkCatalogRequest) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+type UnlinkServerSinkCatalogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UnlinkServerSinkCatalogResponse) Reset() {
+	*x = UnlinkServerSinkCatalogResponse{}
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UnlinkServerSinkCatalogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UnlinkServerSinkCatalogResponse) ProtoMessage() {}
+
+func (x *UnlinkServerSinkCatalogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UnlinkServerSinkCatalogResponse.ProtoReflect.Descriptor instead.
+func (*UnlinkServerSinkCatalogResponse) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP(), []int{53}
+}
+
 var File_koinon_mcpserver_v1alpha1_mcpserver_proto protoreflect.FileDescriptor
 
 const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
@@ -3118,7 +3798,7 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1d\n" +
 	"\n" +
 	"data_class\x18\x02 \x03(\tR\tdataClass\x125\n" +
-	"\x17code_host_connection_id\x18\x03 \x01(\tR\x14codeHostConnectionId\"\x80\a\n" +
+	"\x17code_host_connection_id\x18\x03 \x01(\tR\x14codeHostConnectionId\"\xa1\a\n" +
 	"\x04Tool\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -3142,7 +3822,9 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x04sink\x18\x12 \x01(\v2#.koinon.mcpserver.v1alpha1.ToolSinkR\x04sink\x12\x1b\n" +
 	"\ttool_hash\x18\x13 \x01(\tR\btoolHash\x12\x1b\n" +
 	"\ttool_json\x18\x14 \x01(\tR\btoolJson\x12#\n" +
-	"\rapproved_hash\x18\x15 \x01(\tR\fapprovedHash\"\x8f\x02\n" +
+	"\rapproved_hash\x18\x15 \x01(\tR\fapprovedHash\x12\x1f\n" +
+	"\vsink_source\x18\x16 \x01(\tR\n" +
+	"sinkSource\"\x8f\x02\n" +
 	"\bToolSink\x12\x1d\n" +
 	"\n" +
 	"sink_class\x18\x01 \x01(\tR\tsinkClass\x12\x1e\n" +
@@ -3322,7 +4004,47 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\trenewable\x18\n" +
 	" \x01(\bR\trenewable\x12\x1f\n" +
 	"\vsigner_left\x18\v \x01(\bR\n" +
-	"signerLeft*I\n" +
+	"signerLeft\"n\n" +
+	"\vSinkCatalog\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\tR\aversion\x12E\n" +
+	"\aentries\x18\x02 \x03(\v2+.koinon.mcpserver.v1alpha1.SinkCatalogEntryR\aentries\"\xd3\x01\n" +
+	"\x10SinkCatalogEntry\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1a\n" +
+	"\breleases\x18\x04 \x03(\tR\breleases\x12#\n" +
+	"\rrequired_urls\x18\x05 \x03(\tR\frequiredUrls\x12@\n" +
+	"\x05tools\x18\x06 \x03(\v2*.koinon.mcpserver.v1alpha1.SinkCatalogToolR\x05tools\"\xab\x01\n" +
+	"\x0fSinkCatalogTool\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06hashes\x18\x02 \x03(\tR\x06hashes\x127\n" +
+	"\x04sink\x18\x03 \x01(\v2#.koinon.mcpserver.v1alpha1.ToolSinkR\x04sink\x123\n" +
+	"\x04tier\x18\x04 \x01(\x0e2\x1f.koinon.mcpserver.v1alpha1.TierR\x04tier\"\xc3\x01\n" +
+	"\x0fSinkCatalogLink\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x14\n" +
+	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x1b\n" +
+	"\tlinked_by\x18\x03 \x01(\tR\blinkedBy\x127\n" +
+	"\tlinked_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\blinkedAt\x12'\n" +
+	"\x0fcatalog_version\x18\x05 \x01(\tR\x0ecatalogVersion\".\n" +
+	"\x15GetSinkCatalogRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"Z\n" +
+	"\x16GetSinkCatalogResponse\x12@\n" +
+	"\acatalog\x18\x01 \x01(\v2&.koinon.mcpserver.v1alpha1.SinkCatalogR\acatalog\"Q\n" +
+	"\x1bGetServerSinkCatalogRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tserver_id\x18\x02 \x01(\tR\bserverId\"^\n" +
+	"\x1cGetServerSinkCatalogResponse\x12>\n" +
+	"\x04link\x18\x01 \x01(\v2*.koinon.mcpserver.v1alpha1.SinkCatalogLinkR\x04link\"h\n" +
+	"\x1cLinkServerSinkCatalogRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x14\n" +
+	"\x05entry\x18\x03 \x01(\tR\x05entry\"_\n" +
+	"\x1dLinkServerSinkCatalogResponse\x12>\n" +
+	"\x04link\x18\x01 \x01(\v2*.koinon.mcpserver.v1alpha1.SinkCatalogLinkR\x04link\"T\n" +
+	"\x1eUnlinkServerSinkCatalogRequest\x12\x15\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x1b\n" +
+	"\tserver_id\x18\x02 \x01(\tR\bserverId\"!\n" +
+	"\x1fUnlinkServerSinkCatalogResponse*I\n" +
 	"\x04Tier\x12\x14\n" +
 	"\x10TIER_UNSPECIFIED\x10\x00\x12\f\n" +
 	"\bTIER_ASK\x10\x01\x12\r\n" +
@@ -3333,7 +4055,7 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x12HEALTH_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eHEALTH_UNKNOWN\x10\x01\x12\x12\n" +
 	"\x0eHEALTH_HEALTHY\x10\x02\x12\x14\n" +
-	"\x10HEALTH_UNHEALTHY\x10\x032\x84\x10\n" +
+	"\x10HEALTH_UNHEALTHY\x10\x032\xaf\x14\n" +
 	"\x10McpServerService\x12q\n" +
 	"\vListServers\x12-.koinon.mcpserver.v1alpha1.ListServersRequest\x1a..koinon.mcpserver.v1alpha1.ListServersResponse\"\x03\x90\x02\x01\x12o\n" +
 	"\fCreateServer\x12..koinon.mcpserver.v1alpha1.CreateServerRequest\x1a/.koinon.mcpserver.v1alpha1.CreateServerResponse\x12o\n" +
@@ -3345,7 +4067,11 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\x13SetToolTwoApprovers\x125.koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest\x1a6.koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse\x12l\n" +
 	"\vSetToolSink\x12-.koinon.mcpserver.v1alpha1.SetToolSinkRequest\x1a..koinon.mcpserver.v1alpha1.SetToolSinkResponse\x12\x8a\x01\n" +
 	"\x15AcknowledgeToolReview\x127.koinon.mcpserver.v1alpha1.AcknowledgeToolReviewRequest\x1a8.koinon.mcpserver.v1alpha1.AcknowledgeToolReviewResponse\x12u\n" +
-	"\x0eReviewAllTools\x120.koinon.mcpserver.v1alpha1.ReviewAllToolsRequest\x1a1.koinon.mcpserver.v1alpha1.ReviewAllToolsResponse\x12}\n" +
+	"\x0eReviewAllTools\x120.koinon.mcpserver.v1alpha1.ReviewAllToolsRequest\x1a1.koinon.mcpserver.v1alpha1.ReviewAllToolsResponse\x12z\n" +
+	"\x0eGetSinkCatalog\x120.koinon.mcpserver.v1alpha1.GetSinkCatalogRequest\x1a1.koinon.mcpserver.v1alpha1.GetSinkCatalogResponse\"\x03\x90\x02\x01\x12\x8c\x01\n" +
+	"\x14GetServerSinkCatalog\x126.koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest\x1a7.koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse\"\x03\x90\x02\x01\x12\x8a\x01\n" +
+	"\x15LinkServerSinkCatalog\x127.koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest\x1a8.koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse\x12\x90\x01\n" +
+	"\x17UnlinkServerSinkCatalog\x129.koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest\x1a:.koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse\x12}\n" +
 	"\x0fGetAgentServers\x121.koinon.mcpserver.v1alpha1.GetAgentServersRequest\x1a2.koinon.mcpserver.v1alpha1.GetAgentServersResponse\"\x03\x90\x02\x01\x12x\n" +
 	"\x0fSetAgentServers\x121.koinon.mcpserver.v1alpha1.SetAgentServersRequest\x1a2.koinon.mcpserver.v1alpha1.SetAgentServersResponse\x12l\n" +
 	"\vStartSignIn\x12-.koinon.mcpserver.v1alpha1.StartSignInRequest\x1a..koinon.mcpserver.v1alpha1.StartSignInResponse\x12q\n" +
@@ -3366,7 +4092,7 @@ func file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDescGZIP() []byte {
 }
 
 var file_koinon_mcpserver_v1alpha1_mcpserver_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_koinon_mcpserver_v1alpha1_mcpserver_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_koinon_mcpserver_v1alpha1_mcpserver_proto_goTypes = []any{
 	(Tier)(0),                                // 0: koinon.mcpserver.v1alpha1.Tier
 	(Health)(0),                              // 1: koinon.mcpserver.v1alpha1.Health
@@ -3412,23 +4138,35 @@ var file_koinon_mcpserver_v1alpha1_mcpserver_proto_goTypes = []any{
 	(*DismissRevocationWarningResponse)(nil), // 41: koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse
 	(*RevocationWarning)(nil),                // 42: koinon.mcpserver.v1alpha1.RevocationWarning
 	(*SignIn)(nil),                           // 43: koinon.mcpserver.v1alpha1.SignIn
-	(*timestamppb.Timestamp)(nil),            // 44: google.protobuf.Timestamp
-	(*v1alpha1.AdminDisabled)(nil),           // 45: koinon.outward.v1alpha1.AdminDisabled
+	(*SinkCatalog)(nil),                      // 44: koinon.mcpserver.v1alpha1.SinkCatalog
+	(*SinkCatalogEntry)(nil),                 // 45: koinon.mcpserver.v1alpha1.SinkCatalogEntry
+	(*SinkCatalogTool)(nil),                  // 46: koinon.mcpserver.v1alpha1.SinkCatalogTool
+	(*SinkCatalogLink)(nil),                  // 47: koinon.mcpserver.v1alpha1.SinkCatalogLink
+	(*GetSinkCatalogRequest)(nil),            // 48: koinon.mcpserver.v1alpha1.GetSinkCatalogRequest
+	(*GetSinkCatalogResponse)(nil),           // 49: koinon.mcpserver.v1alpha1.GetSinkCatalogResponse
+	(*GetServerSinkCatalogRequest)(nil),      // 50: koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest
+	(*GetServerSinkCatalogResponse)(nil),     // 51: koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse
+	(*LinkServerSinkCatalogRequest)(nil),     // 52: koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest
+	(*LinkServerSinkCatalogResponse)(nil),    // 53: koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse
+	(*UnlinkServerSinkCatalogRequest)(nil),   // 54: koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest
+	(*UnlinkServerSinkCatalogResponse)(nil),  // 55: koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse
+	(*timestamppb.Timestamp)(nil),            // 56: google.protobuf.Timestamp
+	(*v1alpha1.AdminDisabled)(nil),           // 57: koinon.outward.v1alpha1.AdminDisabled
 }
 var file_koinon_mcpserver_v1alpha1_mcpserver_proto_depIdxs = []int32{
 	1,  // 0: koinon.mcpserver.v1alpha1.Server.health:type_name -> koinon.mcpserver.v1alpha1.Health
-	44, // 1: koinon.mcpserver.v1alpha1.Server.health_checked_at:type_name -> google.protobuf.Timestamp
-	44, // 2: koinon.mcpserver.v1alpha1.Server.health_since:type_name -> google.protobuf.Timestamp
-	44, // 3: koinon.mcpserver.v1alpha1.Server.tools_synced_at:type_name -> google.protobuf.Timestamp
-	44, // 4: koinon.mcpserver.v1alpha1.Server.created_at:type_name -> google.protobuf.Timestamp
-	44, // 5: koinon.mcpserver.v1alpha1.Server.updated_at:type_name -> google.protobuf.Timestamp
-	44, // 6: koinon.mcpserver.v1alpha1.Server.credential_lost_at:type_name -> google.protobuf.Timestamp
-	45, // 7: koinon.mcpserver.v1alpha1.Server.admin_disabled:type_name -> koinon.outward.v1alpha1.AdminDisabled
-	44, // 8: koinon.mcpserver.v1alpha1.Server.unreviewed_tools_capped_at:type_name -> google.protobuf.Timestamp
+	56, // 1: koinon.mcpserver.v1alpha1.Server.health_checked_at:type_name -> google.protobuf.Timestamp
+	56, // 2: koinon.mcpserver.v1alpha1.Server.health_since:type_name -> google.protobuf.Timestamp
+	56, // 3: koinon.mcpserver.v1alpha1.Server.tools_synced_at:type_name -> google.protobuf.Timestamp
+	56, // 4: koinon.mcpserver.v1alpha1.Server.created_at:type_name -> google.protobuf.Timestamp
+	56, // 5: koinon.mcpserver.v1alpha1.Server.updated_at:type_name -> google.protobuf.Timestamp
+	56, // 6: koinon.mcpserver.v1alpha1.Server.credential_lost_at:type_name -> google.protobuf.Timestamp
+	57, // 7: koinon.mcpserver.v1alpha1.Server.admin_disabled:type_name -> koinon.outward.v1alpha1.AdminDisabled
+	56, // 8: koinon.mcpserver.v1alpha1.Server.unreviewed_tools_capped_at:type_name -> google.protobuf.Timestamp
 	0,  // 9: koinon.mcpserver.v1alpha1.Tool.tier:type_name -> koinon.mcpserver.v1alpha1.Tier
-	44, // 10: koinon.mcpserver.v1alpha1.Tool.first_seen_at:type_name -> google.protobuf.Timestamp
-	44, // 11: koinon.mcpserver.v1alpha1.Tool.last_seen_at:type_name -> google.protobuf.Timestamp
-	44, // 12: koinon.mcpserver.v1alpha1.Tool.tier_set_at:type_name -> google.protobuf.Timestamp
+	56, // 10: koinon.mcpserver.v1alpha1.Tool.first_seen_at:type_name -> google.protobuf.Timestamp
+	56, // 11: koinon.mcpserver.v1alpha1.Tool.last_seen_at:type_name -> google.protobuf.Timestamp
+	56, // 12: koinon.mcpserver.v1alpha1.Tool.tier_set_at:type_name -> google.protobuf.Timestamp
 	5,  // 13: koinon.mcpserver.v1alpha1.Tool.sink:type_name -> koinon.mcpserver.v1alpha1.ToolSink
 	2,  // 14: koinon.mcpserver.v1alpha1.ListServersResponse.servers:type_name -> koinon.mcpserver.v1alpha1.Server
 	3,  // 15: koinon.mcpserver.v1alpha1.CreateServerRequest.class:type_name -> koinon.mcpserver.v1alpha1.ServerClass
@@ -3452,48 +4190,64 @@ var file_koinon_mcpserver_v1alpha1_mcpserver_proto_depIdxs = []int32{
 	43, // 33: koinon.mcpserver.v1alpha1.ListSignInsResponse.sign_ins:type_name -> koinon.mcpserver.v1alpha1.SignIn
 	42, // 34: koinon.mcpserver.v1alpha1.ListSignInsResponse.revocation_warnings:type_name -> koinon.mcpserver.v1alpha1.RevocationWarning
 	42, // 35: koinon.mcpserver.v1alpha1.RevokeSignInResponse.revocation_warning:type_name -> koinon.mcpserver.v1alpha1.RevocationWarning
-	44, // 36: koinon.mcpserver.v1alpha1.RevocationWarning.created_at:type_name -> google.protobuf.Timestamp
-	44, // 37: koinon.mcpserver.v1alpha1.SignIn.signed_in_at:type_name -> google.protobuf.Timestamp
-	44, // 38: koinon.mcpserver.v1alpha1.SignIn.expires_at:type_name -> google.protobuf.Timestamp
-	7,  // 39: koinon.mcpserver.v1alpha1.McpServerService.ListServers:input_type -> koinon.mcpserver.v1alpha1.ListServersRequest
-	9,  // 40: koinon.mcpserver.v1alpha1.McpServerService.CreateServer:input_type -> koinon.mcpserver.v1alpha1.CreateServerRequest
-	11, // 41: koinon.mcpserver.v1alpha1.McpServerService.UpdateServer:input_type -> koinon.mcpserver.v1alpha1.UpdateServerRequest
-	13, // 42: koinon.mcpserver.v1alpha1.McpServerService.SetServerClass:input_type -> koinon.mcpserver.v1alpha1.SetServerClassRequest
-	15, // 43: koinon.mcpserver.v1alpha1.McpServerService.DeleteServer:input_type -> koinon.mcpserver.v1alpha1.DeleteServerRequest
-	17, // 44: koinon.mcpserver.v1alpha1.McpServerService.ListTools:input_type -> koinon.mcpserver.v1alpha1.ListToolsRequest
-	19, // 45: koinon.mcpserver.v1alpha1.McpServerService.SetToolTier:input_type -> koinon.mcpserver.v1alpha1.SetToolTierRequest
-	32, // 46: koinon.mcpserver.v1alpha1.McpServerService.SetToolTwoApprovers:input_type -> koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest
-	20, // 47: koinon.mcpserver.v1alpha1.McpServerService.SetToolSink:input_type -> koinon.mcpserver.v1alpha1.SetToolSinkRequest
-	23, // 48: koinon.mcpserver.v1alpha1.McpServerService.AcknowledgeToolReview:input_type -> koinon.mcpserver.v1alpha1.AcknowledgeToolReviewRequest
-	26, // 49: koinon.mcpserver.v1alpha1.McpServerService.ReviewAllTools:input_type -> koinon.mcpserver.v1alpha1.ReviewAllToolsRequest
-	28, // 50: koinon.mcpserver.v1alpha1.McpServerService.GetAgentServers:input_type -> koinon.mcpserver.v1alpha1.GetAgentServersRequest
-	30, // 51: koinon.mcpserver.v1alpha1.McpServerService.SetAgentServers:input_type -> koinon.mcpserver.v1alpha1.SetAgentServersRequest
-	34, // 52: koinon.mcpserver.v1alpha1.McpServerService.StartSignIn:input_type -> koinon.mcpserver.v1alpha1.StartSignInRequest
-	36, // 53: koinon.mcpserver.v1alpha1.McpServerService.ListSignIns:input_type -> koinon.mcpserver.v1alpha1.ListSignInsRequest
-	38, // 54: koinon.mcpserver.v1alpha1.McpServerService.RevokeSignIn:input_type -> koinon.mcpserver.v1alpha1.RevokeSignInRequest
-	40, // 55: koinon.mcpserver.v1alpha1.McpServerService.DismissRevocationWarning:input_type -> koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest
-	8,  // 56: koinon.mcpserver.v1alpha1.McpServerService.ListServers:output_type -> koinon.mcpserver.v1alpha1.ListServersResponse
-	10, // 57: koinon.mcpserver.v1alpha1.McpServerService.CreateServer:output_type -> koinon.mcpserver.v1alpha1.CreateServerResponse
-	12, // 58: koinon.mcpserver.v1alpha1.McpServerService.UpdateServer:output_type -> koinon.mcpserver.v1alpha1.UpdateServerResponse
-	14, // 59: koinon.mcpserver.v1alpha1.McpServerService.SetServerClass:output_type -> koinon.mcpserver.v1alpha1.SetServerClassResponse
-	16, // 60: koinon.mcpserver.v1alpha1.McpServerService.DeleteServer:output_type -> koinon.mcpserver.v1alpha1.DeleteServerResponse
-	18, // 61: koinon.mcpserver.v1alpha1.McpServerService.ListTools:output_type -> koinon.mcpserver.v1alpha1.ListToolsResponse
-	22, // 62: koinon.mcpserver.v1alpha1.McpServerService.SetToolTier:output_type -> koinon.mcpserver.v1alpha1.SetToolTierResponse
-	33, // 63: koinon.mcpserver.v1alpha1.McpServerService.SetToolTwoApprovers:output_type -> koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse
-	21, // 64: koinon.mcpserver.v1alpha1.McpServerService.SetToolSink:output_type -> koinon.mcpserver.v1alpha1.SetToolSinkResponse
-	24, // 65: koinon.mcpserver.v1alpha1.McpServerService.AcknowledgeToolReview:output_type -> koinon.mcpserver.v1alpha1.AcknowledgeToolReviewResponse
-	27, // 66: koinon.mcpserver.v1alpha1.McpServerService.ReviewAllTools:output_type -> koinon.mcpserver.v1alpha1.ReviewAllToolsResponse
-	29, // 67: koinon.mcpserver.v1alpha1.McpServerService.GetAgentServers:output_type -> koinon.mcpserver.v1alpha1.GetAgentServersResponse
-	31, // 68: koinon.mcpserver.v1alpha1.McpServerService.SetAgentServers:output_type -> koinon.mcpserver.v1alpha1.SetAgentServersResponse
-	35, // 69: koinon.mcpserver.v1alpha1.McpServerService.StartSignIn:output_type -> koinon.mcpserver.v1alpha1.StartSignInResponse
-	37, // 70: koinon.mcpserver.v1alpha1.McpServerService.ListSignIns:output_type -> koinon.mcpserver.v1alpha1.ListSignInsResponse
-	39, // 71: koinon.mcpserver.v1alpha1.McpServerService.RevokeSignIn:output_type -> koinon.mcpserver.v1alpha1.RevokeSignInResponse
-	41, // 72: koinon.mcpserver.v1alpha1.McpServerService.DismissRevocationWarning:output_type -> koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse
-	56, // [56:73] is the sub-list for method output_type
-	39, // [39:56] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	56, // 36: koinon.mcpserver.v1alpha1.RevocationWarning.created_at:type_name -> google.protobuf.Timestamp
+	56, // 37: koinon.mcpserver.v1alpha1.SignIn.signed_in_at:type_name -> google.protobuf.Timestamp
+	56, // 38: koinon.mcpserver.v1alpha1.SignIn.expires_at:type_name -> google.protobuf.Timestamp
+	45, // 39: koinon.mcpserver.v1alpha1.SinkCatalog.entries:type_name -> koinon.mcpserver.v1alpha1.SinkCatalogEntry
+	46, // 40: koinon.mcpserver.v1alpha1.SinkCatalogEntry.tools:type_name -> koinon.mcpserver.v1alpha1.SinkCatalogTool
+	5,  // 41: koinon.mcpserver.v1alpha1.SinkCatalogTool.sink:type_name -> koinon.mcpserver.v1alpha1.ToolSink
+	0,  // 42: koinon.mcpserver.v1alpha1.SinkCatalogTool.tier:type_name -> koinon.mcpserver.v1alpha1.Tier
+	56, // 43: koinon.mcpserver.v1alpha1.SinkCatalogLink.linked_at:type_name -> google.protobuf.Timestamp
+	44, // 44: koinon.mcpserver.v1alpha1.GetSinkCatalogResponse.catalog:type_name -> koinon.mcpserver.v1alpha1.SinkCatalog
+	47, // 45: koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse.link:type_name -> koinon.mcpserver.v1alpha1.SinkCatalogLink
+	47, // 46: koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse.link:type_name -> koinon.mcpserver.v1alpha1.SinkCatalogLink
+	7,  // 47: koinon.mcpserver.v1alpha1.McpServerService.ListServers:input_type -> koinon.mcpserver.v1alpha1.ListServersRequest
+	9,  // 48: koinon.mcpserver.v1alpha1.McpServerService.CreateServer:input_type -> koinon.mcpserver.v1alpha1.CreateServerRequest
+	11, // 49: koinon.mcpserver.v1alpha1.McpServerService.UpdateServer:input_type -> koinon.mcpserver.v1alpha1.UpdateServerRequest
+	13, // 50: koinon.mcpserver.v1alpha1.McpServerService.SetServerClass:input_type -> koinon.mcpserver.v1alpha1.SetServerClassRequest
+	15, // 51: koinon.mcpserver.v1alpha1.McpServerService.DeleteServer:input_type -> koinon.mcpserver.v1alpha1.DeleteServerRequest
+	17, // 52: koinon.mcpserver.v1alpha1.McpServerService.ListTools:input_type -> koinon.mcpserver.v1alpha1.ListToolsRequest
+	19, // 53: koinon.mcpserver.v1alpha1.McpServerService.SetToolTier:input_type -> koinon.mcpserver.v1alpha1.SetToolTierRequest
+	32, // 54: koinon.mcpserver.v1alpha1.McpServerService.SetToolTwoApprovers:input_type -> koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest
+	20, // 55: koinon.mcpserver.v1alpha1.McpServerService.SetToolSink:input_type -> koinon.mcpserver.v1alpha1.SetToolSinkRequest
+	23, // 56: koinon.mcpserver.v1alpha1.McpServerService.AcknowledgeToolReview:input_type -> koinon.mcpserver.v1alpha1.AcknowledgeToolReviewRequest
+	26, // 57: koinon.mcpserver.v1alpha1.McpServerService.ReviewAllTools:input_type -> koinon.mcpserver.v1alpha1.ReviewAllToolsRequest
+	48, // 58: koinon.mcpserver.v1alpha1.McpServerService.GetSinkCatalog:input_type -> koinon.mcpserver.v1alpha1.GetSinkCatalogRequest
+	50, // 59: koinon.mcpserver.v1alpha1.McpServerService.GetServerSinkCatalog:input_type -> koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest
+	52, // 60: koinon.mcpserver.v1alpha1.McpServerService.LinkServerSinkCatalog:input_type -> koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest
+	54, // 61: koinon.mcpserver.v1alpha1.McpServerService.UnlinkServerSinkCatalog:input_type -> koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest
+	28, // 62: koinon.mcpserver.v1alpha1.McpServerService.GetAgentServers:input_type -> koinon.mcpserver.v1alpha1.GetAgentServersRequest
+	30, // 63: koinon.mcpserver.v1alpha1.McpServerService.SetAgentServers:input_type -> koinon.mcpserver.v1alpha1.SetAgentServersRequest
+	34, // 64: koinon.mcpserver.v1alpha1.McpServerService.StartSignIn:input_type -> koinon.mcpserver.v1alpha1.StartSignInRequest
+	36, // 65: koinon.mcpserver.v1alpha1.McpServerService.ListSignIns:input_type -> koinon.mcpserver.v1alpha1.ListSignInsRequest
+	38, // 66: koinon.mcpserver.v1alpha1.McpServerService.RevokeSignIn:input_type -> koinon.mcpserver.v1alpha1.RevokeSignInRequest
+	40, // 67: koinon.mcpserver.v1alpha1.McpServerService.DismissRevocationWarning:input_type -> koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest
+	8,  // 68: koinon.mcpserver.v1alpha1.McpServerService.ListServers:output_type -> koinon.mcpserver.v1alpha1.ListServersResponse
+	10, // 69: koinon.mcpserver.v1alpha1.McpServerService.CreateServer:output_type -> koinon.mcpserver.v1alpha1.CreateServerResponse
+	12, // 70: koinon.mcpserver.v1alpha1.McpServerService.UpdateServer:output_type -> koinon.mcpserver.v1alpha1.UpdateServerResponse
+	14, // 71: koinon.mcpserver.v1alpha1.McpServerService.SetServerClass:output_type -> koinon.mcpserver.v1alpha1.SetServerClassResponse
+	16, // 72: koinon.mcpserver.v1alpha1.McpServerService.DeleteServer:output_type -> koinon.mcpserver.v1alpha1.DeleteServerResponse
+	18, // 73: koinon.mcpserver.v1alpha1.McpServerService.ListTools:output_type -> koinon.mcpserver.v1alpha1.ListToolsResponse
+	22, // 74: koinon.mcpserver.v1alpha1.McpServerService.SetToolTier:output_type -> koinon.mcpserver.v1alpha1.SetToolTierResponse
+	33, // 75: koinon.mcpserver.v1alpha1.McpServerService.SetToolTwoApprovers:output_type -> koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse
+	21, // 76: koinon.mcpserver.v1alpha1.McpServerService.SetToolSink:output_type -> koinon.mcpserver.v1alpha1.SetToolSinkResponse
+	24, // 77: koinon.mcpserver.v1alpha1.McpServerService.AcknowledgeToolReview:output_type -> koinon.mcpserver.v1alpha1.AcknowledgeToolReviewResponse
+	27, // 78: koinon.mcpserver.v1alpha1.McpServerService.ReviewAllTools:output_type -> koinon.mcpserver.v1alpha1.ReviewAllToolsResponse
+	49, // 79: koinon.mcpserver.v1alpha1.McpServerService.GetSinkCatalog:output_type -> koinon.mcpserver.v1alpha1.GetSinkCatalogResponse
+	51, // 80: koinon.mcpserver.v1alpha1.McpServerService.GetServerSinkCatalog:output_type -> koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse
+	53, // 81: koinon.mcpserver.v1alpha1.McpServerService.LinkServerSinkCatalog:output_type -> koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse
+	55, // 82: koinon.mcpserver.v1alpha1.McpServerService.UnlinkServerSinkCatalog:output_type -> koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse
+	29, // 83: koinon.mcpserver.v1alpha1.McpServerService.GetAgentServers:output_type -> koinon.mcpserver.v1alpha1.GetAgentServersResponse
+	31, // 84: koinon.mcpserver.v1alpha1.McpServerService.SetAgentServers:output_type -> koinon.mcpserver.v1alpha1.SetAgentServersResponse
+	35, // 85: koinon.mcpserver.v1alpha1.McpServerService.StartSignIn:output_type -> koinon.mcpserver.v1alpha1.StartSignInResponse
+	37, // 86: koinon.mcpserver.v1alpha1.McpServerService.ListSignIns:output_type -> koinon.mcpserver.v1alpha1.ListSignInsResponse
+	39, // 87: koinon.mcpserver.v1alpha1.McpServerService.RevokeSignIn:output_type -> koinon.mcpserver.v1alpha1.RevokeSignInResponse
+	41, // 88: koinon.mcpserver.v1alpha1.McpServerService.DismissRevocationWarning:output_type -> koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse
+	68, // [68:89] is the sub-list for method output_type
+	47, // [47:68] is the sub-list for method input_type
+	47, // [47:47] is the sub-list for extension type_name
+	47, // [47:47] is the sub-list for extension extendee
+	0,  // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_koinon_mcpserver_v1alpha1_mcpserver_proto_init() }
@@ -3509,7 +4263,7 @@ func file_koinon_mcpserver_v1alpha1_mcpserver_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc), len(file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   42,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/mcpserver/v1alpha1/mcpserver.proto.
  */
 export const file_koinon_mcpserver_v1alpha1_mcpserver: GenFile = /*@__PURE__*/
-  fileDesc("Cilrb2lub24vbWNwc2VydmVyL3YxYWxwaGExL21jcHNlcnZlci5wcm90bxIZa29pbm9uLm1jcHNlcnZlci52MWFscGhhMSKQBwoGU2VydmVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSCwoDdXJsGAMgASgJEhEKCXRyYW5zcG9ydBgEIAEoCRIWCg5oYXNfY3JlZGVudGlhbBgFIAEoCBIZChFjcmVkZW50aWFsX2hlYWRlchgGIAEoCRIZChFjcmVkZW50aWFsX3ByZWZpeBgHIAEoCRIOCgZzb3VyY2UYCCABKAkSGQoRbWFuYWdlZF9ieV9zZWNyZXQYCSABKAkSFwoPZGlzYWJsZWRfcmVhc29uGAogASgJEg8KB3JlbW92ZWQYCyABKAgSMQoGaGVhbHRoGAwgASgOMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5IZWFsdGgSFQoNaGVhbHRoX3JlYXNvbhgNIAEoCRI1ChFoZWFsdGhfY2hlY2tlZF9hdBgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMaGVhbHRoX3NpbmNlGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg90b29sc19zeW5jZWRfYXQYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDmdhdGV3YXlfdGFyZ2V0GBMgASgJEgwKBGtpbmQYFCABKAkSEgoKZGF0YV9jbGFzcxgVIAMoCRIfChdjb2RlX2hvc3RfY29ubmVjdGlvbl9pZBgWIAEoCRI2ChJjcmVkZW50aWFsX2xvc3RfYXQYFyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEj4KDmFkbWluX2Rpc2FibGVkGBggASgLMiYua29pbm9uLm91dHdhcmQudjFhbHBoYTEuQWRtaW5EaXNhYmxlZBIRCgljYV9idW5kbGUYGSABKAkSHAoUaW5zZWN1cmVfc2tpcF92ZXJpZnkYGiABKAgSPgoadW5yZXZpZXdlZF90b29sc19jYXBwZWRfYXQYGyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFXNob3dfdW5yZXZpZXdlZF90b29scxgcIAEoCCJQCgtTZXJ2ZXJDbGFzcxIMCgRraW5kGAEgASgJEhIKCmRhdGFfY2xhc3MYAiADKAkSHwoXY29kZV9ob3N0X2Nvbm5lY3Rpb25faWQYAyABKAki7wQKBFRvb2wSEQoJc2VydmVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSFgoOcmVhZF9vbmx5X2hpbnQYBCABKAgSLQoEdGllchgFIAEoDjIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVGllchIVCg1yZXZpZXdfcmVhc29uGAYgASgJEg8KB3ByZXNlbnQYByABKAgSMQoNZmlyc3Rfc2Vlbl9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9zZWVuX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgt0aWVyX3NldF9ieRgKIAEoCRIvCgt0aWVyX3NldF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHgoWcmVxdWlyZXNfdHdvX2FwcHJvdmVycxgMIAEoCBIUCgxjb250ZW50X2hhc2gYDSABKAkSEwoLdW5hdmFpbGFibGUYDiABKAkSIwobZGVzY3JpcHRpb25fb3JpZ2luYWxfbGVuZ3RoGA8gASgDEhoKEmRlc2NyaXB0aW9uX2NhcHBlZBgQIAEoCBIbChNkZXNjcmlwdGlvbl9jbGVhbmVkGBEgASgIEjEKBHNpbmsYEiABKAsyIy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xTaW5rEhEKCXRvb2xfaGFzaBgTIAEoCRIRCgl0b29sX2pzb24YFCABKAkSFQoNYXBwcm92ZWRfaGFzaBgVIAEoCSLCAQoIVG9vbFNpbmsSEgoKc2lua19jbGFzcxgBIAEoCRISCgpkZXJpdmF0aW9uGAIgASgJEhQKDGFkZHJlc3NfYXJncxgDIAMoCRIjChZyZXN1bHRfdW50cnVzdGVkX2lucHV0GAQgASgISACIAQESIAoTcmVzdWx0X3ByaXZhdGVfZGF0YRgFIAEoCEgBiAEBQhkKF19yZXN1bHRfdW50cnVzdGVkX2lucHV0QhYKFF9yZXN1bHRfcHJpdmF0ZV9kYXRhIi0KCUFsbG93YW5jZRIRCglzZXJ2ZXJfaWQYASABKAkSDQoFdG9vbHMYAiADKAkiJAoSTGlzdFNlcnZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJJChNMaXN0U2VydmVyc1Jlc3BvbnNlEjIKB3NlcnZlcnMYASADKAsyIS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlciKvAgoTQ3JlYXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1cmwYAyABKAkSEQoJdHJhbnNwb3J0GAQgASgJEhkKEWNyZWRlbnRpYWxfaGVhZGVyGAUgASgJEhkKEWNyZWRlbnRpYWxfcHJlZml4GAYgASgJEh0KEGNyZWRlbnRpYWxfdmFsdWUYByABKAlCA4ABARI1CgVjbGFzcxgIIAEoCzImLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2VydmVyQ2xhc3MSEQoJY2FfYnVuZGxlGAkgASgJEhwKFGluc2VjdXJlX3NraXBfdmVyaWZ5GAogASgIEh0KFXNob3dfdW5yZXZpZXdlZF90b29scxgLIAEoCCJJChRDcmVhdGVTZXJ2ZXJSZXNwb25zZRIxCgZzZXJ2ZXIYASABKAsyIS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlciLYAwoTVXBkYXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEhAKA3VybBgDIAEoCUgAiAEBEhYKCXRyYW5zcG9ydBgEIAEoCUgBiAEBEh4KEWNyZWRlbnRpYWxfaGVhZGVyGAUgASgJSAKIAQESHgoRY3JlZGVudGlhbF9wcmVmaXgYBiABKAlIA4gBARIiChBjcmVkZW50aWFsX3ZhbHVlGAcgASgJQgOAAQFIBIgBARIZChFyZW1vdmVfY3JlZGVudGlhbBgIIAEoCBIWCgljYV9idW5kbGUYCSABKAlIBYgBARIhChRpbnNlY3VyZV9za2lwX3ZlcmlmeRgKIAEoCEgGiAEBEiIKFXNob3dfdW5yZXZpZXdlZF90b29scxgLIAEoCEgHiAEBQgYKBF91cmxCDAoKX3RyYW5zcG9ydEIUChJfY3JlZGVudGlhbF9oZWFkZXJCFAoSX2NyZWRlbnRpYWxfcHJlZml4QhMKEV9jcmVkZW50aWFsX3ZhbHVlQgwKCl9jYV9idW5kbGVCFwoVX2luc2VjdXJlX3NraXBfdmVyaWZ5QhgKFl9zaG93X3VucmV2aWV3ZWRfdG9vbHMiSQoUVXBkYXRlU2VydmVyUmVzcG9uc2USMQoGc2VydmVyGAEgASgLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXJ2ZXIicQoVU2V0U2VydmVyQ2xhc3NSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSNQoFY2xhc3MYAyABKAsyJi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlckNsYXNzIksKFlNldFNlcnZlckNsYXNzUmVzcG9uc2USMQoGc2VydmVyGAEgASgLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXJ2ZXIiOAoTRGVsZXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJImAKFERlbGV0ZVNlcnZlclJlc3BvbnNlEkgKEnJldm9jYXRpb25fd2FybmluZxgBIAEoCzIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2NhdGlvbldhcm5pbmciNQoQTGlzdFRvb2xzUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJIkMKEUxpc3RUb29sc1Jlc3BvbnNlEi4KBXRvb2xzGAEgAygLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sIocBChJTZXRUb29sVGllclJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEi0KBHRpZXIYBCABKA4yHy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRpZXISEQoJdG9vbF9oYXNoGAUgASgJIo4BChJTZXRUb29sU2lua1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEjEKBHNpbmsYBCABKAsyIy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xTaW5rEhQKDGNvbnRlbnRfaGFzaBgFIAEoCSJEChNTZXRUb29sU2lua1Jlc3BvbnNlEi0KBHRvb2wYASABKAsyHy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2wiRAoTU2V0VG9vbFRpZXJSZXNwb25zZRItCgR0b29sGAEgASgLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sImIKHEFja25vd2xlZGdlVG9vbFJldmlld1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEhEKCXRvb2xfaGFzaBgEIAEoCSJOCh1BY2tub3dsZWRnZVRvb2xSZXZpZXdSZXNwb25zZRItCgR0b29sGAEgASgLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sIi0KClRvb2xSZXZpZXcSDAoEdG9vbBgBIAEoCRIRCgl0b29sX2hhc2gYAiABKAkicAoVUmV2aWV3QWxsVG9vbHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSNAoFdG9vbHMYAyADKAsyJS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xSZXZpZXciWQoWUmV2aWV3QWxsVG9vbHNSZXNwb25zZRIuCgV0b29scxgBIAMoCzIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVG9vbBIPCgdyZW1vdmVkGAIgASgFIjoKFkdldEFnZW50U2VydmVyc1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhAKCGFnZW50X2lkGAIgASgJIlAKF0dldEFnZW50U2VydmVyc1Jlc3BvbnNlEjUKB3NlcnZlcnMYASADKAsyJC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkFsbG93YW5jZSJxChZTZXRBZ2VudFNlcnZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIQCghhZ2VudF9pZBgCIAEoCRI1CgdzZXJ2ZXJzGAMgAygLMiQua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5BbGxvd2FuY2UiUAoXU2V0QWdlbnRTZXJ2ZXJzUmVzcG9uc2USNQoHc2VydmVycxgBIAMoCzIkLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQWxsb3dhbmNlIl8KGlNldFRvb2xUd29BcHByb3ZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDAoEdG9vbBgDIAEoCRIQCghyZXF1aXJlZBgEIAEoCCJMChtTZXRUb29sVHdvQXBwcm92ZXJzUmVzcG9uc2USLQoEdG9vbBgBIAEoCzIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVG9vbCI3ChJTdGFydFNpZ25JblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCSJVChNTdGFydFNpZ25JblJlc3BvbnNlEhkKEWF1dGhvcml6YXRpb25fdXJsGAEgASgJEg4KBmlzc3VlchgCIAEoCRITCgtpc3N1ZXJfaG9zdBgDIAEoCSIkChJMaXN0U2lnbkluc1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJIpUBChNMaXN0U2lnbkluc1Jlc3BvbnNlEjMKCHNpZ25faW5zGAEgAygLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaWduSW4SSQoTcmV2b2NhdGlvbl93YXJuaW5ncxgCIAMoCzIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2NhdGlvbldhcm5pbmciOQoTUmV2b2tlU2lnbkluUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEgoKc2lnbl9pbl9pZBgCIAEoCSJgChRSZXZva2VTaWduSW5SZXNwb25zZRJIChJyZXZvY2F0aW9uX3dhcm5pbmcYASABKAsyLC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJldm9jYXRpb25XYXJuaW5nIkUKH0Rpc21pc3NSZXZvY2F0aW9uV2FybmluZ1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhIKCndhcm5pbmdfaWQYAiABKAkiIgogRGlzbWlzc1Jldm9jYXRpb25XYXJuaW5nUmVzcG9uc2UiugEKEVJldm9jYXRpb25XYXJuaW5nEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRITCgtzZXJ2ZXJfbmFtZRgDIAEoCRIOCgZpc3N1ZXIYBCABKAkSEwoLaXNzdWVyX2hvc3QYBSABKAkSDgoGcmVhc29uGAYgASgJEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBHRleHQYCCABKAkiiwIKBlNpZ25JbhIKCgJpZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDgoGaXNzdWVyGAMgASgJEhMKC2lzc3Vlcl9ob3N0GAQgASgJEhMKC3NpZ25lcl9uYW1lGAUgASgJEjAKDHNpZ25lZF9pbl9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc2NvcGVzGAggAygJEg4KBnN0YXR1cxgJIAEoCRIRCglyZW5ld2FibGUYCiABKAgSEwoLc2lnbmVyX2xlZnQYCyABKAgqSQoEVGllchIUChBUSUVSX1VOU1BFQ0lGSUVEEAASDAoIVElFUl9BU0sQARINCglUSUVSX0FVVE8QAhIOCgpUSUVSX05FVkVSEAMqXgoGSGVhbHRoEhYKEkhFQUxUSF9VTlNQRUNJRklFRBAAEhIKDkhFQUxUSF9VTktOT1dOEAESEgoOSEVBTFRIX0hFQUxUSFkQAhIUChBIRUFMVEhfVU5IRUFMVEhZEAMyhBAKEE1jcFNlcnZlclNlcnZpY2UScQoLTGlzdFNlcnZlcnMSLS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RTZXJ2ZXJzUmVxdWVzdBouLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuTGlzdFNlcnZlcnNSZXNwb25zZSIDkAIBEm8KDENyZWF0ZVNlcnZlchIuLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQ3JlYXRlU2VydmVyUmVxdWVzdBovLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQ3JlYXRlU2VydmVyUmVzcG9uc2USbwoMVXBkYXRlU2VydmVyEi4ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5VcGRhdGVTZXJ2ZXJSZXF1ZXN0Gi8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5VcGRhdGVTZXJ2ZXJSZXNwb25zZRJ1Cg5TZXRTZXJ2ZXJDbGFzcxIwLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2V0U2VydmVyQ2xhc3NSZXF1ZXN0GjEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRTZXJ2ZXJDbGFzc1Jlc3BvbnNlEm8KDERlbGV0ZVNlcnZlchIuLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuRGVsZXRlU2VydmVyUmVxdWVzdBovLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuRGVsZXRlU2VydmVyUmVzcG9uc2USawoJTGlzdFRvb2xzEisua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0VG9vbHNSZXF1ZXN0Giwua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0VG9vbHNSZXNwb25zZSIDkAIBEmwKC1NldFRvb2xUaWVyEi0ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRUb29sVGllclJlcXVlc3QaLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldFRvb2xUaWVyUmVzcG9uc2UShAEKE1NldFRvb2xUd29BcHByb3ZlcnMSNS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldFRvb2xUd29BcHByb3ZlcnNSZXF1ZXN0GjYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRUb29sVHdvQXBwcm92ZXJzUmVzcG9uc2USbAoLU2V0VG9vbFNpbmsSLS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldFRvb2xTaW5rUmVxdWVzdBouLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2V0VG9vbFNpbmtSZXNwb25zZRKKAQoVQWNrbm93bGVkZ2VUb29sUmV2aWV3Ejcua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5BY2tub3dsZWRnZVRvb2xSZXZpZXdSZXF1ZXN0Gjgua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5BY2tub3dsZWRnZVRvb2xSZXZpZXdSZXNwb25zZRJ1Cg5SZXZpZXdBbGxUb29scxIwLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2aWV3QWxsVG9vbHNSZXF1ZXN0GjEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5SZXZpZXdBbGxUb29sc1Jlc3BvbnNlEn0KD0dldEFnZW50U2VydmVycxIxLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuR2V0QWdlbnRTZXJ2ZXJzUmVxdWVzdBoyLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuR2V0QWdlbnRTZXJ2ZXJzUmVzcG9uc2UiA5ACARJ4Cg9TZXRBZ2VudFNlcnZlcnMSMS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldEFnZW50U2VydmVyc1JlcXVlc3QaMi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldEFnZW50U2VydmVyc1Jlc3BvbnNlEmwKC1N0YXJ0U2lnbkluEi0ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TdGFydFNpZ25JblJlcXVlc3QaLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlN0YXJ0U2lnbkluUmVzcG9uc2UScQoLTGlzdFNpZ25JbnMSLS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RTaWduSW5zUmVxdWVzdBouLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuTGlzdFNpZ25JbnNSZXNwb25zZSIDkAIBEm8KDFJldm9rZVNpZ25JbhIuLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2tlU2lnbkluUmVxdWVzdBovLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2tlU2lnbkluUmVzcG9uc2USkwEKGERpc21pc3NSZXZvY2F0aW9uV2FybmluZxI6LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuRGlzbWlzc1Jldm9jYXRpb25XYXJuaW5nUmVxdWVzdBo7LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuRGlzbWlzc1Jldm9jYXRpb25XYXJuaW5nUmVzcG9uc2VCWVpXZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vbWNwc2VydmVyL3YxYWxwaGExO21jcHNlcnZlcnYxYWxwaGExYgZwcm90bzM", [file_google_protobuf_timestamp, file_koinon_outward_v1alpha1_outward]);
+  fileDesc("Cilrb2lub24vbWNwc2VydmVyL3YxYWxwaGExL21jcHNlcnZlci5wcm90bxIZa29pbm9uLm1jcHNlcnZlci52MWFscGhhMSKQBwoGU2VydmVyEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSCwoDdXJsGAMgASgJEhEKCXRyYW5zcG9ydBgEIAEoCRIWCg5oYXNfY3JlZGVudGlhbBgFIAEoCBIZChFjcmVkZW50aWFsX2hlYWRlchgGIAEoCRIZChFjcmVkZW50aWFsX3ByZWZpeBgHIAEoCRIOCgZzb3VyY2UYCCABKAkSGQoRbWFuYWdlZF9ieV9zZWNyZXQYCSABKAkSFwoPZGlzYWJsZWRfcmVhc29uGAogASgJEg8KB3JlbW92ZWQYCyABKAgSMQoGaGVhbHRoGAwgASgOMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5IZWFsdGgSFQoNaGVhbHRoX3JlYXNvbhgNIAEoCRI1ChFoZWFsdGhfY2hlY2tlZF9hdBgOIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMaGVhbHRoX3NpbmNlGA8gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIzCg90b29sc19zeW5jZWRfYXQYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCmNyZWF0ZWRfYXQYESABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhYKDmdhdGV3YXlfdGFyZ2V0GBMgASgJEgwKBGtpbmQYFCABKAkSEgoKZGF0YV9jbGFzcxgVIAMoCRIfChdjb2RlX2hvc3RfY29ubmVjdGlvbl9pZBgWIAEoCRI2ChJjcmVkZW50aWFsX2xvc3RfYXQYFyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEj4KDmFkbWluX2Rpc2FibGVkGBggASgLMiYua29pbm9uLm91dHdhcmQudjFhbHBoYTEuQWRtaW5EaXNhYmxlZBIRCgljYV9idW5kbGUYGSABKAkSHAoUaW5zZWN1cmVfc2tpcF92ZXJpZnkYGiABKAgSPgoadW5yZXZpZXdlZF90b29sc19jYXBwZWRfYXQYGyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFXNob3dfdW5yZXZpZXdlZF90b29scxgcIAEoCCJQCgtTZXJ2ZXJDbGFzcxIMCgRraW5kGAEgASgJEhIKCmRhdGFfY2xhc3MYAiADKAkSHwoXY29kZV9ob3N0X2Nvbm5lY3Rpb25faWQYAyABKAkihAUKBFRvb2wSEQoJc2VydmVyX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSFgoOcmVhZF9vbmx5X2hpbnQYBCABKAgSLQoEdGllchgFIAEoDjIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVGllchIVCg1yZXZpZXdfcmVhc29uGAYgASgJEg8KB3ByZXNlbnQYByABKAgSMQoNZmlyc3Rfc2Vlbl9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF9zZWVuX2F0GAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgt0aWVyX3NldF9ieRgKIAEoCRIvCgt0aWVyX3NldF9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHgoWcmVxdWlyZXNfdHdvX2FwcHJvdmVycxgMIAEoCBIUCgxjb250ZW50X2hhc2gYDSABKAkSEwoLdW5hdmFpbGFibGUYDiABKAkSIwobZGVzY3JpcHRpb25fb3JpZ2luYWxfbGVuZ3RoGA8gASgDEhoKEmRlc2NyaXB0aW9uX2NhcHBlZBgQIAEoCBIbChNkZXNjcmlwdGlvbl9jbGVhbmVkGBEgASgIEjEKBHNpbmsYEiABKAsyIy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xTaW5rEhEKCXRvb2xfaGFzaBgTIAEoCRIRCgl0b29sX2pzb24YFCABKAkSFQoNYXBwcm92ZWRfaGFzaBgVIAEoCRITCgtzaW5rX3NvdXJjZRgWIAEoCSLCAQoIVG9vbFNpbmsSEgoKc2lua19jbGFzcxgBIAEoCRISCgpkZXJpdmF0aW9uGAIgASgJEhQKDGFkZHJlc3NfYXJncxgDIAMoCRIjChZyZXN1bHRfdW50cnVzdGVkX2lucHV0GAQgASgISACIAQESIAoTcmVzdWx0X3ByaXZhdGVfZGF0YRgFIAEoCEgBiAEBQhkKF19yZXN1bHRfdW50cnVzdGVkX2lucHV0QhYKFF9yZXN1bHRfcHJpdmF0ZV9kYXRhIi0KCUFsbG93YW5jZRIRCglzZXJ2ZXJfaWQYASABKAkSDQoFdG9vbHMYAiADKAkiJAoSTGlzdFNlcnZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCSJJChNMaXN0U2VydmVyc1Jlc3BvbnNlEjIKB3NlcnZlcnMYASADKAsyIS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlciKvAgoTQ3JlYXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1cmwYAyABKAkSEQoJdHJhbnNwb3J0GAQgASgJEhkKEWNyZWRlbnRpYWxfaGVhZGVyGAUgASgJEhkKEWNyZWRlbnRpYWxfcHJlZml4GAYgASgJEh0KEGNyZWRlbnRpYWxfdmFsdWUYByABKAlCA4ABARI1CgVjbGFzcxgIIAEoCzImLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2VydmVyQ2xhc3MSEQoJY2FfYnVuZGxlGAkgASgJEhwKFGluc2VjdXJlX3NraXBfdmVyaWZ5GAogASgIEh0KFXNob3dfdW5yZXZpZXdlZF90b29scxgLIAEoCCJJChRDcmVhdGVTZXJ2ZXJSZXNwb25zZRIxCgZzZXJ2ZXIYASABKAsyIS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlciLYAwoTVXBkYXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEhAKA3VybBgDIAEoCUgAiAEBEhYKCXRyYW5zcG9ydBgEIAEoCUgBiAEBEh4KEWNyZWRlbnRpYWxfaGVhZGVyGAUgASgJSAKIAQESHgoRY3JlZGVudGlhbF9wcmVmaXgYBiABKAlIA4gBARIiChBjcmVkZW50aWFsX3ZhbHVlGAcgASgJQgOAAQFIBIgBARIZChFyZW1vdmVfY3JlZGVudGlhbBgIIAEoCBIWCgljYV9idW5kbGUYCSABKAlIBYgBARIhChRpbnNlY3VyZV9za2lwX3ZlcmlmeRgKIAEoCEgGiAEBEiIKFXNob3dfdW5yZXZpZXdlZF90b29scxgLIAEoCEgHiAEBQgYKBF91cmxCDAoKX3RyYW5zcG9ydEIUChJfY3JlZGVudGlhbF9oZWFkZXJCFAoSX2NyZWRlbnRpYWxfcHJlZml4QhMKEV9jcmVkZW50aWFsX3ZhbHVlQgwKCl9jYV9idW5kbGVCFwoVX2luc2VjdXJlX3NraXBfdmVyaWZ5QhgKFl9zaG93X3VucmV2aWV3ZWRfdG9vbHMiSQoUVXBkYXRlU2VydmVyUmVzcG9uc2USMQoGc2VydmVyGAEgASgLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXJ2ZXIicQoVU2V0U2VydmVyQ2xhc3NSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSNQoFY2xhc3MYAyABKAsyJi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNlcnZlckNsYXNzIksKFlNldFNlcnZlckNsYXNzUmVzcG9uc2USMQoGc2VydmVyGAEgASgLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXJ2ZXIiOAoTRGVsZXRlU2VydmVyUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJImAKFERlbGV0ZVNlcnZlclJlc3BvbnNlEkgKEnJldm9jYXRpb25fd2FybmluZxgBIAEoCzIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2NhdGlvbldhcm5pbmciNQoQTGlzdFRvb2xzUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJIkMKEUxpc3RUb29sc1Jlc3BvbnNlEi4KBXRvb2xzGAEgAygLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sIocBChJTZXRUb29sVGllclJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEi0KBHRpZXIYBCABKA4yHy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRpZXISEQoJdG9vbF9oYXNoGAUgASgJIo4BChJTZXRUb29sU2lua1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEjEKBHNpbmsYBCABKAsyIy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xTaW5rEhQKDGNvbnRlbnRfaGFzaBgFIAEoCSJEChNTZXRUb29sU2lua1Jlc3BvbnNlEi0KBHRvb2wYASABKAsyHy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2wiRAoTU2V0VG9vbFRpZXJSZXNwb25zZRItCgR0b29sGAEgASgLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sImIKHEFja25vd2xlZGdlVG9vbFJldmlld1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRIMCgR0b29sGAMgASgJEhEKCXRvb2xfaGFzaBgEIAEoCSJOCh1BY2tub3dsZWRnZVRvb2xSZXZpZXdSZXNwb25zZRItCgR0b29sGAEgASgLMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sIi0KClRvb2xSZXZpZXcSDAoEdG9vbBgBIAEoCRIRCgl0b29sX2hhc2gYAiABKAkicAoVUmV2aWV3QWxsVG9vbHNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSNAoFdG9vbHMYAyADKAsyJS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlRvb2xSZXZpZXciWQoWUmV2aWV3QWxsVG9vbHNSZXNwb25zZRIuCgV0b29scxgBIAMoCzIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVG9vbBIPCgdyZW1vdmVkGAIgASgFIjoKFkdldEFnZW50U2VydmVyc1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhAKCGFnZW50X2lkGAIgASgJIlAKF0dldEFnZW50U2VydmVyc1Jlc3BvbnNlEjUKB3NlcnZlcnMYASADKAsyJC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkFsbG93YW5jZSJxChZTZXRBZ2VudFNlcnZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIQCghhZ2VudF9pZBgCIAEoCRI1CgdzZXJ2ZXJzGAMgAygLMiQua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5BbGxvd2FuY2UiUAoXU2V0QWdlbnRTZXJ2ZXJzUmVzcG9uc2USNQoHc2VydmVycxgBIAMoCzIkLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQWxsb3dhbmNlIl8KGlNldFRvb2xUd29BcHByb3ZlcnNSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDAoEdG9vbBgDIAEoCRIQCghyZXF1aXJlZBgEIAEoCCJMChtTZXRUb29sVHdvQXBwcm92ZXJzUmVzcG9uc2USLQoEdG9vbBgBIAEoCzIfLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVG9vbCI3ChJTdGFydFNpZ25JblJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCSJVChNTdGFydFNpZ25JblJlc3BvbnNlEhkKEWF1dGhvcml6YXRpb25fdXJsGAEgASgJEg4KBmlzc3VlchgCIAEoCRITCgtpc3N1ZXJfaG9zdBgDIAEoCSIkChJMaXN0U2lnbkluc1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJIpUBChNMaXN0U2lnbkluc1Jlc3BvbnNlEjMKCHNpZ25faW5zGAEgAygLMiEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaWduSW4SSQoTcmV2b2NhdGlvbl93YXJuaW5ncxgCIAMoCzIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2b2NhdGlvbldhcm5pbmciOQoTUmV2b2tlU2lnbkluUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEgoKc2lnbl9pbl9pZBgCIAEoCSJgChRSZXZva2VTaWduSW5SZXNwb25zZRJIChJyZXZvY2F0aW9uX3dhcm5pbmcYASABKAsyLC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJldm9jYXRpb25XYXJuaW5nIkUKH0Rpc21pc3NSZXZvY2F0aW9uV2FybmluZ1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhIKCndhcm5pbmdfaWQYAiABKAkiIgogRGlzbWlzc1Jldm9jYXRpb25XYXJuaW5nUmVzcG9uc2UiugEKEVJldm9jYXRpb25XYXJuaW5nEgoKAmlkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCRITCgtzZXJ2ZXJfbmFtZRgDIAEoCRIOCgZpc3N1ZXIYBCABKAkSEwoLaXNzdWVyX2hvc3QYBSABKAkSDgoGcmVhc29uGAYgASgJEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBHRleHQYCCABKAkiiwIKBlNpZ25JbhIKCgJpZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkSDgoGaXNzdWVyGAMgASgJEhMKC2lzc3Vlcl9ob3N0GAQgASgJEhMKC3NpZ25lcl9uYW1lGAUgASgJEjAKDHNpZ25lZF9pbl9hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKZXhwaXJlc19hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc2NvcGVzGAggAygJEg4KBnN0YXR1cxgJIAEoCRIRCglyZW5ld2FibGUYCiABKAgSEwoLc2lnbmVyX2xlZnQYCyABKAgiXAoLU2lua0NhdGFsb2cSDwoHdmVyc2lvbhgBIAEoCRI8CgdlbnRyaWVzGAIgAygLMisua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaW5rQ2F0YWxvZ0VudHJ5IqEBChBTaW5rQ2F0YWxvZ0VudHJ5EgoKAmlkGAEgASgJEg0KBXRpdGxlGAIgASgJEg4KBnNvdXJjZRgDIAEoCRIQCghyZWxlYXNlcxgEIAMoCRIVCg1yZXF1aXJlZF91cmxzGAUgAygJEjkKBXRvb2xzGAYgAygLMioua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaW5rQ2F0YWxvZ1Rvb2wikQEKD1NpbmtDYXRhbG9nVG9vbBIMCgRuYW1lGAEgASgJEg4KBmhhc2hlcxgCIAMoCRIxCgRzaW5rGAMgASgLMiMua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5Ub29sU2luaxItCgR0aWVyGAQgASgOMh8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5UaWVyIo4BCg9TaW5rQ2F0YWxvZ0xpbmsSEQoJc2VydmVyX2lkGAEgASgJEg0KBWVudHJ5GAIgASgJEhEKCWxpbmtlZF9ieRgDIAEoCRItCglsaW5rZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhcKD2NhdGFsb2dfdmVyc2lvbhgFIAEoCSInChVHZXRTaW5rQ2F0YWxvZ1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJIlEKFkdldFNpbmtDYXRhbG9nUmVzcG9uc2USNwoHY2F0YWxvZxgBIAEoCzImLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2lua0NhdGFsb2ciQAobR2V0U2VydmVyU2lua0NhdGFsb2dSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIRCglzZXJ2ZXJfaWQYAiABKAkiWAocR2V0U2VydmVyU2lua0NhdGFsb2dSZXNwb25zZRI4CgRsaW5rGAEgASgLMioua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaW5rQ2F0YWxvZ0xpbmsiUAocTGlua1NlcnZlclNpbmtDYXRhbG9nUmVxdWVzdBIOCgZvcmdfaWQYASABKAkSEQoJc2VydmVyX2lkGAIgASgJEg0KBWVudHJ5GAMgASgJIlkKHUxpbmtTZXJ2ZXJTaW5rQ2F0YWxvZ1Jlc3BvbnNlEjgKBGxpbmsYASABKAsyKi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNpbmtDYXRhbG9nTGluayJDCh5VbmxpbmtTZXJ2ZXJTaW5rQ2F0YWxvZ1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhEKCXNlcnZlcl9pZBgCIAEoCSIhCh9VbmxpbmtTZXJ2ZXJTaW5rQ2F0YWxvZ1Jlc3BvbnNlKkkKBFRpZXISFAoQVElFUl9VTlNQRUNJRklFRBAAEgwKCFRJRVJfQVNLEAESDQoJVElFUl9BVVRPEAISDgoKVElFUl9ORVZFUhADKl4KBkhlYWx0aBIWChJIRUFMVEhfVU5TUEVDSUZJRUQQABISCg5IRUFMVEhfVU5LTk9XThABEhIKDkhFQUxUSF9IRUFMVEhZEAISFAoQSEVBTFRIX1VOSEVBTFRIWRADMq8UChBNY3BTZXJ2ZXJTZXJ2aWNlEnEKC0xpc3RTZXJ2ZXJzEi0ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0U2VydmVyc1JlcXVlc3QaLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RTZXJ2ZXJzUmVzcG9uc2UiA5ACARJvCgxDcmVhdGVTZXJ2ZXISLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNyZWF0ZVNlcnZlclJlcXVlc3QaLy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNyZWF0ZVNlcnZlclJlc3BvbnNlEm8KDFVwZGF0ZVNlcnZlchIuLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVXBkYXRlU2VydmVyUmVxdWVzdBovLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVXBkYXRlU2VydmVyUmVzcG9uc2USdQoOU2V0U2VydmVyQ2xhc3MSMC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldFNlcnZlckNsYXNzUmVxdWVzdBoxLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2V0U2VydmVyQ2xhc3NSZXNwb25zZRJvCgxEZWxldGVTZXJ2ZXISLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRlbGV0ZVNlcnZlclJlcXVlc3QaLy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRlbGV0ZVNlcnZlclJlc3BvbnNlEmsKCUxpc3RUb29scxIrLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuTGlzdFRvb2xzUmVxdWVzdBosLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuTGlzdFRvb2xzUmVzcG9uc2UiA5ACARJsCgtTZXRUb29sVGllchItLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2V0VG9vbFRpZXJSZXF1ZXN0Gi4ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRUb29sVGllclJlc3BvbnNlEoQBChNTZXRUb29sVHdvQXBwcm92ZXJzEjUua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRUb29sVHdvQXBwcm92ZXJzUmVxdWVzdBo2LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU2V0VG9vbFR3b0FwcHJvdmVyc1Jlc3BvbnNlEmwKC1NldFRvb2xTaW5rEi0ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRUb29sU2lua1JlcXVlc3QaLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNldFRvb2xTaW5rUmVzcG9uc2USigEKFUFja25vd2xlZGdlVG9vbFJldmlldxI3LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQWNrbm93bGVkZ2VUb29sUmV2aWV3UmVxdWVzdBo4LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQWNrbm93bGVkZ2VUb29sUmV2aWV3UmVzcG9uc2USdQoOUmV2aWV3QWxsVG9vbHMSMC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJldmlld0FsbFRvb2xzUmVxdWVzdBoxLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuUmV2aWV3QWxsVG9vbHNSZXNwb25zZRJ6Cg5HZXRTaW5rQ2F0YWxvZxIwLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuR2V0U2lua0NhdGFsb2dSZXF1ZXN0GjEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5HZXRTaW5rQ2F0YWxvZ1Jlc3BvbnNlIgOQAgESjAEKFEdldFNlcnZlclNpbmtDYXRhbG9nEjYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5HZXRTZXJ2ZXJTaW5rQ2F0YWxvZ1JlcXVlc3QaNy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkdldFNlcnZlclNpbmtDYXRhbG9nUmVzcG9uc2UiA5ACARKKAQoVTGlua1NlcnZlclNpbmtDYXRhbG9nEjcua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaW5rU2VydmVyU2lua0NhdGFsb2dSZXF1ZXN0Gjgua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaW5rU2VydmVyU2lua0NhdGFsb2dSZXNwb25zZRKQAQoXVW5saW5rU2VydmVyU2lua0NhdGFsb2cSOS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlVubGlua1NlcnZlclNpbmtDYXRhbG9nUmVxdWVzdBo6LmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuVW5saW5rU2VydmVyU2lua0NhdGFsb2dSZXNwb25zZRJ9Cg9HZXRBZ2VudFNlcnZlcnMSMS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkdldEFnZW50U2VydmVyc1JlcXVlc3QaMi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkdldEFnZW50U2VydmVyc1Jlc3BvbnNlIgOQAgESeAoPU2V0QWdlbnRTZXJ2ZXJzEjEua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRBZ2VudFNlcnZlcnNSZXF1ZXN0GjIua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TZXRBZ2VudFNlcnZlcnNSZXNwb25zZRJsCgtTdGFydFNpZ25JbhItLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuU3RhcnRTaWduSW5SZXF1ZXN0Gi4ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TdGFydFNpZ25JblJlc3BvbnNlEnEKC0xpc3RTaWduSW5zEi0ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0U2lnbkluc1JlcXVlc3QaLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RTaWduSW5zUmVzcG9uc2UiA5ACARJvCgxSZXZva2VTaWduSW4SLi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJldm9rZVNpZ25JblJlcXVlc3QaLy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJldm9rZVNpZ25JblJlc3BvbnNlEpMBChhEaXNtaXNzUmV2b2NhdGlvbldhcm5pbmcSOi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRpc21pc3NSZXZvY2F0aW9uV2FybmluZ1JlcXVlc3QaOy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRpc21pc3NSZXZvY2F0aW9uV2FybmluZ1Jlc3BvbnNlQllaV2dpdGh1Yi5jb20vc3RhdGVyYWNsb3VkL2tvaW5vbi9pbnRlcm5hbC9nZW4va29pbm9uL21jcHNlcnZlci92MWFscGhhMTttY3BzZXJ2ZXJ2MWFscGhhMWIGcHJvdG8z", [file_google_protobuf_timestamp, file_koinon_outward_v1alpha1_outward]);
 
 /**
  * Server is a remote MCP server of the org. It never holds the credential.
@@ -395,6 +395,14 @@ export type Tool = Message<"koinon.mcpserver.v1alpha1.Tool"> & {
    * @generated from field: string approved_hash = 21;
    */
   approvedHash: string;
+
+  /**
+   * sink_source says who set sink: "admin" for a declaration made with SetToolSink, "catalog" for a linked sink
+   * catalog entry. Empty for the default.
+   *
+   * @generated from field: string sink_source = 22;
+   */
+  sinkSource: string;
 };
 
 /**
@@ -1538,6 +1546,319 @@ export const SignInSchema: GenMessage<SignIn> = /*@__PURE__*/
   messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 41);
 
 /**
+ * SinkCatalog is the sink catalog built into this release.
+ *
+ * @generated from message koinon.mcpserver.v1alpha1.SinkCatalog
+ */
+export type SinkCatalog = Message<"koinon.mcpserver.v1alpha1.SinkCatalog"> & {
+  /**
+   * version identifies the catalog; it changes whenever an entry does.
+   *
+   * @generated from field: string version = 1;
+   */
+  version: string;
+
+  /**
+   * @generated from field: repeated koinon.mcpserver.v1alpha1.SinkCatalogEntry entries = 2;
+   */
+  entries: SinkCatalogEntry[];
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.SinkCatalog.
+ * Use `create(SinkCatalogSchema)` to create a new message.
+ */
+export const SinkCatalogSchema: GenMessage<SinkCatalog> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 42);
+
+/**
+ * SinkCatalogEntry is one reviewed server of the sink catalog.
+ *
+ * @generated from message koinon.mcpserver.v1alpha1.SinkCatalogEntry
+ */
+export type SinkCatalogEntry = Message<"koinon.mcpserver.v1alpha1.SinkCatalogEntry"> & {
+  /**
+   * id is what LinkServerSinkCatalog takes.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+
+  /**
+   * source is where the server's code is published.
+   *
+   * @generated from field: string source = 3;
+   */
+  source: string;
+
+  /**
+   * releases are the server releases whose tool lists were recorded and reviewed.
+   *
+   * @generated from field: repeated string releases = 4;
+   */
+  releases: string[];
+
+  /**
+   * required_urls, when not empty, are the only server URLs the entry applies to (exact match).
+   *
+   * @generated from field: repeated string required_urls = 5;
+   */
+  requiredUrls: string[];
+
+  /**
+   * @generated from field: repeated koinon.mcpserver.v1alpha1.SinkCatalogTool tools = 6;
+   */
+  tools: SinkCatalogTool[];
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.SinkCatalogEntry.
+ * Use `create(SinkCatalogEntrySchema)` to create a new message.
+ */
+export const SinkCatalogEntrySchema: GenMessage<SinkCatalogEntry> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 43);
+
+/**
+ * SinkCatalogTool is one reviewed tool of a sink catalog entry.
+ *
+ * @generated from message koinon.mcpserver.v1alpha1.SinkCatalogTool
+ */
+export type SinkCatalogTool = Message<"koinon.mcpserver.v1alpha1.SinkCatalogTool"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * hashes are the reviewed tool hashes (Tool.tool_hash).
+   *
+   * @generated from field: repeated string hashes = 2;
+   */
+  hashes: string[];
+
+  /**
+   * @generated from field: koinon.mcpserver.v1alpha1.ToolSink sink = 3;
+   */
+  sink?: ToolSink | undefined;
+
+  /**
+   * tier is the suggested tier: TIER_ASK or TIER_AUTO.
+   *
+   * @generated from field: koinon.mcpserver.v1alpha1.Tier tier = 4;
+   */
+  tier: Tier;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.SinkCatalogTool.
+ * Use `create(SinkCatalogToolSchema)` to create a new message.
+ */
+export const SinkCatalogToolSchema: GenMessage<SinkCatalogTool> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 44);
+
+/**
+ * SinkCatalogLink is a server's link to a sink catalog entry.
+ *
+ * @generated from message koinon.mcpserver.v1alpha1.SinkCatalogLink
+ */
+export type SinkCatalogLink = Message<"koinon.mcpserver.v1alpha1.SinkCatalogLink"> & {
+  /**
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string entry = 2;
+   */
+  entry: string;
+
+  /**
+   * linked_by is who linked the server, as the audit log names them.
+   *
+   * @generated from field: string linked_by = 3;
+   */
+  linkedBy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp linked_at = 4;
+   */
+  linkedAt?: Timestamp | undefined;
+
+  /**
+   * catalog_version is the version of the sink catalog built into this release.
+   *
+   * @generated from field: string catalog_version = 5;
+   */
+  catalogVersion: string;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.SinkCatalogLink.
+ * Use `create(SinkCatalogLinkSchema)` to create a new message.
+ */
+export const SinkCatalogLinkSchema: GenMessage<SinkCatalogLink> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 45);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.GetSinkCatalogRequest
+ */
+export type GetSinkCatalogRequest = Message<"koinon.mcpserver.v1alpha1.GetSinkCatalogRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.GetSinkCatalogRequest.
+ * Use `create(GetSinkCatalogRequestSchema)` to create a new message.
+ */
+export const GetSinkCatalogRequestSchema: GenMessage<GetSinkCatalogRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 46);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.GetSinkCatalogResponse
+ */
+export type GetSinkCatalogResponse = Message<"koinon.mcpserver.v1alpha1.GetSinkCatalogResponse"> & {
+  /**
+   * @generated from field: koinon.mcpserver.v1alpha1.SinkCatalog catalog = 1;
+   */
+  catalog?: SinkCatalog | undefined;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.GetSinkCatalogResponse.
+ * Use `create(GetSinkCatalogResponseSchema)` to create a new message.
+ */
+export const GetSinkCatalogResponseSchema: GenMessage<GetSinkCatalogResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 47);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest
+ */
+export type GetServerSinkCatalogRequest = Message<"koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+
+  /**
+   * @generated from field: string server_id = 2;
+   */
+  serverId: string;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest.
+ * Use `create(GetServerSinkCatalogRequestSchema)` to create a new message.
+ */
+export const GetServerSinkCatalogRequestSchema: GenMessage<GetServerSinkCatalogRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 48);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse
+ */
+export type GetServerSinkCatalogResponse = Message<"koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse"> & {
+  /**
+   * @generated from field: koinon.mcpserver.v1alpha1.SinkCatalogLink link = 1;
+   */
+  link?: SinkCatalogLink | undefined;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse.
+ * Use `create(GetServerSinkCatalogResponseSchema)` to create a new message.
+ */
+export const GetServerSinkCatalogResponseSchema: GenMessage<GetServerSinkCatalogResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 49);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest
+ */
+export type LinkServerSinkCatalogRequest = Message<"koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+
+  /**
+   * @generated from field: string server_id = 2;
+   */
+  serverId: string;
+
+  /**
+   * entry is the id of a sink catalog entry (GetSinkCatalog).
+   *
+   * @generated from field: string entry = 3;
+   */
+  entry: string;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest.
+ * Use `create(LinkServerSinkCatalogRequestSchema)` to create a new message.
+ */
+export const LinkServerSinkCatalogRequestSchema: GenMessage<LinkServerSinkCatalogRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 50);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse
+ */
+export type LinkServerSinkCatalogResponse = Message<"koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse"> & {
+  /**
+   * @generated from field: koinon.mcpserver.v1alpha1.SinkCatalogLink link = 1;
+   */
+  link?: SinkCatalogLink | undefined;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse.
+ * Use `create(LinkServerSinkCatalogResponseSchema)` to create a new message.
+ */
+export const LinkServerSinkCatalogResponseSchema: GenMessage<LinkServerSinkCatalogResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 51);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest
+ */
+export type UnlinkServerSinkCatalogRequest = Message<"koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest"> & {
+  /**
+   * @generated from field: string org_id = 1;
+   */
+  orgId: string;
+
+  /**
+   * @generated from field: string server_id = 2;
+   */
+  serverId: string;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest.
+ * Use `create(UnlinkServerSinkCatalogRequestSchema)` to create a new message.
+ */
+export const UnlinkServerSinkCatalogRequestSchema: GenMessage<UnlinkServerSinkCatalogRequest> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 52);
+
+/**
+ * @generated from message koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse
+ */
+export type UnlinkServerSinkCatalogResponse = Message<"koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse"> & {
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse.
+ * Use `create(UnlinkServerSinkCatalogResponseSchema)` to create a new message.
+ */
+export const UnlinkServerSinkCatalogResponseSchema: GenMessage<UnlinkServerSinkCatalogResponse> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_mcpserver, 53);
+
+/**
  * @generated from enum koinon.mcpserver.v1alpha1.Tier
  */
 export enum Tier {
@@ -1739,6 +2060,60 @@ export const McpServerService: GenService<{
     methodKind: "unary";
     input: typeof ReviewAllToolsRequestSchema;
     output: typeof ReviewAllToolsResponseSchema;
+  },
+  /**
+   * GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the
+   * reviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person
+   * reviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to
+   * an entry with LinkServerSinkCatalog.
+   *
+   * @generated from rpc koinon.mcpserver.v1alpha1.McpServerService.GetSinkCatalog
+   */
+  getSinkCatalog: {
+    methodKind: "unary";
+    input: typeof GetSinkCatalogRequestSchema;
+    output: typeof GetSinkCatalogResponseSchema;
+  },
+  /**
+   * GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to
+   * none.
+   *
+   * @generated from rpc koinon.mcpserver.v1alpha1.McpServerService.GetServerSinkCatalog
+   */
+  getServerSinkCatalog: {
+    methodKind: "unary";
+    input: typeof GetServerSinkCatalogRequestSchema;
+    output: typeof GetServerSinkCatalogResponseSchema;
+  },
+  /**
+   * LinkServerSinkCatalog links a server to a sink catalog entry and applies the entry to the server's tools.
+   * Each tool that the entry names, with a tool hash (Tool.tool_hash) the entry reviewed, gets the entry's
+   * declaration, unless an admin declared the tool with SetToolSink: the admin's declaration wins. Such a tool
+   * also gets the entry's suggested tier when no admin set its tier; that approves its current text. Every other
+   * tool keeps the default: external-high with the server's legs, and the ask tier. The entry applies again after
+   * each sync of the server's tools. A change of the server's URL removes the link. A link to another entry
+   * first puts back what the old entry set. An unknown entry, or an entry that requires a server URL for a
+   * server at another URL, is INVALID_ARGUMENT. Audited as mcp_server.sink_catalog.link; a link to the entry the
+   * server is linked to already applies it again and writes no event.
+   *
+   * @generated from rpc koinon.mcpserver.v1alpha1.McpServerService.LinkServerSinkCatalog
+   */
+  linkServerSinkCatalog: {
+    methodKind: "unary";
+    input: typeof LinkServerSinkCatalogRequestSchema;
+    output: typeof LinkServerSinkCatalogResponseSchema;
+  },
+  /**
+   * UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the
+   * default, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND
+   * when the server has no link. Audited as mcp_server.sink_catalog.unlink.
+   *
+   * @generated from rpc koinon.mcpserver.v1alpha1.McpServerService.UnlinkServerSinkCatalog
+   */
+  unlinkServerSinkCatalog: {
+    methodKind: "unary";
+    input: typeof UnlinkServerSinkCatalogRequestSchema;
+    output: typeof UnlinkServerSinkCatalogResponseSchema;
   },
   /**
    * GetAgentServers returns the servers an agent may use.

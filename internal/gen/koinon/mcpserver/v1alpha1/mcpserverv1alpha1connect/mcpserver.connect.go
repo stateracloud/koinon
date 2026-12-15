@@ -58,6 +58,18 @@ const (
 	// McpServerServiceReviewAllToolsProcedure is the procedure name of the McpServerService's
 	// ReviewAllTools RPC.
 	McpServerServiceReviewAllToolsProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/ReviewAllTools"
+	// McpServerServiceGetSinkCatalogProcedure is the procedure name of the McpServerService's
+	// GetSinkCatalog RPC.
+	McpServerServiceGetSinkCatalogProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/GetSinkCatalog"
+	// McpServerServiceGetServerSinkCatalogProcedure is the procedure name of the McpServerService's
+	// GetServerSinkCatalog RPC.
+	McpServerServiceGetServerSinkCatalogProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/GetServerSinkCatalog"
+	// McpServerServiceLinkServerSinkCatalogProcedure is the procedure name of the McpServerService's
+	// LinkServerSinkCatalog RPC.
+	McpServerServiceLinkServerSinkCatalogProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/LinkServerSinkCatalog"
+	// McpServerServiceUnlinkServerSinkCatalogProcedure is the procedure name of the McpServerService's
+	// UnlinkServerSinkCatalog RPC.
+	McpServerServiceUnlinkServerSinkCatalogProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/UnlinkServerSinkCatalog"
 	// McpServerServiceGetAgentServersProcedure is the procedure name of the McpServerService's
 	// GetAgentServers RPC.
 	McpServerServiceGetAgentServersProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/GetAgentServers"
@@ -158,6 +170,36 @@ var (
 			Procedure:  McpServerServiceReviewAllToolsProcedure,
 		}
 	})
+	mcpServerServiceGetSinkCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("GetSinkCatalog"),
+			Procedure:        McpServerServiceGetSinkCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	mcpServerServiceGetServerSinkCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("GetServerSinkCatalog"),
+			Procedure:        McpServerServiceGetServerSinkCatalogProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	mcpServerServiceLinkServerSinkCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("LinkServerSinkCatalog"),
+			Procedure:  McpServerServiceLinkServerSinkCatalogProcedure,
+		}
+	})
+	mcpServerServiceUnlinkServerSinkCatalogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("UnlinkServerSinkCatalog"),
+			Procedure:  McpServerServiceUnlinkServerSinkCatalogProcedure,
+		}
+	})
 	mcpServerServiceGetAgentServersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -241,6 +283,28 @@ type McpServerServiceClient interface {
 	// count toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and
 	// mcp_server.unreviewed_tools_removed once.
 	ReviewAllTools(context.Context, *v1alpha1.ReviewAllToolsRequest) (*v1alpha1.ReviewAllToolsResponse, error)
+	// GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the
+	// reviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person
+	// reviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to
+	// an entry with LinkServerSinkCatalog.
+	GetSinkCatalog(context.Context, *v1alpha1.GetSinkCatalogRequest) (*v1alpha1.GetSinkCatalogResponse, error)
+	// GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to
+	// none.
+	GetServerSinkCatalog(context.Context, *v1alpha1.GetServerSinkCatalogRequest) (*v1alpha1.GetServerSinkCatalogResponse, error)
+	// LinkServerSinkCatalog links a server to a sink catalog entry and applies the entry to the server's tools.
+	// Each tool that the entry names, with a tool hash (Tool.tool_hash) the entry reviewed, gets the entry's
+	// declaration, unless an admin declared the tool with SetToolSink: the admin's declaration wins. Such a tool
+	// also gets the entry's suggested tier when no admin set its tier; that approves its current text. Every other
+	// tool keeps the default: external-high with the server's legs, and the ask tier. The entry applies again after
+	// each sync of the server's tools. A change of the server's URL removes the link. A link to another entry
+	// first puts back what the old entry set. An unknown entry, or an entry that requires a server URL for a
+	// server at another URL, is INVALID_ARGUMENT. Audited as mcp_server.sink_catalog.link; a link to the entry the
+	// server is linked to already applies it again and writes no event.
+	LinkServerSinkCatalog(context.Context, *v1alpha1.LinkServerSinkCatalogRequest) (*v1alpha1.LinkServerSinkCatalogResponse, error)
+	// UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the
+	// default, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND
+	// when the server has no link. Audited as mcp_server.sink_catalog.unlink.
+	UnlinkServerSinkCatalog(context.Context, *v1alpha1.UnlinkServerSinkCatalogRequest) (*v1alpha1.UnlinkServerSinkCatalogResponse, error)
 	// GetAgentServers returns the servers an agent may use.
 	GetAgentServers(context.Context, *v1alpha1.GetAgentServersRequest) (*v1alpha1.GetAgentServersResponse, error)
 	// SetAgentServers replaces the servers an agent may use.
@@ -312,6 +376,28 @@ type McpServerServiceHandler interface {
 	// count toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and
 	// mcp_server.unreviewed_tools_removed once.
 	ReviewAllTools(context.Context, *v1alpha1.ReviewAllToolsRequest) (*v1alpha1.ReviewAllToolsResponse, error)
+	// GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the
+	// reviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person
+	// reviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to
+	// an entry with LinkServerSinkCatalog.
+	GetSinkCatalog(context.Context, *v1alpha1.GetSinkCatalogRequest) (*v1alpha1.GetSinkCatalogResponse, error)
+	// GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to
+	// none.
+	GetServerSinkCatalog(context.Context, *v1alpha1.GetServerSinkCatalogRequest) (*v1alpha1.GetServerSinkCatalogResponse, error)
+	// LinkServerSinkCatalog links a server to a sink catalog entry and applies the entry to the server's tools.
+	// Each tool that the entry names, with a tool hash (Tool.tool_hash) the entry reviewed, gets the entry's
+	// declaration, unless an admin declared the tool with SetToolSink: the admin's declaration wins. Such a tool
+	// also gets the entry's suggested tier when no admin set its tier; that approves its current text. Every other
+	// tool keeps the default: external-high with the server's legs, and the ask tier. The entry applies again after
+	// each sync of the server's tools. A change of the server's URL removes the link. A link to another entry
+	// first puts back what the old entry set. An unknown entry, or an entry that requires a server URL for a
+	// server at another URL, is INVALID_ARGUMENT. Audited as mcp_server.sink_catalog.link; a link to the entry the
+	// server is linked to already applies it again and writes no event.
+	LinkServerSinkCatalog(context.Context, *v1alpha1.LinkServerSinkCatalogRequest) (*v1alpha1.LinkServerSinkCatalogResponse, error)
+	// UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the
+	// default, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND
+	// when the server has no link. Audited as mcp_server.sink_catalog.unlink.
+	UnlinkServerSinkCatalog(context.Context, *v1alpha1.UnlinkServerSinkCatalogRequest) (*v1alpha1.UnlinkServerSinkCatalogResponse, error)
 	// GetAgentServers returns the servers an agent may use.
 	GetAgentServers(context.Context, *v1alpha1.GetAgentServersRequest) (*v1alpha1.GetAgentServersResponse, error)
 	// SetAgentServers replaces the servers an agent may use.
@@ -355,6 +441,10 @@ func RegisterMcpServerServiceHandler(server *connect.Server, svc McpServerServic
 		connect.Method{Spec: mcpServerServiceSetToolSinkSpec(), Handler: adapter.setToolSink},
 		connect.Method{Spec: mcpServerServiceAcknowledgeToolReviewSpec(), Handler: adapter.acknowledgeToolReview},
 		connect.Method{Spec: mcpServerServiceReviewAllToolsSpec(), Handler: adapter.reviewAllTools},
+		connect.Method{Spec: mcpServerServiceGetSinkCatalogSpec(), Handler: adapter.getSinkCatalog},
+		connect.Method{Spec: mcpServerServiceGetServerSinkCatalogSpec(), Handler: adapter.getServerSinkCatalog},
+		connect.Method{Spec: mcpServerServiceLinkServerSinkCatalogSpec(), Handler: adapter.linkServerSinkCatalog},
+		connect.Method{Spec: mcpServerServiceUnlinkServerSinkCatalogSpec(), Handler: adapter.unlinkServerSinkCatalog},
 		connect.Method{Spec: mcpServerServiceGetAgentServersSpec(), Handler: adapter.getAgentServers},
 		connect.Method{Spec: mcpServerServiceSetAgentServersSpec(), Handler: adapter.setAgentServers},
 		connect.Method{Spec: mcpServerServiceStartSignInSpec(), Handler: adapter.startSignIn},
@@ -409,6 +499,22 @@ func (UnimplementedMcpServerServiceHandler) AcknowledgeToolReview(context.Contex
 
 func (UnimplementedMcpServerServiceHandler) ReviewAllTools(context.Context, *v1alpha1.ReviewAllToolsRequest) (*v1alpha1.ReviewAllToolsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.ReviewAllTools is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) GetSinkCatalog(context.Context, *v1alpha1.GetSinkCatalogRequest) (*v1alpha1.GetSinkCatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.GetSinkCatalog is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) GetServerSinkCatalog(context.Context, *v1alpha1.GetServerSinkCatalogRequest) (*v1alpha1.GetServerSinkCatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.GetServerSinkCatalog is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) LinkServerSinkCatalog(context.Context, *v1alpha1.LinkServerSinkCatalogRequest) (*v1alpha1.LinkServerSinkCatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.LinkServerSinkCatalog is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) UnlinkServerSinkCatalog(context.Context, *v1alpha1.UnlinkServerSinkCatalogRequest) (*v1alpha1.UnlinkServerSinkCatalogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.UnlinkServerSinkCatalog is not implemented")
 }
 
 func (UnimplementedMcpServerServiceHandler) GetAgentServers(context.Context, *v1alpha1.GetAgentServersRequest) (*v1alpha1.GetAgentServersResponse, error) {
@@ -522,6 +628,38 @@ func (c *mcpServerServiceClient) AcknowledgeToolReview(ctx context.Context, req 
 func (c *mcpServerServiceClient) ReviewAllTools(ctx context.Context, req *v1alpha1.ReviewAllToolsRequest) (*v1alpha1.ReviewAllToolsResponse, error) {
 	var res v1alpha1.ReviewAllToolsResponse
 	if err := c.client.CallUnary(ctx, mcpServerServiceReviewAllToolsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) GetSinkCatalog(ctx context.Context, req *v1alpha1.GetSinkCatalogRequest) (*v1alpha1.GetSinkCatalogResponse, error) {
+	var res v1alpha1.GetSinkCatalogResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceGetSinkCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) GetServerSinkCatalog(ctx context.Context, req *v1alpha1.GetServerSinkCatalogRequest) (*v1alpha1.GetServerSinkCatalogResponse, error) {
+	var res v1alpha1.GetServerSinkCatalogResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceGetServerSinkCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) LinkServerSinkCatalog(ctx context.Context, req *v1alpha1.LinkServerSinkCatalogRequest) (*v1alpha1.LinkServerSinkCatalogResponse, error) {
+	var res v1alpha1.LinkServerSinkCatalogResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceLinkServerSinkCatalogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) UnlinkServerSinkCatalog(ctx context.Context, req *v1alpha1.UnlinkServerSinkCatalogRequest) (*v1alpha1.UnlinkServerSinkCatalogResponse, error) {
+	var res v1alpha1.UnlinkServerSinkCatalogResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceUnlinkServerSinkCatalogSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -703,6 +841,54 @@ func (h mcpServerServiceHandler) reviewAllTools(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.ReviewAllTools(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) getSinkCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.GetSinkCatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetSinkCatalog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) getServerSinkCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.GetServerSinkCatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetServerSinkCatalog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) linkServerSinkCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.LinkServerSinkCatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.LinkServerSinkCatalog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) unlinkServerSinkCatalog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.UnlinkServerSinkCatalogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UnlinkServerSinkCatalog(ctx, &req)
 	if err != nil {
 		return err
 	}

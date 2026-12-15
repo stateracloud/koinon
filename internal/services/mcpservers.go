@@ -67,7 +67,7 @@ func mcpToolProto(t mcpservers.Tool) *mcpserverv1alpha1.Tool {
 		LastSeenAt: timestamppb.New(t.LastSeenAt), TierSetBy: t.TierSetBy, TierSetAt: optTime(t.TierSetAt),
 		RequiresTwoApprovers: t.RequiresTwoApprovers, ContentHash: t.ContentHash, Unavailable: t.Unavailable,
 		DescriptionOriginalLength: int64(t.DescriptionOriginalLength), DescriptionCapped: t.DescriptionCapped, DescriptionCleaned: t.DescriptionCleaned,
-		ToolHash: t.ToolHash, ToolJson: string(t.ToolJSON), ApprovedHash: t.ApprovedHash,
+		ToolHash: t.ToolHash, ToolJson: string(t.ToolJSON), ApprovedHash: t.ApprovedHash, SinkSource: t.SinkSource,
 		Sink: &mcpserverv1alpha1.ToolSink{
 			SinkClass: string(t.Sink.Class), Derivation: string(t.Sink.Derivation), AddressArgs: append([]string{}, t.Sink.AddressArgs...),
 			ResultUntrustedInput: t.Sink.ResultUntrustedInput, ResultPrivateData: t.Sink.ResultPrivateData,

@@ -163,7 +163,8 @@ func (s *Service) SetDataClass(ctx context.Context, org pgtype.UUID, actor audit
 			Before: map[string]any{"name": cur.Name, "kind": before.Kind, "dataClass": before.Legs, "codeHostConnectionId": before.CodeHostConnection},
 			After:  map[string]any{"name": out.Name, "kind": after.Kind, "dataClass": after.Legs, "codeHostConnectionId": after.CodeHostConnection},
 		})
-		return nil
+		// A linked sink catalog entry adds the server's legs to its own (ADR 0092 amendment 2026-12-14).
+		return s.applyCatalogAfterSync(ctx, q, b, org, out)
 	})
 	if err != nil {
 		return Server{}, mapErr(err)

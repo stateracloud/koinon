@@ -254,6 +254,10 @@ var _ = Describe("the responses format (#1824)", func() {
 		Entry("type null and no role", `[{"type":null,"id":"rs_0"}]`),
 		Entry("the type key twice, the reference first", `[{"type":"item_reference","type":"message","role":"user","content":"hi","id":"msg_0"}]`),
 		Entry("the type key twice, both kept types", `[{"type":"message","type":"message","role":"user","content":"hi"}]`),
+		Entry("the type key three times, a function call last",
+			`[{"type":"message","type":"message","type":"function_call","call_id":"call_0","name":"read","arguments":"{}"}]`),
+		Entry("the type key five times, a function call last",
+			`[{"type":"message","type":"message","type":"message","type":"message","type":"function_call","call_id":"call_0","name":"read","arguments":"{}"}]`),
 		Entry("a role key in other casing", `[{"id":"rs_1","Role":"user"}]`),
 		Entry("role null", `[{"id":"rs_1","role":null}]`),
 		Entry("a role that is not a string", `[{"id":"rs_1","role":1}]`),
@@ -484,6 +488,22 @@ var _ = Describe("the responses format (#1824)", func() {
 		Expect(json.Unmarshal(upstreamCalls()[0].body["tools"], &tools)).To(Succeed())
 		Expect(tools).To(Equal([]struct{ Name string }{{"custom"}, {"untyped"}}))
 	})
+
+	// A null tools value is an empty list: the upstream gets an empty tools list.
+	DescribeTable("sends a null tools value as an empty list",
+		func(ctx SpecContext, path, body string) {
+			if path == "/v1/messages" {
+				answer = `{"type":"message","content":[],"usage":{"input_tokens":1,"output_tokens":1}}`
+			}
+			url, material := serve(ctx)
+			status, _ := post(ctx, url, material, path, body)
+			Expect(status).To(Equal(http.StatusOK))
+			Expect(upstreamCalls()).To(HaveLen(1))
+			Expect(upstreamCalls()[0].body).To(HaveKeyWithValue("tools", json.RawMessage(`[]`)))
+		},
+		Entry("messages", "/v1/messages", `{"model":"claude-x","max_tokens":8,"messages":[],"tools":null}`),
+		Entry("responses", "/v1/responses", `{"model":"gpt-6-astra","input":"hi","tools":null}`),
+	)
 
 	It("records max_output_tokens as the request's output limit", func(ctx SpecContext) {
 		url, material := serve(ctx)

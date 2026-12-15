@@ -9,6 +9,7 @@ import { RequireAdmin } from '@/components/require-admin'
 import { ServerClass } from '@/components/server-class'
 import { ServerForm } from '@/components/server-form'
 import { ServerSignIn } from '@/components/server-sign-in'
+import { ServerSinkCatalog } from '@/components/server-sink-catalog'
 import { HealthBadge, isNotServed, ServerStateBadges, ToolRow, ToolsWaiting } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
@@ -154,6 +155,11 @@ function ServerContent() {
         <OutwardSwitch kind={OutwardTargetKind.MCP_SERVER} targetId={s.id} subject={`server ${s.name}`} disabled={s.adminDisabled} />
       </Section>
       {!s.removed && <ServerClass key={`${s.kind}/${s.dataClass.join()}`} server={s} actions={actions} />}
+      {!s.removed && (
+        <Section title="Sink catalog">
+          <ServerSinkCatalog server={s} orgId={orgId} actions={actions} />
+        </Section>
+      )}
       {/* Without the tool list, "No tools yet" would be wrong: the error above says why it is missing. */}
       {!tools.error && <ToolsSection server={s} tools={list} actions={actions} onRefused={feedback.setError} />}
     </>
