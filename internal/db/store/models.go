@@ -2535,6 +2535,14 @@ type McpServer struct {
 	UnreviewedToolsCappedAt pgtype.Timestamptz
 }
 
+type McpServerSinkCatalog struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+	Entry    string
+	LinkedBy string
+	LinkedAt pgtype.Timestamptz
+}
+
 type McpSignIn struct {
 	OrgID           pgtype.UUID
 	ID              pgtype.UUID
@@ -2622,6 +2630,7 @@ type McpTool struct {
 	ApprovedJson              []byte
 	ApprovedHash              pgtype.Text
 	ApprovedAt                pgtype.Timestamptz
+	DeclarationSource         pgtype.Text
 }
 
 type Model struct {

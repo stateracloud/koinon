@@ -3,17 +3,17 @@ status: accepted
 date: 2026-11-03
 area: security-audit
 tags: [leak-guard, models, approvals, prompt-caching]
-amends: ["0091"]
+amends: ["0057", "0091"]
 relates: ["0023", "0041", "0042", "0056", "0068", "0072", "0081", "0084"]
 ---
 # 0092. Leak guard judge: rules, then a cheap judge model, then a person
 
-- Status: Accepted (decisions by procoduck, 2026-11-03)
+- Status: Accepted (decisions by procoduck, 2026-11-03); amended 2026-12-14 (#1065: a reviewed sink catalog of known MCP servers' tools; [below](0092-leak-guard-judge-model.md#amendment-2026-12-14-1065-a-reviewed-sink-catalog))
 - Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, models, approvals, prompt-caching
-- Amends: [0091](0091-leak-guard-by-destination.md) (decision 5: the both-legs `external-high` approval becomes rules, judge, person; decision 8: the guarantee wording)
+- Amends: [0091](0091-leak-guard-by-destination.md) (decision 5: the both-legs `external-high` approval becomes rules, judge, person; decision 8: the guarantee wording; amendment 2026-12-14: decisions 2 and 5, the sink catalog), [0057](0057-mcp-servers.md) (amendment 2026-12-14: amendment 2026-10-24 item 6, a catalog sets a tier)
 - Relates to: [0042](0042-ask-tier-park-and-execute.md) (approvals), [0084](0084-leak-guard.md) (the 5 s backstop, failClosed), [0068](0068-prompt-caching-always-on.md) (prompt caching), [0023](0023-observability-and-audit.md) (metrics and audit), [0041](0041-koinon-spend-ledger-and-budget-stops.md) and [0081](0081-run-limits.md) (the run's USD ledger), [0056](0056-model-providers-pricing-and-budgets-per-org.md) (providers and prices), [0072](0072-agent-model-run-now-echo-check.md) (calls Koinon makes itself)
 - Issue: old issue 630, part of #51; built by #116; measured by #70
 
@@ -311,3 +311,145 @@ failClosed, inside the gateway's processor timeout (ADR 0084, ADR 0091).
 - procoduck's decision, 2026-11-03: old issue 630
 - Issues #51, old issue 349, old issue 351, #70, old issue 630, #116; PR old issue 628
 - ADRs [0091](0091-leak-guard-by-destination.md), [0084](0084-leak-guard.md), [0042](0042-ask-tier-park-and-execute.md), [0068](0068-prompt-caching-always-on.md), [0023](0023-observability-and-audit.md), [0041](0041-koinon-spend-ledger-and-budget-stops.md), [0081](0081-run-limits.md), [0072](0072-agent-model-run-now-echo-check.md)
+
+## Amendment (2026-12-14, #1065): a reviewed sink catalog
+
+- Status: Accepted. The design is the maintainer decision of 2026-11-19 on #1065, and the form of an
+  amendment to this ADR is the maintainer decision of 2026-12-07 on #1065. Decision 3, the key of
+  an entry, is the maintainer decision of 2026-12-14, recorded on #1065.
+- Amends: [0091](0091-leak-guard-by-destination.md) (decision 2: who sets a declaration, and the
+  hash that a catalog declaration is checked against; decision 5: what Koinon ships) and
+  [0057](0057-mcp-servers.md) (amendment 2026-10-24, item 6: who sets a tier)
+
+### Context
+
+ADR 0091 decision 2 makes an admin declare each tool of each MCP server. Until a tool is declared,
+it is `external-high` with the server's legs, so a session that reads it holds both legs and its
+calls go to the approval branch of decision 5. The shipped templates use the tools of known
+servers: `web-researcher` and `lcm-upgrader` use the search and page-read tools of mcp-searxng, and
+`finops-analyst` uses the query tools of a metrics server such as prometheus-mcp-server. Each org
+declares the same tools by hand. Issue #1065 asks for a reviewed list that Koinon ships.
+
+### Decision
+
+1. **A catalog built into the binary.** `internal/sinkcatalog/catalog.yaml` is embedded in
+   koinon-api and is versioned with each release. It changes only through a reviewed pull request,
+   as the default price list does (`pricing/default.yaml`, ADR 0056).
+2. **What an entry holds.** A catalog id, a title, the source of the server's code, the releases
+   that were reviewed (each with its recorded `tools/list` response in
+   `internal/sinkcatalog/toollists/`), the server config the entry requires (exact URLs; none for
+   the first entries), and per tool: its name, its reviewed hashes, a full ADR 0091 declaration
+   (sink class, address arguments, both result legs) and a suggested tier, `ask` or `auto`.
+3. **Keyed by the pin hash (maintainer decision of 2026-12-14, recorded on #1065).** A reviewed
+   hash is the tool's pin hash (`mcptoolpin`, the `tool_hash` of #1132 that the gateway pins, ADR
+   0091 amendment 2026-11-19). It covers every member the model sees: name, title, description,
+   annotations, input and output schema. A version number is not a key. The reasons for the pin
+   hash, not the ADR 0057 content hash, which covers only the description and the input schema:
+   - When the pin of an approved tool changes, the tool sync already puts an admin's declaration
+     back to the default. A catalog declaration follows the same rule.
+   - An entry sets result legs, and the output schema describes the results.
+   - A change of an annotation asks for a new review.
+
+   The code selects the key in one place (`catalogKey` and `listedCatalogKey` in
+   `internal/mcpservers`).
+   A hash is never written by hand: `hack/cmd/sinkcatalog hash` computes it from a recorded list
+   with the functions the sync uses, and the package test fails when a reviewed hash comes from no
+   recorded list.
+4. **An admin links a server once.** An admin links one server to one entry
+   (`PUT /admin/v1/mcp-servers/{id}/sink-catalog`). The link is audited
+   (`mcp_server.sink_catalog.link`, and `mcp_server.sink_catalog.unlink` for its removal). An entry
+   that requires a URL cannot be linked to a server at another URL. A change of the server's URL
+   removes the link, audited with the reason `url_changed`.
+5. **Match.** A tool of a linked server matches when the entry names it and its current pin hash is
+   one of the entry's reviewed hashes. A matching tool that no admin declared gets the entry's
+   declaration (audited as `mcp_tool.declaration.catalog`). The entry's result legs only add legs:
+   a leg that an admin set on the server's data class stays. A server with both legs has the
+   default reading, and the entry's legs apply as they are.
+   The tool gets the entry's tier only when its declaration came from the catalog, no admin set its
+   tier and it does not require two approvers. The tier approves its current text as an admin's tier
+   does, and is set by `koinon (sink catalog)`.
+   Koinon applies the entry when the server is linked, after each sync of its tools, and after a
+   change of the server's data class or of a tool's two-approver rule.
+6. **No match keeps the default.** A tool that does not match keeps `external-high`, the server's
+   legs and the `ask` tier. This applies to a name that the entry does not list and to a hash that
+   the entry did not review. A tool whose text changes goes back to the default declaration and to
+   `ask` (the ADR 0057 rule). When the catalog approved its old text, the tool keeps that approved
+   text and waits for a new review, as a changed tool that an admin approved does. It stays out of
+   the tool list, also on a server that shows unreviewed tools. The entry applies again only when
+   the new text has a reviewed hash.
+7. **An admin's declaration wins.** The catalog does not change a declaration that an admin set
+   (`mcp_tools.declaration_source = 'admin'`) or a tier that an admin set. When an admin declares
+   a tool, a tier that the catalog set goes. Unlinking, a change of the server's URL and a tool that
+   no longer matches put each declaration that the catalog set back to the default. They put each
+   tier that the catalog set back to what the tool had before the link: `ask`, no approved text,
+   unreviewed. A tool that no longer matches because its text changed is the exception: it keeps
+   the approved text until a new review (decision 6). Only unlinking and a change of the server's
+   URL take that approval back. When an admin approves the new text, the approval is the admin's,
+   and the catalog does not take it back. Each change is audited.
+8. **A server's hints never set a class.** The catalog does not read `readOnlyHint` or any other
+   annotation of a server. They are only part of the hashed text.
+9. **Catalogued reads may be `auto`.** An entry may suggest `auto` only for a tool that sends at
+   most a small payload in an address or query, which the guard bounds: a fixed class `none`,
+   `internal` or `external-low`, or the `fetch` derivation. The catalog parser refuses `auto` on
+   any other tool.
+10. **The first entries.** They come from servers that the shipped templates already use and whose
+    tool lists can be recorded from sources that the repository pins (`test/fixtures/rt1`):
+    - `mcp-searxng` 2.9.0: `searxng_web_search` is `external-low`, and `web_url_read` is derived by
+      `fetch` from its `url` argument. Their results carry untrusted input and no private data.
+      Both are `auto`. `searxng_search_suggestions` and `searxng_instance_info` are not reviewed and
+      keep the default.
+    - `prometheus-mcp-server` 1.6.2: all six tools are `none`. Their results carry private data and
+      no untrusted input. All are `auto`.
+11. **Upkeep.** `hack/cmd/sinkcatalog check` checks the catalog against the recorded lists, and
+    `hack/cmd/sinkcatalog diff -entry ID FILE` compares a new upstream list with an entry and exits
+    1 when a catalogued tool's hash is not reviewed. A scheduled job that records the upstream lists
+    and opens an issue on a change is a follow-up (#1929). Linking in the console and in the
+    Connect API is a follow-up too (#1930).
+
+### Changes to ADR 0091 and ADR 0057
+
+- ADR 0091 decision 2: a declaration is set by an admin or by a linked catalog entry. An admin's
+  declaration wins. An admin's declaration is checked against the content hash that the admin read.
+  A catalog declaration applies only while the tool's pin hash is one that the entry reviewed.
+- ADR 0091 decision 5: Koinon ships the sink catalog. With their servers linked to it, the shipped
+  templates reach the approval branch only through tools that are neither declared nor catalogued.
+  The templates test checks this.
+- ADR 0057 amendment 2026-10-24, item 6: a tool starts in the `ask` tier until an admin sets its
+  tier or a linked catalog entry sets the entry's tier for its reviewed text.
+
+### Alternatives considered
+
+- **Key on the version of the server.** A version does not say what text the model reads. A server
+  can publish other text under one version, and its text can depend on its config. Rejected.
+- **Key on the ADR 0057 content hash.** It covers the description and the input schema only, not the
+  title, the annotations or the output schema. Rejected: the pin hash covers all of them.
+- **Apply the catalog without a link.** The catalog cannot know that a server is the server that it
+  names. A person who links it says so, and the audit records who. Rejected.
+- **Read the server's hints.** A server sets its own hints. Rejected (decision 8).
+
+### Prior art
+
+- Docker MCP Registry keeps a reviewed entry per server, pinned to a source commit, and a scheduled
+  workflow opens a pull request when the upstream changes:
+  `docker/mcp-registry@7acac061940d9b3d6bbfc7dd26b1e9c2ee17b15c`,
+  `servers/github-official/server.yaml`
+  and `.github/workflows/update-pins.yaml`.
+- Docker MCP Gateway identifies a catalog by the digest of its content:
+  `docker/mcp-gateway@4b5180c5ba8e1b456c53b36b7f90f17964131a16`, `pkg/catalog_next/catalog.go`.
+- The Go command keeps reviewed content hashes in the repository and refuses a module whose hash
+  differs: `golang/go@8b66a5f5102d116d51deb9fcf0619e908ec192ac`,
+  `src/cmd/go/internal/modfetch/fetch.go` (`checkModSum`).
+- VS Code's allowed extensions list is keyed by id and version, not by content:
+  `microsoft/vscode@d27811d4dd8ae1d3feaedf61a55dc062b43ff3f5`,
+  `src/vs/platform/extensionManagement/common/allowedExtensionsService.ts`. Koinon keys by content
+  (alternative 1).
+
+### Consequences
+
+- An admin links a known server once, and the catalogued read tools of a shipped template reach no
+  approval. The fake-model spec in `internal/mcpguard` and the templates test show this.
+- A server release that changes the text of a tool puts that tool back to the default until a
+  Koinon release reviews the new hash, or an admin declares it.
+- A catalog-set `auto` tier approves a tool's text that no admin of the org read. The person who
+  reviewed the catalog change read it, and the entry applies only to that exact text.
+- One more read of the server's tools for each sync of a linked server.

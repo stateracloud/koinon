@@ -997,6 +997,28 @@ var isolationCases = map[string]isolationCase{
 			return c.mcps.ReviewAllTools(ctx, &mcpserverv1alpha1.ReviewAllToolsRequest{OrgId: org, ServerId: f.mcpServer, Tools: []*mcpserverv1alpha1.ToolReview{{Tool: f.mcpTool}}})
 		},
 	},
+	// The sink catalog is the same for every org; the call still needs the org's admin role (#1930).
+	mcpserverv1alpha1connect.McpServerServiceGetSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.mcps.GetSinkCatalog(ctx, &mcpserverv1alpha1.GetSinkCatalogRequest{OrgId: org})
+		},
+		ownOrgOK: true,
+	},
+	mcpserverv1alpha1connect.McpServerServiceGetServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.GetServerSinkCatalog(ctx, &mcpserverv1alpha1.GetServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceLinkServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.LinkServerSinkCatalog(ctx, &mcpserverv1alpha1.LinkServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer, Entry: "prometheus-mcp-server"})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceUnlinkServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.UnlinkServerSinkCatalog(ctx, &mcpserverv1alpha1.UnlinkServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceStartSignInProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.mcps.StartSignIn(ctx, &mcpserverv1alpha1.StartSignInRequest{OrgId: org, ServerId: f.mcpServer})

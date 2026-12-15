@@ -446,6 +446,7 @@ type Querier interface {
 	DeleteLeakGuardSession(ctx context.Context, arg DeleteLeakGuardSessionParams) error
 	DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthClientParams) (DeleteMCPOAuthClientRow, error)
 	DeleteMCPServer(ctx context.Context, arg DeleteMCPServerParams) (int64, error)
+	DeleteMCPServerSinkCatalog(ctx context.Context, arg DeleteMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
 	DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFlowParams) error
 	DeleteModel(ctx context.Context, arg DeleteModelParams) (int64, error)
 	// The rows nobody reads any more: expired ones (the command gave up or died), whether answered or not.
@@ -696,6 +697,7 @@ type Querier interface {
 	// The client that a replace changes, locked until the change commits (#1827).
 	GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
+	GetMCPServerSinkCatalog(ctx context.Context, arg GetMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
 	// The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 	// of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
 	// through the store functions.
@@ -1187,6 +1189,7 @@ type Querier interface {
 	// @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 	ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error)
 	ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([]ListMCPOAuthClientsRow, error)
+	ListMCPServerSinkCatalogs(ctx context.Context, orgID pgtype.UUID) ([]McpServerSinkCatalog, error)
 	ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpServer, error)
 	// The servers whose code-host connection is the one being deleted, locked so the delete can audit the
 	// unlink the foreign key (ON DELETE SET NULL) is about to do.
@@ -1787,6 +1790,15 @@ type Querier interface {
 	// row lock, so that no enqueue slips in between the check and the write) and passes the result as
 	// @superseded; the index is the backstop.
 	RequeueRun(ctx context.Context, arg RequeueRunParams) (Run, error)
+	// A tool whose declaration came from the catalog and that no longer matches the entry (or whose
+	// server was unlinked) goes back to the default. No row when the catalog did not set it.
+	ResetMCPToolCatalogDeclaration(ctx context.Context, arg ResetMCPToolCatalogDeclarationParams) (McpTool, error)
+	// A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
+	// before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
+	// a changed tool (an approved text and a current text, and they differ) keeps the mark, the mark's
+	// time and the approved text: the rule "A text change" in docs/dev/sink-catalog.md. Any other tool
+	// goes back to unreviewed. A tier an admin set is not touched: no row.
+	ResetMCPToolCatalogTier(ctx context.Context, arg ResetMCPToolCatalogTierParams) (McpTool, error)
 	// The server's URL changed: every tool of it goes back to the default declaration. Returns the tools
 	// whose declaration was not the default already, with what they had, so the caller can audit each.
 	ResetMCPToolDeclarations(ctx context.Context, arg ResetMCPToolDeclarationsParams) ([]ResetMCPToolDeclarationsRow, error)
@@ -1931,7 +1943,13 @@ type Querier interface {
 	// What the server exposes (ADR 0084 decision 8). Allowed for every source: a declared server's
 	// Secret does not carry it, and UpdateDeclaredMCPServer leaves it alone.
 	SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDataClassParams) (McpServer, error)
-	// What a tool's calls send and where (ADR 0091 decision 2). Allowed for every source.
+	// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
+	// admin declared the tool: the admin's declaration wins.
+	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)
+	// What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
+	// every source. The sink catalog does not write over it. The caller applies the catalog again in the
+	// same transaction (mcpservers.SetToolDeclaration): a tier the catalog set goes back to ask, with no
+	// approved text. A changed tool follows the text-change rule (docs/dev/sink-catalog.md).
 	SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDeclarationParams) (McpTool, error)
 	SetMCPToolTier(ctx context.Context, arg SetMCPToolTierParams) (McpTool, error)
 	SetMCPToolTwoApprovers(ctx context.Context, arg SetMCPToolTwoApproversParams) (McpTool, error)
@@ -2152,6 +2170,7 @@ type Querier interface {
 	// Grants the roles of every mapping that matches one of the user's groups,
 	// in orgs whose identity mode uses the IdP.
 	UpsertGroupMemberships(ctx context.Context, arg UpsertGroupMembershipsParams) error
+	UpsertMCPServerSinkCatalog(ctx context.Context, arg UpsertMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
 	UpsertOpenRouterCatalog(ctx context.Context, arg UpsertOpenRouterCatalogParams) error
 	UpsertOpenRouterLimitValue(ctx context.Context, arg UpsertOpenRouterLimitValueParams) error
 	// Display fields apply at once. The fetched limits are stored but are not effective (see
