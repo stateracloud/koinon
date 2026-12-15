@@ -56,4 +56,9 @@ const (
 	// LogFieldServiceTier is the service tier an openai provider reported for the response (ADR 0069,
 	// amendment of 2026-12-11), absent when there is none. The ledger prices it.
 	LogFieldServiceTier = "koinon.service_tier"
+	// LogFieldDuration is the time of the call in whole milliseconds, from its arrival at the gateway to the end of
+	// its answer; LogFieldTTFT is the time from its arrival to the first bytes of a streamed answer (#1839). A time
+	// below a millisecond is sent as 1. Each is absent when the gateway recorded none.
+	LogFieldDuration = "koinon.duration_ms"
+	LogFieldTTFT     = "koinon.ttft_ms"
 )

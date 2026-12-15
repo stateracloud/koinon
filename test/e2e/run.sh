@@ -46,7 +46,7 @@
 #   (the bisect); a pull request's, a push's and the merge queue's run leave it out (the quickstart pass always filters the label out). A red pass fails the script
 #   after the escape and backup steps, unless STORIES_ADVISORY=1 (the schedule event sets it): then the script
 #   exits as the other steps say, prints a warning and writes $OUT/stories-red, which the workflow turns into the
-#   job output that starts hack/e2e-bisect.sh. A dispatch with stories=true (the bisect) is not advisory. Its reports are
+#   job output `stories` that the `stories issue` job reports (#1926). A dispatch with stories=true is not advisory. Its reports are
 #   $OUT/stories-junit.xml and $OUT/stories-report.json, its log $OUT/stories.log.
 #   SUITE=go also writes $OUT/junit.xml and $OUT/report.json (Ginkgo's JUnit and JSON reports); CI uploads $OUT.
 #   UPGRADE_FROM=<release tag> (SUITE=go, for example v0.1.0-rc.27) runs the N-1 to N upgrade e2e instead of the quickstart: it
@@ -147,6 +147,7 @@ e1_env=(env "PATH=$OUT/bin:$PATH" "E1_WORKDIR=$OUT/quickstart" "E1_FILE=$root/te
 e1() { "${e1_env[@]}" "$root/hack/docs-e1.sh" run "$1"; }
 
 pids=()
+followers=()
 status=1
 summary=()
 step() { echo "== $(date -u +%H:%M:%SZ) $*"; ts=$(date +%s); }
@@ -161,11 +162,12 @@ diagnostics() {
   mkdir -p "$d"
   "${K[@]}" get pods -A -o wide >"$d/pods.txt" 2>&1 || true
   "${K[@]}" get events -A --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
-  for c in api reconciler agentd gateway; do
+  for c in api reconciler agentd; do
     "${K[@]}" -n "$NS" logs "deploy/koinon-$c" --all-containers --tail=-1 >"$d/koinon-$c.log" 2>&1 || true
   done
   # koinon-mcp-gateway runs two replicas at least, and a request can reach any of them: every pod's log,
-  # each line prefixed with its pod.
+  # each line prefixed with its pod. These are the pods that run now. The log of each gateway pod since the Helm
+  # install, also of a pod that a later step replaced, is in $OUT/pod-logs (kind/follow-logs.sh, #1792).
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=mcp-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-mcp-gateway.log" 2>&1 || true
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
@@ -193,6 +195,8 @@ diagnostics() {
 
 cleanup() {
   for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  # A log follower stops its follows on TERM and exits: wait, so the pod logs are whole before diagnostics.
+  for p in ${followers[@]+"${followers[@]}"}; do wait "$p" 2>/dev/null || true; done
   # The image build has children (ko, go, docker): stop its whole process group, not only the bash.
   if [[ -n ${build_pid:-} ]]; then kill -- "-$build_pid" 2>/dev/null || true; fi
   if [[ $status -ne 0 ]]; then diagnostics; fi
@@ -255,6 +259,12 @@ digest=$(OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" harness | tail 
 # what it deploys. The suite starts its containers with its own entrypoint and needs no cluster.
 step "Substrate: harness contract suite against the overlay image ($IMAGE_REPO/sandbox-substrate:e2e)"
 (cd "$root" && KOINON_HARNESS_IMAGE_OPENCODE="$IMAGE_REPO/sandbox-substrate:e2e" make harness-suite)
+# The actors of this run get the overlay with the e2e package clients on top (pip, uv and curl; #1748), so the agent
+# environment story runs the real clients through the gateway. The contract suite above ran on the overlay alone: the
+# clients are a test layer, never part of a harness image.
+step "e2e package clients on the overlay (kind/images.sh clients)"
+digest=$(CLUSTER="$CLUSTER" "$here/kind/images.sh" clients "$IMAGE_REPO/sandbox-substrate:e2e" | tail -n1)
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the e2e client layer (got '$digest')" >&2; exit 1; }
 # The CIDR of the docker network "kind" (the kind registry's range): the image cache needs an egress rule for it. The network
 # exists only after kind/up.sh, so the values file is written again here with the range filled in.
 KIND_CIDR=$(docker network inspect kind --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/' | head -n1 || true)
@@ -274,7 +284,7 @@ for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e
 done
 step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
 "${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
-done_step "Substrate: harness overlay pushed, koinon-api substrate install --platform kind (gvisor)"
+done_step "Substrate: harness overlay and its e2e client layer pushed, koinon-api substrate install --platform kind (gvisor)"
 
 step "fakes ($FAKES)"
 # The fake MCP server serves HTTPS (ADR 0120: a credential goes only over HTTPS). One throw-away CA and
@@ -365,6 +375,15 @@ T0=$(date +%s)
 e1 install
 done_step "helm install --wait"
 
+# Follow the log of each gateway pod for the rest of the run, one file a pod in $OUT/pod-logs (#1792): a later step
+# can replace a pod, and diagnostics() reads only the pods that run at the end. The egress listener is in
+# koinon-mcp-gateway.
+for c in mcp-gateway model-gateway; do
+  KUBECTL="${K[*]}" "$here/kind/follow-logs.sh" "$OUT/pod-logs" "$NS" "app.kubernetes.io/component=$c" "koinon-$c" &
+  pids+=($!)
+  followers+=($!)
+done
+
 "${e1_env[@]}" "$root/hack/docs-e1.sh" run open >"$OUT/pf-api.log" 2>&1 &
 pids+=($!)
 "${K[@]}" -n "$FAKES" port-forward svc/fakegithub "$GH_PORT:8080" >"$OUT/pf-fakegithub.log" 2>&1 &
@@ -383,7 +402,10 @@ case "$SUITE" in
 go)
   # The new admin password is named here so the quickstart pass and the stories pass agree on it, in either order.
   new_password="${KOINON_E2E_NEW_PASSWORD:-e2e-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')}"
-  # driver <label filter> <junit file> <json file> <log file> <go test timeout>: one pass of the Ginkgo driver.
+  # driver <label filter> <junit file> <json file> <log file> <go test timeout> [<ginkgo suite timeout>]: one pass of
+  # the Ginkgo driver. Give the suite timeout a little below the go test timeout where the JUnit report must
+  # survive a hang: Ginkgo then stops the suite itself and writes its reports; go test's own timeout kills the
+  # process before Ginkgo writes them.
   # Worst cases (the job limit in e2e-kind.yml is 75 minutes on the schedule and on stories=true): set-up and image
   # builds about 10, quickstart pass 30, stories pass 15, backup and restore 5 (with
   # its restore specs), tear-down 5: 73 minutes. The stories pass measured about 4 minutes on kind (limit 15, about 3 times). Keep the sum below that limit when you change one of them.
@@ -405,7 +427,7 @@ go)
     CLUSTER="$CLUSTER" \
     KOINON_E2E_T0="$T0" \
     KOINON_E2E_REPORT="$OUT/quickstart-timings.md" \
-      bash -c 'cd "$1/test/e2e" && exec "$2" -test.timeout "$6" -ginkgo.v -ginkgo.junit-report="$4" -ginkgo.json-report="$5" -ginkgo.label-filter="$3"' _ "$root" "$OUT/bin/e2e.test" "$1" "$2" "$3" "$5" 2>&1 | tee "$4"
+      bash -c 'cd "$1/test/e2e" && exec "$2" -test.timeout "$6" ${7:+-ginkgo.timeout="$7"} -ginkgo.v -ginkgo.junit-report="$4" -ginkgo.json-report="$5" -ginkgo.label-filter="$3"' _ "$root" "$OUT/bin/e2e.test" "$1" "$2" "$3" "$5" "${6:-}" 2>&1 | tee "$4"
   }
   # The quickstart pass leaves out the stories (label stories): they are not part of the queue's or a pull
   # request's run. The restore specs (label restore) run inside backup-restore.sh. SUITE_LABEL, when set, is the
@@ -415,9 +437,13 @@ go)
   done_step "Quickstart driver"
   # The run-1 story suite (issue 992) is a second pass against the same install, before the escape and
   # backup steps change it. A red stories pass does not stop those steps; it fails the script at the end.
+  # The stories run on after a red story (ContinueOnFailure, #1926), so a slow red night can reach the limit: the
+  # suite timeout (13m) ends it before go test's (15m), and stories-junit.xml still names the red stories. The 2
+  # minutes between them hold Ginkgo's cleanup after the timeout: the interrupted node and each cleanup node after it
+  # (a story's DeferCleanup calls) get the default grace period of 30 s, so up to 4 of them, then the report.
   if [[ ${STORIES:-0} == 1 && -z ${SUITE_LABEL:-} ]]; then
     step "run-1 story suite (go test ./test/e2e, label stories)"
-    if ! driver stories "$OUT/stories-junit.xml" "$OUT/stories-report.json" "$OUT/stories.log" 15m; then
+    if ! driver stories "$OUT/stories-junit.xml" "$OUT/stories-report.json" "$OUT/stories.log" 15m 13m; then
       if [[ ${STORIES_ADVISORY:-0} == 1 ]]; then
         echo "::warning::the run-1 story suite is red (advisory: the quickstart result is not changed); see stories.log"
         : >"$OUT/stories-red"
@@ -428,8 +454,9 @@ go)
         stories_failed=1
       fi
     else
-      # The workflow uploads this marker as the artifact `stories-green`: hack/e2e-bisect.sh reads it to find
-      # the newest nightly whose stories passed.
+      # The workflow uploads this marker as the artifact `stories-green` (a manual bisect of a story regression,
+      # STORIES_RED=1, reads it to find the newest nightly whose stories passed; CI no longer sets that: #1926) and
+      # in `stories-result` (the `stories issue` job closes the stories-red issue on it).
       : >"$OUT/stories-green"
     fi
     done_step "Run-1 story suite"

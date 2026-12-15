@@ -35,7 +35,7 @@ func imageName(ref string) string {
 	return name
 }
 
-// envWithoutTestingTag drops the `testing` build tag from GOFLAGS (hack/go-test.sh sets
+// envWithoutTestingTag drops the `testing` build tag from GOFLAGS (`gates go-test` sets
 // GOFLAGS=-tags=testing for test binaries, #576) and keeps every other flag and tag. The images
 // are what a release build produces, and the tag makes kopia derive keys insecurely.
 func envWithoutTestingTag(env []string) []string {

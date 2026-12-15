@@ -5,6 +5,7 @@ import { TaskState } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { type AgentActivity, agentActivityLabels, couldNotFinishLabel, taskStatusLabel } from '@/lib/agent-status'
 import { agentStatusLabel } from '@/lib/labels'
 import type { TokenStatus } from '@/lib/providers'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 // ADR 0126 section 3. A badge is a tinted fill with a dot and the name as text: colour is never the only signal.
@@ -90,4 +91,25 @@ const tokenLabels: Record<TokenStatus, string> = { active: 'Active', expired: 'E
 /** TokenStatusBadge shows an API token's status: Active (green), Expired (hollow) or Revoked (red). */
 export function TokenStatusBadge({ status }: { status: TokenStatus }) {
   return <Pill tone={tokenTones[status]} label={tokenLabels[status]} testId="status-badge" />
+}
+
+/** unrestrictedNetworkHint is the warning of the Unrestricted network badge (ADR 0113 decision 6). */
+export const unrestrictedNetworkHint = "Koinon's egress controls do not protect this agent"
+
+/**
+ * UnrestrictedNetworkBadge marks an agent that the server marks as unrestrictedNetwork (ADR 0113 decision 6, ADR 0129
+ * decision 9): its effective level is unrestricted, or an active * is in effect. The agent can send data to any host. The
+ * badge takes keyboard focus, so its warning shows on focus as on hover.
+ */
+export function UnrestrictedNetworkBadge() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} aria-description={unrestrictedNetworkHint} className="focus-visible:ring-ring/50 w-fit rounded-full outline-none focus-visible:ring-[3px]">
+          <Pill tone="attention" label="Unrestricted network" testId="unrestricted-network-badge" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{unrestrictedNetworkHint}</TooltipContent>
+    </Tooltip>
+  )
 }

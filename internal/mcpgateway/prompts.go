@@ -4,7 +4,6 @@ package mcpgateway
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -51,7 +50,7 @@ func (g *Gateway) listPrompts(ctx context.Context, agent gateway.AgentRef) *mcp.
 		return nil
 	})
 	if err != nil {
-		g.o.Logger.WarnContext(scrubCtx(ctx, agent), "prompts/list: target skipped", "target", t.Name, "error", errKind(err))
+		g.o.Logger.WarnContext(scrubCtx(ctx, agent), "prompts/list: target skipped", "target", t.Name, "error_kind", errKind(err))
 		return out
 	}
 	if found != nil {
@@ -80,7 +79,7 @@ func (g *Gateway) getPrompt(ctx context.Context, agent gateway.AgentRef, p *mcp.
 		return err
 	})
 	if err != nil {
-		g.o.Logger.WarnContext(scrubCtx(ctx, agent), "prompts/get: target failed", "target", t.Name, "error", errKind(err))
+		g.o.Logger.WarnContext(scrubCtx(ctx, agent), "prompts/get: target failed", "target", t.Name, "error_kind", errKind(err))
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "the prompt is not available"}
 	}
 	// Text messages only, scrubbed with the values of the agent's org.
@@ -107,8 +106,7 @@ func (g *Gateway) onTarget(ctx context.Context, t gateway.MCPTarget, agent gatew
 		if lastErr == nil {
 			return nil
 		}
-		var je *jsonrpc.Error
-		if ctx.Err() != nil || errors.As(lastErr, &je) {
+		if ctx.Err() != nil || targetRPCError(lastErr) {
 			break // the target answered, or the caller gave up: the session is not at fault
 		}
 		g.evict(u)

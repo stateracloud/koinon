@@ -7,8 +7,10 @@
 // "*" or an exact host gives, and with the URL policy that refuses internal addresses.
 //
 //	GET /page                       a text page that holds PageMarker
-//	GET /simple/                    a PEP 503 root index with one project
+//	GET /simple/                    a root index with one project
 //	GET /simple/koinon-e2e-hello/   the project page: one absolute https link to the wheel on -host
+//	                                (both as PEP 503 HTML, or as the PEP 691 JSON form with the PEP 700
+//	                                upload time when the Accept header asks for it, as pip and uv do)
 //	GET /files/<wheel>              a pure-Python wheel; its module holds WheelMarker
 //	GET /_fake/requests             every request so far: method, path, and whether it carried an
 //	                                Authorization or actor token header (never the header's value)
@@ -23,12 +25,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"html"
 	"log/slog"
 	"net/http"
 	"os"
@@ -72,7 +72,6 @@ func main() {
 		slog.Error("koinon-fakepublic: build the wheel", "err", err)
 		os.Exit(1)
 	}
-	sum := sha256.Sum256(wheel)
 
 	var mu sync.Mutex
 	var log []seen
@@ -81,21 +80,7 @@ func main() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = fmt.Fprintln(w, PageMarker)
 	})
-	mux.HandleFunc("GET /simple/{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "<!DOCTYPE html>\n<html><body><a href=\"/simple/%s/\">%s</a></body></html>\n", project, project)
-	})
-	projectPage := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		link := "https://" + *host + "/files/" + wheelName + "#sha256=" + hex.EncodeToString(sum[:])
-		_, _ = fmt.Fprintf(w, "<!DOCTYPE html>\n<html><body><a href=\"%s\">%s</a></body></html>\n", html.EscapeString(link), wheelName)
-	}
-	mux.HandleFunc("GET /simple/"+project+"/{$}", projectPage)
-	mux.HandleFunc("GET /simple/"+project, projectPage)
-	mux.HandleFunc("GET /files/"+wheelName, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write(wheel)
-	})
+	registerIndex(mux, *host, wheel)
 	mux.HandleFunc("GET /_fake/requests", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()

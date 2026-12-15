@@ -2,12 +2,21 @@
 
 package modelgateway
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/stateracloud/koinon/internal/modelformat"
+)
 
 // Metrics are the model path's counters. Labels come from fixed sets only (ADR 0023): never an org,
 // agent, key, model or run ID.
 type Metrics struct {
-	Requests *prometheus.CounterVec // by result
+	Requests *prometheus.CounterVec // by result and provider type
+	// Refusals counts the requests that the gateway refused itself, by reason (issue #1840). Each is also a
+	// request with the result refused.
+	Refusals *prometheus.CounterVec
 	Config   *prometheus.CounterVec // by reason
 	KeyEcho  *prometheus.CounterVec // by answer: a response that carried the provider key (#1332)
 	// ActorKeys counts the requests that an actor JWT identifies, by the key they are charged to
@@ -28,12 +37,35 @@ type Metrics struct {
 	// AnswersUnbuffered counts the answers that passed through as they came because the byte budget had no room to
 	// hold them, by answer: a JSON answer, or a stream event.
 	AnswersUnbuffered *prometheus.CounterVec
+	// RequestDuration is the time of a model call from its arrival at the gateway to the end of its answer (to the
+	// head of an error answer), by result and provider type (#1839). Only a call that the gateway sent to a
+	// provider has one: a refusal of the gateway has none.
+	RequestDuration *prometheus.HistogramVec
+	// UpstreamDuration is the time of the same call from the moment the gateway sends it to the provider, by result
+	// and provider type. The difference to RequestDuration is the gateway's own time before the send.
+	UpstreamDuration *prometheus.HistogramVec
+	// TimeToFirstToken is the time from the arrival of a streamed call to the first bytes of its answer's body from
+	// the provider (the client can get them a little later: the gateway holds back a partial event), by
+	// provider type and format. An answer that is not a stream has none.
+	TimeToFirstToken *prometheus.HistogramVec
 }
+
+// DurationBuckets are the bounds of RequestDuration and UpstreamDuration, in seconds: the OTel GenAI buckets of
+// gen_ai.client.operation.duration and gen_ai.server.request.duration, with 120, 300 and 600 added, because a model
+// call may last up to MaxStream (600 s). The bounds assume the default: with a longer --max-stream, a longer
+// call counts in the +Inf bucket only.
+var DurationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
+
+// TTFTBuckets are the bounds of TimeToFirstToken, in seconds: the OTel GenAI buckets of
+// gen_ai.server.time_to_first_token, with 30, 60 and 120 added for a model that thinks before its first token.
+var TTFTBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120}
 
 // Results of a request, the label values of Requests.
 const (
-	resOK       = "ok"
-	resRefused  = "refused"
+	resOK      = "ok"
+	resRefused = "refused"
+	// resUpstream: the provider failed after the connection and before its answer's head: a reset, an EOF, or no
+	// head in time (issue #1840 split the other causes out).
 	resUpstream = "upstream_error"
 	resFailed   = "failed" // a stream cut or an error event
 	resCanceled = "canceled"
@@ -42,7 +74,68 @@ const (
 	resUnavailable = "provider_unavailable"
 	// resBusy: a cap of the gateway copy was full (#1836); the provider was not called.
 	resBusy = "busy"
+	// The provider answered with an error status: 429, another 4xx, or 5xx (also a status below 200).
+	resProvider429 = "provider_429"
+	resProvider4xx = "provider_4xx"
+	resProvider5xx = "provider_5xx"
+	// resRedirect: the provider answered with a redirect, which the gateway never follows.
+	resRedirect = "provider_redirect"
+	// resConnect: the gateway could not connect to the provider: a refused or timed-out dial, a DNS failure, a
+	// refusal of the URL policy or a failed TLS handshake. The log line names which (failkind).
+	resConnect = "connect_error"
+	// resGateway: a fault of the gateway itself, such as a provider key that it cannot read. The provider was
+	// not called.
+	resGateway = "gateway_error"
 )
+
+// results is every result, so each series exists from the start.
+var results = []string{
+	resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable, resBusy,
+	resProvider429, resProvider4xx, resProvider5xx, resRedirect, resConnect, resGateway,
+}
+
+// Provider types, the label values of Requests. The type of a provider entry is open text, so a type that is not
+// a known one is "other"; a request refused before its provider is known is "none".
+const (
+	ptypeNone  = "none"
+	ptypeOther = "other"
+)
+
+var providerTypes = []string{modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter, ptypeOther, ptypeNone}
+
+// providerType is the label value of a provider entry's type.
+func providerType(t string) string {
+	switch t {
+	case modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter:
+		return t
+	}
+	return ptypeOther
+}
+
+// Reasons of a refusal, the label values of Refusals. The set is fixed (ADR 0023).
+const (
+	refDraining      = "draining"
+	refKeyElsewhere  = "key_in_other_header"
+	refNoKey         = "no_key"
+	refActorToken    = "actor_token"
+	refNoAgentKey    = "no_agent_key"
+	refUnknownKey    = "unknown_key"
+	refNoRoute       = "no_route"
+	refMethod        = "method"
+	refTooLarge      = "body_too_large"
+	refNotJSON       = "not_json"
+	refModelNotFound = "model_not_found"
+	refField         = "field_not_allowed"
+	refRequestRule   = "request_rule"
+	refRewrite       = "rewrite"
+	// refBodyTimeout: the request body was not read whole before its deadline (#1836). It is not final.
+	refBodyTimeout = "body_timeout"
+)
+
+var refusalReasons = []string{
+	refDraining, refKeyElsewhere, refNoKey, refActorToken, refNoAgentKey, refUnknownKey, refNoRoute, refMethod,
+	refTooLarge, refNotJSON, refModelNotFound, refField, refRequestRule, refRewrite, refBodyTimeout,
+}
 
 // Why a breaker opened, the label values of BreakerOpens.
 const (
@@ -68,8 +161,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_gateway_model_requests_total",
-			Help: "Model requests by result.",
-		}, []string{"result"}),
+			Help: "Model requests by result and provider type (none: refused before the provider was known).",
+		}, []string{"result", "provider_type"}),
+		Refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_model_refusals_total",
+			Help: "Model requests that koinon-gateway refused itself, by reason.",
+		}, []string{"reason"}),
 		Config: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_gateway_model_config_dropped_total",
 			Help: "Model config entries left out of the applied config, by reason.",
@@ -106,9 +203,29 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_model_answers_unbuffered_total",
 			Help: "Model answers that passed through as they came because the byte budget had no room to hold them, by answer: json or event.",
 		}, []string{"answer"}),
+		RequestDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "koinon_gateway_model_request_duration_seconds",
+			Help:    "Time of the model calls that went to a provider, from their arrival at the gateway to the end of the answer, by result and provider type.",
+			Buckets: DurationBuckets,
+		}, []string{"result", "provider_type"}),
+		UpstreamDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "koinon_gateway_model_upstream_duration_seconds",
+			Help:    "Time of the model calls from their send to the provider to the end of the answer, by result and provider type.",
+			Buckets: DurationBuckets,
+		}, []string{"result", "provider_type"}),
+		TimeToFirstToken: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "koinon_gateway_model_time_to_first_token_seconds",
+			Help:    "Time of the streamed model calls from their arrival at the gateway to the first bytes of the answer's body from the provider, by provider type and format.",
+			Buckets: TTFTBuckets,
+		}, []string{"provider_type", "format"}),
 	}
-	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable, resBusy} {
-		m.Requests.WithLabelValues(r)
+	for _, r := range results {
+		for _, t := range providerTypes {
+			m.Requests.WithLabelValues(r, t)
+		}
+	}
+	for _, r := range refusalReasons {
+		m.Refusals.WithLabelValues(r)
 	}
 	for _, r := range []string{"base_url", "format", "price"} {
 		m.Config.WithLabelValues(r)
@@ -129,16 +246,45 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		m.AnswersUnbuffered.WithLabelValues(a)
 	}
 	if reg != nil {
-		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen, m.CallsInFlight,
-			m.BytesInFlight, m.CallsRefusedBusy, m.AnswersUnbuffered)
+		reg.MustRegister(m.Requests, m.Refusals, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen,
+			m.CallsInFlight, m.BytesInFlight, m.CallsRefusedBusy, m.AnswersUnbuffered,
+			m.RequestDuration, m.UpstreamDuration, m.TimeToFirstToken)
 	}
 	return m
 }
 
-func (m *Metrics) request(result string) {
+func (m *Metrics) request(result, ptype string) {
 	if m != nil {
-		m.Requests.WithLabelValues(result).Inc()
+		m.Requests.WithLabelValues(result, ptype).Inc()
 	}
+}
+
+func (m *Metrics) refusal(reason string) {
+	if m != nil {
+		m.Refusals.WithLabelValues(reason).Inc()
+	}
+}
+
+// latency observes the times of a call that went to a provider. ttft is 0 for an answer that is not a stream, or
+// a stream whose body gave no bytes.
+func (m *Metrics) latency(result, ptype string, format modelformat.Format, total, upstream, ttft time.Duration) {
+	if m == nil {
+		return
+	}
+	m.RequestDuration.WithLabelValues(result, ptype).Observe(total.Seconds())
+	m.UpstreamDuration.WithLabelValues(result, ptype).Observe(upstream.Seconds())
+	if ttft > 0 {
+		m.TimeToFirstToken.WithLabelValues(ptype, formatLabel(format)).Observe(ttft.Seconds())
+	}
+}
+
+// formatLabel is the label value of a format: one of the known formats, or "other".
+func formatLabel(f modelformat.Format) string {
+	switch f {
+	case modelformat.OpenAI, modelformat.Anthropic, modelformat.Responses:
+		return string(f)
+	}
+	return ptypeOther
 }
 
 func (m *Metrics) dropped(reason string) {

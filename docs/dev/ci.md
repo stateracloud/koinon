@@ -10,16 +10,15 @@ describes how the jobs work today. `go tool cirules ci-rules-check` (job `script
 
 ## Go test suites
 
-`go tool gates go-test` (`hack/cmd/gates`) is what `make test`, `make test-go` and the `go-test` job run. It is the Go
-form of `hack/go-test.sh` (ADR 0118, group port #1687): same arguments (`--list`, packages), environment, report
-files and exit codes. `go tool gates preflight` runs it for the `go` gate (#1688), so `go tool gates lane` does too;
-`hack/go-test-test.sh` and `hack/go-test-host-test.sh` run their checks against both forms and fail when they
-differ; #1690 deletes the bash form. `go tool`, not `go run`: the exit code 3 must reach the caller. The run: the
+`go tool gates go-test` (`hack/cmd/gates`) is what `make test`, `make test-go` and the `go-test` job run. It replaced
+the bash test wrapper (ADR 0118, group port #1687; deleted in #1690, see "Old script names" below): arguments
+(`--list`, packages), environment, report files and exit codes are the same. `go tool gates preflight` runs it for the
+`go` gate (#1688), so `go tool gates lane` does too; `hack/go-test-test.sh` and `hack/go-test-host-test.sh` test it.
+`go tool`, not `go run`: the exit code 3 must reach the caller. The run: the
 agentd, api, durable, checkpoint and compat suites under
 Ginkgo `-p` (one shared Postgres server per run, a template-copied database per process, see
 `internal/testing/pgtest`), the rest under `go test` (Postgres tests need Docker; they skip without
-it). A new suite joins the parallel list (`parallelSuites` in `hack/cmd/gates/gotest.go` and `PARALLEL_SUITES` in
-`hack/go-test.sh`, while both exist) once it shares no database, fixed port or
+it). A new suite joins the parallel list (`parallelSuites` in `hack/cmd/gates/gotest.go`) once it shares no database, fixed port or
 fixed path between processes. `hack/testverdict` reports a skipped suite as SKIPPED (not PASS) and
 fails one that did not run (NOT RUN); the run exits 3 when an expected requirement
 (docker, git, helm) was missing. `make test-chart-smoke` also expects `volumecopy`, the chart smoke suite's check that a file copied into a pod volume is readable, with its group, from a second container (a runtime that does not copy into a volume leaves it empty, #1242). A plain `func TestX` that passes in a Ginkgo package counts as a run
@@ -41,7 +40,7 @@ starts the next part. The rules are in the comment of `hack/cmd/gates/gotest.go`
 ### No test result reuse (#682)
 
 Every Go test runs every time, locally and in CI. Serial Ginkgo suites and plain packages run with
-`-count=1`, so `go-test` never prints `(cached)`. Parallel Ginkgo suites (`PARALLEL_SUITES`) run through
+`-count=1`, so `go-test` never prints `(cached)`. Parallel Ginkgo suites (`parallelSuites`) run through
 `ginkgo -p`, which never uses Go's test result cache. Issue #682 removed the old reuse of test results on
 pull requests (#43): the `go-testres-` cache, `hack/go-test-cacheable.sh` and `hack/ci-stamp-mtime.sh`.
 Reason: issue #682 (decision D4): these steps cost CI time and give little value.
@@ -64,10 +63,9 @@ the same session and no `TESTCONTAINERS_RYUK_DISABLED`; a Go spec checks that pg
 
 A Mac that sleeps in the middle of a run stalls Docker and its port forwards, and every suite that
 shares the run's Postgres times out together (2026-11-11: 64 of 125 suites, 10186 s). The host guards
-guard against that: `hack/cmd/gates/host.go` in the Go form (`make test`), the functions of
-`hack/go-test-host.sh` in the bash form (sourced by `hack/go-test.sh`, so the bash form `hack/preflight.sh`
-gets them). `hack/go-test-host-test.sh` tests each guard of both forms offline with
-stubs for `uname`, `pmset`, `docker` and `caffeinate` (the Go form through `gates go-test-host <guard>`).
+guard against that: `hack/cmd/gates/host.go` (`make test`). `hack/go-test-host-test.sh` tests each guard offline with
+stubs for `uname`, `pmset`, `docker` and `caffeinate` (through `gates go-test-host <guard>`); the slot takeover race
+and the release of a slot are Go specs in `hack/cmd/gates/host_test.go`.
 
 - **Keep awake.** On macOS the run holds `caffeinate -i -s -w <pid of the run>`: it ends with the run, with no timer to
   run out. `-s` works on AC power only; on battery the script warns. Other systems: nothing happens.
@@ -230,8 +228,12 @@ a standard runner has no KVM, ADR 0119 D10). `SUITE=web` (`make test-e2e-web`) a
 
 - `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
 - `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
-  `<registry>/<cluster>/sandbox-substrate:e2e`; its digest goes into `values.yaml` (Substrate runs only an image pinned by
-  digest, #1192).
+  `<registry>/<cluster>/sandbox-substrate:e2e`. The harness contract suite runs against it.
+- `kind/images.sh clients` adds the e2e package clients (pip, uv and curl, pinned in `kind/clients/Dockerfile`) on that
+  overlay and pushes the result as `sandbox-substrate:e2e-clients`. Its digest goes into `values.yaml` (Substrate runs only
+  an image pinned by digest, #1192), so the agent environment story runs the real clients (#1748). It builds on the
+  default builder, which reads the overlay from the local daemon. The build reaches `files.pythonhosted.org` for the
+  pip and uv wheels and `ghcr.io` for the pinned `harness-base-fetch` image, the source of curl; it makes no apt call.
 - run.sh runs the quickstart's `substrate-install` block (`koinon-api substrate install --platform kind`).
   `kind/substrate.sh tools` gives the block its variables and a `koinon-api` wrapper that adds `--sandbox-classes
   gvisor`. The source is a clone at the pinned commit (`SUBSTRATE_SOURCE`, else a shallow fetch into
@@ -295,10 +297,19 @@ the run-1 story suite, `test/e2e/stories_test.go` (label `stories`, issue #992),
 same install: user stories through the generated Connect clients with the fake model (an agent from a template by UUID,
 an MCP tool in tier `ask`, a question to the task's creator, `CancelRun` mid-turn and the resume, trace settings, org
 settings), each server rule a step that fails when the rule goes. A pull request and the merge queue never run it
-(the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and sets the `quickstart` job output
-`stories_red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
-`stories_red` starts the `bisect` job, and `go tool releasegate bisect` finds the merge that did it (it dispatches with
-`stories: true`, where the suite is blocking so the candidate run reads pass or fail). The job limit is 60 minutes on
+(the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and
+writes the marker `stories-red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
+The `stories issue` job (#1926, `go tool releasegate stories-issue`) runs after the quickstart on every nightly run of
+main. A red pass opens one issue with the label `stories-red`, or comments on the open one. The issue names the run,
+the head commit, the failed specs (from `stories-junit.xml`) and the count of red nights in its title. The first green
+pass closes the issue. The count lives in the open issue's title: if a person closes the issue while the stories are
+still red, the next red night opens a new issue at 1 red night. The job reads the verdict from the files of the
+`stories-result` artifact (`releasegate stories-issue` decides, and its tests cover each case). One job runs at a time
+(a concurrency group), and a re-run of a night writes nothing. The job is `continue-on-error` and has only `contents: read` and `issues: write`. A red story pass
+does not start the `bisect` job, so it never opens or comments on an `e2e-regression` issue. A dispatch with
+`stories: true` and `stories_issue_dry_run: true` prints the issue and writes nothing. The suite is `ContinueOnFailure`:
+a red story does not skip the stories after it. Its Ginkgo suite timeout (13 minutes) is below the go test timeout (15), so
+a hang still leaves a report. The job limit is 60 minutes on
 the schedule and on that dispatch (estimate, not yet measured; 35 otherwise). It calls no paid model (ADR 0025, amended 2026-11-14).
 
 Guide examples that need no cluster live in `test/docs-examples/*.e1`. `hack/docs-examples.sh` (CI job
@@ -447,8 +458,7 @@ migrate Job lacked) passed every package test and failed only in a full install.
 
 ## The local gate command
 
-`go tool gates lane [<base>]` (base defaults to `origin/main`; the Go form of `hack/lane-gates.sh` and
-`hack/gate-state-lib.sh`, #1689, which stay until the bash form is deleted) runs the gates your change touches and
+`go tool gates lane [<base>]` (base defaults to `origin/main`; it replaced the bash form, #1689, deleted in #1690, see "Old script names" below) runs the gates your change touches and
 blocks until it has a verdict: the gates of `go tool gates preflight` that the diff selects, plus the heavy
 CI jobs `changes ci` turns on for it (`chartsmoke`, `harnesses`, `escape`, each from its
 `lane` line in `hack/paths.rules`; the e2e is not part of it, see [testing layers](#testing-layers)). It needs Docker for the container gates and nothing
@@ -472,7 +482,7 @@ test failure next to such a line stays `fail`. The `generate` and `web` gates ne
 crash of `preflight --list` or `changes ci`, or an empty gate list, exits 1, and a CI job with no
 local gate is `notrun`. Agents run this one command instead of polling logs. `hack/lane-gates-test.sh` is
 its offline self-test (stubbed gates, run by the `scripts` job; escape cases put stub helm/go on PATH so it runs without the host tools).
-It runs every case against both forms and fails when their exit codes or lines differ (ADR 0118 parity test).
+It runs every case against the Go tool (the bash form it was compared with is deleted, #1690).
 
 **Parallel gates, one lock per gate, verdict reuse (#990).** `gates lane` runs its gates in
 parallel, `LANE_GATES_JOBS` at a time (default 4; `1` is the old one-after-the-other). Its lines come out in plan order
@@ -482,7 +492,7 @@ other, when the other gates are done. Preflight keeps one pid file per gate
 (`<log directory>/preflight.<gate>.pid`): a second run of the same gate in a worktree is refused (exit
 2, `already in progress`, reported as `fail`), runs of different gates are not, and `--stop` stops every
 run of the worktree. A gate whose inputs are unchanged since its last green run is not run again
-(`hack/gate-reuse-lib.sh`): the inputs are read from the working tree (so an uncommitted edit counts),
+(`hack/cmd/gates/reuse.go`): the inputs are read from the working tree (so an uncommitted edit counts),
 plus the merge base and the gate scripts. The fingerprint holds each file's path, mode and content, and a tombstone for a tracked file deleted from disk.
 Rule: every job or gate that compiles or runs Go code (`go`, `chartsmoke`, `harnesses`, `escape`, `fuzz`, `tidy`,
 `generate`, and any other make job that runs `go test` or `go build`) fingerprints the whole tree, because a
@@ -505,8 +515,8 @@ adr-lint-test 42 s, doc-meta-lint 13 s, doc-meta-lint-test 21 s, with the same o
 Verdict reuse does not help a first run, these two changes do.
 
 The harness suite has one timeout, `-timeout 30m`, in `make harness-suite`; `make test-harnesses`
-(images, then the suite) and the `harnesses` job of `ci.yml` both call it, and `hack/paths-test.sh`
-fails when the target loses the flag or the job stops calling it (Go's default of 10 minutes
+(images, then the suite) and the `harnesses` job of `ci.yml` both call it, and the specs in
+`hack/internal/pathrules/repo_test.go` fail when the target loses the flag or the job stops calling it (Go's default of 10 minutes
 failed the compaction spec for time, #980).
 
 **Getting the verdict without blocking (#654).** A lane that must hand back cannot wait on a run, and a
@@ -519,7 +529,7 @@ looks once); call it again after a 75. A run that vanished without an exit code 
 **Tool state in the sandbox (#1296).** A lane runs `gates lane` in the Claude Code sandbox, which
 lets a process write only to the worktree, `$TMPDIR` and the `allowWrite` entries of the settings. The
 tools under the gates wrote state outside those paths, so a sandboxed run got `operation not permitted`
-in place of a verdict. `hack/cmd/gates/state.go` (bash form: `hack/gate-state-lib.sh`) now gives each tool a path the sandbox allows, and a
+in place of a verdict. `hack/cmd/gates/state.go` now gives each tool a path the sandbox allows, and a
 value that is already set (CI, your shell) wins:
 
 - `BUILDX_CONFIG` is `<gate log directory>/state/buildx`: a copy, made again each run, of the builder
@@ -572,7 +582,7 @@ The `go-race-serial` and `go-race-parallel` jobs (parts of the required `go` che
 issue 572) run `ginkgo -race` on the packages with real concurrency: `internal/reconciler`,
 `internal/ledger` and `hack/cmd/gates` (the run, the signal and the child waits of `gates go-test`,
 #1687) with one process, `internal/agentd` and `internal/durable` with `-p` (the same parallel
-suites as `hack/go-test.sh`). Before issue 44 only the reconciler ran with `-race`; `go-test` still
+suites as `gates go-test`). Before issue 44 only the reconciler ran with `-race`; `go-test` still
 runs without it, because the race build is several times slower. Add a package here when it starts
 goroutines or shares state behind a lock; `hack/go-test-test.sh` checks the list. A reported race is
 fixed, never suppressed. Run it locally with `go tool ginkgo -race ./internal/<pkg>/` (Docker for the
@@ -600,7 +610,7 @@ with scrypt (N=65536) on every open, and a Backup, Restore or Verify opens the r
 times (connect, open; a new repository also initialises and sets its policy). Scrypt is a tight loop
 over memory, which the race detector slows about 8x: 2 s for a one-byte Verify, 20 s for a seed, on a
 laptop; more on a runner. A longer window would have hidden that. Test binaries build with the `testing`
-tag instead (`GOFLAGS=-tags=testing`, set by `hack/go-test.sh`, the `go-race-parallel` job and the `warm-caches` test compile): kopia's own unit tests do the same (its Makefile, `unit-tests`), and the tag
+tag instead (`GOFLAGS=-tags=testing`, set by `gates go-test`, the `go-race-parallel` job and the `warm-caches` test compile): kopia's own unit tests do the same (its Makefile, `unit-tests`), and the tag
 makes new repositories use kopia's instant, insecure key derivation. The seed specs of `internal/agentd`
 went from 24 to 35 s each to 2 to 4 s, the whole seed Describe from 44 s to 8 s. The tag is for tests:
 `make build-go` refuses it in `GO_TAGS`, and no release build uses it. `internal/agentd` refuses to
@@ -629,16 +639,14 @@ success, so every required check still reports.
 One source, `hack/paths.rules`. Which paths turn on which job or gate is data, in one file, `hack/paths.rules`, read through
 `hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
 `--admin` guards of `hack/pr-merge.sh`, the go-test check of `hack/release-gate.sh`), and through
-`hack/paths-lib.sh` by `hack/ci-changes.sh` (the same answers as `changes ci`, see "Go port" below), `hack/preflight.sh` (which gates run, and the `scripts` gate) and `hack/lane-gates.sh` (the
-`lane` lines: which local gate stands for a CI job; its Go form `gates lane` reads them through `hack/internal/pathrules`). The file's header defines the kinds of line;
+by `hack/cmd/gates` (`gates preflight`: which gates run, and the `scripts` gate; `gates lane`: the `lane` lines, which local gate stands for a CI job). The file's header defines the kinds of line;
 the comment above each rule says why it exists. `changes ci` adds the `go list` build
 graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' build graph. Change a rule in
 that file and nowhere else.
 
 - **Fail closed.** `job go .` matches every path; `except go` names what cannot affect the Go jobs
   (Markdown, `docs/`, `web/`, `.github/`, top-level `hack/*.sh`,
-  `hack/chart-check.d/`), and `keep go` brings back the scripts the Go jobs run (`go-test.sh`,
-  `golangci-lint.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
+  `hack/chart-check.d/`), and `keep go` brings back the scripts the Go jobs run (`golangci-lint.sh`, `record-compat-fixtures.sh`, `harness-tag.sh`) and every
   `.go` file. A path no rule mentions runs the Go jobs. The script tests (`hack/*-test.sh`) run in
   the `scripts` job, so a shell-only change runs them and not go-test. go-tidy and go-lint have their
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
@@ -650,7 +658,7 @@ that file and nowhere else.
   files, `CONTRIBUTING.md`, `docs/agents/agents-md.md` and `hack/README.md`. A normal ADR or research change runs no `scripts` job.
 - **govulncheck (`go-vuln`, #579 part 2).** A pull request that changes `go.mod` or `go.sum` (rule `job vuln`),
   the check itself (`hack/govulncheck.sh`, `govulncheck.yml`, `hack/versions.env`) or an `everything` path
-  (`ci.yml`, the Makefile, the setup-go-cache action, `hack/paths.rules`, `hack/paths-lib.sh`) runs
+  (`ci.yml`, the Makefile, the setup-go-cache action, `hack/paths.rules`) runs
   `hack/govulncheck.sh`, and so does a push to main, except one whose heavy jobs are switched off because a queue run already tested the same tree (`changes skip-heavy`; then `go-vuln` is skipped with the rest); any other pull request skips the job. The nested modules
   under `hack/spike/` are not scanned. The rule does not see new reachability from a code change (a `.go` change
   that starts to call a vulnerable symbol of a module already required, or of the standard library) nor a new advisory:
@@ -666,15 +674,15 @@ that file and nowhere else.
   the same script on `main`, because a new advisory needs no code change. The preflight gate `vuln` runs it
   locally and needs the network; the Go standard library counts, so a finding in `net/http` is fixed by raising
   the `go` line of `go.mod`. Test: `hack/govulncheck-test.sh` (exit codes, pin, no retry), `hack/ci-go-gate-test.sh`
-  (the gate), `hack/ci-changes-test.sh` and `hack/paths-test.sh` (the path rule).
+  (the gate), `hack/ci-changes-test.sh` and the specs of `hack/internal/pathrules/repo_test.go` (the path rule).
 - **Fuzzing (`fuzz`, #684).** Advisory (`hack/ci-required.txt`), not part of the `go` gate. A change of a
   package whose input is untrusted text (`internal/leakguard`, `internal/mcpsanitize`, `internal/tracing/scrub`;
   path rule `job fuzz`) or of `hack/go-fuzz.sh` runs every fuzz target of those packages for 20 s each
   (`FUZZTIME`). The targets are found by name, so a new `FuzzX` in one of them joins without a CI change. A
   failing input is uploaded as `fuzz-inputs`; commit it under the package's `testdata/fuzz/` with the fix,
   so it runs as a seed in every `go-test` run. The preflight gate `fuzz` runs the same script.
-- **Everything.** `ci.yml`, `hack/cmd/changes/`, `ci-changes.sh`, the rules and
-  their readers (`hack/paths-lib.sh`, `hack/internal/pathrules/`), the Makefile, `go.mod` and `go.sum` turn every job on.
+- **Everything.** `ci.yml`, `hack/cmd/changes/`, the rules and
+  their reader (`hack/internal/pathrules/`), the Makefile, `go.mod` and `go.sum` turn every job on.
 - **Chart smoke.** The suite renders the chart and builds each `cmd/koinon-*` with `go build` and no
   tags. `changes ci` derives the Go packages those commands and the suite import (`go list`,
   like harnesses). The seed in `hack/paths.rules` covers what the graph cannot name: `charts/`,
@@ -685,16 +693,18 @@ that file and nowhere else.
   checks`, `lint-shell` and `scripts` jobs, `hack/tmp-safety-test.sh` included. Each line starts with
   `inputs=<path>,<path>/,...` (its script, what it sources or reads; a trailing `/` is a directory) or
   `inputs=guard` (a check of the whole tree or of the commit range: it always runs). The gate runs a
-  line only when a changed file is one of its inputs, four at a time. `hack/paths-test.sh` fails on a
+  line only when a changed file is one of its inputs, four at a time. The specs of `hack/internal/pathrules/repo_test.go` fail on a
   line without `inputs=`, on an input that does not exist, and on a repository path the script names
   that is not among its inputs (a tripwire for a script that gains a `source`; a path built from a
   variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever
   changed. A
   step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
-  `hack/paths-test.sh` fails when a `run: hack/...` step of `ci.yml` is in neither list.
-- **Tests.** `hack/paths-test.sh` (reader, jobs against `ci.yml`, example change sets through
-  `changes ci`, `ci-changes.sh` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
-  the Makefile and generator configs, each call with `ci-changes.sh` and `changes ci`, which must agree),
+  the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
+  is in neither list (a ported check is keyed on its tool and command, not on `go`).
+- **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
+  the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
+  sets through `changes ci` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
+  the Makefile and generator configs, through `changes ci`),
   `hack/changes-e2e-test.sh` (fixtures, the `ko build` line of `run.sh`, the decide step of `e2e-kind.yml`),
   `hack/changes-skip-heavy-test.sh` and `hack/changes-e2e-decide-test.sh`, and the Go tests of
   `hack/cmd/changes` and `hack/internal/pathrules`. There is no test that compares two copies of a pattern
@@ -703,24 +713,27 @@ that file and nowhere else.
   subcommands `ci`, `e2e`, `skip-heavy` and `e2e-decide`) decide what runs: the `changes`
   job of `ci.yml` builds the tool and runs `skip-heavy decide`, `ci` and `skip-heavy apply`; the `decide`
   job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --admin` runs `e2e` and `ci`;
-  `hack/e2e-bisect.sh` and the `e2e` gate of `hack/preflight.sh` run `e2e`; `hack/release-gate.sh` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
+  `hack/e2e-bisect.sh` and the `e2e` gate of `gates preflight` run `e2e`; `hack/release-gate.sh` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
   branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
   that directory), so a pull request cannot change the rule that decides whether it is tested; the
-  changed files and the `go list` build graph come from the checkout. Of the bash scripts only
-  `hack/ci-changes.sh` (with `hack/paths-lib.sh`) is left: the bash form `hack/lane-gates.sh` runs it and
-  the gate reuse hashes it, until the bash form of the local gates is deleted (`go tool gates lane` runs `changes ci`, #1689); `hack/ci-changes-test.sh`
-  and `hack/paths-test.sh` fail when it and `changes ci` disagree. The cases of the Go table test
+  changed files and the `go list` build graph come from the checkout. No bash form is left (#1690). The cases of the Go table test
   (`hack/cmd/changes/testdata/`) are the bash scripts' answers, recorded before the scripts were deleted.
 
-Old script names. ADRs 0025, 0105 and 0111 and older notes name the bash scripts. Each one is now a command
-of `hack/cmd/changes` (same input, output and exit codes):
+Old script names. ADRs 0025, 0046, 0105 and 0111 and older notes name the bash scripts. Each one is now a command
+of `hack/cmd/changes` or `hack/cmd/gates` (same input, output and exit codes):
 
 | Old script | Command now | What it decides |
 | --- | --- | --- |
-| `hack/ci-changes.sh` | `changes ci` | Which CI jobs a change turns on. The bash form stays for `hack/lane-gates.sh` (`gates lane` runs `changes ci`). |
+| `hack/ci-changes.sh` (with `hack/paths-lib.sh`) | `changes ci` (rules reader: `hack/internal/pathrules`) | Which CI jobs a change turns on. |
 | `hack/needs-e2e.sh` | `changes e2e` | Does the change need the kind e2e (exit 0 needed, 1 not needed, 2 cannot say). |
 | `hack/e2e-decide.sh` | `changes e2e-decide` | Does an `e2e-kind.yml` run need the e2e (its `decide` job). |
 | `hack/ci-skip-heavy.sh` | `changes skip-heavy` | Does a `ci` run switch its heavy jobs off (`decide`, `apply`). |
+| `hack/go-test.sh` | `go tool gates go-test` | The Go test run of CI (`make test`); `--list`, packages, report files, exit codes as before. |
+| `hack/go-test-host.sh` | `gates go-test-host <guard>` (the guards run inside `gates go-test`) | The host guards of a test run: keep awake, Docker ping and clock, host slept, slot lock. |
+| `hack/preflight.sh` | `go tool gates preflight` | The gates a change can affect, before a push (`--list`, `--only`, `--stop`, `--no-reuse`). |
+| `hack/gate-reuse-lib.sh` | `gates gate-reuse` (code in `hack/cmd/gates/reuse.go`) | Verdict reuse: log directory and fingerprint of a gate. |
+| `hack/lane-gates.sh` | `go tool gates lane` | The blocking local gate command (`--start`, `--wait`). |
+| `hack/gate-state-lib.sh` | `hack/cmd/gates/state.go` (used by `gates lane`) | Where the gate tools write their state under the sandbox. |
 
 A script that reads the exit code builds the tool (`go build -o <dir>/changes ./hack/cmd/changes`) and runs the
 binary. `go run` reports every non-zero exit as 1, so "cannot say" (2) would read as "not needed".
@@ -839,14 +852,15 @@ chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it
 not start.
 
 Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
-(#175; preflight gate `dockerfile`; the lint and its parity test run in preflight only, no CI job runs them yet). It runs hadolint, pinned in
+(#175). The `scripts` CI job runs the parity test and then the Go form with the pinned hadolint (#1940); a change to
+any Dockerfile turns that job on. Locally the preflight gate `dockerfile` runs the same two. It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,
 PASSWORD, API_KEY, ...; a `_FILE` or `_PATH` name is fine; values are gitleaks' job). An exception is
 `# dockerfile-lint: allow=digest <reason>` (or `allow=secret`) on the line above the instruction; for a
 hadolint rule, `# hadolint ignore=DLxxxx` with a reason. Without hadolint the script exits 3
-(INCOMPLETE) after the awk pass; CI sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
+(INCOMPLETE) after the awk pass; the `scripts` job sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
 Apt retries stay in `hack/apt-retries-test.sh`. `hack/dockerfile-lint-test.sh` tests the rules offline.
 
 Pinned tools and manifests from GitHub releases (shellcheck, actionlint, zizmor, hadolint, gitleaks, kind, ko, the
@@ -912,7 +926,7 @@ dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `s
 turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
 `depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
 The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
-and `hack/preflight.sh` run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
+run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
 the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
 their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
 specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
@@ -1028,7 +1042,7 @@ bump that grows the image is a visible decision.
 
 Reviewed 2026-11-09 for a public repository (#58). Rule: Koinon CI runs on GitHub-hosted runners only
 (ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (the Go form of `hack/runner-lint.sh`, #1691; `hack/runner-lint-test.sh` fails when the two differ) enforces it in the `scripts` job (required, so it
-reports on every pull request, push and merge group build); it also runs in `hack/preflight.sh` as the
+reports on every pull request, push and merge group build); it also runs in `go tool gates preflight` as the
 `runnerlint` gate (it also holds the trigger rule below). Redo this review when a workflow gains a trigger, a secret or a permission.
 
 | Workflow | Triggers that a fork can cause | Secrets and permissions | Finding |
@@ -1185,7 +1199,7 @@ The only merge method is a merge commit, and the merge queue is the single route
 is the only e2e proof. `--jump` enqueues at the front (GraphQL `enqueuePullRequest`, pinned to the
 head oid). `--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved: it
 merges with `--admin`, and opens a `break-glass` issue with the reason.
-`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `ci-changes.sh`, `paths.rules`, `paths-lib.sh`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue.
+`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `paths.rules`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue.
 An auto-merge does not need to refuse an e2e-relevant change: the queue runs the e2e. There is no claim step:
 the push to main releases the claim (`claims.yml` runs `release-merged`, ADR 0104). The route guard
 (`.github/workflows/route-guard.yml`) opens an issue for a main commit with no queue build

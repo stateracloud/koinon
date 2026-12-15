@@ -51,9 +51,10 @@ type Options struct {
 	HTTPClient *http.Client
 	// Metrics counts requests and failures with fixed label sets. Nil counts nothing.
 	Metrics *Metrics
-	// Logger gets the gateway's own log lines. They never carry bodies or keys. They carry no IDs of agents,
-	// except the warning of an actor request served on the agent's key because the State holds no key of
-	// its run: that line names the agent and the run, so an operator can find the run.
+	// Logger gets the gateway's own log lines. They never carry bodies, headers, error texts or keys. They
+	// carry no IDs of agents, except two lines: the warning of an actor request served on the agent's key
+	// because the State holds no key of its run names the agent and the run, so an operator can find the run;
+	// the line of a refused request names the agent once the key is known (issue #1840).
 	Logger *slog.Logger
 	// KeyTTL is how long a provider key file is cached. Zero means 30 seconds.
 	KeyTTL time.Duration
@@ -126,6 +127,7 @@ type Gateway struct {
 	bud  *budgets
 	brk  *breakers
 	lim  *limiter
+	refl *refusalLog
 
 	applyMu sync.Mutex // keeps the live counters and the snapshot in step
 
@@ -185,6 +187,7 @@ func New(o Options) *Gateway {
 		lim: newLimiter(o.MaxCalls, o.MaxBytes, o.Metrics), keys: map[string]cachedKey{},
 	}
 	g.snap.Store(&snapshot{})
+	g.refl = &refusalLog{logger: o.Logger, now: o.Now}
 	return g
 }
 

@@ -72,6 +72,9 @@ func SearchIndex(tools []*mcp.Tool, query string, limit int) []string {
 	return out
 }
 
+// Words gives the words that the search index takes from text: lower case, plurals folded, stop words left out.
+func Words(text string) []string { return words(text) }
+
 // SearchTools runs the search_tools handler for agent, as the served tool runs it (#1918).
 func SearchTools(ctx context.Context, g *Gateway, agent gateway.AgentRef, args json.RawMessage) (*mcp.CallToolResult, int) {
 	return g.searchTools(ctx, agent, args)

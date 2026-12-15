@@ -265,6 +265,7 @@ func (l *sweepLocks) With(ctx context.Context, agent pgtype.UUID, fn func(pgx.Tx
 // The agent environment (ADR 0129) for the external test package.
 var (
 	PackageEnv            = packageEnv
+	MinimumAgeEnv         = minimumAgeEnv
 	WithEnvironment       = withEnvironment
 	BuildGuestEnvironment = buildGuestEnvironment
 	ReplayNotice          = replayNotice

@@ -104,8 +104,12 @@ export function NetworkAccess({ level, onLevel, hosts, onHosts, presets, unrestr
                 </Button>
               ))}
           </div>
+          <p role="note" aria-label="Minimum package age" className="text-muted-foreground text-xs">
+            For each registry that the agent can reach, pip, uv and npm get a minimum package age of three days: they do not install a
+            release that is newer. This setting is advisory. The agent can change or clear it, and only a package proxy can enforce an age.
+          </p>
           {hosts.includes('*') && (
-            <p role="note" className="text-xs">
+            <p role="note" aria-label="Every host" className="text-xs">
               With <code>*</code> the agent can fetch from any public host. The leak guard cannot judge the destination of such a request.
             </p>
           )}

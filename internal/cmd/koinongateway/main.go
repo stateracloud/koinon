@@ -1151,17 +1151,23 @@ func serveHealth(life, term context.Context, addr string, held net.Listener, rea
 }
 
 // logAudit writes one structured log line per tool call. It names the agent, target, tool, outcome,
-// guard reason and credential kind, and never an argument, a result or a token (ADR 0097 decision
+// guard reason, credential kind and, for an upstream failure, the error kind, and never an argument, a result or a token (ADR 0097 decision
 // 5). It is written beside the Postgres row (pgaudit) when the gateway has a database login.
 type logAudit struct{ log *slog.Logger }
 
 func (a logAudit) Record(ctx context.Context, r mcpgateway.AuditRow) error {
-	a.log.LogAttrs(ctx, slog.LevelInfo, "mcp tool call",
+	attrs := []slog.Attr{
 		slog.String("audit", "mcp_call"),
 		slog.String("org", r.Agent.Org), slog.String("agent", r.Agent.Name),
 		slog.String("target", r.Target), slog.String("tool", r.Tool),
 		slog.String("outcome", string(r.Outcome)), slog.String("verdict", r.Verdict),
-		slog.String("credential", r.CredKind), slog.Duration("duration", r.Duration))
+		slog.String("credential", r.CredKind), slog.Duration("duration", r.Duration),
+	}
+	if r.ErrorKind != "" {
+		// Why an upstream call failed: a kind from a fixed set, never the error's text (issue #1840).
+		attrs = append(attrs, slog.String("error_kind", string(r.ErrorKind)))
+	}
+	a.log.LogAttrs(ctx, slog.LevelInfo, "mcp tool call", attrs...)
 	return nil
 }
 

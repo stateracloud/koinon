@@ -336,7 +336,7 @@ func (g *Gateway) refresh(t gateway.MCPTarget, agent gateway.AgentRef) {
 	defer cancel()
 	got, err := g.targetTools(ctx, t, agent)
 	if err != nil {
-		g.o.Logger.WarnContext(ctx, "tools/list_changed: relist failed", "target", t.Name, "error", errKind(err))
+		g.o.Logger.WarnContext(ctx, "tools/list_changed: relist failed", "target", t.Name, "error_kind", errKind(err))
 		return
 	}
 	g.vetted(ctx, t, agent, got)
@@ -358,14 +358,15 @@ func (f failClosed) checksToolLists() bool {
 }
 
 // recheck lists the target for the agent and runs the check before a call, when no check of this
-// replica is fresh. It returns false when the list could not be checked: the call is refused.
-func (g *Gateway) recheck(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef) bool {
+// replica is fresh. It returns the error of the list when the target did not answer it (the call fails as an
+// upstream failure), and false when the check withheld the list (the call is refused).
+func (g *Gateway) recheck(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef) (bool, error) {
 	lctx, cancel := context.WithTimeout(ctx, g.o.ListTimeout)
 	defer cancel()
 	got, err := g.targetTools(lctx, t, agent)
 	if err != nil {
-		return false
+		return false, err
 	}
 	_, _, ok := g.vetted(lctx, t, agent, got)
-	return ok
+	return ok, nil
 }

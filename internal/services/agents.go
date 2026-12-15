@@ -51,7 +51,8 @@ func sandboxWaitCause(a store.Agent, reason string) string {
 }
 
 // agentView renders an agent with its latest and active versions. archived is the sandbox notes of a list of
-// agents (ListAgentSandboxNotes), or nil to read the agent's own row.
+// agents (ListAgentSandboxNotes), or nil to read the agent's own row. A list sets UnrestrictedNetwork itself,
+// from one read for the page.
 func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent, slugs map[pgtype.UUID]string, archived map[pgtype.UUID]sandboxNote) (*agentv1alpha1.Agent, error) {
 	out := &agentv1alpha1.Agent{
 		Id:               idString(a.ID),
@@ -87,6 +88,14 @@ func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent,
 		out.SandboxWaitCause = sandboxWaitCause(a, sb.Reason)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
+	}
+	if archived == nil {
+		// A single agent (no list): mark it here. A list marks its whole page with one read (ListAgents).
+		mark, err := s.unrestrictedNetworkOf(ctx, q, a)
+		if err != nil {
+			return nil, err
+		}
+		out.UnrestrictedNetwork = mark
 	}
 	if a.TemplateID.Valid {
 		slug, ok := slugs[a.TemplateID]

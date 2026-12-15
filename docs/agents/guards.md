@@ -54,7 +54,7 @@ Guards in the table: 21.
    `hack/pr-merge.sh <PR> --admin --approved-at <time>` and the evidence.
 
 Already repaired or not a contradiction on this tree:
-- `hack/lane-gates.sh` reported a sandbox denial as a failed gate. Fixed on 2026-11-08 or before
+- The bash form of `go tool gates lane` (deleted in #1690) reported a sandbox denial as a failed gate. Fixed on 2026-11-08 or before
   (commits `4edea9286`, `6ec112458`, `e98781670`); it now prints `verdict=notrun` with the reason
   `sandbox denial`.
 

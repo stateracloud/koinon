@@ -2478,6 +2478,7 @@ type McpCallLog struct {
 	DurationMs     int32
 	RecipientKeyID string
 	Matches        pgtype.Int4
+	ErrorKind      string
 }
 
 type McpOauthClient struct {

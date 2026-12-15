@@ -72,6 +72,12 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 	if r.ServiceTier != "" {
 		attrs = append(attrs, str(LogFieldServiceTier, r.ServiceTier))
 	}
+	if r.Duration > 0 {
+		attrs = append(attrs, integer(LogFieldDuration, millis(r.Duration)))
+	}
+	if r.TTFT > 0 {
+		attrs = append(attrs, integer(LogFieldTTFT, millis(r.TTFT)))
+	}
 	// Totals: the input includes the cache reads and writes, the output
 	// includes the reasoning. The receiver takes the parts out again.
 	if r.InputKnown {
@@ -92,6 +98,11 @@ func logRecord(r gateway.UsageRecord) *logspb.LogRecord {
 	}
 	ns := uint64(at.UnixNano())
 	return &logspb.LogRecord{TimeUnixNano: ns, ObservedTimeUnixNano: ns, Attributes: attrs}
+}
+
+// millis is d in whole milliseconds, rounded up, so a time above 0 is never sent as 0.
+func millis(d time.Duration) int64 {
+	return int64((d + time.Millisecond - 1) / time.Millisecond)
 }
 
 func str(k, v string) *commonpb.KeyValue {

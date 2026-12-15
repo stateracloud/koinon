@@ -40,13 +40,13 @@ const replayTimeout = 15 * time.Minute
 
 // guestEnvironment is the part of the spec that runs in the sandbox.
 type guestEnvironment struct {
-	// Vars are NAME=VALUE entries: the package manager settings first, then the operator's and the agent's
-	// variables, so a variable of the spec replaces a default.
+	// Vars are NAME=VALUE entries: the package manager settings and their minimum age first, then the operator's
+	// and the agent's variables, so a variable of the spec replaces a default.
 	Vars  []string
 	Steps []string
 	// Mise says the replay runs `mise install --locked`: the agent has a tool entry or may reach mise's hosts.
 	Mise bool
-	// Hash identifies the replayed content: the variables and the steps and the tools.
+	// Hash identifies the replayed content: the variables (without the minimum age) and the steps and the tools.
 	Hash string
 }
 
@@ -74,26 +74,32 @@ func (r *runner) loadEnvironment(ctx context.Context, agent store.Agent) (guestE
 	if err != nil {
 		return guestEnvironment{}, fmt.Errorf("the agent environment is not valid: %w", err)
 	}
-	return buildGuestEnvironment(agentenv.Level(agent.EnvironmentLevel), r.p.cfg.EgressURL, hosts, spec), nil
+	return buildGuestEnvironment(agentenv.Level(agent.EnvironmentLevel), r.p.cfg.EgressURL, hosts, spec, time.Now()), nil
 }
 
-// buildGuestEnvironment turns the spec into what runs in the sandbox. hosts are the active host patterns.
-func buildGuestEnvironment(level agentenv.Level, egressURL string, hosts []string, spec agentenv.Spec) guestEnvironment {
+// buildGuestEnvironment turns the spec into what runs in the sandbox. hosts are the active host patterns; start
+// is when the run starts, the base of the minimum-age cut-off.
+func buildGuestEnvironment(level agentenv.Level, egressURL string, hosts []string, spec agentenv.Spec, start time.Time) guestEnvironment {
 	if level == agentenv.LevelOff {
 		return guestEnvironment{}
 	}
 	g := guestEnvironment{Steps: slices.Clone(spec.Steps)}
 	g.Mise = len(spec.Tools) > 0 || reaches(hosts, "mise.jdx.dev") || reaches(hosts, "mise-versions.jdx.dev")
-	g.Vars = packageEnv(egressURL, hosts)
+	pkg := packageEnv(egressURL, hosts)
+	var specVars []string
 	for _, e := range spec.Env {
-		g.Vars = append(g.Vars, e.Name+"="+e.Value)
+		specVars = append(specVars, e.Name+"="+e.Value)
 	}
+	// The minimum age comes after the package manager defaults and before the spec's variables, so a variable
+	// of the spec replaces it. It is not part of the hash: its date moves with each start, and a new date
+	// alone must not replay the setup.
+	g.Vars = slices.Concat(pkg, minimumAgeEnv(egressURL, hosts, start), specVars)
 	var tools []string
 	for _, t := range spec.Tools {
 		tools = append(tools, t.Name+"@"+t.Version)
 	}
 	sum := sha256.New()
-	for _, part := range [][]string{g.Vars, tools, g.Steps} {
+	for _, part := range [][]string{slices.Concat(pkg, specVars), tools, g.Steps} {
 		for _, s := range part {
 			if _, err := fmt.Fprintf(sum, "%d:%s\n", len(s), s); err != nil {
 				// A hash.Hash never fails to write, so this is a bug, not an input error.
@@ -161,6 +167,37 @@ func packageEnv(egressURL string, hosts []string) []string {
 	}
 	if r := miseReplacements(base, hosts); r != "" {
 		out = append(out, "MISE_URL_REPLACEMENTS="+r)
+	}
+	return out
+}
+
+// minimumAge is the advisory minimum age of a package (ADR 0113 decision 8, the three days of ADR 0079).
+const minimumAge = 3 * 24 * time.Hour
+
+// minimumAgeEnv sets the native minimum-age setting of each package manager, for each registry the agent may
+// reach (ADR 0113 decision 8). It is advisory: the agent can change or clear each variable, and only a proxy
+// could enforce an age. An environment variable ranks above a project's own setting (pyproject.toml, .npmrc),
+// so the agent's shell, not the project, decides.
+//
+//   - pip (26.0 and later) takes PIP_UPLOADED_PRIOR_TO, an ISO 8601 date-time: three days before start. pip
+//     needs the upload time of each file in the index (PEP 700, in the JSON form of PEP 691); an index without
+//     it fails the install with "Index ... does not provide upload-time metadata". PyPI gives it.
+//   - uv takes UV_EXCLUDE_NEWER, here the ISO 8601 duration P3D: a window relative to each resolve, which a lock
+//     file keeps as the same span, so a lock is not resolved again for a new date.
+//   - npm takes npm_config_before, a date: three days before start.
+//
+// start is when the run starts.
+func minimumAgeEnv(egressURL string, hosts []string, start time.Time) []string {
+	if egressURL == "" {
+		return nil
+	}
+	cutoff := start.UTC().Add(-minimumAge).Truncate(time.Second).Format(time.RFC3339)
+	var out []string
+	if reaches(hosts, "pypi.org") {
+		out = append(out, "PIP_UPLOADED_PRIOR_TO="+cutoff, "UV_EXCLUDE_NEWER=P3D")
+	}
+	if reaches(hosts, "registry.npmjs.org") {
+		out = append(out, "npm_config_before="+cutoff)
 	}
 	return out
 }

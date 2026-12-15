@@ -264,7 +264,7 @@ var _ = Describe("the provider circuit breaker", func() {
 			var body map[string]any
 			Expect(json.Unmarshal([]byte(a.body), &body)).To(Succeed(), a.body)
 			Expect(shape(body)).To(Equal("provider_unavailable"), a.body)
-			Expect(testutil.ToFloat64(met.Requests.WithLabelValues("provider_unavailable"))).To(Equal(1.0))
+			Expect(testutil.ToFloat64(met.Requests.WithLabelValues("provider_unavailable", "other"))).To(Equal(1.0))
 			Expect(testutil.ToFloat64(met.BreakerOpens.WithLabelValues("failures"))).To(Equal(1.0))
 			Expect(testutil.ToFloat64(met.BreakersOpen)).To(Equal(1.0))
 		},
