@@ -102,5 +102,44 @@ the server no longer lists, and `unlisted` for a tool the entry does not name. I
 list, and add the new hash next to the old one (orgs that run the old release keep matching). If it
 does not, change the declaration or leave the tool out.
 
-A scheduled job that records the upstream lists and opens an issue on a change is a follow-up
-(#1929).
+### The watch workflow
+
+The workflow `sink-catalog-watch` (`.github/workflows/sink-catalog-watch.yml`) runs every Monday and
+on a manual run. Each entry has an `upstream` block: the registry (`npm` or `pypi`), the package, the
+command that starts the stdio server and the environment it needs. The package and the command are
+names only (no version, no option, no path), and the environment cannot set a runner or toolchain
+variable (`PATH`, `HOME`, `NODE_*`, `GITHUB_*` and the like).
+
+The workflow has two jobs:
+
+1. `record` has no token permissions, no secrets and no cache. For each entry it reads the latest
+   release from the registry, runs it at that exact version (`npx --yes --package=<pkg>@<version>`
+   or `pipx run --no-cache --spec <pkg>==<version>`) with a minimal environment and an empty home
+   directory, and records `tools/list`. It writes a report and uploads it as an artifact. An entry
+   that it cannot record fails the job.
+2. `issue` has `contents: read` and `issues: write`. It does not run upstream code. It downloads the
+   artifact into a new directory and reads it with `sinkcatalog issues`, which accepts at most
+   64 KiB and 500 lines in a strict format, and only entries and reviewed tools of the catalog. For
+   each entry with a change it opens an issue titled `Sink catalog: <id> changed upstream`, or
+   comments on the open issue with that title. The text is fixed; a marker of the report stops a
+   second comment for the same change.
+
+The report has one block per changed entry:
+
+```text
+entry <id> <version> <digest>
+changed <tool> <hash>
+gone <tool>
+```
+
+The digest is the npm integrity or the PyPI wheel `sha256`. Review the change as above; the
+issue lists the reviewed hashes and the new ones. The same steps run by hand:
+
+```sh
+go run ./hack/cmd/sinkcatalog latest -entry <id>
+go run ./hack/cmd/sinkcatalog record -entry <id> -version <version> -out <new list>.json
+go run ./hack/cmd/sinkcatalog watch -out report.txt
+go run ./hack/cmd/sinkcatalog issues -in report.txt -out <new dir>
+```
+
+`record` and `watch` run the upstream package on your machine.

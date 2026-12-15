@@ -12,7 +12,7 @@
 #   go run ./hack/cmd/sinkcatalog check
 # A new release whose tool text changed adds its hash next to the old one, after a person read the
 # new text. Bump `version` with every change. See docs/dev/sink-catalog.md.
-version: "2026-12-14.1"
+version: "2026-12-15.1"
 servers:
   - id: mcp-searxng
     title: SearXNG search and page read (mcp-searxng)
@@ -20,6 +20,7 @@ servers:
     releases:
       - {version: "2.9.0", toolList: mcp-searxng-2.9.0.json}
     requires: {}
+    upstream: {registry: npm, package: mcp-searxng, command: mcp-searxng, env: {SEARXNG_URL: "http://127.0.0.1:9"}}
     # searxng_search_suggestions and searxng_instance_info are not reviewed: they keep the default.
     tools:
       - name: searxng_web_search
@@ -38,6 +39,7 @@ servers:
     releases:
       - {version: "1.6.2", toolList: prometheus-mcp-server-1.6.2.json}
     requires: {}
+    upstream: {registry: pypi, package: prometheus-mcp-server, command: prometheus-mcp-server, env: {PROMETHEUS_URL: "http://127.0.0.1:9"}}
     # Every tool reads the org's own Prometheus server: nothing leaves, results are private data.
     tools:
       - name: health_check

@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"go.yaml.in/yaml/v3"
@@ -68,7 +69,29 @@ type Server struct {
 	Source   string    `yaml:"source"`
 	Releases []Release `yaml:"releases"`
 	Requires Requires  `yaml:"requires"`
-	Tools    []Tool    `yaml:"tools"`
+	// Upstream says where new releases are published and how to start one, for the scheduled check of
+	// hack/cmd/sinkcatalog (#1929).
+	Upstream Upstream `yaml:"upstream"`
+	Tools    []Tool   `yaml:"tools"`
+}
+
+// Registries an upstream release is published to.
+const (
+	RegistryNPM  = "npm"
+	RegistryPyPI = "pypi"
+)
+
+// Upstream is the package of an entry's server and the command that starts it over stdio.
+type Upstream struct {
+	// Registry is npm or pypi.
+	Registry string `yaml:"registry"`
+	// Package is the package name in the registry.
+	Package string `yaml:"package"`
+	// Command is the executable the package provides (npm bin, Python console script).
+	Command string `yaml:"command"`
+	// Env is what the server needs to start and list its tools. Never a secret: the values are in the
+	// repository. A URL points nowhere real (127.0.0.1:9, the discard port).
+	Env map[string]string `yaml:"env"`
 }
 
 // Release is one reviewed release of a server and the file of its recorded tool list.
@@ -103,12 +126,50 @@ type declaration struct {
 	ResultPrivateData    *bool    `yaml:"resultPrivateData"`
 }
 
+// validate checks an upstream recipe: a known registry, and names that are safe on a command line.
+func (u Upstream) validate() error {
+	switch u.Registry {
+	case RegistryNPM:
+		if !npmPackageRE.MatchString(u.Package) {
+			return fmt.Errorf("package %q is not an npm package name", u.Package)
+		}
+	case RegistryPyPI:
+		if !pypiPackageRE.MatchString(u.Package) {
+			return fmt.Errorf("package %q is not a PyPI project name", u.Package)
+		}
+	default:
+		return fmt.Errorf("registry %q must be %s or %s", u.Registry, RegistryNPM, RegistryPyPI)
+	}
+	if !commandRE.MatchString(u.Command) {
+		return fmt.Errorf("command %q is not a command name", u.Command)
+	}
+	for k, v := range u.Env {
+		if !envNameRE.MatchString(k) || strings.ContainsAny(v, "\x00\n") {
+			return fmt.Errorf("env %q: a name of upper-case letters, digits and _, and a one-line value", k)
+		}
+		for _, p := range runnerEnvPrefixes {
+			if k == p || strings.HasPrefix(k, p+"_") {
+				return fmt.Errorf("env %q: the recorder sets %s itself, or it changes how the runner starts code", k, p)
+			}
+		}
+	}
+	return nil
+}
+
+// runnerEnvPrefixes are names (and prefixes before _) an entry may not set: they would change what the runner loads
+// or where it writes, and the recorder sets PATH and HOME itself.
+var runnerEnvPrefixes = []string{"PATH", "HOME", "LD", "DYLD", "NODE", "NPM", "PYTHON", "UV", "PIP", "XDG", "GH", "GITHUB", "ACTIONS", "RUNNER"}
+
 var (
-	versionRE = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]{1,3}$`)
-	idRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-	hashRE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	fileRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$`)
-	toolRE    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+	npmPackageRE  = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]{0,100}/)?[a-z0-9][a-z0-9._-]{0,213}$`)
+	pypiPackageRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,198}[A-Za-z0-9])?$`)
+	commandRE     = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
+	envNameRE     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+	versionRE     = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]{1,3}$`)
+	idRE          = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	hashRE        = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	fileRE        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$`)
+	toolRE        = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 )
 
 // Parse reads and validates a catalog.
@@ -154,6 +215,9 @@ func Parse(b []byte) (Catalog, error) {
 		}
 		if len(s.Tools) == 0 {
 			bad("at least one tool is required")
+		}
+		if err := s.Upstream.validate(); err != nil {
+			bad("upstream: %v", err)
 		}
 		names := map[string]bool{}
 		for j := range s.Tools {
