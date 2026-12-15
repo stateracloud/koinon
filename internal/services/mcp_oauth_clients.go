@@ -100,6 +100,8 @@ func (s *Server) oauthClientError(err error) error {
 		return connect.NewError(connect.CodeInvalidArgument, inv.Msg)
 	case errors.Is(err, mcpsignin.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, "OAuth client not found")
+	case errors.Is(err, mcpsignin.ErrClientOfAnotherOrg):
+		return connect.NewError(connect.CodeAlreadyExists, err.Error())
 	case errors.Is(err, mcpsignin.ErrConflict):
 		return connect.NewError(connect.CodeAlreadyExists, "the org already has an OAuth client for this issuer: replace it or delete it")
 	case errors.Is(err, catalog.ErrReadOnly):

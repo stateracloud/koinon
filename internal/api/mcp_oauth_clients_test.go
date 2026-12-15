@@ -224,4 +224,39 @@ var _ = Describe("McpOAuthClientService", func() {
 		_, err = admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "b"})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
 	})
+
+	// A client registration is one org's: the authorization server gave its client ID to that org, and a sign-in
+	// with it acts for that org (ADR 0096, amendment of 2026-12-14 for #1806).
+	It("keeps the issuer and client ID of an OAuth client to one org", func(ctx SpecContext) {
+		mine, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		orgB, _ := e.newTeamOrg(ctx)
+		adminB := e.userIn(ctx, orgB, store.OrgRoleAdmin)
+		_, err = adminB.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: orgB, Issuer: issuer, ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+		Expect(err.Error()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+
+		By("an update of another client of org B to the same client ID")
+		theirs, err := adminB.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: orgB, Issuer: issuer, ClientId: "koinon-b", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(err).NotTo(HaveOccurred(), "another client ID at the same issuer is org B's own")
+		_, err = adminB.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: orgB, Id: theirs.GetClient().GetId(), ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+		Expect(err.Error()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+
+		By("the same org updates its own client")
+		_, err = admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: mine.GetClient().GetId(), ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+			AssertionAudience: mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+	})
 })

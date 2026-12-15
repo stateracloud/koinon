@@ -29,6 +29,10 @@ import (
 var (
 	ErrNotFound = catalog.ErrNotFound
 	ErrConflict = catalog.ErrConflict
+	// ErrClientOfAnotherOrg: an OAuth client's issuer and client ID belong to one org. A client registration is one
+	// org's: the authorization server gave the client ID to that org, and a sign-in with it acts for that org.
+	ErrClientOfAnotherOrg = errors.New("an OAuth client's issuer and client ID belong to one org: " +
+		"enter the client ID that the authorization server registered for this org")
 	// ErrNoGatewayKey: no gateway recipient key is active, so nothing can be sealed to the gateway: not a client
 	// secret, and not the tokens of a sign-in. Neither is ever stored in another form, so a client with a secret
 	// cannot be entered and a sign-in cannot start.
@@ -410,6 +414,9 @@ func validateAudience(method, audience string) error {
 	return &InvalidError{Msg: "the audience of the client assertions must be issuer or token_endpoint"}
 }
 
+// ConstraintIssuerClientID is the constraint that keeps an OAuth client's issuer and client ID to one org.
+const ConstraintIssuerClientID = "mcp_oauth_clients_issuer_client_id"
+
 // mapErr maps a store error to an error of this package. Any other database error gets a fixed text, so the
 // message of a check or a trigger does not reach an API caller; the cause stays in the chain for the log.
 func mapErr(err error) error {
@@ -419,6 +426,8 @@ func mapErr(err error) error {
 		return nil
 	case errors.Is(err, pgx.ErrNoRows):
 		return ErrNotFound
+	case errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == ConstraintIssuerClientID:
+		return ErrClientOfAnotherOrg
 	case errors.As(err, &pg) && pg.Code == "23505":
 		return ErrConflict
 	case errors.As(err, &pg):

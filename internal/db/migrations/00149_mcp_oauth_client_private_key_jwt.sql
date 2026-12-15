@@ -9,6 +9,9 @@
 --  - assertion_audience: the aud of the client assertions. `issuer` (the default, RFC 7523 as updated) or
 --    `token_endpoint`, for authorization servers that want the token endpoint URL. Only an admin-entered
 --    private_key_jwt client has `token_endpoint`; a DCR client always sends the issuer.
+--  - mcp_oauth_clients_issuer_client_id: an OAuth client's issuer and client ID belong to one org. A client
+--    registration is one org's: the authorization server gave the client ID to that org, and a sign-in with it acts
+--    for that org.
 
 -- +goose Up
 
@@ -21,9 +24,11 @@ ALTER TABLE mcp_oauth_clients ADD COLUMN assertion_audience text NOT NULL DEFAUL
     CONSTRAINT mcp_oauth_clients_assertion_audience CHECK (assertion_audience IN ('issuer', 'token_endpoint'));
 ALTER TABLE mcp_oauth_clients ADD CONSTRAINT mcp_oauth_clients_audience_of_admin_key
     CHECK (assertion_audience = 'issuer' OR (token_endpoint_auth_method = 'private_key_jwt' AND source = 'admin'));
+ALTER TABLE mcp_oauth_clients ADD CONSTRAINT mcp_oauth_clients_issuer_client_id UNIQUE (issuer, client_id);
 
 -- +goose Down
 
+ALTER TABLE mcp_oauth_clients DROP CONSTRAINT mcp_oauth_clients_issuer_client_id;
 DELETE FROM mcp_oauth_clients WHERE token_endpoint_auth_method = 'private_key_jwt';
 ALTER TABLE mcp_oauth_clients DROP COLUMN assertion_audience;
 ALTER TABLE mcp_oauth_clients DROP CONSTRAINT mcp_oauth_clients_key_no_secret;

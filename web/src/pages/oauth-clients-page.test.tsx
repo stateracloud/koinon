@@ -177,6 +177,18 @@ describe('OAuth clients page (#1827)', () => {
     expect(within(form).getByLabelText('Client secret')).toHaveValue('')
   })
 
+  it("says that an OAuth client's issuer and client ID belong to one org when the create is refused", async () => {
+    const rule = "an OAuth client's issuer and client ID belong to one org: enter the client ID that the authorization server registered for this org"
+    setup('/mcp-servers/oauth-clients', { failCreate: rule })
+    await userEvent.click(await screen.findByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://other.example.com')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'x')
+    await userEvent.type(within(form).getByLabelText('Client secret'), secret)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    expect(await within(form).findByRole('alert')).toHaveTextContent(rule)
+  })
+
   it('confirms before deleting a client', async () => {
     const calls = setup('/mcp-servers/oauth-clients')
     await userEvent.click(await screen.findByRole('button', { name: 'Delete the client of https://as.example.com' }))

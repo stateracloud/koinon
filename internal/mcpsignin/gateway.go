@@ -584,6 +584,10 @@ func (g *Gateway) Register(ctx context.Context, in signinroute.RegisterRequest) 
 	if err := q.StoreDCRMCPOAuthClient(sctx, p); err != nil {
 		var pg *pgconn.PgError
 		switch {
+		case errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == ConstraintIssuerClientID:
+			// An OAuth client's issuer and client ID belong to one org: this registration is not stored.
+			log.Warn("mcp sign-in: a DCR client was not stored: an OAuth client's issuer and client ID belong to one org")
+			return signinroute.RegisterResponse{}, fmt.Errorf("mcpsignin: store the DCR client: %w", ErrClientOfAnotherOrg)
 		case errors.As(err, &pg) && pg.Code == "23505":
 			// Another registration of the org at the issuer won; its client is the org's.
 			out, _, err := g.storedClient(sctx, q, org, flow.Issuer)

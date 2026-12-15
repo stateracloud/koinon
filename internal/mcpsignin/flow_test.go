@@ -1367,6 +1367,21 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 	})
 
+	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
+	It("stores no DCR client whose issuer and client ID belong to another org, and ends the sign-in", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		other, _, _ := pgtest.NewOrg(ctx, owner)
+		_, err := owner.Exec(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+			VALUES ($1, $2, 'admin', 'koinon-dcr-client', 'none')`, other, as.issuer)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = start(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(as.tokenRequests()).To(BeEmpty())
+		Expect(gwLogs.String()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+	})
+
 	It("registers a private_key_jwt client by DCR with the jwks_uri of the install when the server takes no public client", func(ctx SpecContext) {
 		as.set("client_id_metadata_document_supported", nil)
 		as.set("token_endpoint_auth_methods_supported", []string{"client_secret_basic", "private_key_jwt"})
