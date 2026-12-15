@@ -299,3 +299,55 @@ func (c *connStates) active() int { return c.count(http.StateActive) }
 
 // closed is the number of connections that the server closed.
 func (c *connStates) closed() int { return c.count(http.StateClosed) }
+
+// The JWK set of the client assertions of private_key_jwt (ADR 0096, amendment of 2026-12-14 for #1806, item 3): an
+// authorization server reads it without a session, at a path apart from the passport keys.
+var _ = Describe("the JWK set of the client assertions", func() {
+	const path = "/oauth/client-jwks.json"
+	var (
+		keys *passporttest.Keys
+		jwk  jws.JWK
+	)
+	BeforeEach(func() {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		jwk, err = jws.PublicJWKOf(&k.PublicKey)
+		Expect(err).NotTo(HaveOccurred())
+		keys = passporttest.NewKeys(jwk)
+	})
+	get := func(ctx context.Context, enabled bool, p string) (*http.Response, []byte) {
+		GinkgoHelper()
+		authSvc, err := auth.New(newPool(ctx), auth.Config{})
+		Expect(err).NotTo(HaveOccurred())
+		h, err := api.NewHandler(api.Options{Auth: authSvc, Mounts: []func(*http.ServeMux){api.MountJWKS(path, enabled, keys)}})
+		Expect(err).NotTo(HaveOccurred())
+		srv := httptest.NewServer(h)
+		DeferCleanup(srv.Close)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+p, nil)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := srv.Client().Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = res.Body.Close() }()
+		body, err := io.ReadAll(res.Body)
+		Expect(err).NotTo(HaveOccurred())
+		return res, body
+	}
+
+	It("serves the keys of its source without a session", func(ctx SpecContext) {
+		res, body := get(ctx, true, path)
+		Expect(res.StatusCode).To(Equal(http.StatusOK))
+		Expect(res.Header.Get("Content-Type")).To(Equal("application/jwk-set+json"))
+		Expect(res.Header.Get("Cache-Control")).To(Equal("public, max-age=300"))
+		var set struct {
+			Keys []map[string]any `json:"keys"`
+		}
+		Expect(json.Unmarshal(body, &set)).To(Succeed())
+		Expect(set.Keys).To(ConsistOf(HaveKeyWithValue("kid", jwk.Kid)))
+	})
+
+	It("answers 404 when the install has no https public URL, and reads no key", func(ctx SpecContext) {
+		res, _ := get(ctx, false, path)
+		Expect(res.StatusCode).To(Equal(http.StatusNotFound))
+		Expect(keys.Reads()).To(BeZero())
+	})
+})

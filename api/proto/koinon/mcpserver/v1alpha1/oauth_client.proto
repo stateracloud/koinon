@@ -41,7 +41,6 @@ service McpOAuthClientService {
 }
 
 // ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).
-// private_key_jwt is not supported yet (#1806).
 enum ClientAuthMethod {
   CLIENT_AUTH_METHOD_UNSPECIFIED = 0;
   // NONE: a public client. It sends no secret; PKCE protects the sign-in.
@@ -50,6 +49,20 @@ enum ClientAuthMethod {
   CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC = 2;
   // CLIENT_SECRET_POST: the client ID and the secret in the body of the token request.
   CLIENT_AUTH_METHOD_CLIENT_SECRET_POST = 3;
+  // PRIVATE_KEY_JWT: a client assertion signed with a client-assertion key of Koinon (RFC 7523). The client has
+  // no secret; the authorization server reads the public keys at ListOAuthClientsResponse.client_jwks_url.
+  CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT = 4;
+}
+
+// AssertionAudience is the aud of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of
+// 2026-12-14 for #1806).
+enum AssertionAudience {
+  ASSERTION_AUDIENCE_UNSPECIFIED = 0;
+  // ISSUER: the issuer of the authorization server, with the typ client-authentication+jwt. The default.
+  ASSERTION_AUDIENCE_ISSUER = 1;
+  // TOKEN_ENDPOINT: the token endpoint URL, with no typ, for servers that want it (Okta, Entra ID, Ory Hydra).
+  // The token endpoint must have the origin of the issuer.
+  ASSERTION_AUDIENCE_TOKEN_ENDPOINT = 2;
 }
 
 // OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
@@ -66,6 +79,8 @@ message OAuthClient {
   bool secret_set = 6;
   google.protobuf.Timestamp created_at = 7;
   google.protobuf.Timestamp updated_at = 8;
+  // assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others.
+  AssertionAudience assertion_audience = 9;
 }
 
 message ListOAuthClientsRequest {
@@ -74,6 +89,9 @@ message ListOAuthClientsRequest {
 
 message ListOAuthClientsResponse {
   repeated OAuthClient clients = 1;
+  // client_jwks_url is the URL of the public keys of the PRIVATE_KEY_JWT clients, to register at the
+  // authorization server as the jwks_uri. Empty when the install has no https public URL.
+  string client_jwks_url = 2;
 }
 
 message CreateOAuthClientRequest {
@@ -84,8 +102,11 @@ message CreateOAuthClientRequest {
   string client_id = 3;
   // auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one.
   ClientAuthMethod auth = 4;
-  // client_secret is the secret of a confidential client. Empty for NONE.
+  // client_secret is the secret of a CLIENT_SECRET_BASIC or CLIENT_SECRET_POST client. Empty for NONE and
+  // PRIVATE_KEY_JWT.
   string client_secret = 5 [debug_redact = true];
+  // assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER.
+  AssertionAudience assertion_audience = 6;
 }
 
 message CreateOAuthClientResponse {
@@ -100,8 +121,10 @@ message ReplaceOAuthClientRequest {
   // auth is required.
   ClientAuthMethod auth = 4;
   // client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client
-  // secret method; NONE drops the secret.
+  // secret method; NONE and PRIVATE_KEY_JWT drop the secret.
   string client_secret = 5 [debug_redact = true];
+  // assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER.
+  AssertionAudience assertion_audience = 6;
 }
 
 message ReplaceOAuthClientResponse {

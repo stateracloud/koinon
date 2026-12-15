@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command pgserver starts the Postgres server every process of a hack/go-test.sh run shares
+// Command pgserver starts the Postgres server every process of a `gates go-test` run shares
 // (pgtest.ServerVar, old issue 224) and keeps it until it is told to stop.
 //
 // It writes the server's superuser DSN to -dsn-file once Postgres accepts connections, then waits
@@ -9,7 +9,7 @@
 //
 // pgserver holds the run's reaper connection on purpose (#171): the Postgres container it keeps
 // until SIGTERM keeps one client connected to the Ryuk of the TESTCONTAINERS_SESSION_ID that
-// hack/go-test.sh exported, so Ryuk does not idle out between packages (testcontainers-go#3867).
+// `gates go-test` exported, so Ryuk does not idle out between packages (testcontainers-go#3867).
 // Do not start Postgres lazily or release the container early. Without Docker (testenv's check, so KOINON_TESTENV_UNAVAILABLE
 // applies) it exits 3 and writes nothing: the suites then start their own containers or skip.
 package main

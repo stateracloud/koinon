@@ -1089,6 +1089,8 @@ type tapBody struct {
 	rc     io.ReadCloser
 	tap    tap
 	finish func(c counts, complete bool, readErr error, bytes int64)
+	// first, when set, runs at the first read that gives bytes of the body.
+	first func()
 
 	once sync.Once
 	n    int64
@@ -1124,6 +1126,9 @@ func (b *tapBody) boundedRead(p []byte) (int, error) {
 func (b *tapBody) read(p []byte) (int, error) {
 	n, err := b.rc.Read(p)
 	if n > 0 {
+		if b.n == 0 && b.first != nil {
+			b.first()
+		}
 		b.n += int64(n)
 		b.tap.feed(p[:n])
 	}

@@ -13985,7 +13985,16 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "client_secret is the secret of a confidential client. Empty for NONE."
+              "description": "client_secret is the secret of a CLIENT_SECRET_BASIC or CLIENT_SECRET_POST client. Empty for NONE and\nPRIVATE_KEY_JWT."
+            },
+            {
+              "name": "assertion_audience",
+              "number": 6,
+              "type": "koinon.mcpserver.v1alpha1.AssertionAudience",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER."
             }
           ]
         },
@@ -14533,6 +14542,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "client_jwks_url",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "client_jwks_url is the URL of the public keys of the PRIVATE_KEY_JWT clients, to register at the\nauthorization server as the jwks_uri. Empty when the install has no https public URL."
             }
           ]
         },
@@ -14740,6 +14758,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "assertion_audience",
+              "number": 9,
+              "type": "koinon.mcpserver.v1alpha1.AssertionAudience",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others."
             }
           ]
         },
@@ -14793,7 +14820,16 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client\nsecret method; NONE drops the secret."
+              "description": "client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client\nsecret method; NONE and PRIVATE_KEY_JWT drop the secret."
+            },
+            {
+              "name": "assertion_audience",
+              "number": 6,
+              "type": "koinon.mcpserver.v1alpha1.AssertionAudience",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER."
             }
           ]
         },
@@ -16428,10 +16464,37 @@
       ],
       "enums": [
         {
+          "name": "AssertionAudience",
+          "fullName": "koinon.mcpserver.v1alpha1.AssertionAudience",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "AssertionAudience is the aud of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of\n2026-12-14 for #1806).",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "ASSERTION_AUDIENCE_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "ASSERTION_AUDIENCE_ISSUER",
+              "number": 1,
+              "deprecated": false,
+              "description": "ISSUER: the issuer of the authorization server, with the typ client-authentication+jwt. The default."
+            },
+            {
+              "name": "ASSERTION_AUDIENCE_TOKEN_ENDPOINT",
+              "number": 2,
+              "deprecated": false,
+              "description": "TOKEN_ENDPOINT: the token endpoint URL, with no typ, for servers that want it (Okta, Entra ID, Ory Hydra).\nThe token endpoint must have the origin of the issuer."
+            }
+          ]
+        },
+        {
           "name": "ClientAuthMethod",
           "fullName": "koinon.mcpserver.v1alpha1.ClientAuthMethod",
           "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
-          "description": "ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).\nprivate_key_jwt is not supported yet (#1806).",
+          "description": "ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).",
           "deprecated": false,
           "values": [
             {
@@ -16457,6 +16520,12 @@
               "number": 3,
               "deprecated": false,
               "description": "CLIENT_SECRET_POST: the client ID and the secret in the body of the token request."
+            },
+            {
+              "name": "CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT",
+              "number": 4,
+              "deprecated": false,
+              "description": "PRIVATE_KEY_JWT: a client assertion signed with a client-assertion key of Koinon (RFC 7523). The client has\nno secret; the authorization server reads the public keys at ListOAuthClientsResponse.client_jwks_url."
             }
           ]
         },

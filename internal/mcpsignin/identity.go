@@ -7,15 +7,40 @@ import (
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/stateracloud/koinon/internal/jws"
 )
 
-// The client authentication methods of the first slices (ADR 0096, amendment of 2026-12-09, A6.5).
-// private_key_jwt comes later, in its own issue.
+// The client authentication methods (ADR 0096 A6.5; private_key_jwt: the amendment of 2026-12-14 for #1806).
 const (
 	AuthNone              = "none"
 	AuthClientSecretBasic = "client_secret_basic"
 	AuthClientSecretPost  = "client_secret_post"
+	// AuthPrivateKeyJWT signs a client assertion with a client assertion key of the gateway (RFC 7523). The
+	// client has no secret.
+	AuthPrivateKeyJWT = "private_key_jwt"
 )
+
+// The audiences of the client assertions of private_key_jwt (mcp_oauth_clients.assertion_audience; ADR 0096,
+// amendment of 2026-12-14, item 4). A DCR client always uses AudienceIssuer; an admin-entered client may use
+// AudienceTokenEndpoint.
+const (
+	// AudienceIssuer sends the issuer as the aud, as one string, with the typ client-authentication+jwt (RFC
+	// 7523 as updated, OpenID Connect Core, FAPI 2.0).
+	AudienceIssuer = "issuer"
+	// AudienceTokenEndpoint sends the token endpoint URL as the aud, with no typ, for servers that want that. The
+	// token endpoint must have the origin of the issuer.
+	AudienceTokenEndpoint = "token_endpoint"
+)
+
+// AssertionAlg is the algorithm of the client assertions. It is an input of BuildClientAssertion, so that another
+// algorithm is a change here (ADR 0096, amendment of 2026-12-14, item 4).
+const AssertionAlg = jws.AlgES256
+
+// secretMethod says the client authentication method sends a client secret.
+func secretMethod(method string) bool {
+	return method == AuthClientSecretBasic || method == AuthClientSecretPost
+}
 
 // The sources of a stored client (mcp_oauth_clients.source).
 const (
@@ -43,9 +68,9 @@ var ErrNoClientIdentity = errors.New("this authorization server offers no client
 	"no client ID metadata document support that it can use, and no dynamic client registration; enter a client for its issuer")
 
 // ErrNoClientAuth: the authorization server accepts none of the client authentication methods that Koinon
-// uses now (none with PKCE, or the client secret).
-var ErrNoClientAuth = errors.New("the authorization server accepts none of the client authentication methods that Koinon uses " +
-	"(none with PKCE, client_secret_basic or client_secret_post)")
+// can use for the client (none with PKCE, the client secret, or private_key_jwt with ES256).
+var ErrNoClientAuth = errors.New("the authorization server accepts none of the client authentication methods that Koinon can use for the client " +
+	"(none with PKCE, client_secret_basic, client_secret_post, or private_key_jwt with ES256)")
 
 // ErrClientIssuer: the stored client belongs to another issuer. A client is never used at another
 // authorization server.
@@ -83,12 +108,20 @@ func ChooseClient(as *oauthex.AuthServerMeta, stored *Client, cimdClientID strin
 }
 
 // storedChoice is the stored client c with the authentication that as accepts. A public client uses none. A
-// confidential client sends its secret with the method that the admin chose, when the authorization server
-// accepts it; else with client_secret_basic, or with client_secret_post when the server lists only that (A6.5;
-// the amendment of 2026-12-10 for #1827).
+// private_key_jwt client uses only that, when the authorization server accepts it and its ES256 (#1806). A client
+// with a secret sends it with the method that the admin chose, when the authorization server accepts it; else
+// with client_secret_basic, or with client_secret_post when the server lists only that (A6.5; the amendment of
+// 2026-12-10 for #1827).
 func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 	choice := ClientChoice{Kind: ClientStored, ClientID: c.ClientID}
 	switch {
+	case c.AuthMethod == AuthPrivateKeyJWT && acceptsAssertion(as):
+		choice.AuthMethod = AuthPrivateKeyJWT
+	case c.AuthMethod == AuthPrivateKeyJWT && accepts(as, AuthPrivateKeyJWT):
+		// The server takes private_key_jwt, but not with ES256: the message names that cause.
+		return ClientChoice{}, ErrAssertionAlg
+	case c.AuthMethod == AuthPrivateKeyJWT:
+		return ClientChoice{}, ErrNoClientAuth
 	case !c.Confidential() && accepts(as, AuthNone):
 		choice.AuthMethod = AuthNone
 	case !c.Confidential():
@@ -112,4 +145,11 @@ func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 // amendment of 2026-12-10 for #1797, item 10, records the choice.
 func accepts(as *oauthex.AuthServerMeta, method string) bool {
 	return len(as.TokenEndpointAuthMethodsSupported) == 0 || slices.Contains(as.TokenEndpointAuthMethodsSupported, method)
+}
+
+// acceptsAssertion says the authorization server accepts private_key_jwt with AssertionAlg. A server that lists no
+// signing algorithms limits none (RFC 8414 section 2 gives no default).
+func acceptsAssertion(as *oauthex.AuthServerMeta) bool {
+	algs := as.TokenEndpointAuthSigningAlgValuesSupported
+	return accepts(as, AuthPrivateKeyJWT) && (len(algs) == 0 || slices.Contains(algs, AssertionAlg))
 }

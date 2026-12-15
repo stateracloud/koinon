@@ -46,16 +46,25 @@ var _ = Describe("the pid file of a claim", func() {
 })
 
 var _ = Describe("preflight --stop", func() {
-	It("keeps the pid file of a run it may not signal (EPERM) and says so", func() {
+	It("keeps the pid file of a run it may not signal (EPERM), says so with the file's path and exits 1", func() {
 		logdir := GinkgoT().TempDir()
 		pf := filepath.Join(logdir, "preflight.adr.pid")
 		Expect(os.WriteFile(pf, []byte("777\n"), 0o644)).To(Succeed())
 		var out bytes.Buffer
 		p := &preflight{stdout: &out, stderr: &out, logdir: logdir, root: "/r", probe: func(int) error { return syscall.EPERM }}
-		Expect(p.stopRuns()).To(Equal(0))
+		Expect(p.stopRuns()).To(Equal(1))
 		Expect(readPidFile(pf)).To(Equal("777"), "the file of a live run stays")
-		Expect(out.String()).To(ContainSubstring("preflight: cannot stop run 777 (not permitted)"))
+		Expect(out.String()).To(ContainSubstring("preflight: cannot stop run 777 (not permitted); its pid file is " + pf))
 		Expect(out.String()).NotTo(ContainSubstring("no run in progress"))
+	})
+	It("removes the orphan temporary pid files a run that died mid-write left", func() {
+		logdir := GinkgoT().TempDir()
+		orphan := filepath.Join(logdir, "preflight.adr.pid.tmp.4242")
+		Expect(os.WriteFile(orphan, []byte("42"), 0o644)).To(Succeed())
+		var out bytes.Buffer
+		p := &preflight{stdout: &out, stderr: &out, logdir: logdir, root: "/r", probe: func(int) error { return syscall.ESRCH }}
+		Expect(p.stopRuns()).To(Equal(0))
+		Expect(orphan).NotTo(BeAnExistingFile())
 	})
 	It("removes the pid file of a run that is gone", func() {
 		logdir := GinkgoT().TempDir()

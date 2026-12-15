@@ -98,7 +98,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
 		// an MCP credential. Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
 		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
-		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL),
+		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL), ClientJWKSURL: mcpsignin.ClientJWKSURL(set.PublicURL),
 	})
 	pool, kube := out.Pool, out.Kube
 	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithModelCheck(d.echo).
@@ -127,13 +127,17 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	// The passport issuer's discovery document and JWK set (ADR 0073 P3.4, P3.5): public, outside the session, from
 	// the key table that koinon-gateway writes.
 	issuer := api.MountPassportIssuer(set.PublicURL, passportkeys.Table{DB: pool})
+	// The public keys of the client assertions of private_key_jwt (ADR 0096, amendment for #1806): public, outside
+	// the session, apart from the passport keys, and only under an https public URL.
+	clientKeys := api.MountJWKS(mcpsignin.ClientJWKSPath, mcpsignin.ClientJWKSURL(set.PublicURL) != "",
+		passportkeys.Table{DB: pool, Purpose: passportkeys.PurposeClientAssertion})
 	handler, err := api.NewHandler(api.Options{
 		Auth:           pre.Auth,
 		Metrics:        pre.Metrics,
 		TrustedOrigins: set.TrustedOrigins,
 		Services:       append(append([]func(*connect.Server){}, out.Services...), svc.Register),
 		UI:             ui,
-		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd, signIns.Mount, issuer},
+		Mounts:         []func(*http.ServeMux){admin.Mount, edge.Mount, links.Mount, func(m *http.ServeMux) { svc.MountGitHubAppPost(m, pre.Auth) }, cimd, signIns.Mount, issuer, clientKeys},
 		Ready:          out.Ready,
 	})
 	if err != nil {

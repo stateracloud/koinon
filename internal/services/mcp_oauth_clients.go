@@ -32,6 +32,7 @@ var clientAuthToProto = map[string]mcpserverv1alpha1.ClientAuthMethod{
 	mcpsignin.AuthNone:              mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE,
 	mcpsignin.AuthClientSecretBasic: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC,
 	mcpsignin.AuthClientSecretPost:  mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST,
+	mcpsignin.AuthPrivateKeyJWT:     mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
 }
 
 var clientAuthFromProto = map[mcpserverv1alpha1.ClientAuthMethod]string{
@@ -39,12 +40,33 @@ var clientAuthFromProto = map[mcpserverv1alpha1.ClientAuthMethod]string{
 	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_NONE:                mcpsignin.AuthNone,
 	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC: mcpsignin.AuthClientSecretBasic,
 	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_POST:  mcpsignin.AuthClientSecretPost,
+	mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT:     mcpsignin.AuthPrivateKeyJWT,
+}
+
+var audienceToProto = map[string]mcpserverv1alpha1.AssertionAudience{
+	mcpsignin.AudienceIssuer:        mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_ISSUER,
+	mcpsignin.AudienceTokenEndpoint: mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT,
+}
+
+var audienceFromProto = map[mcpserverv1alpha1.AssertionAudience]string{
+	mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_UNSPECIFIED:    "",
+	mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_ISSUER:         mcpsignin.AudienceIssuer,
+	mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT: mcpsignin.AudienceTokenEndpoint,
+}
+
+// assertionAudience maps the audience of a request. An unknown value is refused; UNSPECIFIED is the issuer.
+func assertionAudience(a mcpserverv1alpha1.AssertionAudience) (string, error) {
+	s, ok := audienceFromProto[a]
+	if !ok {
+		return "", connect.NewError(connect.CodeInvalidArgument, "assertion_audience must be ISSUER or TOKEN_ENDPOINT")
+	}
+	return s, nil
 }
 
 func oauthClientProto(c mcpsignin.Client) *mcpserverv1alpha1.OAuthClient {
 	return &mcpserverv1alpha1.OAuthClient{
 		Id: c.ID, Issuer: c.Issuer, Source: c.Source, ClientId: c.ClientID, Auth: clientAuthToProto[c.AuthMethod], SecretSet: c.SecretSet,
-		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt),
+		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt), AssertionAudience: audienceToProto[c.AssertionAudience],
 	}
 }
 
@@ -53,7 +75,7 @@ func oauthClientProto(c mcpsignin.Client) *mcpserverv1alpha1.OAuthClient {
 func clientAuth(m mcpserverv1alpha1.ClientAuthMethod) (string, error) {
 	s, ok := clientAuthFromProto[m]
 	if !ok {
-		return "", connect.NewError(connect.CodeInvalidArgument, "auth must be NONE, CLIENT_SECRET_BASIC or CLIENT_SECRET_POST")
+		return "", connect.NewError(connect.CodeInvalidArgument, "auth must be NONE, CLIENT_SECRET_BASIC, CLIENT_SECRET_POST or PRIVATE_KEY_JWT")
 	}
 	return s, nil
 }
@@ -78,6 +100,8 @@ func (s *Server) oauthClientError(err error) error {
 		return connect.NewError(connect.CodeInvalidArgument, inv.Msg)
 	case errors.Is(err, mcpsignin.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, "OAuth client not found")
+	case errors.Is(err, mcpsignin.ErrClientOfAnotherOrg):
+		return connect.NewError(connect.CodeAlreadyExists, err.Error())
 	case errors.Is(err, mcpsignin.ErrConflict):
 		return connect.NewError(connect.CodeAlreadyExists, "the org already has an OAuth client for this issuer: replace it or delete it")
 	case errors.Is(err, catalog.ErrReadOnly):
@@ -102,7 +126,7 @@ func (s *Server) ListOAuthClients(ctx context.Context, req *mcpserverv1alpha1.Li
 	for _, cl := range list {
 		out = append(out, oauthClientProto(cl))
 	}
-	return &mcpserverv1alpha1.ListOAuthClientsResponse{Clients: out}, nil
+	return &mcpserverv1alpha1.ListOAuthClientsResponse{Clients: out, ClientJwksUrl: s.clientJWKSURL}, nil
 }
 
 // CreateOAuthClient implements McpOAuthClientService. Admins and owners.
@@ -115,8 +139,13 @@ func (s *Server) CreateOAuthClient(ctx context.Context, req *mcpserverv1alpha1.C
 	if err != nil {
 		return nil, err
 	}
+	audience, err := assertionAudience(req.GetAssertionAudience())
+	if err != nil {
+		return nil, err
+	}
 	cl, err := s.oauthClients.Enter(requestCtx(ctx), c.org, c.auditActor(), c.p.UserID, mcpsignin.ClientInput{
 		Issuer: req.GetIssuer(), ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(),
+		AssertionAudience: audience,
 	})
 	if err != nil {
 		return nil, s.oauthClientError(err)
@@ -135,10 +164,14 @@ func (s *Server) ReplaceOAuthClient(ctx context.Context, req *mcpserverv1alpha1.
 		return nil, err
 	}
 	if method == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "auth is required: NONE, CLIENT_SECRET_BASIC or CLIENT_SECRET_POST")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "auth is required: NONE, CLIENT_SECRET_BASIC, CLIENT_SECRET_POST or PRIVATE_KEY_JWT")
+	}
+	audience, err := assertionAudience(req.GetAssertionAudience())
+	if err != nil {
+		return nil, err
 	}
 	cl, err := s.oauthClients.Replace(requestCtx(ctx), c.org, c.auditActor(), req.GetId(), mcpsignin.Replacement{
-		ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(),
+		ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(), AssertionAudience: audience,
 	})
 	if err != nil {
 		return nil, s.oauthClientError(err)

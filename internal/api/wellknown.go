@@ -72,20 +72,34 @@ func MountPassportIssuer(publicURL string, keys passport.KeySource) func(*http.S
 			}
 			writeIssuerDocument(w, "application/json", doc)
 		})
-		mux.HandleFunc("GET "+JWKSPath, func(w http.ResponseWriter, r *http.Request) {
-			if issuer == "" {
-				http.NotFound(w, r)
-				return
-			}
-			body, err := set.body(r.Context())
-			if err != nil {
-				w.Header().Set("Cache-Control", "no-store")
-				http.Error(w, "the passport keys are not available", http.StatusServiceUnavailable)
-				return
-			}
-			writeIssuerDocument(w, "application/jwk-set+json", body)
-		})
+		mux.Handle("GET "+JWKSPath, set.handler(issuer != ""))
 	}
+}
+
+// MountJWKS serves the JWK set of keys at path on mux, outside the session, as the passport JWK set is served: the
+// same cache, headers and failure answer. It serves the client-assertion keys of private_key_jwt (ADR 0096,
+// amendment of 2026-12-14 for #1806, item 3), which an authorization server reads at the jwks_uri of the client.
+// With enabled false (the install has no https public URL) the path answers 404 and reads no key.
+func MountJWKS(path string, enabled bool, keys passport.KeySource) func(*http.ServeMux) {
+	set := &jwksCache{src: keys}
+	return func(mux *http.ServeMux) { mux.Handle("GET "+path, set.handler(enabled)) }
+}
+
+// handler serves the JWK set of the cache, or 404 when enabled is false.
+func (c *jwksCache) handler(enabled bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !enabled {
+			http.NotFound(w, r)
+			return
+		}
+		body, err := c.body(r.Context())
+		if err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "the keys are not available", http.StatusServiceUnavailable)
+			return
+		}
+		writeIssuerDocument(w, "application/jwk-set+json", body)
+	})
 }
 
 func writeIssuerDocument(w http.ResponseWriter, contentType string, body []byte) {

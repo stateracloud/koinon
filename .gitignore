@@ -38,11 +38,11 @@ tilt_modules/
 # Compiled test binaries (go test -c, ginkgo build)
 *.test
 
-# Per-spec JUnit reports of hack/go-test.sh (old issue 221) and make test-chart-smoke
+# Per-spec JUnit reports of `gates go-test` (old issue 221) and make test-chart-smoke
 # (reports/chartsmoke/; #349).
 /reports/
 /junit.xml
-# Ginkgo's --junit-report/--json-report write these into each suite's package dir (hack/go-test.sh
+# Ginkgo's --junit-report/--json-report write these into each suite's package dir (`gates go-test`
 # moves them to reports/; a bare `go tool ginkgo` or `go test -args -ginkgo.junit-report` leaves them)
 **/junit.xml
 **/report.json

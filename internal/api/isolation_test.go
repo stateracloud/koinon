@@ -1366,16 +1366,18 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	_, err = mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, sid, []mcpservers.ListedTool{{Name: f.mcpTool, Description: "Search"}})
 	Expect(err).NotTo(HaveOccurred())
 	// An OAuth client for MCP sign-in (#1827), public, so it needs no gateway key.
+	// An OAuth client's issuer and client ID belong to one org: each fixture org has a client ID of its own.
+	f.oauthClientID = fmt.Sprintf("isolated-%d", dbSeq.Add(1))
 	oc, err := f.owner.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
-		OrgId: f.org, Issuer: "https://as.example.com", ClientId: "isolated",
+		OrgId: f.org, Issuer: "https://as.example.com", ClientId: f.oauthClientID,
 	})
 	Expect(err).NotTo(HaveOccurred())
 	f.oauthClient = oc.GetClient().GetId()
 	// A sign-in and a warning of a failed revocation, inserted directly: the isolation cases only name them.
 	Expect(e.pool.QueryRow(ctx,
 		`INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
-		 VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', 'needs_sign_in', 'isolated') RETURNING id`,
-		f.org, f.mcpServer).Scan(&f.signIn)).To(Succeed())
+		 VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', 'needs_sign_in', $3) RETURNING id`,
+		f.org, f.mcpServer, f.oauthClientID).Scan(&f.signIn)).To(Succeed())
 	Expect(e.pool.QueryRow(ctx,
 		`INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason)
 		 VALUES ($1, $2, 'isolated', 'https://as.example.com', 'no_endpoint') RETURNING id`,

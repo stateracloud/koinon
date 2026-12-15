@@ -22,7 +22,7 @@ var licenceNotices = []string{
 }
 
 // These specs read the OpenCode Dockerfile and the checked-in notices. They need no Docker, and
-// hack/go-test.sh runs them (test/harnesses does not run there), and the `go` job watches the notices file and its generator (hack/paths.rules). They
+// `gates go-test` runs them (test/harnesses does not run there), and the `go` job watches the notices file and its generator (hack/paths.rules). They
 // fail when a licence notice, the Rust crate notices or the GPL source offer stops being wired
 // into the image (#63). What they cannot show is the built image: the build and the
 // sandbox-user read in licences_test.go do that.

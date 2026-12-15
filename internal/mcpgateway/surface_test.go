@@ -12,6 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -27,6 +30,7 @@ var _ = Describe("the tool surface of an agent (#1920)", func() {
 	full := gateway.AgentRef{Org: "acme", Name: "lister"}
 	const query = "zebra-unique-query-word"
 	var (
+		met      *mcpgateway.Metrics
 		gw       *mcpgateway.Gateway
 		audit    *auditLog
 		front    *httptest.Server
@@ -88,7 +92,8 @@ var _ = Describe("the tool surface of an agent (#1920)", func() {
 		t := upstream("read_issue", "write_issue", "hold")
 		search := upstream("tools")
 		audit = &auditLog{}
-		gw = mcpgateway.New(mcpgateway.Options{Guard: mcpgateway.AllowGuard{}, Audit: audit, MaxCallsPerOrg: perOrg, MaxCalls: -1})
+		met = mcpgateway.NewMetrics(prometheus.NewRegistry())
+		gw = mcpgateway.New(mcpgateway.Options{Guard: mcpgateway.AllowGuard{}, Audit: audit, Metrics: met, MaxCallsPerOrg: perOrg, MaxCalls: -1})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -252,6 +257,8 @@ var _ = Describe("the tool surface of an agent (#1920)", func() {
 		Expect(text(res)).To(HavePrefix(`{"tools":`))
 		Expect(named()).To(BeEmpty(), "the real tool search_tools did not run")
 		rows()
+		Expect(testutil.ToFloat64(met.Calls.WithLabelValues(string(mcpgateway.OutcomeOK)))).To(Equal(1.0),
+			"a search_tools call counts as a tool call, with the outcome of its audit row")
 
 		res = call(ctx, s, mcpgateway.CallToolName, map[string]any{"name": "search_tools"})
 		Expect(text(res)).To(Equal("tools ran"))

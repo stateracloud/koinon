@@ -24,10 +24,10 @@ import (
 	"github.com/stateracloud/koinon/hack/internal/pathrules"
 )
 
-// preflight: the repo gates that a change can affect, run before a push; the Go form of
-// hack/preflight.sh (ADR 0118 group port, #1688). Same arguments, environment, log and pid files,
-// --stop, verdict-reuse files (reuse.go) and exit codes; the usage text below holds the contract.
-// hack/preflight-test.sh and hack/preflight-stop-test.sh run against both forms and compare them.
+// preflight: the repo gates that a change can affect, run before a push; it replaced the
+// bash form (ADR 0118 group port, #1688; deleted in #1690). Same arguments, environment, log and pid files,
+// --stop, verdict-reuse files (reuse.go) and exit codes, except as listed below; the usage text below holds the contract.
+// hack/preflight-test.sh and hack/preflight-stop-test.sh test it.
 //
 // The gate rules come from hack/internal/pathrules over HACK_PATHS_RULES, else hack/paths.rules of the
 // repository root; the pinned versions from hack/versions.env of the root (the bash form reads both
@@ -38,13 +38,14 @@ import (
 // a process group of its own and gets the signal; no later gate starts, no gate line or summary is
 // printed for the stopped run, the run frees its pid files and the process ends by the same signal.
 // SIGQUIT is ignored. --stop finds the run through its pid files and sends SIGTERM to its process
-// tree (children by parent pid, never by name), so it stops a run of either form.
+// tree (children by parent pid, never by name).
 //
 // Deliberate differences from the bash form: a run is stopped as above (the bash form prints a FAIL
 // line for the gate a signal ended and may start the next gate); a pid file whose process answers
 // kill -0 with EPERM (alive, in another sandbox) is held, not taken over; the changed files and the
 // script-check inputs are sorted by bytes, not by the locale; a path with a space is one argument; the
-// go gate runs `gates go-test` (this binary), not hack/go-test.sh.
+// go gate runs `gates go-test` (this binary), as the bash form did not; --stop exits 1 and names the pid
+// file when a run refuses it (EPERM), and removes orphan pid.tmp files (#1690).
 //
 // Test hook (env): KOINON_GO_TEST names the command the go gate runs in place of `gates go-test`.
 
@@ -63,8 +64,9 @@ AGENTS.md name; this picks them from the changed files so nobody runs them by ha
                 (CI=true or KOINON_GATE_REUSE=0 do the same)
   --stop        stop every run of this worktree (one pid file per gate in its log directory) and
                 exit; never touches another worktree's run. Do not pkill/pgrep by name instead.
+                Exits 1 when a run of this worktree cannot be stopped (EPERM).
 One pid file per gate (` + "`preflight.<gate>.pid`" + `): two runs of different gates in one worktree do not
-block each other (hack/lane-gates.sh runs its gates in parallel); two runs of one gate do.
+block each other (go tool gates lane runs its gates in parallel); two runs of one gate do.
 
 Gates: go tidy vuln fuzz deps generate proto migrate adr chart web shell actionlint zizmor runnerlint dockerfile mktemp pinned bash5 audit versions scripts e2e gitleaks.
 Which paths turn a gate on: hack/paths.rules (the same file CI reads). The ` + "`scripts`" + ` gate runs the
@@ -279,7 +281,7 @@ func (p *preflight) runGates(ctx context.Context) int {
 		}
 	}
 	// One pid file per gate (#990): the gates this run will run, each claimed up front, so a parallel
-	// preflight of other gates (hack/lane-gates.sh runs one per gate) does not block it and --stop finds
+	// preflight of other gates (`gates lane` runs one per gate) does not block it and --stop finds
 	// every run. A live holder of the same gate is the only conflict.
 	for _, g := range p.plan {
 		holder, ok := claimGate(p.logdir, g, os.Getpid(), p.probe)
@@ -502,7 +504,8 @@ func (p *preflight) release() {
 
 // stopRuns is --stop: SIGTERM to the process tree of every run of this worktree, then the pid files and
 // the takeover locks go. The pid file of a run that answers kill -0 with EPERM (alive, but this process
-// may not signal it, as from another sandbox) stays: the run still holds its gate.
+// may not signal it, as from another sandbox) stays: the run still holds its gate, and --stop exits 1 and
+// names the file. The temporary pid files (preflight.<gate>.pid.tmp.<pid>) of a run that died mid-write go too.
 func (p *preflight) stopRuns() int {
 	pfs, _ := filepath.Glob(p.logdir + "/preflight.*.pid")
 	pfs = append(pfs, p.logdir+"/preflight.pid") // the pid file of an older preflight
@@ -522,7 +525,7 @@ func (p *preflight) stopRuns() int {
 				}
 			case errors.Is(perr, syscall.EPERM):
 				if !contains(refused, s) {
-					p.outf("preflight: cannot stop run %s (not permitted)", s)
+					p.outf("preflight: cannot stop run %s (not permitted); its pid file is %s", s, pf)
 					refused = append(refused, s)
 				}
 				continue // keep the file
@@ -531,7 +534,8 @@ func (p *preflight) stopRuns() int {
 		_ = os.Remove(pf)
 	}
 	locks, _ := filepath.Glob(p.logdir + "/preflight.*.pid.lock")
-	for _, l := range locks {
+	orphans, _ := filepath.Glob(p.logdir + "/preflight.*.pid.tmp.*")
+	for _, l := range append(locks, orphans...) {
 		_ = os.Remove(l)
 	}
 	switch {
@@ -539,6 +543,9 @@ func (p *preflight) stopRuns() int {
 		p.outf("preflight: stopped run %s of %s", strings.Join(stopped, " "), p.root)
 	case len(refused) == 0:
 		p.outf("preflight: no run in progress for %s", p.root)
+	}
+	if len(refused) > 0 {
+		return 1
 	}
 	return 0
 }
@@ -1244,7 +1251,7 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 		n++
 		c := strings.ReplaceAll(strings.ReplaceAll(sc.Command, "@BASE@", mb), "@HEAD@", "HEAD")
 		// Selected when a changed file is one of the line's inputs; a guard line (and, failing closed, a
-		// line with no annotation, which hack/paths-test.sh rejects) always runs.
+		// line with no annotation, which hack/internal/pathrules/repo_test.go rejects) always runs.
 		hit := sc.Inputs == "guard" || sc.Inputs == "-" || sc.Inputs == ""
 		for _, f := range p.files {
 			if hit {

@@ -267,7 +267,7 @@ func mergeParallelPlain(res result, bad []string) result {
 
 func parallelPlainWhy(tests []string) string {
 	return "plain test(s) calling testenv.RequireT in a suite run by ginkgo -p, which emits no go test events, so their skips and passes are not counted: " +
-		strings.Join(tests, ", ") + " (fix: make them Ginkgo specs, or take the package off PARALLEL_SUITES in hack/go-test.sh)"
+		strings.Join(tests, ", ") + " (fix: make them Ginkgo specs, or take the package off parallelSuites in hack/cmd/gates/gotest.go)"
 }
 
 // fnBody is one function or method body and the package names its file imports, so a qualified call

@@ -41,7 +41,10 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		owner, app *pgxpool.Pool
 		gk         *secretstore.RecipientKey
 		org, user  pgtype.UUID
-		actor      audit.Actor
+		// issuer is the authorization server of the spec, one for each spec: the specs share one database, and an
+		// OAuth client's issuer and client ID belong to one org.
+		issuer string
+		actor  audit.Actor
 	)
 	BeforeAll(func(ctx SpecContext) {
 		dsn := pgtest.Run(ctx, pgtest.Durable())
@@ -88,6 +91,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 	BeforeEach(func(ctx SpecContext) {
 		org, user, _ = pgtest.NewOrg(ctx, owner)
 		actor = audit.User(user)
+		issuer = "https://as-" + org.String() + ".example.com"
 	})
 	clients := func() *mcpsignin.Clients { return mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}) }
 	count := func(ctx SpecContext) int {
@@ -98,7 +102,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 	}
 
 	It("seals the client secret to the gateway key at entry, and koinon-api cannot read it back", func(ctx SpecContext) {
-		in := mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "koinon-org", ClientSecret: secret}
+		in := mcpsignin.ClientInput{Issuer: issuer, ClientID: "koinon-org", ClientSecret: secret}
 		c, err := clients().Enter(ctx, org, actor, user, in)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.Source).To(Equal(mcpsignin.SourceAdmin))
@@ -121,7 +125,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		listed, err := clients().List(ctx, org)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(listed).To(HaveLen(1))
-		found, err := clients().ForIssuer(ctx, org, "https://as.example.com")
+		found, err := clients().ForIssuer(ctx, org, issuer)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found.ClientID).To(Equal("koinon-org"))
 		Expect(found.ID).To(Equal(id.String()))
@@ -129,17 +133,17 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 
 	It("refuses a secret when no gateway key is active, and stores nothing; a public client needs no key", func(ctx SpecContext) {
 		none := mcpsignin.NewClients(app, fixedKey{err: gatewaykeys.ErrNoActiveKey})
-		_, err := none.Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", ClientSecret: secret})
+		_, err := none.Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", ClientSecret: secret})
 		Expect(err).To(MatchError(mcpsignin.ErrNoGatewayKey))
 		Expect(count(ctx)).To(BeZero())
 
-		c, err := none.Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "public"})
+		c, err := none.Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "public"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.AuthMethod).To(Equal(mcpsignin.AuthNone))
 	})
 
 	It("keeps one client per org and issuer", func(ctx SpecContext) {
-		in := mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "first"}
+		in := mcpsignin.ClientInput{Issuer: issuer, ClientID: "first"}
 		first, err := clients().Enter(ctx, org, actor, user, in)
 		Expect(err).NotTo(HaveOccurred())
 		in.ClientID = "second"
@@ -153,7 +157,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 
 	It("keeps the client authentication that the admin chose (#1827)", func(ctx SpecContext) {
 		c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{
-			Issuer: "https://as.example.com", ClientID: "post", AuthMethod: mcpsignin.AuthClientSecretPost, ClientSecret: secret,
+			Issuer: issuer, ClientID: "post", AuthMethod: mcpsignin.AuthClientSecretPost, ClientSecret: secret,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.AuthMethod).To(Equal(mcpsignin.AuthClientSecretPost))
@@ -187,7 +191,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		}
 
 		It("changes the client ID and the authentication, keeps the secret when none is typed, and seals a new one", func(ctx SpecContext) {
-			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "first", ClientSecret: secret})
+			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "first", ClientSecret: secret})
 			Expect(err).NotTo(HaveOccurred())
 			before := sealed(ctx, c.ID)
 
@@ -195,7 +199,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got.ClientID).To(Equal("second"))
 			Expect(got.AuthMethod).To(Equal(mcpsignin.AuthClientSecretPost))
-			Expect(got.Issuer).To(Equal("https://as.example.com"), "the issuer of a client does not change")
+			Expect(got.Issuer).To(Equal(issuer), "the issuer of a client does not change")
 			Expect(sealed(ctx, c.ID)).To(Equal(before), "no secret typed: the stored one stays")
 
 			const rotated = "koinon_test_not-a-real-rotated-secret"
@@ -220,7 +224,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		})
 
 		It("asks for a secret when a public client becomes confidential", func(ctx SpecContext) {
-			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "public"})
+			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "public"})
 			Expect(err).NotTo(HaveOccurred())
 			_, err = clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "public", AuthMethod: mcpsignin.AuthClientSecretBasic})
 			var invalid *mcpsignin.InvalidError
@@ -230,7 +234,7 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		It("does not replace a client that the gateway registered by DCR, or one of another org", func(ctx SpecContext) {
 			var id string
 			Expect(owner.QueryRow(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
-				VALUES ($1, 'https://as.example.com', 'dcr', 'registered', 'none') RETURNING id`, org).Scan(&id)).To(Succeed())
+				VALUES ($1, $2, 'dcr', 'registered', 'none') RETURNING id`, org, issuer).Scan(&id)).To(Succeed())
 			_, err := clients().Replace(ctx, org, actor, id, mcpsignin.Replacement{ClientID: "x", AuthMethod: mcpsignin.AuthNone})
 			Expect(err).To(MatchError(mcpsignin.ErrRegisteredClient))
 
@@ -249,9 +253,15 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		},
 		Entry("an issuer that is not an https URL", mcpsignin.ClientInput{Issuer: "http://as.example.com", ClientID: "c"}),
 		Entry("an issuer with a query", mcpsignin.ClientInput{Issuer: "https://as.example.com/?tenant=a", ClientID: "c"}),
-		Entry("no client ID", mcpsignin.ClientInput{Issuer: "https://as.example.com"}),
-		Entry("a secret for a public client", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthNone, ClientSecret: secret}),
-		Entry("a client secret method without a secret", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: mcpsignin.AuthClientSecretPost}),
-		Entry("a method that Koinon does not use", mcpsignin.ClientInput{Issuer: "https://as.example.com", ClientID: "c", AuthMethod: "private_key_jwt"}),
+		Entry("no client ID", mcpsignin.ClientInput{Issuer: issuer}),
+		Entry("a secret for a public client", mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthNone, ClientSecret: secret}),
+		Entry("a client secret method without a secret", mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthClientSecretPost}),
+		Entry("a method that Koinon does not use", mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: "tls_client_auth"}),
+		Entry("a secret for a private_key_jwt client (#1806)",
+			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, ClientSecret: secret}),
+		Entry("the token endpoint audience for a client that is not private_key_jwt (#1806)",
+			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", ClientSecret: secret, AssertionAudience: mcpsignin.AudienceTokenEndpoint}),
+		Entry("an unknown audience (#1806)",
+			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionAudience: "both"}),
 	)
 })
