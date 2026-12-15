@@ -91,6 +91,8 @@ var recordedSettings = []platformSetting{
 	setting("gateway-egress-probe-key-file", kindRef),
 	setting("gateway-signin-url", kindURL),
 	setting("gateway-signin-key-file", kindRef),
+	setting("mcp-signin", kindValue),
+	setting("mcp-signin-ca-file", kindRef),
 	setting("github-api-url", kindURL),
 	setting("cluster-domain", kindValue),
 
