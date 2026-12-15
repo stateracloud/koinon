@@ -104,6 +104,17 @@ api:
   # this image first; off until a feature needs it.
   durable:
     enabled: false
+  # MCP sign-in (ADR 0096): an org admin can add a remote MCP server that asks each user to sign in with OAuth, and
+  # sign in to it for the org; koinon-gateway holds the tokens and sends them to that server only. Off by default:
+  # with it off, such a server is refused when it is added. It needs publicUrl (an https URL; the callback of the
+  # authorization server comes back to <publicUrl>/oauth/callback) and the sign-in listener of koinon-gateway, which
+  # the chart always renders.
+  mcpSignIn:
+    enabled: false
+    # PEM bundle of extra CA roots, added to the system roots, for the calls to authorization servers (discovery in
+    # koinon-api; the code exchange, the registration, the refresh and the revocation in koinon-gateway). Use it for
+    # an authorization server with a private CA. Public certificates only. Empty: the system roots only.
+    caBundle: ""
   # 512Mi: a password hash or check holds 64 MiB, and at most two run at once (internal/auth).
   # The run-trace router (ADR 0074) holds spans in memory and sizes itself from this limit, which the
   # chart passes as KOINON_MEMORY_LIMIT_BYTES (or the container's cgroup limit, if lower): its destination queues take 20% of it, spans waiting for

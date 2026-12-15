@@ -100,6 +100,11 @@ var _ = Describe("koinon-api's startup", func() {
 			To(MatchError(ContainSubstring("--gateway-signin-url and --gateway-signin-key-file go together")))
 		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_GATEWAY_SIGNIN_KEY_FILE": "/signin/token"})).
 			To(MatchError(ContainSubstring("--gateway-signin-url and --gateway-signin-key-file go together")))
+		By("MCP sign-in needs the sign-in listener of koinon-gateway, and its CA bundle needs MCP sign-in (issue #1805)")
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_MCP_SIGNIN": "true"})).
+			To(MatchError(ContainSubstring("--mcp-signin needs --gateway-signin-url")))
+		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_MCP_SIGNIN_CA_FILE": "/signin-ca/ca.crt"})).
+			To(MatchError(ContainSubstring("--mcp-signin-ca-file needs --mcp-signin")))
 	})
 
 	It("names the variable whose value does not parse", func() {

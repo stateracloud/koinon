@@ -141,6 +141,15 @@
           "additionalProperties": false,
           "properties": {"enabled": {"type": "boolean"}}
         },
+        "mcpSignIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "MCP sign-in (ADR 0096): off by default; needs an https publicUrl",
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "caBundle": {"type": "string", "description": "PEM bundle of extra CA roots for the calls to authorization servers; empty: the system roots only"}
+          }
+        },
         "resources": {"$ref": "#/definitions/resources"},
         "podAnnotations": {"$ref": "#/definitions/map"},
         "nodeSelector": {"$ref": "#/definitions/map"},

@@ -24,8 +24,19 @@ gateway:
   mcp:
     koinon:
       egress:
-        # The run CA of the fake Gitea: test/e2e/run.sh replaces this line with a block that holds it.
-        caBundle: "@E2E_EGRESS_CA@"
+        # The run CA of the fakes: test/e2e/run.sh replaces this line with a block that holds it. The anchor gives the
+        # same CA to api.mcpSignIn.caBundle below.
+        caBundle: &e2eca "@E2E_EGRESS_CA@"
+
+# MCP sign-in is on (ADR 0096, issue #1805): the stage A e2e signs in to the fake OAuth MCP server, whose fake
+# authorization server is the path /as of the fake MCP server, on the run CA. The callback URL is
+# <publicUrl>/oauth/callback; the driver reads the code from the redirect of the fake authorization server and calls
+# the callback through its port-forward, so the host of publicUrl is never reached.
+api:
+  mcpSignIn:
+    enabled: true
+    caBundle: *e2eca
+publicUrl: https://koinon.e2e.test
 
 # The fake model server, the fake MCP server and the fake Gitea are Services in another namespace (a ClusterIP,
 # which the default URL policy and the gateway's egress policy deny).

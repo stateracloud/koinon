@@ -239,7 +239,11 @@ type config struct {
 	// (issue #1798): the internal call for MCP sign-in (ADR 0096, amendment of 2026-12-10). Empty: no sign-in call.
 	gatewaySignInURL     string
 	gatewaySignInKeyFile string
-	egressAllowedHosts   string
+	// mcpSignIn turns MCP sign-in on (ADR 0096; issue #1805), and mcpSignInCAFile adds a PEM bundle to the system
+	// roots of the calls to authorization servers.
+	mcpSignIn          bool
+	mcpSignInCAFile    string
+	egressAllowedHosts string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
 	// environment requests (ADR 0129 decision 5).
 	agentEnvAllowed, agentEnvBlocked string
@@ -385,6 +389,10 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"the base URL of koinon-gateway's sign-in listener (for example http://koinon-mcp-gateway.koinon.svc.cluster.local:8082), for the MCP sign-in calls; needs --gateway-signin-key-file; empty: no sign-in call")
 	fs.StringVar(&c.gatewaySignInKeyFile, "gateway-signin-key-file", "",
 		"file with the sign-in key of koinon-gateway's sign-in listener; the gateway holds only its hash. Read at start and on each call")
+	fs.BoolVar(&c.mcpSignIn, "mcp-signin", false,
+		"turn MCP sign-in on (ADR 0096): an admin can add an MCP server that asks each user to sign in with OAuth, and sign in to it; needs --gateway-signin-url and a public URL; default off")
+	fs.StringVar(&c.mcpSignInCAFile, "mcp-signin-ca-file", "",
+		"PEM bundle of extra CA roots, added to the system roots, for the calls to authorization servers of an MCP sign-in; needs --mcp-signin; empty: the system roots only")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+
 			"(loopback, link-local, metadata and Koinon's own namespace are denied otherwise); platform-level")
@@ -800,6 +808,10 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		gatewaySignIn = c
 	}
+	signInTLS, err := mcpsignin.TLSConfig(cfg.mcpSignInCAFile)
+	if err != nil {
+		return fmt.Errorf("--mcp-signin-ca-file: %w", err)
+	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
@@ -812,6 +824,8 @@ func serve(ctx context.Context, cfg config) error {
 		MCPRecipient:            gatewayKeys,
 		GatewayProbe:            gatewayProbe,
 		GatewaySignIn:           gatewaySignIn,
+		MCPSignIn:               cfg.mcpSignIn,
+		MCPSignInTLS:            signInTLS,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})

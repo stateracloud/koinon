@@ -77,7 +77,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	// keyring it refuses to start one (mcpsignin.ErrNoKEK); the callback is mounted in any case.
 	signInCfg := mcpsignin.FlowConfig{
 		DB: out.Pool, Policy: d.urlPolicy, PublicURL: set.PublicURL, Log: out.Logger, Gateway: set.GatewaySignIn,
-		Enabled: set.MCPSignIn,
+		Enabled: set.MCPSignIn, TLS: set.MCPSignInTLS,
 	}
 	if pre.Auth != nil {
 		signInCfg.Auth = pre.Auth
