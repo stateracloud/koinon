@@ -146,6 +146,18 @@ var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 		}
 	})
 
+	It("looks for the marker in a file of the issue texts, never in a pipe from gh", func() {
+		var open string
+		for _, s := range wf.Jobs["issue"].Steps {
+			if strings.Contains(s.Run, "gh issue create") {
+				open = s.Run
+			}
+		}
+		Expect(open).To(ContainSubstring(`gh issue view "$number" --json body,comments --jq '.body, .comments[].body' > "$RUNNER_TEMP/bodies"`))
+		Expect(open).To(ContainSubstring(`grep -qF -- "$marker" "$RUNNER_TEMP/bodies"`))
+		Expect(open).NotTo(MatchRegexp(`gh [^\n]*\|`), "with pipefail, a pipe from gh can fail when grep stops early")
+	})
+
 	It("pins every action by commit SHA, keeps no credential in a checkout and has no expression in a run script", func() {
 		for name, j := range wf.Jobs {
 			for _, s := range j.Steps {

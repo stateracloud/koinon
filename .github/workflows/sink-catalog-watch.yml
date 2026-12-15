@@ -107,7 +107,9 @@ jobs:
               gh issue create --title "$title" --body-file "$dir/$id.md"
               continue
             fi
-            if gh issue view "$number" --json body,comments --jq '.body, .comments[].body' | grep -qF -- "$marker"; then
+            # The texts go to a file first: with pipefail, a pipe from gh fails when grep stops at the first match.
+            gh issue view "$number" --json body,comments --jq '.body, .comments[].body' > "$RUNNER_TEMP/bodies"
+            if grep -qF -- "$marker" "$RUNNER_TEMP/bodies"; then
               echo "Issue $number already has this report."
               continue
             fi
