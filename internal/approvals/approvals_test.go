@@ -541,6 +541,46 @@ var _ = Describe("Service", func() {
 		Expect(string(evs[len(evs)-1].Payload)).To(ContainSubstring(`sign_in_expired`))
 	})
 
+	// A run past its park expiry was already canceled (ADR 0096 A3.3): a sign-in that is usable when the expiry has
+	// passed does not resume it, in the sweep or in the transaction of a sign-in.
+	It("cancels a run whose park on an MCP sign-in expired, also when its sign-in is active again", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(-time.Minute), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("a sign-in after the expiry does not resume the run")
+		n, err := runpark.ResolveServer(ctx, q, f.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(BeZero())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse())
+
+		By("the sweep cancels it, although the sign-in of its server is active")
+		// The database has one active gateway key at most: the spec uses the one that is there, or adds it.
+		key := "gk-00000000000000a1"
+		if pool.QueryRow(ctx, `SELECT key_id FROM gateway_recipient_keys WHERE state = 'active'`).Scan(&key) != nil {
+			_, err = pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+				VALUES ($1, 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-0001-padding'::bytea, 'active', now())`, key)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		_, err = pool.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token, status, client_id)
+			VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp',
+			jsonb_build_object('fmt', 2, 'recipient_key_id', $3::text, 'note', 'koinon_test_not-a-real-envelope'), 'active', 'koinon')`,
+			f.org, server, key)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(Equal(1))
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateCanceled))
+		Expect(run.OutcomeReason.String).To(ContainSubstring("sign-in"))
+	})
+
 	It("resumes a run parked on an MCP sign-in once an admin disables its server (ADR 0096 A3.3)", func(ctx SpecContext) {
 		f := newFixture(ctx, "standard")
 		var server pgtype.UUID

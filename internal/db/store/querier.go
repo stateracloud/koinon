@@ -1845,11 +1845,13 @@ type Querier interface {
 	// stays parked until an owner claims it: parked -> starting.
 	ResolveRunPark(ctx context.Context, arg ResolveRunParkParams) (Run, error)
 	// Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
-	// gone (ADR 0096 A3.3). They stay parked until an owner claims them.
+	// gone (ADR 0096 A3.3). They stay parked until an owner claims them. A park past its expiry is not resumed: the
+	// approvals sweep cancels it.
 	ResolveRunsParkedOnMCPServer(ctx context.Context, arg ResolveRunsParkedOnMCPServerParams) ([]ResolveRunsParkedOnMCPServerRow, error)
 	// The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
 	// `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
-	// resume a stored sign-in did not write (koinon-api stopped before the audit event).
+	// resume a stored sign-in did not write (koinon-api stopped before the audit event). A park past its expiry is not
+	// resumed: the sweep cancels it.
 	ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error)
 	// A crash may revert the sandbox to a snapshot that lacks the restored home. This points the next run
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself

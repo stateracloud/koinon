@@ -629,11 +629,6 @@ func (s *Service) sweepOrg(ctx context.Context, org pgtype.UUID, res *SweepResul
 		if _, err := q.DeleteOldUploadNonces(ctx, org); err != nil {
 			return err
 		}
-		// A run parked on a sign-in resumes once its sign-in is active again or its server is gone (ADR 0096 A3.3),
-		// also when the resume of the sign-in itself was not written.
-		if _, err := runpark.ResolveUsableServers(ctx, q, org); err != nil {
-			return err
-		}
 		parked, err := q.ListExpiredParkedRuns(ctx, org)
 		if err != nil {
 			return err
@@ -651,6 +646,11 @@ func (s *Service) sweepOrg(ctx context.Context, org pgtype.UUID, res *SweepResul
 					res.RunsCanceled++
 				}
 			}
+		}
+		// A run parked on a sign-in resumes once its sign-in is active again or its server is gone (ADR 0096 A3.3),
+		// also when the resume of the sign-in itself was not written. A park past its expiry was canceled above.
+		if _, err := runpark.ResolveUsableServers(ctx, q, org); err != nil {
+			return err
 		}
 		for id := range runs {
 			canceled, err := s.cancelExpiredRun(ctx, q, org, id)

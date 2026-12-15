@@ -254,20 +254,24 @@ RETURNING *;
 
 -- name: ResolveRunsParkedOnMCPServer :many
 -- Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
--- gone (ADR 0096 A3.3). They stay parked until an owner claims them.
+-- gone (ADR 0096 A3.3). They stay parked until an owner claims them. A park past its expiry is not resumed: the
+-- approvals sweep cancels it.
 UPDATE runs
 SET ready_at = now()
 WHERE org_id = @org_id AND park_mcp_server_id = @mcp_server_id AND state = 'parked'
   AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND (park_expires_at IS NULL OR park_expires_at >= now())
 RETURNING id, task_id;
 
 -- name: ResolveRunsParkedOnUsableServers :many
 -- The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
 -- `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
--- resume a stored sign-in did not write (koinon-api stopped before the audit event).
+-- resume a stored sign-in did not write (koinon-api stopped before the audit event). A park past its expiry is not
+-- resumed: the sweep cancels it.
 UPDATE runs
 SET ready_at = now()
 WHERE runs.org_id = @org_id AND runs.state = 'parked' AND runs.park_reason = 'authorization_required' AND runs.ready_at IS NULL
+  AND (runs.park_expires_at IS NULL OR runs.park_expires_at >= now())
   AND (runs.park_mcp_server_id IS NULL
     OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
                AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
