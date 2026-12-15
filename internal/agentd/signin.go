@@ -52,23 +52,36 @@ func (r *runner) noteSignInRefusal(update []byte) {
 	}
 }
 
-// signInResumeNote is the note of a run that resumes after it parked on a sign-in: the last park of the run names
-// the server. It is "" for another park.
-func (r *runner) signInResumeNote(ctx context.Context) (string, error) {
+// signInParkServer reads the last park of the run: when it was a park on a sign-in, it returns the name of the server
+// and true.
+func (r *runner) signInParkServer(ctx context.Context) (string, bool, error) {
 	ev, err := r.q.GetLatestRunEventOfKind(ctx, store.GetLatestRunEventOfKindParams{OrgID: r.run.OrgID, RunID: r.run.ID, Kind: runoutcome.KindParked})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", false, nil
 	} else if err != nil {
-		return "", r.dbErr(ctx, "read the park of the run", err)
+		return "", false, r.dbErr(ctx, "read the park of the run", err)
 	}
 	var p struct {
 		Reason     string `json:"reason"`
 		ServerName string `json:"mcpServerName"`
 	}
 	if json.Unmarshal(ev.Payload, &p) != nil || p.Reason != string(store.RunParkReasonAuthorizationRequired) {
-		return "", nil
+		return "", false, nil
 	}
-	return signInResumeNote(p.ServerName), nil
+	return p.ServerName, true, nil
+}
+
+// parkNote is the note that opens the prompt of a resumed park, before the outcomes of its decided requests. A run
+// that parked on a sign-in last gets the note that names the server; when the agent also has decided requests it
+// has not seen, the note of the outcomes follows it.
+func parkNote(server string, onSignIn bool, outcomes string) string {
+	switch {
+	case onSignIn && outcomes == "":
+		return signInResumeNote(server)
+	case onSignIn:
+		return signInResumeNote(server) + "\n\n" + parkResumeNote
+	}
+	return parkResumeNote
 }
 
 // signInResumeNote opens the prompt of a run that resumes after a sign-in to the server name.

@@ -1095,14 +1095,12 @@ func (r *runner) prompt(ctx context.Context, task store.Task, loaded, reset, res
 	through = max(through, r.run.PromptThroughSeq.Int64)
 	r.guardInputs(texts, seqs, max(after, r.run.PromptThroughSeq.Int64))
 	note := parkResumeNote
-	if (mode == promptParkResume || mode == promptParkResumeFresh) && outcomes == "" {
-		n, err := r.signInResumeNote(ctx)
+	if mode == promptParkResume || mode == promptParkResumeFresh {
+		server, onSignIn, err := r.signInParkServer(ctx)
 		if err != nil {
 			return "", 0, err
 		}
-		if n != "" {
-			note = n
-		}
+		note = parkNote(server, onSignIn, outcomes)
 	}
 	return assemblePrompt(mode, task.Title, notice, texts, note, outcomes), through, nil
 }

@@ -102,6 +102,9 @@ const (
 	PromptReset      = promptReset
 )
 
+// ParkNote exposes the note of a resumed park.
+var ParkNote = parkNote
+
 const (
 	ParkResumeNote = parkResumeNote
 	ResumeNote     = resumeNote
