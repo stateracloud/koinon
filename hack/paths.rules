@@ -227,9 +227,9 @@ gate adr ^(docs/(adr|research|spikes|metadata)/|hack/(adr-|doc-meta-))
 gate shell \.sh$
 gate actionlint ^\.github/(workflows/[^/]*\.ya?ml|actionlint\.ya?ml)$
 gate zizmor ^\.github/(workflows/[^/]*\.ya?ml|actions/.*\.ya?ml|zizmor\.ya?ml|dependabot\.ya?ml)$
-gate runnerlint ^(\.github/(workflows/[^/]*\.ya?ml|actionlint\.ya?ml)|hack/runner-lint[^/]*\.sh)$
+gate runnerlint ^(\.github/(workflows/[^/]*\.ya?ml|actionlint\.ya?ml)|hack/runner-lint[^/]*\.sh|hack/cmd/cirules/|hack/cirules-parity-lib\.sh)$
 gate dockerfile (^|/)(Dockerfile[^/]*|[^/]*\.Dockerfile)$
-gate dockerfile ^(\.hadolint\.ya?ml|hack/dockerfile-lint[^/]*\.sh|hack/versions\.env)$
+gate dockerfile ^(\.hadolint\.ya?ml|hack/dockerfile-lint[^/]*\.sh|hack/versions\.env|hack/cmd/cirules/|hack/cirules-parity-lib\.sh)$
 gate pinned \.sh$
 gate pinned ^\.github/workflows/[^/]*\.yml$
 gate pinned ^\.github/actions/
@@ -300,13 +300,13 @@ script-check - inputs=.github/,hack/ci-required.txt,hack/secrets-skip-test.sh,ha
 script-check - inputs=.github/,.github/workflows/ci.yml,hack/ci-required.txt,hack/cmd/releasegate/,hack/route-guard-test.sh,hack/route-guard.sh hack/route-guard-test.sh
 script-check - inputs=.github/,.github/workflows/contributor-gate.yml,docs/maintainers/contributor-gate.md,hack/ci-merge-group-test.sh,hack/ci-required-test.sh,hack/ci-required.txt,hack/contributor-gate-test.sh,hack/contributor-gate.sh hack/contributor-gate-test.sh
 script-check - inputs=.github/,.github/actions/setup-go-cache/,docs/dev/ci.md,hack/ci-cache-test.sh,hack/ci-required.txt,hack/cmd/changes/,hack/go-test.sh,harnesses/opencode/plugins/pnpm-lock.yaml,web/pnpm-lock.yaml hack/ci-cache-test.sh
-script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-test.sh,hack/ci-rules-check.sh,hack/runner-lint.sh,web/src/ hack/ci-rules-check-test.sh
-script-check - inputs=guard hack/ci-rules-check.sh
+script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-test.sh,hack/ci-rules-check.sh,hack/cirules-parity-lib.sh,hack/cmd/cirules/,hack/runner-lint.sh,web/src/ hack/ci-rules-check-test.sh
+script-check - inputs=guard go tool cirules ci-rules-check
 script-check - inputs=guard hack/e2e-commands-check.sh
 script-check - inputs=hack/chart-check-test.sh,hack/chart-check.d/,hack/chart-check.sh,hack/chart-check.d/ hack/chart-check-test.sh
 script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/cmd/changes/,hack/internal/pathrules/,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
-script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/release.yml,hack/ci-required.txt,hack/README.md,hack/runner-lint-test.sh,hack/runner-lint.sh hack/runner-lint-test.sh
-script-check - inputs=.github/,.github/workflows/,docs/dev/ci.md,hack/ci-required.txt,hack/runner-lint.sh hack/runner-lint.sh
+script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/release.yml,hack/ci-required.txt,hack/README.md,hack/cirules-parity-lib.sh,hack/cmd/cirules/,hack/runner-lint-test.sh,hack/runner-lint.sh hack/runner-lint-test.sh
+script-check - inputs=.github/,.github/workflows/,docs/dev/ci.md,hack/ci-required.txt,hack/cmd/cirules/,hack/runner-lint.sh go tool cirules runner-lint
 script-check - inputs=hack/cmd/gates/,hack/go-test-host-test.sh,hack/go-test-host.sh,hack/go-test.sh,hack/lane-gates.sh,hack/testverdict/,internal/project/ hack/go-test-host-test.sh
 script-check - inputs=hack/apt-retries-test.sh,hack/ci-playwright-image-test.sh,hack/playwright-image.env,hack/playwright-image.sh,hack/e2e-toolchain/web.Dockerfile,web/package.json,.github/workflows/ci.yml,.github/workflows/e2e-kind.yml hack/ci-playwright-image-test.sh
 # Slow (23 to 85 s; CI runs them): the decision rule's own tests need

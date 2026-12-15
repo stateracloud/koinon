@@ -333,11 +333,11 @@ g_zizmor() { # workflow security lint, offline and default persona as in CI (.gi
 }
 g_runnerlint() { # GitHub-hosted runners only (#58); needs no actionlint, so it runs where that is missing
 	hack/runner-lint-test.sh
-	hack/runner-lint.sh
+	go tool cirules runner-lint # the Go form of hack/runner-lint.sh (#1691); the test compares the two
 }
 g_dockerfile() { # hadolint (pinned in hack/versions.env) and the digest and secret rules; exit 3 when hadolint is missing (#175)
 	hack/dockerfile-lint-test.sh
-	hack/dockerfile-lint.sh
+	go tool cirules dockerfile-lint # the Go form of hack/dockerfile-lint.sh (#1691); the test compares the two
 }
 g_mktemp() { # independent of shellcheck, so it runs where shellcheck is missing (old issue 535)
 	hack/mktemp-lint-test.sh
@@ -390,6 +390,14 @@ script_line_fp() {
 	} | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1
 }
 
+# script_label CMD: the command of a script-check line, or `go tool <name> <subcommand>` (4 words) for a ported
+# check, so two lines that run one tool are told apart
+script_label() {
+	local -a w
+	read -ra w <<<"$1"
+	if [[ ${w[0]:-} == go && ${w[1]:-} == tool && -n ${w[2]:-} ]]; then echo "${w[*]:0:4}"; else echo "${1%% *}"; fi
+}
+
 g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inputs=` and run KOINON_SCRIPTS_JOBS (4) at a time
 	local inp line cmd mb failed=0 name i=0 n=0 skipped=0 reused=0 fp key hit f
 	local -a run=() run_fp=() run_key=()
@@ -416,7 +424,7 @@ g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inp
 		fp=$(script_line_fp "$inp" "$cmd")
 		key=scripts.$(printf '%s' "$cmd" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-16)
 		if gate_reusable "$key" "$fp"; then
-			echo "ok   ${cmd%% *} (reused)"
+			echo "ok   $(script_label "$cmd") (reused)"
 			reused=$((reused + 1))
 			continue
 		fi
@@ -430,7 +438,7 @@ g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inp
 		done | xargs -0 -n2 -P "${KOINON_SCRIPTS_JOBS:-4}" bash -c 'scripts_one "$1" "$2"' _
 		for ((i = 0; i < ${#run[@]}; i++)); do
 			cmd=${run[$i]}
-			name=${cmd%% *}
+			name=$(script_label "$cmd")
 			if [[ $(cat "$SCRIPTS_RES/$i.rc" 2>/dev/null || echo 1) != 0 ]]; then
 				echo "FAIL $cmd"
 				tail -n 5 "$SCRIPTS_RES/$i.out" 2>/dev/null | sed 's/^/  | /'

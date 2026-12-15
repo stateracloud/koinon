@@ -972,7 +972,7 @@ jobs:
       - run: hack/mktemp-lint-test.sh
       - run: hack/mktemp-lint.sh
       - run: hack/runner-lint-test.sh
-      - run: hack/runner-lint.sh
+      - run: go tool cirules runner-lint
       - run: hack/old-issue-refs-lint-test.sh
       - run: hack/audit-batch-lint-test.sh
       - run: hack/audit-batch-lint.sh
@@ -1013,7 +1013,7 @@ jobs:
       - run: hack/ci-playwright-image-test.sh
       - run: hack/chart-check-test.sh
       - run: hack/ci-rules-check-test.sh
-      - run: hack/ci-rules-check.sh
+      - run: go tool cirules ci-rules-check
 
   # Main owns every CI cache (docs/dev/ci.md#cache-ownership, old issue 147). A pull request can read
   # its own and main's caches only, and `go-test` and the other jobs now restore without saving, so
