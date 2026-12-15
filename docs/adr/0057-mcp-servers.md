@@ -94,6 +94,9 @@ procoduck decided these points on 2026-10-24. They answer the open questions abo
    message saying so. A 401 without it is a rejected credential, which is not refused: the server may be
    declared before it runs, and its health says what is wrong. There is no explicit flag to mark a server as
    needing OAuth: the detection covers the case the spec describes. OAuth is v0.2.
+   _(Changed by 0096: with MCP sign-in on (the chart value `api.mcpSignIn.enabled`, off by default), such a server
+   is added with the mark `sign_in_required` from the same detection, and waits for an org sign-in; it is still
+   refused while MCP sign-in is off. See the ADR 0096 amendment of 2026-12-15 for #1805.)_
 3. **One URL policy for everything the gateway is pointed at.** The platform allowlist of internal hosts is
    now `egress.allowedInternalHosts` (chart value; `--egress-allowed-hosts`). `providers.allowedInternalHosts`
    (`--provider-allowed-hosts`) stays as a deprecated alias for one release; both are read and joined. The
@@ -121,6 +124,9 @@ procoduck decided these points on 2026-10-24. They answer the open questions abo
    settle logic (kubelet propagates the file before the config names it; a changed credential keeps the old
    file meanwhile). The target's `backendAuth.credentials[]` puts it in the configured header; the gateway
    removes a client-supplied copy of that header first.
+   _(Changed by 0096: a server with no static credential and an org sign-in gets the access token of that sign-in,
+   which koinon-gateway reads for each upstream request and sends as a bearer token in `Authorization`, to that
+   server only. See the ADR 0096 amendments of 2026-12-14 for #1800 and of 2026-12-15 for #1805.)_
 6. **Tool tiers.** Every tool of a new server starts in the **ask** tier, until an admin marks it **auto**
    or **never**. An MCP `readOnlyHint` is only a suggestion, shown in the UI. A tool a server adds later
    enters the ask tier for an agent that allows the whole server. A known tool whose description or input
