@@ -150,7 +150,9 @@ func (o *Owner) endTurnIn(ctx context.Context, q *store.Queries, src int64, d De
 	if len(reqs) == 0 && len(qs) == 0 {
 		if d.SignInRefused {
 			// The gateway refused a call for a sign-in: the run waits for a person when the stored sign-in cannot
-			// be used, under this lock. An approval or a question parks the run first; it meets the sign-in again.
+			// be used. UnusableSignIns reads the sign-ins under a share lock of their rows: a sign-in stored after
+			// the read waits for this transaction, and its resume sees the park. An approval or a question parks
+			// the run first; it meets the sign-in again.
 			waits, err := UnusableSignIns(ctx, q, org, o.run.AgentID)
 			if err != nil {
 				return end, err
