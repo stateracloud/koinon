@@ -4,6 +4,7 @@ package mcpgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -182,37 +183,29 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 			}
 			switch method {
 			case "tools/list":
+				if g.snapOf(ctx).progressive[agent] {
+					return &mcp.ListToolsResult{Tools: fixedTools()}, nil
+				}
 				return g.o.Scrub.ToolList(agent.Org, g.listTools(ctx, agent)), nil
 			case "tools/call":
 				r, ok := req.(*mcp.CallToolRequest)
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
 				}
-				// The slot of the cap on calls in flight (issue 1359) is held until the reply is written to
-				// the agent: callTool takes it after the guard's call check and hands its release back, and
-				// the request's handler runs it after the SDK wrote the reply (or the write bound cut it).
-				var slot func()
-				defer func() {
-					if slot != nil {
-						releaseAfterReply(ctx, slot)
-					}
-				}()
-				// A call with a progress token has an event stream (Handler). Its progress is written before its
-				// reply: the sink's queue is written when the call returns, before the SDK writes the reply.
-				if pr, ok := ctx.Value(progressKey{}).(progressRequest); ok {
-					if ss, ok := req.GetSession().(*mcp.ServerSession); ok {
-						// The SDK does not end a handler when its request ends. A streamed reply that the agent
-						// left, or that the write bound cut, ends the call here, and the call frees its slot.
-						var cancel context.CancelFunc
-						ctx, cancel = context.WithCancel(ctx)
-						defer cancel()
-						defer context.AfterFunc(pr.req, cancel)()
-						sink := newProgressSink(ctx, ss, pr.token, agent.Org, g.o.Scrub, g.o.Metrics)
-						defer sink.close()
-						ctx = context.WithValue(ctx, progressSinkKey{}, sink)
+				// On a progressive surface the two fixed names win over a real tool of that name (ADR 0132,
+				// amendment of 2026-12-14 for #1918, decision 6). call_tool is the whole call: it writes no row
+				// and takes no slot of its own, only the call of the tool it names does.
+				if r.Params != nil && g.snapOf(ctx).progressive[agent] {
+					switch r.Params.Name {
+					case SearchToolsName:
+						return g.serveSearch(ctx, agent, r.Params.Arguments), nil
+					case CallToolName:
+						return g.serveCallTool(ctx, agent, r), nil
 					}
 				}
-				return g.o.Scrub.Result(agent.Org, g.callTool(ctx, agent, r.Params, &slot)), nil
+				return g.serveCall(ctx, agent, r, func(ctx context.Context, slot *func()) *mcp.CallToolResult {
+					return g.callTool(ctx, agent, r.Params, slot)
+				}), nil
 			case "prompts/list":
 				return g.listPrompts(ctx, agent), nil
 			case "prompts/get":
@@ -305,6 +298,11 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 			return g.o.Scrub.Tools(agent.Org, tools), nil
 		}
 		u.release()
+		if signInErrorOf(lastErr) != nil {
+			// The sign-in cannot be used: a second session would send the same requests again (ADR 0096,
+			// amendment of 2026-12-14, item 7). The session itself is not lost.
+			return nil, lastErr
+		}
 		if ctx.Err() == nil {
 			g.evict(u)
 		}
@@ -331,6 +329,40 @@ func errKind(err error) string {
 		return "timeout"
 	}
 	return "error"
+}
+
+// signInRefused is the clean error of a call whose sign-in cannot be used (ADR 0096 check 3). The text starts with
+// [ReasonAuthorizationRequired]; it names no token. The outcome is upstream_error, with the reason as the verdict.
+func (g *Gateway) signInRefused(se *SignInError, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
+	row.Verdict = ReasonAuthorizationRequired
+	finish(OutcomeUpstreamError)
+	return refusedResult(se.Error() + ". An org admin must sign in to this MCP server again.")
+}
+
+// signInErrorOf finds a [*SignInError] in err. The SDK can wrap a transport error in its own text, so the text is
+// read too: the fixed reason and a fixed detail, never a token.
+func signInErrorOf(err error) *SignInError {
+	if err == nil {
+		return nil
+	}
+	var se *SignInError
+	if errors.As(err, &se) {
+		return se
+	}
+	// An answer of the server is never taken for the gateway's own error: only a transport error is read.
+	var je *jsonrpc.Error
+	if errors.As(err, &je) {
+		return nil
+	}
+	msg := err.Error()
+	if i := strings.Index(msg, ReasonAuthorizationRequired+": "); i >= 0 {
+		for _, d := range signInDetails {
+			if strings.HasPrefix(msg[i+len(ReasonAuthorizationRequired)+2:], d) {
+				return &SignInError{Detail: d}
+			}
+		}
+	}
+	return nil
 }
 
 func refusedResult(text string) *mcp.CallToolResult {
@@ -417,6 +449,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		if errors.As(err, &oe) {
 			row.RecipientKeyID = oe.KeyID
 		}
+		// A sign-in that cannot be used: a clean error, and nothing goes upstream (ADR 0096 check 3).
+		var se *SignInError
+		if errors.As(err, &se) {
+			row.CredKind = CredentialSignIn.String()
+			return g.signInRefused(se, &row, finish)
+		}
 	}
 
 	// The call check is the ask tier and the request-side checks (ADR 0097 decision 5). It runs after
@@ -457,30 +495,11 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The upstream call has its own full limit: a long wait for a person must not shorten it.
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
-	// One attempt. A call is never sent again: a lost session error can reach every call on a shared
-	// session, so it does not prove that this call ran nothing, and a write could run twice. The
-	// session is evicted, and the next call connects again.
-	u, err := g.session(cctx, t, agent)
-	var res *mcp.CallToolResult
-	if err == nil {
-		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
-		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
-		params := &mcp.CallToolParams{Name: tool, Arguments: p.Arguments}
-		if sink := progressSinkOf(ctx); sink != nil {
-			token, remove := g.progress.add(u.gt.conn.Load(), sink, tool)
-			params.SetProgressToken(token)
-			defer remove()
-		}
-		res, err = u.session.CallTool(cctx, params)
-		u.release()
-		if err == nil {
-			// The result is scrubbed with the values of the org as it enters (#1174).
-			res = g.o.Scrub.Result(agent.Org, res)
-		}
-		var je *jsonrpc.Error
-		if err != nil && !errors.As(err, &je) && cctx.Err() == nil {
-			g.evict(u) // a lost connection: the next call connects again
-		}
+	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
+	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
+	// check 3, not "the MCP server did not answer".
+	if se := signInErrorOf(err); se != nil {
+		return g.signInRefused(se, &row, finish)
 	}
 	switch {
 	case err == nil && res.IsError:
@@ -498,4 +517,51 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	}
 	finish(OutcomeUpstreamError)
 	return refusedResult("the MCP server did not answer")
+}
+
+// callUpstream sends one tools/call to t on the pooled session of (t, agent). ctx is the agent's
+// request; cctx bounds the upstream call.
+//
+// A failed session is evicted, and the next call connects again. The call is sent once more, on a
+// new session, only when the target refused this request because it does not know the session (an
+// HTTP 404 for the session ID; MCP Streamable HTTP, "Session Management": the client must start a
+// new session). That answer says the target did not handle the request, so a write cannot run
+// twice. It happens when the Service sends the request to another replica of a stateful target
+// (#1951). Every other failure is final: a lost connection can end every call on a shared session,
+// and it does not prove that this call ran nothing.
+func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+	for attempt := 0; ; attempt++ {
+		u, err := g.session(cctx, t, agent)
+		if err != nil {
+			return nil, err
+		}
+		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
+		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
+		params := &mcp.CallToolParams{Name: tool, Arguments: args}
+		remove := func() {}
+		if sink := progressSinkOf(ctx); sink != nil {
+			var token string
+			token, remove = g.progress.add(u.gt.conn.Load(), sink, tool)
+			params.SetProgressToken(token)
+		}
+		actx, notHandled := withNotHandled(cctx)
+		res, err := u.session.CallTool(actx, params)
+		u.release()
+		remove()
+		if err == nil {
+			// The result is scrubbed with the values of the org as it enters (#1174).
+			return g.o.Scrub.Result(agent.Org, res), nil
+		}
+		var je *jsonrpc.Error
+		var se *SignInError
+		if errors.As(err, &je) || errors.As(err, &se) || cctx.Err() != nil {
+			return nil, err
+		}
+		g.evict(u) // a lost connection: the next call connects again
+		if attempt > 0 || !notHandled.Load() {
+			return nil, err
+		}
+		g.o.Logger.InfoContext(ctx, "an upstream MCP server did not know the session; the call is sent once more on a new session",
+			"target", t.Name)
+	}
 }

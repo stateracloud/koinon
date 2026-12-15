@@ -60,7 +60,10 @@ export function ToolSink({ server, tool: t, actions }: { server: Server; tool: T
   if (!editing) {
     return (
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span>Where calls go: {sinkText(t.sink)}.</span>
+        <span>
+          Where calls go: {sinkText(t.sink)}
+          {t.sinkSource === 'catalog' && ', from the sink catalog'}.
+        </span>
         <Button variant="outline" size="sm" onClick={open}>
           {/* The name starts with the visible text (WCAG 2.5.3, label in name); the tool's name is for screen readers. */}
           {isDefaultSink(t.sink) ? 'Declare' : 'Change'} sink class{' '}<span className="sr-only">of {t.name}</span>

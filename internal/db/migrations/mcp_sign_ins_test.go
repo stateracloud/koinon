@@ -31,7 +31,7 @@ type flowRef struct {
 
 // storeSQL calls the store function with the sign-in ID that the gateway sealed the tokens for ($1), then the flow and
 // what the gateway read from it.
-const storeSQL = `SELECT mcp_sign_in_store($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, now() + interval '1 hour', '{read}')`
+const storeSQL = `SELECT mcp_sign_in_store($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, now() + interval '1 hour', '{read}', 'koinon-test-client')`
 
 // The storage of MCP sign-ins (ADR 0096, amendment of 2026-12-09, A1.4; issue #1796). Each spec acts as the
 // login of a component: a member of the chart's group role, as the chart makes it (koinon_app for koinon-api,
@@ -307,7 +307,7 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 
 		It("lists pg_temp last in the search_path of each function, as 00019 does", func(ctx SpecContext) {
 			for _, fn := range []string{
-				"mcp_sign_in_store(uuid, uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[])",
+				migrations.SignInStoreFunction,
 				"mcp_oauth_client_store_dcr(uuid, uuid, uuid, text, text, text, jsonb, timestamptz, jsonb, text)",
 			} {
 				Expect(searchPathOf(ctx, fn)).To(Equal("search_path=pg_catalog, public, pg_temp"), fn)

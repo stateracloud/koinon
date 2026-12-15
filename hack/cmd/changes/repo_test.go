@@ -61,6 +61,8 @@ var _ = Describe("the rules of this repository", func() {
 		},
 		Entry("one hack script", "scripts shell", 1, "hack/board.sh"),
 		Entry("a workflow other than ci.yml", "scripts shell", 1, ".github/workflows/secrets.yml"),
+		Entry("the cached download runs the chart job, which fetches promtool with it (#1878)", "chart scripts shell", 1, ".github/actions/fetch-pinned/action.yml"),
+		Entry("the download helper runs the chart job, which fetches promtool with it (#1878)", "chart scripts shell", 0, "hack/fetch-pinned.sh"),
 		Entry("the Go lint wrapper, a script the Go jobs run", "go scripts shell", 1, "hack/golangci-lint.sh"),
 		Entry("e2e driver script", "go scripts shell", 0, "test/e2e/run.sh"),
 		Entry("a chart template", "chart chartsmoke escape go scripts", 0, "charts/koinon/templates/api.yaml"),

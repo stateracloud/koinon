@@ -156,6 +156,14 @@ var _ = Describe("Planner", func() {
 		Expect(pl.State.EgressRoutes).To(Equal([]route.Route{r("a1")}))
 	})
 
+	It("names the agents with a progressive tool surface (#1920)", func() {
+		finder := agent(acme, 1, "finder")
+		finder.Progressive = true
+		lister := agent(acme, 2, "lister")
+		pl := settle(newPlanner(0).Begin(gatewayplan.Input{Now: t0, Orgs: []gatewayplan.Org{acme}, Agents: []gatewayplan.Agent{finder, lister}}), nil, nil, lk)
+		Expect(pl.State.Progressive).To(Equal(map[gateway.AgentRef]bool{{Org: "acme", Name: "finder"}: true}))
+	})
+
 	Describe("a limit that cannot be computed fails closed", func() {
 		failing := func(a gatewayplan.Agent) gatewayplan.Agent {
 			a.Limit, a.LimitErr = nil, errors.New("ledger unreachable")

@@ -15,11 +15,18 @@ import {
   McpServerService,
   ServerSchema,
   SignInSchema,
+  SinkCatalogEntrySchema,
+  SinkCatalogLinkSchema,
+  SinkCatalogSchema,
+  SinkCatalogToolSchema,
   Tier,
   ToolSchema,
   type AcknowledgeToolReviewRequest,
   type CreateServerRequest,
   type DeleteServerRequest,
+  type LinkServerSinkCatalogRequest,
+  type SinkCatalogLink,
+  type UnlinkServerSinkCatalogRequest,
   type ReviewAllToolsRequest,
   type Server,
   type SignIn,
@@ -108,7 +115,22 @@ const tools = [
   create(ToolSchema, { serverId: 's-sec', name: 'read', description: 'Read a page', tier: Tier.ASK, present: true }),
 ]
 
-function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[] } = {}) {
+const sinkCatalog = create(SinkCatalogSchema, {
+  version: '2026-12-14.1',
+  entries: [
+    create(SinkCatalogEntrySchema, {
+      id: 'prometheus-mcp-server',
+      title: 'Prometheus MCP server',
+      source: 'https://github.com/example/prometheus-mcp-server',
+      releases: ['1.6.2'],
+      tools: [create(SinkCatalogToolSchema, { name: 'execute_query', hashes: ['a'.repeat(64)], tier: Tier.AUTO, sink: { sinkClass: 'none', derivation: 'fixed', addressArgs: [] } })],
+    }),
+    create(SinkCatalogEntrySchema, { id: 'mcp-searxng', title: 'SearXNG MCP server', source: 'https://github.com/example/mcp-searxng', releases: ['2.9.0'], tools: [] }),
+    create(SinkCatalogEntrySchema, { id: 'pinned', title: 'Pinned server', source: 'https://example.com', requiredUrls: ['https://pinned.example.com/mcp'], tools: [] }),
+  ],
+})
+
+function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[] } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -121,8 +143,12 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
     classes: [] as SetServerClassRequest[],
     sinks: [] as SetToolSinkRequest[],
     outward: [] as SetOutwardTargetDisabledRequest[],
+    links: [] as LinkServerSinkCatalogRequest[],
+    unlinks: [] as UnlinkServerSinkCatalogRequest[],
     listed: 0,
   }
+  // The sink catalog link of each server, as the server keeps it (#1930).
+  const linksNow = new Map<string, SinkCatalogLink>(opts.links ?? [])
   let docsNow = docs
   const current = new Map([...tools, ...(opts.extraTools ?? [])].map((t) => [`${t.serverId}/${t.name}`, t]))
   const transport = createRouterTransport(({ service }) => {
@@ -147,6 +173,24 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
       getLeakGuard: () => ({ leakGuard: { matchThreshold: 24, defaultMatchThreshold: 24, minMatchThreshold: 12, maxMatchThreshold: 256, trustedHosts: [] } }),
     })
     service(McpServerService, {
+      getSinkCatalog: () => ({ catalog: sinkCatalog }),
+      getServerSinkCatalog: (req) => {
+        const l = linksNow.get(req.serverId)
+        if (!l) throw new ConnectError('the server is not linked to a sink catalog entry', Code.NotFound)
+        return { link: l }
+      },
+      linkServerSinkCatalog: (req) => {
+        calls.links.push(req)
+        if (opts.failLink) throw new ConnectError(opts.failLink, Code.InvalidArgument)
+        const l = create(SinkCatalogLinkSchema, { serverId: req.serverId, entry: req.entry, linkedBy: 'user u-1', linkedAt: checked, catalogVersion: '2026-12-14.1' })
+        linksNow.set(req.serverId, l)
+        return { link: l }
+      },
+      unlinkServerSinkCatalog: (req) => {
+        calls.unlinks.push(req)
+        if (!linksNow.delete(req.serverId)) throw new ConnectError('the server is not linked to a sink catalog entry', Code.NotFound)
+        return {}
+      },
       setToolSink: (req) => {
         calls.sinks.push(req)
         if (opts.failSink) throw new ConnectError(opts.failSink, Code.Aborted)
@@ -849,6 +893,69 @@ describe('Agent MCP allowlist', () => {
     await userEvent.click(d.getByRole('button', { name: 'Save class' }))
     await waitFor(() => expect(calls.classes).toHaveLength(1))
     expect(calls.classes[0].class?.codeHostConnectionId).toBe('c-gh')
+  })
+
+  it('links a server to a sink catalog entry, changes it and unlinks it (#1930)', async () => {
+    const calls = setup()
+    const d = await serverPage()
+    expect(await d.findByText(/Not linked\. Each tool keeps the default/)).toBeInTheDocument()
+    await userEvent.click(d.getByRole('button', { name: 'Link to catalog entry of docs' }))
+    const form = within(d.getByRole('form', { name: 'Sink catalog entry of docs' }))
+    const select = form.getByLabelText('Catalog entry')
+    // An entry that requires another server URL is not offered.
+    expect(within(select).queryByRole('option', { name: /Pinned server/ })).not.toBeInTheDocument()
+    expect(form.getByText(/1 reviewed tool; releases 1\.6\.2/)).toBeInTheDocument()
+    await userEvent.click(form.getByRole('button', { name: 'Save entry' }))
+    await waitFor(() => expect(calls.links).toHaveLength(1))
+    expect(calls.links[0]).toMatchObject({ orgId: 'org-1', serverId: 's-docs', entry: 'prometheus-mcp-server' })
+    expect(await d.findByText(/Linked to/)).toHaveTextContent(/Linked to Prometheus MCP server \(prometheus-mcp-server\) by user u-1.*Catalog version 2026-12-14\.1/)
+
+    await userEvent.click(d.getByRole('button', { name: 'Change catalog entry of docs' }))
+    const change = within(d.getByRole('form', { name: 'Sink catalog entry of docs' }))
+    expect(change.getByLabelText('Catalog entry')).toHaveValue('prometheus-mcp-server')
+    await userEvent.selectOptions(change.getByLabelText('Catalog entry'), 'mcp-searxng')
+    await userEvent.click(change.getByRole('button', { name: 'Save entry' }))
+    await waitFor(() => expect(calls.links).toHaveLength(2))
+    expect(calls.links[1].entry).toBe('mcp-searxng')
+    await waitFor(() => expect(d.getByText(/Linked to/)).toHaveTextContent(/Linked to SearXNG MCP server \(mcp-searxng\)/))
+
+    await userEvent.click(d.getByRole('button', { name: /^Unlink/ }))
+    expect(d.getByText(/Each declaration and tier the entry set goes back to the default/)).toBeInTheDocument()
+    await userEvent.click(d.getByRole('button', { name: 'Unlink entry' }))
+    await waitFor(() => expect(calls.unlinks).toHaveLength(1))
+    expect(calls.unlinks[0]).toMatchObject({ serverId: 's-docs' })
+    expect(await d.findByText(/Not linked\./)).toBeInTheDocument()
+  })
+
+  it('preselects an entry the form offers when the linked entry is no longer in the catalog (#1930)', async () => {
+    const calls = setup({ links: [['s-docs', create(SinkCatalogLinkSchema, { serverId: 's-docs', entry: 'retired-entry', linkedBy: 'user u-1', catalogVersion: '2026-11-01.1' })]] })
+    const d = await serverPage()
+    await userEvent.click(await d.findByRole('button', { name: 'Change catalog entry of docs' }))
+    const form = within(d.getByRole('form', { name: 'Sink catalog entry of docs' }))
+    expect(form.getByLabelText('Catalog entry')).toHaveValue('prometheus-mcp-server')
+    await userEvent.click(form.getByRole('button', { name: 'Save entry' }))
+    await waitFor(() => expect(calls.links).toHaveLength(1))
+    expect(calls.links[0].entry).toBe('prometheus-mcp-server')
+  })
+
+  it('shows a refused link and keeps the form (#1930)', async () => {
+    const calls = setup({ failLink: 'the sink catalog entry applies only to a server at one of its URLs' })
+    const d = await serverPage()
+    await userEvent.click(await d.findByRole('button', { name: 'Link to catalog entry of docs' }))
+    const form = within(d.getByRole('form', { name: 'Sink catalog entry of docs' }))
+    await userEvent.click(form.getByRole('button', { name: 'Save entry' }))
+    expect(await form.findByRole('alert')).toHaveTextContent(/applies only to a server at one of its URLs/)
+    expect(calls.links).toHaveLength(1)
+  })
+
+  it('says which tools have their declaration from the sink catalog (#1930)', async () => {
+    setup({
+      extraTools: [create(ToolSchema, { serverId: 's-sec', name: 'query', description: 'Run a query', tier: Tier.AUTO, present: true, sinkSource: 'catalog', sink: { sinkClass: 'none', derivation: 'fixed', addressArgs: [] } })],
+      links: [['s-sec', create(SinkCatalogLinkSchema, { serverId: 's-sec', entry: 'prometheus-mcp-server', linkedBy: 'user u-1', catalogVersion: '2026-12-14.1' })]],
+      path: '/mcp-servers/s-sec',
+    })
+    const w = await serverPage('wiki')
+    expect(await w.findByText(/Where calls go: None, from the sink catalog\./)).toBeInTheDocument()
   })
 
   it('says the tool changed when the declaration is refused as aborted', async () => {

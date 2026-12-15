@@ -11,6 +11,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 )
 
@@ -81,6 +82,10 @@ func toMcpTool(t mcpservers.Tool) McpTool {
 	}
 	if t.TierSetBy != "" {
 		out.TierSetBy = &t.TierSetBy
+	}
+	if t.SinkSource != "" {
+		src := McpToolSinkSource(t.SinkSource)
+		out.SinkSource = &src
 	}
 	if t.ToolHash != "" {
 		out.ToolHash = &t.ToolHash
@@ -261,6 +266,79 @@ func (s *Server) SetMcpToolSink(ctx context.Context, req SetMcpToolSinkRequestOb
 		return SetMcpToolSinkdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
 	return SetMcpToolSink200JSONResponse(toMcpTool(got)), nil
+}
+
+// GetSinkCatalog implements StrictServerInterface.
+func (s *Server) GetSinkCatalog(_ context.Context, _ GetSinkCatalogRequestObject) (GetSinkCatalogResponseObject, error) {
+	c := sinkcatalog.Default()
+	out := SinkCatalog{Version: c.Version, Entries: []SinkCatalogEntry{}}
+	for _, e := range c.Servers {
+		entry := SinkCatalogEntry{Id: e.ID, Title: e.Title, Source: e.Source, Releases: []string{}, RequiredUrls: append([]string{}, e.Requires.URLs...), Tools: []SinkCatalogTool{}}
+		for _, r := range e.Releases {
+			entry.Releases = append(entry.Releases, r.Version)
+		}
+		for _, t := range e.Tools {
+			entry.Tools = append(entry.Tools, SinkCatalogTool{
+				Name: t.Name, Hashes: append([]string{}, t.Hashes...), Tier: SinkCatalogToolTier(t.Tier),
+				Sink: McpToolSink{
+					SinkClass: string(t.Declaration.Class), Derivation: string(t.Declaration.Derivation), AddressArgs: append([]string{}, t.Declaration.AddressArgs...),
+					ResultUntrustedInput: t.Declaration.ResultUntrustedInput, ResultPrivateData: t.Declaration.ResultPrivateData,
+				},
+			})
+		}
+		out.Entries = append(out.Entries, entry)
+	}
+	return GetSinkCatalog200JSONResponse(out), nil
+}
+
+func toSinkCatalogLink(l mcpservers.SinkCatalogLink) McpServerSinkCatalogLink {
+	return McpServerSinkCatalogLink{
+		ServerId: openapi_types.UUID(pgUUID(l.ServerID).Bytes), Entry: l.Entry, LinkedBy: l.LinkedBy, LinkedAt: l.LinkedAt, CatalogVersion: l.CatalogVersion,
+	}
+}
+
+// GetMcpServerSinkCatalog implements StrictServerInterface.
+func (s *Server) GetMcpServerSinkCatalog(ctx context.Context, req GetMcpServerSinkCatalogRequestObject) (GetMcpServerSinkCatalogResponseObject, error) {
+	if s.mcp == nil {
+		st, e := s.noMCP()
+		return GetMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	p, _ := s.actor(ctx)
+	got, err := s.mcp.SinkCatalogLinkOf(ctx, p.Org, uid(req.ServerId))
+	if err != nil {
+		st, e := s.problem(err)
+		return GetMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	return GetMcpServerSinkCatalog200JSONResponse(toSinkCatalogLink(got)), nil
+}
+
+// LinkMcpServerSinkCatalog implements StrictServerInterface.
+func (s *Server) LinkMcpServerSinkCatalog(ctx context.Context, req LinkMcpServerSinkCatalogRequestObject) (LinkMcpServerSinkCatalogResponseObject, error) {
+	if s.mcp == nil {
+		st, e := s.noMCP()
+		return LinkMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	p, actor := s.actor(ctx)
+	got, err := s.mcp.LinkSinkCatalog(ctx, p.Org, actor, uid(req.ServerId), req.Body.Entry)
+	if err != nil {
+		st, e := s.problem(err)
+		return LinkMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	return LinkMcpServerSinkCatalog200JSONResponse(toSinkCatalogLink(got)), nil
+}
+
+// UnlinkMcpServerSinkCatalog implements StrictServerInterface.
+func (s *Server) UnlinkMcpServerSinkCatalog(ctx context.Context, req UnlinkMcpServerSinkCatalogRequestObject) (UnlinkMcpServerSinkCatalogResponseObject, error) {
+	if s.mcp == nil {
+		st, e := s.noMCP()
+		return UnlinkMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	p, actor := s.actor(ctx)
+	if err := s.mcp.UnlinkSinkCatalog(ctx, p.Org, actor, uid(req.ServerId)); err != nil {
+		st, e := s.problem(err)
+		return UnlinkMcpServerSinkCatalogdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	return UnlinkMcpServerSinkCatalog204Response{}, nil
 }
 
 // SetMcpToolTwoApprovers implements StrictServerInterface.

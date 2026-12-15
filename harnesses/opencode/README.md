@@ -540,7 +540,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   Dockerfile). Security fixes for poppler, python3, git and the other packages reach the image only
   when this ID and the pinned versions are bumped (`apt-cache policy` against the new snapshot).
   The bump is automated (issue 33): the `ubuntu-snapshot` workflow runs weekly (Monday, and by hand
-  from the Actions tab) and calls `hack/ubuntu-snapshot-bump.sh`. The script takes the snapshot of
+  from the Actions tab) and calls `go tool snapshotbump` (`hack/cmd/snapshotbump`). The tool takes the snapshot of
   midnight UTC three days ago, so every package in it is at least 3 days old (ADR 0079's cooldown
   holds by construction), reads the signed `InRelease` and `Packages` indexes of `noble`,
   `noble-updates` and `noble-security` for amd64 and arm64, and picks the highest version of each pin

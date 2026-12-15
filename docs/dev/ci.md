@@ -902,17 +902,35 @@ merge has no queue build). The gate ignores
 call with no paging; anything else fails the gate), and also accepts a green `merge_group`
 `quickstart` run on a commit with the tagged commit's tree; a failed or cancelled newest run still fails it (#444, ADR 0102).
 
+## Dependency checks (ADR 0079, ADR 0118)
+
+`go tool depcheck` (`hack/cmd/depcheck`, #1696) holds two checks. `depcheck age [<base>]` is the dependency cooldown
+of ADR 0079: every version that the change since the merge base with `<base>` (default `origin/main`) adds or changes must be
+at least `MIN_AGE_DAYS` (3) days old. It reads `go.mod`, workflows, Dockerfiles, `hack/versions.env`, `mise.toml`, chart
+dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `scan.go` lists the sources. `DEP_AGE_WAIVER`
+turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
+`depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
+The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
+and `hack/preflight.sh` run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
+the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
+their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
+specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
+for the Go form).
+
 ## Ubuntu snapshot bump (issue 33)
 
 The OpenCode harness image gets its apt packages at exact versions from one `snapshot.ubuntu.com` ID, through
 its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base/Dockerfile`, #1578; see
 [docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
-it starts the `harness-base` workflow, see below) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
+it starts the `harness-base` workflow, see below) keeps them current with `go tool snapshotbump`
+(`hack/cmd/snapshotbump`, the Go form of `hack/ubuntu-snapshot-bump.sh`, #1697; the bash form stays until #1698, and
+`hack/ubuntu-snapshot-bump_test.sh` runs every case against both forms and fails when they differ; the Go form needs
+`gpgv` and `xz` on the PATH, no `dpkg`, `jq` or `sha256sum`):
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
   ID, so ADR 0079's 3 days hold by construction; the script refuses an explicit younger ID, and
-  `hack/dep-age-check.sh` dates the `ARG UBUNTU_SNAPSHOT` of any pull request (a hand edit included)
+  `go tool depcheck age` dates the `ARG UBUNTU_SNAPSHOT` of any pull request (a hand edit included)
   by the ID's own timestamp, with the usual `dependency-age-waiver` path for the security fast path.
 - It verifies `InRelease` with `gpgv` and the Ubuntu archive keyring, checks each `Packages` index
   against the SHA256 `InRelease` lists, takes the highest version per pin across the three pockets
@@ -941,7 +959,7 @@ it starts the `harness-base` workflow, see below) keeps them current with `hack/
   of the old snapshot-only pull request. Until it lands, the weekly run cannot propose a bump (its `resolve` job reads
   the snapshot from `harnesses/opencode/Dockerfile`, which no longer has it), and the only path to a new signed base
   is a manual dispatch: `gh workflow run harness-base.yml --ref main -f snapshot=<ID>`. `harness-base` has three jobs:
-  `prepare` (read-only token) runs `hack/ubuntu-snapshot-bump.sh --write --snapshot ID` on its runner and keeps the
+  `prepare` (read-only token) runs `go tool snapshotbump --write --snapshot ID` on its runner and keeps the
   patch and the report; `publish` (`packages: write`, `id-token: write`) applies the patch, builds both targets from
   `main`, signs each digest and verifies the signature; `pin` (`contents: write`, `pull-requests: write`) applies the
   same patch, runs `hack/harness-apt-base.sh pin` and `check --strict`, commits as `github-actions[bot]` with a

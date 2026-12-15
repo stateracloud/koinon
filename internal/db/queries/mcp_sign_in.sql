@@ -143,4 +143,48 @@ SELECT mcp_oauth_client_store_dcr(sqlc.arg(flow_id)::uuid, sqlc.arg(org_id)::uui
 SELECT mcp_sign_in_store(sqlc.arg(id)::uuid, sqlc.arg(flow_id)::uuid, sqlc.arg(org_id)::uuid,
                          sqlc.arg(mcp_server_id)::uuid, sqlc.arg(issuer)::text, sqlc.arg(resource)::text,
                          sqlc.arg(access_token)::jsonb, sqlc.narg(refresh_token)::jsonb,
-                         sqlc.narg(expires_at)::timestamptz, sqlc.narg(scopes)::text[])::uuid AS id;
+                         sqlc.narg(expires_at)::timestamptz, sqlc.narg(scopes)::text[],
+                         sqlc.arg(client_id)::text)::uuid AS id;
+
+-- Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
+-- sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
+
+-- name: GetMCPSignInStateForGateway :one
+SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
+       has_refresh_token, client_id
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
+
+-- name: GetMCPSignInTokensForGateway :one
+SELECT id, refresh_version, status, resource, access_token, refresh_token, expires_at
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND id = @id;
+
+-- name: TakeMCPSignInLease :one
+-- The refresh lease (A1.6): one short UPDATE that matches only an `active` row of the version that the copy read,
+-- whose lease is free or has run out.
+UPDATE mcp_sign_ins SET lease_holder = @holder, lease_until = now() + make_interval(secs => @lease_seconds::float8)
+WHERE org_id = @org_id AND id = @id AND status = 'active' AND refresh_version = @refresh_version
+  AND (lease_until IS NULL OR lease_until <= now())
+RETURNING refresh_version;
+
+-- name: StoreMCPSignInRefresh :one
+-- The write of a refresh (A1.6): the new envelopes, the expiry, a new refresh version and a free lease, in one
+-- UPDATE that matches only while the row is `active` and the copy still holds the lease. A NULL refresh token keeps
+-- the stored one (the AS did not rotate it); NULL scopes keep the stored scopes.
+UPDATE mcp_sign_ins SET access_token = @access_token, refresh_token = coalesce(sqlc.narg(refresh_token)::jsonb, refresh_token),
+    expires_at = sqlc.narg(expires_at), scopes = coalesce(sqlc.narg(scopes)::text[], scopes),
+    refresh_version = refresh_version + 1, refreshed_at = now(), last_error = NULL, lease_holder = NULL, lease_until = NULL
+WHERE org_id = @org_id AND id = @id AND status = 'active' AND lease_holder = @holder
+RETURNING refresh_version;
+
+-- name: ReleaseMCPSignInLease :exec
+UPDATE mcp_sign_ins SET lease_holder = NULL, lease_until = NULL
+WHERE org_id = @org_id AND id = @id AND lease_holder = @holder;
+
+-- name: MarkMCPSignInNeedsSignIn :execrows
+-- A sign-in that the gateway cannot use any more (A1.5, A1.6): `invalid_grant` at a refresh, a changed server URL,
+-- an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
+-- a sign-in again replaces them or koinon-api deletes the row.
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = @last_error, lease_holder = NULL, lease_until = NULL
+WHERE org_id = @org_id AND id = @id AND status = 'active';

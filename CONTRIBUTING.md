@@ -74,10 +74,10 @@ Tool versions live in `hack/versions.env`: kind, ko, Helm, kubectl, gitleaks, sh
 goreleaser, cosign, kubeconform and golangci-lint, with the sha256 of each release asset the e2e image
 or a workflow downloads (Go stays in `go.mod`). Scripts source the file and workflows load it into the
 job environment; the copies that cannot (the `hack/e2e-toolchain/Dockerfile` ARGs, the `version:` input
-of `setup-helm` and `golangci-lint-action`, the table above) are compared by `hack/versions-check.sh`,
+of `setup-helm` and `golangci-lint-action`, the table above) are compared by `go tool depcheck versions`,
 which runs in `go tool gates preflight` and in CI. To bump a tool: edit the file (version and checksums, a
-release at least 3 days old, ADR 0079), run `hack/versions-check.sh`, and update the copies it names.
-`hack/dep-age-check.sh` dates the new release.
+release at least 3 days old, ADR 0079), run `go tool depcheck versions`, and update the copies it names.
+`go tool depcheck age` dates the new release.
 
 ## Make a change
 
@@ -197,8 +197,8 @@ included. [ADR 0079](docs/adr/0079-dependency-cooldown.md) has the reasoning and
 
 - Dependabot (`cooldown`) and pnpm (`web/pnpm-workspace.yaml`, strict;
   `bootConfig` extends it to the pnpm binary that `packageManager` selects) enforce it for the bot and for
-  `pnpm add`. The dependency age steps of the `quick checks` CI job (`hack/dep-age-check.sh`) check the rest on every pull
-  request. You can run it locally: `hack/dep-age-check.sh origin/main`. Publication dates are a guard
+  `pnpm add`. The dependency age steps of the `quick checks` CI job (`go tool depcheck age`) check the rest on every pull
+  request. You can run it locally: `go tool depcheck age origin/main`. Publication dates are a guard
   against accidents, not proof of safety.
 - Security fixes may skip the wait, with checks: a reviewed advisory names the fix (take the lowest
   fixing version), it is reachable (`govulncheck`) or high, critical or in CISA's KEV list, the

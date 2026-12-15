@@ -321,6 +321,30 @@ func insecureTransport(base http.RoundTripper) (http.RoundTripper, error) {
 	return c, nil
 }
 
+// notHandledKey marks the context of one upstream request with a flag that the connection sets
+// when that request itself was refused because the target does not know the session.
+type notHandledKey struct{}
+
+// withNotHandled returns ctx with a new flag for [markNotHandled].
+func withNotHandled(ctx context.Context) (context.Context, *atomic.Bool) {
+	f := new(atomic.Bool)
+	return context.WithValue(ctx, notHandledKey{}, f), f
+}
+
+// markNotHandled records that the request written with ctx did not reach a handler: its own write
+// failed with mcp.ErrSessionMissing, either an HTTP 404 for its session ID (MCP Streamable HTTP,
+// "Session Management": the client must start a new session) or a session already known to be
+// gone, so it was not sent. The error alone cannot tell this: the SDK gives the same error to every
+// call in flight on the session, and those calls may have run.
+func markNotHandled(ctx context.Context, err error) {
+	if !errors.Is(err, mcp.ErrSessionMissing) {
+		return
+	}
+	if f, ok := ctx.Value(notHandledKey{}).(*atomic.Bool); ok {
+		f.Store(true)
+	}
+}
+
 // evict drops the upstream session of key, so the next call connects again.
 // Calls in flight on it finish first.
 func (g *Gateway) evict(u *upstream) {
