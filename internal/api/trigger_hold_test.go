@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectproto"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -23,6 +25,7 @@ import (
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/services"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/triggers"
 )
 
@@ -288,6 +291,33 @@ var _ = Describe("a trigger held for an MCP sign-in", func() {
 		sweep(ctx)
 		Expect(holds(ctx)).To(BeZero())
 		Expect(releases(ctx, "left_version")).To(Equal(1))
+	})
+
+	// A hold row always has its server: its foreign key cascades the delete of the server to the hold, and the locked
+	// read of the hold waits for a delete in progress. After that delete, no hold is left to read.
+	It("reads no hold after a delete of its server that was in progress, and the hold is gone", func(ctx SpecContext) {
+		h, err := store.New(e.pool).GetTriggerHoldForUpdate(ctx, store.GetTriggerHoldForUpdateParams{OrgID: orgID, TriggerID: trigger})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(h.ServerName).To(Equal("files"))
+
+		del, err := e.pool.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = del.Rollback(context.Background()) })
+		_, err = del.Exec(ctx, `DELETE FROM mcp_servers WHERE org_id = $1 AND id = $2`, orgID, server)
+		Expect(err).NotTo(HaveOccurred())
+
+		read := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			read <- pgx.BeginFunc(context.Background(), e.pool, func(tx pgx.Tx) error {
+				_, err := store.New(tx).GetTriggerHoldForUpdate(context.Background(), store.GetTriggerHoldForUpdateParams{OrgID: orgID, TriggerID: trigger})
+				return err
+			})
+		}()
+		Consistently(read).WithTimeout(racescale.D(500*time.Millisecond)).ShouldNot(Receive(), "the read waits for the delete")
+		Expect(del.Commit(ctx)).To(Succeed())
+		Eventually(read).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(MatchError(pgx.ErrNoRows)))
+		Expect(holds(ctx)).To(BeZero(), "the delete took the hold with the server")
 	})
 
 	It("is released when the server is deleted", func(ctx SpecContext) {
