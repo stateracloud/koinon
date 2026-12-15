@@ -27,7 +27,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 root=$tmp/repo
 mkdir -p "$root"
 git -C "$src" ls-files -z --cached --others --exclude-standard |
-	while IFS= read -r -d '' f; do [[ -e $src/$f || -L $src/$f ]] && printf '%s\0' "$f"; done |
+	while IFS= read -r -d '' f; do [[ -e $src/$f || -L $src/$f ]] && printf '%s\0' "$f"; true; done |
 	tar -C "$src" --null -T - -cf - | tar -C "$root" -xf -
 cd "$root"
 

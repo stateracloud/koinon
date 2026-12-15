@@ -56,7 +56,7 @@ make_repo() {
 	repo=$tmp/repo
 	mkdir -p "$repo"
 	git -C "$root" ls-files -z --cached --others --exclude-standard |
-		while IFS= read -r -d '' f; do [[ -e $root/$f || -L $root/$f ]] && printf '%s\0' "$f"; done |
+		while IFS= read -r -d '' f; do [[ -e $root/$f || -L $root/$f ]] && printf '%s\0' "$f"; true; done |
 		tar -C "$root" --null -T - -cf - | tar -C "$repo" -xf -
 	mkdir -p "$repo/internal/zzhostfixture"
 	printf '// SPDX-License-Identifier: Apache-2.0\npackage zzhost\n\nimport (\n\t"testing"\n\n\t"github.com/onsi/ginkgo/v2"\n)\n\nfunc TestHost(t *testing.T) { ginkgo.RunSpecs(t, "host") }\n\nvar _ = ginkgo.It("runs", func() {})\n' >"$repo/internal/zzhostfixture/host_suite_test.go"
