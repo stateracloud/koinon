@@ -1251,8 +1251,13 @@ func (r *runner) conclude(ctx context.Context, e ending, turn runoutcome.Turn) {
 		perr := r.own.ParkOnSignIn(ctx, turn, ps.w)
 		switch {
 		case errors.Is(perr, runoutcome.ErrSignInUsable):
-			// A person signed in between the check and the park: the run starts again from the queue.
-			if rerr := r.own.Requeue(ctx, turn, "the MCP sign-in can be used again"); rerr != nil && !errors.Is(rerr, errFenced) {
+			// A person signed in between the check and the park: the run starts again from the queue. A run that was
+			// canceled or taken over meanwhile is fenced: Requeue closed the turn of a canceled run, and the fence
+			// says why.
+			switch rerr := r.own.Requeue(ctx, turn, "the MCP sign-in can be used again"); {
+			case errors.Is(rerr, errFenced):
+				r.concludeFenced(ctx, turn)
+			case rerr != nil:
 				r.log.Warn("requeueing the run failed; its lease expires and a worker takes it over", "err", rerr)
 			}
 		case errors.Is(perr, errFenced):
