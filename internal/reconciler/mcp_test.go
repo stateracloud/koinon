@@ -400,6 +400,24 @@ var _ = Describe("Org MCP servers", func() {
 		Expect(prov.Data).NotTo(HaveKey("mcp-legacy-00000000"), "the pass removes the legacy MCP file from the provider keys Secret")
 	})
 
+	It("sends the progressive tool surface of an agent to the gateway, and a change at the next pass (#1920)", func(ctx SpecContext) {
+		s := server(ctx, org, "wiki", "", map[string]string{"read": "auto"})
+		a := newAgent(ctx, org, user)
+		b := newAgent(ctx, org, user)
+		allow(ctx, a, s, nil)
+		allow(ctx, b, s, nil)
+		_, err := q.SetAgentToolSurface(ctx, store.SetAgentToolSurfaceParams{OrgID: org, ID: a.ID, ToolSurface: "progressive"})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+		Expect(mg.last().Progressive).To(Equal(map[gateway.AgentRef]bool{ref(slug, a): true}))
+
+		_, err = q.SetAgentToolSurface(ctx, store.SetAgentToolSurfaceParams{OrgID: org, ID: a.ID, ToolSurface: "full"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.ReconcileAll(ctx)).To(Succeed())
+		Expect(mg.last().Progressive).To(BeEmpty())
+	})
+
 	It("grants an agent the auto tools directly, the ask tools through the approval proxy, and no never tools", func(ctx SpecContext) {
 		s := server(ctx, org, "wiki", "", map[string]string{"read": "auto", "list": "auto", "write": "ask", "drop": "never"})
 		a := newAgent(ctx, org, user)

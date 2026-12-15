@@ -50,6 +50,9 @@ const (
 	// AgentServiceSetAgentKeepWarmProcedure is the procedure name of the AgentService's
 	// SetAgentKeepWarm RPC.
 	AgentServiceSetAgentKeepWarmProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentKeepWarm"
+	// AgentServiceSetAgentToolSurfaceProcedure is the procedure name of the AgentService's
+	// SetAgentToolSurface RPC.
+	AgentServiceSetAgentToolSurfaceProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentToolSurface"
 	// AgentServiceGetAgentSandboxResourcesProcedure is the procedure name of the AgentService's
 	// GetAgentSandboxResources RPC.
 	AgentServiceGetAgentSandboxResourcesProcedure = "/koinon.agent.v1alpha1.AgentService/GetAgentSandboxResources"
@@ -160,6 +163,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAgentKeepWarm"),
 			Procedure:  AgentServiceSetAgentKeepWarmProcedure,
+		}
+	})
+	agentServiceSetAgentToolSurfaceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAgentToolSurface"),
+			Procedure:  AgentServiceSetAgentToolSurfaceProcedure,
 		}
 	})
 	agentServiceGetAgentSandboxResourcesSpec = sync.OnceValue(func() connect.Spec {
@@ -300,6 +310,13 @@ type AgentServiceClient interface {
 	// setting of the agent, not a new version. Audited, with the old and the new value. Fails with
 	// FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
 	SetAgentKeepWarm(context.Context, *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error)
+	// SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+	// amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+	// call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+	// the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+	// with the old and the new value. Fails with InvalidArgument on another value and with
+	// FailedPrecondition on an archived agent. Admins and owners only.
+	SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error)
 	// GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
 	// the template's values, what the next sandbox gets, and the platform bounds an override must
 	// stay inside (ADR 0083). Admins and owners only.
@@ -416,6 +433,13 @@ type AgentServiceHandler interface {
 	// setting of the agent, not a new version. Audited, with the old and the new value. Fails with
 	// FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
 	SetAgentKeepWarm(context.Context, *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error)
+	// SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+	// amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+	// call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+	// the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+	// with the old and the new value. Fails with InvalidArgument on another value and with
+	// FailedPrecondition on an archived agent. Admins and owners only.
+	SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error)
 	// GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
 	// the template's values, what the next sandbox gets, and the platform bounds an override must
 	// stay inside (ADR 0083). Admins and owners only.
@@ -499,6 +523,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSetAgentModelSpec(), Handler: adapter.setAgentModel},
 		connect.Method{Spec: agentServiceSetAgentThinkingSpec(), Handler: adapter.setAgentThinking},
 		connect.Method{Spec: agentServiceSetAgentKeepWarmSpec(), Handler: adapter.setAgentKeepWarm},
+		connect.Method{Spec: agentServiceSetAgentToolSurfaceSpec(), Handler: adapter.setAgentToolSurface},
 		connect.Method{Spec: agentServiceGetAgentSandboxResourcesSpec(), Handler: adapter.getAgentSandboxResources},
 		connect.Method{Spec: agentServiceSetAgentSandboxResourcesSpec(), Handler: adapter.setAgentSandboxResources},
 		connect.Method{Spec: agentServiceGetAgentEnvironmentSpec(), Handler: adapter.getAgentEnvironment},
@@ -556,6 +581,10 @@ func (UnimplementedAgentServiceHandler) SetAgentThinking(context.Context, *v1alp
 
 func (UnimplementedAgentServiceHandler) SetAgentKeepWarm(context.Context, *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentToolSurface is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) GetAgentSandboxResources(context.Context, *v1alpha1.GetAgentSandboxResourcesRequest) (*v1alpha1.GetAgentSandboxResourcesResponse, error) {
@@ -689,6 +718,14 @@ func (c *agentServiceClient) SetAgentThinking(ctx context.Context, req *v1alpha1
 func (c *agentServiceClient) SetAgentKeepWarm(ctx context.Context, req *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error) {
 	var res v1alpha1.SetAgentKeepWarmResponse
 	if err := c.client.CallUnary(ctx, agentServiceSetAgentKeepWarmSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SetAgentToolSurface(ctx context.Context, req *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error) {
+	var res v1alpha1.SetAgentToolSurfaceResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetAgentToolSurfaceSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -914,6 +951,18 @@ func (h agentServiceHandler) setAgentKeepWarm(ctx context.Context, _ connect.Spe
 		return err
 	}
 	res, err := h.svc.SetAgentKeepWarm(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) setAgentToolSurface(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetAgentToolSurfaceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAgentToolSurface(ctx, &req)
 	if err != nil {
 		return err
 	}

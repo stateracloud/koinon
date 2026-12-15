@@ -204,6 +204,15 @@
               "deprecated": false
             },
             {
+              "name": "SetAgentToolSurface",
+              "description": "SetAgentToolSurface sets the agent's MCP tool surface: \"full\" or \"progressive\" (ADR 0132,\namendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and\ncall_tool; it can still call a granted tool by its real name. Like the model it is a setting of\nthe agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,\nwith the old and the new value. Fails with InvalidArgument on another value and with\nFailedPrecondition on an archived agent. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.SetAgentToolSurfaceRequest",
+              "responseType": "koinon.agent.v1alpha1.SetAgentToolSurfaceResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "SetAgentTriggers",
               "description": "SetAgentTriggers proposes a new version with the given triggers (everything else carried over\nfrom the latest version). The triggers fire nothing until ActivateAgent activates that\nversion; an active agent keeps running its active version meanwhile. Audited. Admins and\nowners only.",
               "requestType": "koinon.agent.v1alpha1.SetAgentTriggersRequest",
@@ -609,6 +618,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent\nfetch hosts (OrgSettingsService.GetForbidAgentFetchHosts)."
+            },
+            {
+              "name": "tool_surface",
+              "number": 35,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918):\n\"full\" (the default: tools/list gives every tool the agent may call) or \"progressive\" (tools/list\ngives only search_tools and call_tool)."
             }
           ]
         },
@@ -2585,6 +2603,60 @@
               "name": "model",
               "number": 1,
               "type": "koinon.agent.v1alpha1.GetAgentModelResponse",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentToolSurfaceRequest",
+          "fullName": "koinon.agent.v1alpha1.SetAgentToolSurfaceRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "SetAgentToolSurfaceRequest sets the agent's MCP tool surface.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "tool_surface",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "\"full\" or \"progressive\"."
+            }
+          ]
+        },
+        {
+          "name": "SetAgentToolSurfaceResponse",
+          "fullName": "koinon.agent.v1alpha1.SetAgentToolSurfaceResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "SetAgentToolSurfaceResponse holds the agent as GetAgent would return it.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "agent",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.Agent",
               "label": "singular",
               "oneof": "",
               "deprecated": false,
@@ -11985,6 +12057,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "progressive",
+              "number": 3,
+              "type": "koinon.gateway.v1alpha1.AgentRef",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "progressive are the agents whose tool surface is progressive (#1920): their tools/list has only\nsearch_tools and call_tool. Every other agent has the full surface. A gateway that does not know the\nfield serves the full surface to every agent."
             }
           ]
         },

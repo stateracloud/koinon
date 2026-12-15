@@ -17,6 +17,7 @@ import { AgentModel } from '@/components/agent-model'
 import { AgentContinuationLimits } from '@/components/agent-continuation-limits'
 import { AgentRunLimits } from '@/components/agent-run-limits'
 import { AgentSandboxResources } from '@/components/agent-sandbox-resources'
+import { AgentToolSurface } from '@/components/agent-tool-surface'
 import { AgentTriggers } from '@/components/agent-triggers'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
@@ -312,6 +313,7 @@ export function AgentPage() {
           <section aria-label="Grants" className="bg-card grid gap-2 rounded-lg border p-4 text-sm">{grantsInner}</section>
           {!draft && <AgentApprovalScopes agentId={a.id} canRevoke={isApprover(org.role)} />}
           {isApprover(org.role) && <AgentMcpServers agentId={a.id} />}
+          <AgentToolSurface agent={a} canEdit={isApprover(org.role)} />
         </TabsContent>
       </Tabs>
     </div>

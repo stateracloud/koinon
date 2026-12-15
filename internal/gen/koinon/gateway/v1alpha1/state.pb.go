@@ -1532,9 +1532,13 @@ func (x *AgentModels) GetModels() []string {
 }
 
 type MCPState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Targets       []*MCPTarget           `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
-	Tools         []*AgentTools          `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Targets []*MCPTarget           `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
+	Tools   []*AgentTools          `protobuf:"bytes,2,rep,name=tools,proto3" json:"tools,omitempty"`
+	// progressive are the agents whose tool surface is progressive (#1920): their tools/list has only
+	// search_tools and call_tool. Every other agent has the full surface. A gateway that does not know the
+	// field serves the full surface to every agent.
+	Progressive   []*AgentRef `protobuf:"bytes,3,rep,name=progressive,proto3" json:"progressive,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1579,6 +1583,13 @@ func (x *MCPState) GetTargets() []*MCPTarget {
 func (x *MCPState) GetTools() []*AgentTools {
 	if x != nil {
 		return x.Tools
+	}
+	return nil
+}
+
+func (x *MCPState) GetProgressive() []*AgentRef {
+	if x != nil {
+		return x.Progressive
 	}
 	return nil
 }
@@ -2652,10 +2663,11 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\treasoning\x18\x06 \x01(\tR\treasoning\"^\n" +
 	"\vAgentModels\x127\n" +
 	"\x05agent\x18\x01 \x01(\v2!.koinon.gateway.v1alpha1.AgentRefR\x05agent\x12\x16\n" +
-	"\x06models\x18\x02 \x03(\tR\x06models\"\x83\x01\n" +
+	"\x06models\x18\x02 \x03(\tR\x06models\"\xc8\x01\n" +
 	"\bMCPState\x12<\n" +
 	"\atargets\x18\x01 \x03(\v2\".koinon.gateway.v1alpha1.MCPTargetR\atargets\x129\n" +
-	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\"\xc4\x04\n" +
+	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\x12C\n" +
+	"\vprogressive\x18\x03 \x03(\v2!.koinon.gateway.v1alpha1.AgentRefR\vprogressive\"\xc4\x04\n" +
 	"\tMCPTarget\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x10\n" +
@@ -2840,25 +2852,26 @@ var file_koinon_gateway_v1alpha1_state_proto_depIdxs = []int32{
 	11, // 23: koinon.gateway.v1alpha1.AgentModels.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
 	23, // 24: koinon.gateway.v1alpha1.MCPState.targets:type_name -> koinon.gateway.v1alpha1.MCPTarget
 	25, // 25: koinon.gateway.v1alpha1.MCPState.tools:type_name -> koinon.gateway.v1alpha1.AgentTools
-	24, // 26: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
-	11, // 27: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
-	26, // 28: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
-	31, // 29: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
-	30, // 30: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
-	29, // 31: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
-	28, // 32: koinon.gateway.v1alpha1.EgressState.ca_bundles:type_name -> koinon.gateway.v1alpha1.EgressCABundle
-	32, // 33: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
-	2,  // 34: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
-	3,  // 35: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
-	6,  // 36: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
-	10, // 37: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
-	4,  // 38: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
-	9,  // 39: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
-	37, // [37:40] is the sub-list for method output_type
-	34, // [34:37] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	11, // 26: koinon.gateway.v1alpha1.MCPState.progressive:type_name -> koinon.gateway.v1alpha1.AgentRef
+	24, // 27: koinon.gateway.v1alpha1.MCPTarget.remote_agents:type_name -> koinon.gateway.v1alpha1.RemoteAgent
+	11, // 28: koinon.gateway.v1alpha1.AgentTools.agent:type_name -> koinon.gateway.v1alpha1.AgentRef
+	26, // 29: koinon.gateway.v1alpha1.AgentTools.grants:type_name -> koinon.gateway.v1alpha1.ToolGrant
+	31, // 30: koinon.gateway.v1alpha1.EgressState.routes:type_name -> koinon.gateway.v1alpha1.EgressRoute
+	30, // 31: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
+	29, // 32: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
+	28, // 33: koinon.gateway.v1alpha1.EgressState.ca_bundles:type_name -> koinon.gateway.v1alpha1.EgressCABundle
+	32, // 34: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	2,  // 35: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
+	3,  // 36: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
+	6,  // 37: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
+	10, // 38: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
+	4,  // 39: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
+	9,  // 40: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
+	38, // [38:41] is the sub-list for method output_type
+	35, // [35:38] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_koinon_gateway_v1alpha1_state_proto_init() }
