@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 	"github.com/stateracloud/koinon/templates"
 )
@@ -153,13 +154,45 @@ func (l templateLegs) all() bool { return l.untrustedInput && l.privateData && l
 // bothInputLegs is untrusted input and private data: the pair that makes the byte cap apply.
 func (l templateLegs) bothInputLegs() bool { return l.untrustedInput && l.privateData }
 
+// catalogMCPTool is the declaration the sink catalog gives a tool of an admin's MCP server that is
+// linked to its entry (ADR 0092 amendment 2026-12-14), with no declaration of the admin's: the
+// web tools from mcp-searxng, and for a template that points at cost and metrics servers, the query
+// tool of prometheus-mcp-server, the metrics server the shipped story uses. Both result legs are
+// set, so the server's legs do not count.
+func catalogMCPTool(name string) sinkclass.Declaration {
+	GinkgoHelper()
+	for _, entry := range []string{"mcp-searxng", "prometheus-mcp-server"} {
+		e, ok := sinkcatalog.Default().Entry(entry)
+		Expect(ok).To(BeTrue(), entry)
+		for _, t := range e.Tools {
+			if t.Name == name {
+				return t.Declaration
+			}
+		}
+	}
+	Fail("the sink catalog has no tool " + name)
+	return sinkclass.Declaration{}
+}
+
+// mcpMode says how the tools of an admin's MCP servers are declared.
+type mcpMode int
+
+const (
+	// byAdmin: the admin declared them as the template asks.
+	byAdmin mcpMode = iota
+	// undeclared: nobody did; the guard uses the default and the server's legs.
+	undeclared
+	// byCatalog: the admin linked the servers to the sink catalog and declared nothing.
+	byCatalog
+)
+
 // legsOf reads the legs a template gives an agent made from it, with the admin's MCP tools
 // declared as the template asks.
-func legsOf(t *templates.Template) templateLegs { return legsOfWith(t, true) }
+func legsOf(t *templates.Template) templateLegs { return legsOfWith(t, byAdmin) }
 
-// legsOfWith is legsOf where mcpDeclared says whether the admin classified the MCP tools of a
-// template that points at admin servers.
-func legsOfWith(t *templates.Template, mcpDeclared bool) templateLegs {
+// legsOfWith is legsOf where mode says how the MCP tools of a template that points at admin servers
+// are declared.
+func legsOfWith(t *templates.Template, mode mcpMode) templateLegs {
 	var l templateLegs
 	// Every grant is on a connector to a system the org owns: repositories and what they hold.
 	if len(t.Spec.Grants) > 0 {
@@ -169,7 +202,10 @@ func legsOfWith(t *templates.Template, mcpDeclared bool) templateLegs {
 	// (billing, cost, metrics); no web tool is among them.
 	if strings.Contains(t.Spec.Instructions, "MCP") {
 		l.privateData = true
-		d, serverLegs := adminMCPTool(mcpDeclared)
+		d, serverLegs := adminMCPTool(mode == byAdmin)
+		if mode == byCatalog {
+			d = catalogMCPTool("execute_query")
+		}
 		untrusted, private := d.ResultLegs(slices.Contains(serverLegs, mcpservers.LegUntrustedInput), slices.Contains(serverLegs, mcpservers.LegPrivateData))
 		l.untrustedInput = l.untrustedInput || untrusted
 		l.privateData = l.privateData || private
@@ -179,7 +215,17 @@ func legsOfWith(t *templates.Template, mcpDeclared bool) templateLegs {
 		}
 	}
 	for _, name := range toolsOf(t) {
-		if !mcpDeclared && adminServedTools[name] {
+		if mode == byCatalog && adminServedTools[name] {
+			d, serverLegs := catalogMCPTool(name), mcpservers.DefaultDeclaration().Legs
+			untrusted, private := d.ResultLegs(slices.Contains(serverLegs, mcpservers.LegUntrustedInput), slices.Contains(serverLegs, mcpservers.LegPrivateData))
+			l.untrustedInput = l.untrustedInput || untrusted
+			l.privateData = l.privateData || private
+			if sinkclass.Classify(d, toolAddress(d), testConnection, testScope(), nil, testNow) == sinkclass.ExternalHigh {
+				l.autoOutbound = true
+			}
+			continue
+		}
+		if mode == undeclared && adminServedTools[name] {
 			// Nobody classified this tool: the guard uses the default and the server's legs.
 			d, serverLegs := adminMCPTool(false)
 			untrusted, private := d.ResultLegs(slices.Contains(serverLegs, mcpservers.LegUntrustedInput), slices.Contains(serverLegs, mcpservers.LegPrivateData))
@@ -231,13 +277,29 @@ var _ = Describe("Template legs (ADR 0084 decision 9)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		var reach []string
 		for _, t := range all {
-			if legsOfWith(t, false).all() {
+			if legsOfWith(t, undeclared).all() {
 				reach = append(reach, t.Metadata.ID)
 			}
 		}
 		// These templates use tools of an admin's MCP servers. Those tools reach the approval branch
 		// until the admin declares them (the template's description and the README say how).
 		Expect(reach).To(Equal([]string{"finops-analyst", "lcm-upgrader", "web-researcher"}))
+	})
+
+	It("names no shipped template that reaches the approval branch when its MCP servers are linked to the sink catalog (#1065)", func() {
+		all, err := templates.All()
+		Expect(err).NotTo(HaveOccurred())
+		var reach []string
+		for _, t := range all {
+			if legsOfWith(t, byCatalog).all() {
+				reach = append(reach, t.Metadata.ID)
+			}
+		}
+		// The admin links the servers once and declares no tool (ADR 0092 amendment 2026-12-14).
+		Expect(reach).To(BeEmpty())
+		w, ok := templates.Get("web-researcher")
+		Expect(ok).To(BeTrue())
+		Expect(legsOfWith(w, byCatalog)).To(Equal(templateLegs{untrustedInput: true}), "web-researcher has no private data")
 	})
 
 	It("reports a template that holds all three legs (negative fixture)", func() {

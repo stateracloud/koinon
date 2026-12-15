@@ -11,7 +11,11 @@ amends: ["0014"]
 - Date: 2026-10-23
 - Area: connectors-tools
 - Tags: mcp, connectors, approvals, egress, credentials
-- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth refusal and the injection path), [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2), [0132](0132-remove-previous-gateway-driver.md) (decision 6, discovery without gateway modes)
+- Amended by: [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-10-24, items 2 and 5: the OAuth
+  refusal and the injection path), [0092](0092-leak-guard-judge-model.md) (amendment 2026-12-14,
+  #1065: item 6 of the amendment 2026-10-24, a linked sink catalog entry sets a tier),
+  [0097](0097-koinon-owned-gateway.md) (items 4, 5 and 7 in step 2),
+  [0132](0132-remove-previous-gateway-driver.md) (decision 6, discovery without gateway modes)
 - Amends: [0014](0014-mcp-and-tools.md) (how MCP servers are provided and allowed per agent)
 - Delivery: remote MCP servers and per-agent allowlists land in v0.1. Container servers, the
   catalog, discovery and platform-offered servers land in v0.2.
@@ -127,6 +131,13 @@ procoduck decided these points on 2026-10-24. They answer the open questions abo
    owners must approve the exact call, and neither may be the person who created the ticket (they asked for
    the work; the second pair of eyes is the point). The first approval leaves the request pending. Either
    approver can deny. An org with one admin simply leaves the flag off.
+   *(Changed 2026-12-14, #1065: a tool of a server that an admin linked to an entry of Koinon's sink
+   catalog, whose text the entry reviewed, gets the entry's tier, `ask` or `auto`, when no admin set
+   its tier. That approves its current text. The entry suggests `auto` only for a tool that
+   sends at most a small payload in an address or query, which the guard bounds. A changed tool
+   drops to `ask` as above and waits for a new review, as a changed tool that an admin approved
+   does. See [ADR 0092, amendment of
+   2026-12-14](0092-leak-guard-judge-model.md#amendment-2026-12-14-1065-a-reviewed-sink-catalog).)*
 7. **How the ask tier works for a server Koinon does not run.** agentgateway cannot park a call, so an
    agent's allowed ask-tier tools are offered by a second target, `<org slug>-<server>-ask`, that points at
    koinon-api's tools listener (`/mcp-ask/<server>`, reachable from the gateway only). It lists the same

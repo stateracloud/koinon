@@ -4,11 +4,9 @@ package reconciler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -683,23 +681,7 @@ func (r *Reconciler) listTools(ctx context.Context, p gatewayplan.Probe) ([]mcps
 			return nil, fmt.Errorf("tools/list: %w", err)
 		}
 		for _, t := range res.Tools {
-			lt := mcpservers.ListedTool{Name: strings.TrimPrefix(t.Name, prefix), Description: t.Description}
-			if raw, err := jsonOf(t.InputSchema); err == nil {
-				lt.InputSchema = raw
-			}
-			if t.Annotations != nil {
-				lt.ReadOnlyHint = t.Annotations.ReadOnlyHint
-				if raw, err := jsonOf(t.Annotations); err == nil {
-					lt.Annotations = raw
-				}
-			}
-			lt.Title = t.Title
-			if t.OutputSchema != nil {
-				if raw, err := jsonOf(t.OutputSchema); err == nil {
-					lt.OutputSchema = raw
-				}
-			}
-			out = append(out, lt)
+			out = append(out, mcpservers.ListedToolFromSDK(t, prefix))
 		}
 		if res.NextCursor == "" {
 			break
@@ -707,11 +689,6 @@ func (r *Reconciler) listTools(ctx context.Context, p gatewayplan.Probe) ([]mcps
 		cursor = res.NextCursor
 	}
 	return out, nil
-}
-
-func jsonOf(v any) (json.RawMessage, error) {
-	b, err := json.Marshal(v)
-	return b, err
 }
 
 func (r *Reconciler) probeOne(ctx context.Context, p gatewayplan.Probe) {
