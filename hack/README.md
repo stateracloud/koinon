@@ -9,9 +9,12 @@ a checkout and the tools in CONTRIBUTING.md.
 ## Maintainer scripts
 
 The scripts below drive the maintainers' workflow: claims, merging pull requests, and
-releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
-names what needs the upstream project's rights and what still works from a fork.
-`hack/repo-contract-test.sh` checks that this list and those headers agree.
+releases. Most headers say so (`# Maintainer script (hack/README.md): ...`) and name what needs the upstream
+project's rights and what still works from a fork; that label is descriptive and no test checks it.
+`hack/repo-contract-test.sh` checks that every script in the first column exists, is executable (a `-lib.sh` file
+is sourced) and names no org in code. Three scripts are exempt, because they name the org in an image name, a
+cosign identity or a Go module path and never choose a repository: `ko-config.sh`, `harness-apt-base.sh` and
+`harness-apt-base-test.sh`.
 
 | Script | Needs maintainer rights for |
 | --- | --- |
