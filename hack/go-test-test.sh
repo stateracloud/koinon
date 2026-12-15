@@ -11,23 +11,25 @@
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$root"
+src="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$src"
 form=-
 fail() { echo "FAIL ($form): $*"; exit 1; }
 
-# One EXIT trap removes every fixture dir and file this script makes. Each path is registered in
-# fixtures right after its mktemp, so an early exit (set -u or a failed check) still removes it.
+# One EXIT trap removes $tmp, which holds the copy of the module, the fixtures and the reports; an early
+# exit (set -u or a failed check) still removes it.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/go-test-test.XXXXXX")
-fixtures=("$tmp")
-cleanup_fixtures() {
-	local p
-	for p in "${fixtures[@]}"; do
-		[[ -n $p ]] && rm -rf -- "$p"
-	done
-	return 0
-}
-trap cleanup_fixtures EXIT
+trap 'rm -rf -- "$tmp"' EXIT
+
+# The runs work in a copy of the module, $root (the tracked and the untracked, not ignored files): the
+# fixtures are packages in the module and a run writes reports into a package directory, so nothing of this
+# test goes into the checkout, where a gate that reads the tree in parallel could see it (#1730).
+root=$tmp/repo
+mkdir -p "$root"
+git -C "$src" ls-files -z --cached --others --exclude-standard |
+	while IFS= read -r -d '' f; do [[ -e $src/$f || -L $src/$f ]] && printf '%s\0' "$f"; done |
+	tar -C "$src" --null -T - -cf - | tar -C "$root" -xf -
+cd "$root"
 
 # Offline: no machine-wide slot shared with other runs, no real Docker ping.
 KOINON_GO_SLOTS_DIR=$tmp/slots
@@ -59,11 +61,10 @@ gt() { "$tmp/gates" go-test "$@"; }
 # newdir: a new fixture directory under $tmp, printed.
 newdir() { mktemp -d "$tmp/d.XXXXXX"; }
 # fixture VAR NAME FILE BODY: a test package in the module (the run takes module packages only); VAR gets
-# its ./path. Not in a subshell, so the EXIT trap knows the directory.
+# its ./path. The directory is in the copy of the module, so the EXIT trap removes it with $tmp.
 fixture() {
 	local fx
 	fx=$(mktemp -d "$root/internal/zz$2fixture.XXXXXX")
-	fixtures+=("$fx")
 	printf '%b' "$4" >"$fx/$3"
 	printf -v "$1" '%s' "./${fx#"$root"/}"
 }
