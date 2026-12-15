@@ -9,13 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/testing/gitenv"
 )
 
 // fixedNow is the clock of every spec: ages are counted from here.
@@ -122,9 +123,7 @@ func newGitRepo() *gitRepo {
 }
 
 func (r *gitRepo) git(args ...string) string {
-	cmd := exec.CommandContext(context.Background(), "git", args...)
-	cmd.Dir = r.dir
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	cmd := gitenv.Command(context.Background(), r.dir, r.dir, args...)
 	out, err := cmd.CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), string(out))
 	return strings.TrimSpace(string(out))

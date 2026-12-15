@@ -48,6 +48,7 @@ if [[ -z ${VERSIONS_CHECK_FORM:-} ]]; then
 	exit "$rc"
 fi
 : "${VERSIONS_CHECK_BIN:?run without VERSIONS_CHECK_FORM}"
+: "${VERSIONS_CHECK_PARITY:?run without VERSIONS_CHECK_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/versions-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 # ko-config.sh names the fixture's path in its messages; the Go form cleans a doubled slash of TMPDIR

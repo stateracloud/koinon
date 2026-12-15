@@ -43,6 +43,7 @@ if [[ -z ${DEP_AGE_FORM:-} ]]; then
 	exit "$rc"
 fi
 : "${DEP_AGE_BIN:?run without DEP_AGE_FORM}"
+: "${DEP_AGE_PARITY:?run without DEP_AGE_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dep-age-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -377,7 +378,7 @@ offline() { # offline <name> <expected rc> <expected patterns, one per line, all
 	)
 	(cd "$d" && DEP_AGE_WAIVER=$waiver PATH="$tmp/offline-stub:$PATH" DEPCHECK_FETCH_STUB="$tmp/offline-stub/curl" dep_age HEAD~1 >"$d/out" 2>"$d/err") || rc=$?
 	log_call "$rc" "$d/out" "$d/err"
-	while IFS= read -r p; do grep -q -- "$p" "$d/out" || ok=0; done <<<"$pat"
+	while IFS= read -r p; do [[ -z $p ]] || grep -qF -- "$p" "$d/out" || ok=0; done <<<"$pat"
 	if [[ $rc -eq $want && $ok -eq 1 ]]; then echo "ok   dep-age-check: $name"; else echo "FAIL dep-age-check: $name (rc $rc, want $want)"; cat "$d/out"; fail=1; fi
 }
 marker="dep-age"": github="
