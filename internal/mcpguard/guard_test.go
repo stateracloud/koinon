@@ -2227,8 +2227,10 @@ var _ = Describe("the MCP leak guard (ADR 0091)", func() {
 				Expect(feed.Counts(ctx, org, run.ID, run.Epoch, 1, 1)).To(Succeed())
 				// A new turn: a second read opens with the new mark (the first read still counts, so this
 				// call is decided with both legs; a person approves it by hand).
-				_, err := pool.Exec(ctx, `INSERT INTO leak_guard_open_calls (org_id, agent_id, generation, target, tool, mark_run, mark_epoch, mark_read)
-					SELECT org_id, agent_id, generation, target, tool, mark_run, mark_epoch, 1 FROM leak_guard_open_calls WHERE org_id = $1`, org)
+				// The copy opens one second after the first read on the guard's clock. The database clock
+				// (now()) is not used: it can differ from the guard's clock, for example in a Docker VM.
+				_, err := pool.Exec(ctx, `INSERT INTO leak_guard_open_calls (org_id, agent_id, generation, target, tool, opened_at, mark_run, mark_epoch, mark_read)
+					SELECT org_id, agent_id, generation, target, tool, opened_at + interval '1 second', mark_run, mark_epoch, 1 FROM leak_guard_open_calls WHERE org_id = $1`, org)
 				Expect(err).NotTo(HaveOccurred())
 				// The second read's result closes one call: the newer, so the unseen first read stays.
 				Expect(result(ctx, "wiki", "read_page", "the page is empty").GetPass()).NotTo(BeNil())

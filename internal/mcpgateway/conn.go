@@ -233,7 +233,11 @@ func (c *guardConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 			return nil
 		}
 		c.track(ctx, m, kind)
-		return c.inner.Write(ctx, msg)
+		err := c.inner.Write(ctx, msg)
+		if err != nil && kind == KindRequest {
+			markNotHandled(ctx, err)
+		}
+		return err
 	case *jsonrpc.Response:
 		kind := KindResult
 		if m.Error != nil {
