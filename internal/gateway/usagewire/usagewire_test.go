@@ -66,6 +66,37 @@ var _ = Describe("the usage record on the wire", func() {
 		Expect(out[0].ServiceTier).To(Equal(pricing.UnknownServiceTier))
 	})
 
+	// issue #1839: the record carries the time of the call and the time to its first token, in whole milliseconds.
+	It("carries the duration and the time to the first token in milliseconds", func() {
+		in := record("r5")
+		in.Duration, in.TTFT = 5*time.Second, 2*time.Second
+		attrs := map[string]int64{}
+		for _, kv := range usagewire.Encode([]gateway.UsageRecord{in}).GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0].GetAttributes() {
+			attrs[kv.GetKey()] = kv.GetValue().GetIntValue()
+		}
+		Expect(attrs).To(HaveKeyWithValue("koinon.duration_ms", int64(5000)))
+		Expect(attrs).To(HaveKeyWithValue("koinon.ttft_ms", int64(2000)))
+		out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
+		Expect(rejected).To(BeZero())
+		Expect(out).To(Equal([]gateway.UsageRecord{in}))
+	})
+
+	It("rounds a time below a millisecond up, and sends no time that was not recorded", func() {
+		in := record("r6")
+		in.Duration = 300 * time.Microsecond
+		enc := usagewire.Encode([]gateway.UsageRecord{in})
+		keys := map[string]bool{}
+		for _, kv := range enc.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0].GetAttributes() {
+			keys[kv.GetKey()] = true
+		}
+		Expect(keys).To(HaveKey("koinon.duration_ms"))
+		Expect(keys).NotTo(HaveKey("koinon.ttft_ms"))
+		out, _, _ := usagewire.Decode(enc)
+		Expect(out).To(HaveLen(1))
+		Expect(out[0].Duration).To(Equal(time.Millisecond))
+		Expect(out[0].TTFT).To(BeZero())
+	})
+
 	It("keeps a failed record without usage, so the ledger estimates it", func() {
 		in := gateway.UsageRecord{
 			RequestID: "r2", KeyID: "k1", Agent: gateway.AgentRef{Org: "acme", Name: "helper"},
