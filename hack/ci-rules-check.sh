@@ -70,7 +70,10 @@ code_lines() { grep -v -E '^[[:space:]]*#' "$1" || true; }
 # --- W1 -------------------------------------------------------------------------------------------
 bad=()
 for f in "${workflows[@]}"; do
-	code_lines "$f" | grep -q -E '^permissions:' || bad+=("$(basename "$f")")
+	# A variable, not a pipe: `code_lines | grep -q` under pipefail writes "grep: write error: Broken pipe" at random
+	# on Linux when SIGPIPE is ignored (grep -q exits at the first match while the other grep still writes; #1969).
+	lines=$(code_lines "$f")
+	grep -q -E '^permissions:' <<<"$lines" || bad+=("$(basename "$f")")
 done
 if [[ ${#bad[@]} -eq 0 ]]; then
 	verdict W1 pass "${#workflows[@]} workflows set top-level permissions"
