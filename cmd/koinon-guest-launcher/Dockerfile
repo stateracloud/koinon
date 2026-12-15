@@ -15,8 +15,8 @@
 # needs no registry; the release passes docker-image://<digest reference> (hack/release-harness-substrate.sh). There
 # is no RUN step, so a multi-platform build needs no emulation.
 # "flavor" is a named build context, not a stage
-# hadolint ignore=DL3006
 # dockerfile-lint: allow=digest flavor is a named build context; the caller passes the harness image pinned by digest (OCI layout or docker-image://<digest>)
+# hadolint ignore=DL3006
 FROM flavor
 ARG TARGETARCH
 # "launcher" is a named build context, not a stage
@@ -31,6 +31,7 @@ COPY --chmod=u=rwX,go=rX policy-vm.json policy-gvisor.json /etc/koinon/guest-lau
 # its own user, so it runs as root: a non-root user has neither the port nor the right to start a process as
 # another user. The payload is hardened by the launcher (no_new_privs, capability drop, seccomp, Landlock), and
 # the user mode stays best_effort until Substrate has a payload uid/gid option (ADR 0120 section 4, decision 2026-11-18).
+# hadolint ignore=DL3002
 USER root
 WORKDIR /sandbox
 ENTRYPOINT ["/usr/local/bin/koinon-guest-front", "-workspace", "/sandbox"]
