@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +95,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	ctl      Control
-	clients  map[string]bool
+	clients  map[string][]string // client ID: its registered redirect URIs
 	codes    map[string]pendingCode
 	tokens   map[string]*token
 	refreshs map[string]*refresh
@@ -106,7 +107,7 @@ type Server struct {
 func New(base string) *Server {
 	return &Server{
 		Base: strings.TrimRight(base, "/"), ctl: Control{CodeExpiresIn: 3600, RefreshExpiresIn: 3600},
-		clients: map[string]bool{}, codes: map[string]pendingCode{}, tokens: map[string]*token{}, refreshs: map[string]*refresh{},
+		clients: map[string][]string{}, codes: map[string]pendingCode{}, tokens: map[string]*token{}, refreshs: map[string]*refresh{},
 		now: time.Now,
 	}
 }
@@ -161,7 +162,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	id := random("client")
 	s.mu.Lock()
-	s.clients[id] = true
+	s.clients[id] = in.RedirectURIs
 	s.stats.Registrations++
 	s.mu.Unlock()
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -173,12 +174,18 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 // authorize approves at once: no person is asked. It answers with the redirect that a browser would follow.
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	redirect, err := url.Parse(q.Get("redirect_uri"))
 	s.mu.Lock()
-	known := s.clients[q.Get("client_id")]
+	registered := s.clients[q.Get("client_id")]
 	s.mu.Unlock()
+	// Only a redirect URI that the client registered, exactly (RFC 6749 section 3.1.2.3).
+	i := slices.Index(registered, q.Get("redirect_uri"))
+	var redirect *url.URL
+	var err error
+	if i >= 0 {
+		redirect, err = url.Parse(registered[i])
+	}
 	switch {
-	case err != nil || redirect.Scheme == "" || !known:
+	case i < 0 || err != nil || redirect.Scheme == "":
 		http.Error(w, "unknown client or redirect", http.StatusBadRequest)
 		return
 	case q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("resource") == "":

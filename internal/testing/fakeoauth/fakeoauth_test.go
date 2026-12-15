@@ -58,7 +58,7 @@ var _ = Describe("the fake OAuth server", func() {
 		GinkgoHelper()
 		resp, err := client.PostForm(srv.URL+path, v)
 		Expect(err).NotTo(HaveOccurred())
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		var out map[string]any
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		return resp.StatusCode, out
@@ -73,7 +73,7 @@ var _ = Describe("the fake OAuth server", func() {
 			ClientID string `json:"client_id"`
 		}
 		Expect(json.NewDecoder(resp.Body).Decode(&reg)).To(Succeed())
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		verifier := "koinon_test_not-a-real-verifier-0123456789abcdefghijklmnop"
 		sum := sha256.Sum256([]byte(verifier))
 		q := url.Values{
@@ -83,23 +83,27 @@ var _ = Describe("the fake OAuth server", func() {
 		}
 		resp, err = client.Get(srv.URL + "/as/authorize?" + q.Encode())
 		Expect(err).NotTo(HaveOccurred())
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		Expect(resp.StatusCode).To(Equal(http.StatusFound))
 		back, err := url.Parse(resp.Header.Get("Location"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(back.Query().Get("iss")).To(Equal(srv.URL+"/as"), "RFC 9207: the issuer in the redirect")
 		Expect(back.Query().Get("state")).To(Equal("s1"))
-		redeem := url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {reg.ClientID},
-			"redirect_uri": {"https://koinon.example.test/oauth/callback"}, "resource": {resource}}
-		code, out := form("/as/token", url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")},
+		redeem := url.Values{
+			"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {reg.ClientID},
+			"redirect_uri": {"https://koinon.example.test/oauth/callback"}, "resource": {resource},
+		}
+		code, out := form("/as/token", url.Values{
+			"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")},
 			"client_id": {reg.ClientID}, "redirect_uri": {"https://koinon.example.test/oauth/callback"}, "resource": {resource},
-			"code_verifier": {"koinon_test_not-a-real-verifier-wrong"}})
+			"code_verifier": {"koinon_test_not-a-real-verifier-wrong"},
+		})
 		Expect(code).To(Equal(http.StatusBadRequest), "a wrong verifier is refused: PKCE")
 		Expect(out["error"]).To(Equal("invalid_grant"))
 		// The code was spent by the refused try: a new authorization gives a new one.
 		resp, err = client.Get(srv.URL + "/as/authorize?" + q.Encode())
 		Expect(err).NotTo(HaveOccurred())
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		back, _ = url.Parse(resp.Header.Get("Location"))
 		redeem.Set("code", back.Query().Get("code"))
 		redeem.Set("code_verifier", verifier)
@@ -113,7 +117,7 @@ var _ = Describe("the fake OAuth server", func() {
 		req.Header.Set("Authorization", "Bearer "+access)
 		resp, err := client.Do(req)
 		Expect(err).NotTo(HaveOccurred())
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return resp
 	}
 
