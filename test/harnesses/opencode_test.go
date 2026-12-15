@@ -109,12 +109,60 @@ func newOpencodeSandbox(ctx context.Context, instructions string) *sandbox {
 	return newHarnessesandbox(ctx, opencode, instructions)
 }
 
-// lastBody is the last chat request the fake model received.
-func lastBody(gw *gateway) string {
-	b := gw.modelBodies()
-	Expect(b).NotTo(BeEmpty())
-	return b[len(b)-1]
+// agentBody is the last request of the agent's own step that the fake model received.
+func agentBody(gw *gateway) string {
+	GinkgoHelper()
+	bodies := gw.modelBodies()
+	for _, b := range bodies {
+		Expect(json.Valid([]byte(b))).To(BeTrue(), "a model request is not JSON: %s", b)
+	}
+	body, ok := lastAgentRequest(bodies)
+	Expect(ok).To(BeTrue(), "the model received no request that offers tools")
+	return body
 }
+
+// lastAgentRequest returns the last body that offers tools. The agent's step offers the tools.
+// OpenCode's session title request offers none, and it can arrive after the step's request, so
+// the order of arrival does not tell the two apart. A body that is not JSON offers no tools
+// (agentBody fails the spec on one).
+func lastAgentRequest(bodies []string) (string, bool) {
+	for i := len(bodies) - 1; i >= 0; i-- {
+		var req struct {
+			Tools []json.RawMessage `json:"tools"`
+		}
+		if json.Unmarshal([]byte(bodies[i]), &req) == nil && len(req.Tools) > 0 {
+			return bodies[i], true
+		}
+	}
+	return "", false
+}
+
+var _ = Describe("the OpenCode agent request", func() {
+	agent := `{"messages":[{"role":"system","content":"` + instructionsMarker + `"},{"role":"user","content":"hi"}],` +
+		`"tools":[{"type":"function","function":{"name":"koinon_` + mcpTool + `"}}]}`
+	title := `{"messages":[{"role":"system","content":"Generate a title"},{"role":"user","content":"hi"}]}`
+	emptyTools := `{"messages":[{"role":"user","content":"hi"}],"tools":[]}`
+
+	It("is the request that offers tools, also when the title request arrives after it", func() {
+		for _, bodies := range [][]string{{agent, title}, {title, agent}, {agent, emptyTools, title}} {
+			got, ok := lastAgentRequest(bodies)
+			Expect(ok).To(BeTrue())
+			Expect(got).To(Equal(agent))
+		}
+	})
+
+	It("is the last of two requests that offer tools", func() {
+		second := strings.Replace(agent, `"hi"`, `"again"`, 1)
+		got, ok := lastAgentRequest([]string{agent, title, second, title})
+		Expect(ok).To(BeTrue())
+		Expect(got).To(Equal(second))
+	})
+
+	It("is missing when no request offers tools", func() {
+		_, ok := lastAgentRequest([]string{title, emptyTools, "not json"})
+		Expect(ok).To(BeFalse())
+	})
+})
 
 // The tool set matches the egress (ADR 0080, old issue 247): without web egress the model is not
 // offered OpenCode's built-in webfetch, so it uses the org's MCP tools; with it (no switch) it is.
@@ -126,7 +174,7 @@ var _ = Describe("koinon-opencode web tools", func() {
 		h, session := opencodeHarness(ctx, sb, gw, extra...)
 		_, err := h.conn.Prompt(ctx, session, helloPrompt)
 		Expect(err).NotTo(HaveOccurred())
-		body := lastBody(gw)
+		body := agentBody(gw)
 		Expect(body).To(ContainSubstring(opencode.mcpToolName), "the request lists the tools")
 		got := map[string]bool{}
 		for _, t := range tools {
@@ -214,14 +262,14 @@ var _ = Describe("koinon-opencode instructions", func() {
 
 		_, err := h.conn.Prompt(ctx, session, helloPrompt)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(lastBody(gw)).To(ContainSubstring(instructionsMarker + " version one"))
+		Expect(agentBody(gw)).To(ContainSubstring(instructionsMarker + " version one"))
 
 		sb.write(ctx, instructionsPath, instructionsMarker+" version two\n")
 		// OpenCode watches the file (100 ms debounce) and sends the change with the next turn.
 		time.Sleep(2 * time.Second)
 		_, err = h.conn.Prompt(ctx, session, helloPrompt)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(lastBody(gw)).To(ContainSubstring(instructionsMarker + " version two"))
+		Expect(agentBody(gw)).To(ContainSubstring(instructionsMarker + " version two"))
 	}, SpecTimeout(3*time.Minute))
 })
 

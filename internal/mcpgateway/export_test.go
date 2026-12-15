@@ -57,6 +57,12 @@ func NewStreamWriter(w http.ResponseWriter, bound, total time.Duration, m *Metri
 	return rw
 }
 
+// CallNamedTool serves a call of the call_tool tool for agent (#1919), as a tools/call request for call_tool with
+// args as its arguments.
+func CallNamedTool(ctx context.Context, g *Gateway, agent gateway.AgentRef, args json.RawMessage) *mcp.CallToolResult {
+	return g.serveCallTool(ctx, agent, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: CallToolName, Arguments: args}})
+}
+
 // SearchIndex builds the search index of tools and gives the names of the best matches of query, best first.
 func SearchIndex(tools []*mcp.Tool, query string, limit int) []string {
 	out := []string{}
