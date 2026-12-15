@@ -828,9 +828,11 @@ amendment; a later decision can add it from the numbers of an evaluation.
 _(#1921: the recall eval measures BM25 over 445 tools: the tool lists of four public MCP servers and the built-in
 tools, with a fixed set of 104 queries. Recall@5 is 0.875 and recall@1 is 0.615; for the 79 paraphrase queries,
 recall@5 is 0.848. Of the 13 misses, 9 are vocabulary gaps (the query uses other words than the tool) and 4 are
-ranking misses (the tool has the words, but the tool name weighs no more than argument text). BM25 alone for now;
-the harness run decides the hybrid question. An embedding ranker needs a model in or beside the gateway. The
-numbers and the method are in `docs/dev/tool-search-eval.md`; `make eval-tool-search` runs the eval.)_
+ranking misses (the tool has the words, but the tool name weighs no more than argument text). Decision: BM25 alone,
+the lexical ranker, unless later numbers say otherwise; an embedding ranker needs a model in or beside the gateway.
+A harness spec runs OpenCode with a progressive agent through `search_tools` and `call_tool`. How often a real
+model needs a second search is an open measurement for a later run with a grant. The numbers and the method are
+in `docs/dev/tool-search-eval.md`; `make eval-tool-search` runs the eval.)_
 
 **Prior art.**
 - The ToolHive vMCP optimizer replaces the full tool list with `find_tool` and `call_tool`. It returns up to 8

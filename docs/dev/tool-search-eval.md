@@ -95,15 +95,19 @@ Vocabulary gaps (9): the query uses other words than the tool for two or more of
 
 ## Decision
 
-The ranker stays BM25 alone for now. The harness run decides the hybrid question (ADR 0132, the #1918 amendment,
-note of #1921). This decision is provisional until that run.
+The ranker stays BM25 alone, the lexical ranker, unless later numbers say otherwise (ADR 0132, the #1918
+amendment, note of #1921). Recall@5 is 0.875 over 104 queries (0.848 for the 79 paraphrase queries), above the
+floor of 0.85.
 
 - An embedding ranker needs an embedding model in or beside koinon-gateway: a new dependency, memory and CPU on
   each copy, or a call to a provider for each search. The eval shows a gap of about one query in eight at
   recall@5. That does not justify the cost now.
 - A miss is not a dead end. The agent sees the results and can search again in other words, or ask for more than 5.
-- A harness run with a progressive agent shows how often an agent needs a second search. That number, not recall
-  alone, decides a hybrid ranker. The run has not been done yet.
+- The harness spec `test/harnesses/progressive_test.go` runs OpenCode with a progressive agent and the fake
+  model: the agent finds a tool with `search_tools` and calls it with `call_tool`, and the audit has a row for each
+  step.
+- Open measurement: how often a real model needs a second search. It needs a run with a real model, and a grant for
+  its cost. If that rate is high, it is a reason to look at a hybrid ranker again.
 - The ranking misses can be fixed inside BM25, with more weight for the words of the tool name or less length
   normalisation for argument text. Such a change is measured with this eval before and after; it is not part of
   #1921.
