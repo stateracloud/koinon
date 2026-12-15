@@ -125,6 +125,20 @@ var _ = Describe("koinon-gateway's startup", func() {
 		}
 	})
 
+	// #1836: the model path has no unbounded mode, and one call alone must fit in the byte budget with its largest
+	// request body and buffered answer (modelgateway.MinMaxBytes, 81 MiB). The budget is at most 1 TiB (1048576 MiB).
+	It("refuses a model call cap below 1 and a byte budget below one call's largest buffers", func() {
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--model-copies", "1"}
+		for _, bad := range [][]string{{"--model-max-calls", "0"}, {"--model-max-calls", "-1"}, {"--model-max-mib", "80"}, {"--model-max-mib", "0"}, {"--model-max-mib", "1048577"}} {
+			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
+			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))
+			Expect(err.Error()).To(ContainSubstring(bad[0]))
+		}
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-max-calls", "1", "--model-max-mib", "81"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-max-mib", "1048576"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), slices.Clone(model), nil)).To(Succeed(), "the defaults are valid")
+	})
+
 	// #1778: each copy of the model path enforces its share of a budget limit, so it must be told how many
 	// copies there are.
 	It("needs the number of model path copies with the model path, and refuses fewer than 1", func() {
@@ -228,7 +242,10 @@ func (s *memStore) acked() []int64 {
 	return append([]int64(nil), s.acks...)
 }
 
-func freeAddr() string {
+// unservedAddr is a loopback address that nothing listens on when the spec starts: a State URL or an issuer
+// that the spec must not reach. Never give it to a listener of run, or to a test server: the port is free
+// again when it returns, so another process can take it. A listener binds anyPort (holdListeners).
+func unservedAddr() string {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { _ = ln.Close() }()
@@ -279,9 +296,10 @@ var _ = Describe("koinon-gateway, served", func() {
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
+			listenAddr: anyPort, healthAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
 			podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 600 * time.Millisecond,
 		}
+		holdListeners(&cfg)
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
 		done := make(chan error, 1)
@@ -336,9 +354,10 @@ var _ = Describe("koinon-gateway, metrics at shutdown", func() {
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-			listenAddr: freeAddr(), healthAddr: freeAddr(), metricsAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile,
+			listenAddr: anyPort, healthAddr: anyPort, metricsAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile,
 			mcpPath: true, restoreHold: true, podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 2 * time.Second,
 		}
+		holdListeners(&cfg)
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
 		done := make(chan error, 1)
@@ -370,9 +389,10 @@ var _ = Describe("koinon-gateway, restore hold", func() {
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
+			listenAddr: anyPort, healthAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile, mcpPath: true,
 			restoreHold: true, podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
+		holdListeners(&cfg)
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
 		go func() { _ = run(ctx, cfg) }()
@@ -462,9 +482,10 @@ var _ = Describe("koinon-gateway, model path", func() {
 		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 		cfg := config{
 			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-			listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false, modelCopies: 2, budgetPushInterval: 30 * time.Second,
+			listenAddr: anyPort, healthAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile, modelPath: true, mcpPath: false, modelCopies: 2, budgetPushInterval: 30 * time.Second,
 			podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		}
+		holdListeners(&cfg)
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
 		done := make(chan error, 1)

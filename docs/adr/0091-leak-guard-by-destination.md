@@ -8,11 +8,11 @@ relates: ["0042", "0051", "0057", "0062", "0080", "0096"]
 ---
 # 0091. Leak guard by destination: sink classes, session legs and a byte cap
 
-- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)); amended 2026-12-14 (#1894: the fetch hosts that a person declares for an agent join the trusted set of its sessions; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent))
+- Status: Accepted (decisions by procoduck, 2026-11-03); amended by [0092](0092-leak-guard-judge-model.md) (2026-11-03: the both-legs `external-high` approval becomes rules, a judge model, then a person); amended 2026-12-13 (#1779: with both legs, `external-low` is bounded by destination and by count; [below](0091-leak-guard-by-destination.md#amendment-2026-12-13-1779-both-legs-bound-external-low-by-destination-and-by-count)); amended 2026-12-14 (#1894: the fetch hosts that a person declares for an agent join the trusted set of its sessions; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-1894-fetch-hosts-that-a-person-declares-for-an-agent)); amended 2026-12-14 (#369: join ends are measured in decoded symbols at every decoding layer; [below](0091-leak-guard-by-destination.md#amendment-2026-12-14-369-join-ends-in-decoded-symbols-at-every-layer))
 - Date: 2026-11-03
 - Area: security-audit
 - Tags: leak-guard, egress, mcp, github
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 4, in step 1: a reply the guard never saw sets both legs)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 4, in step 1: a reply the guard never saw sets both legs), [0092](0092-leak-guard-judge-model.md) (amendment 2026-12-14, #1065: decisions 2 and 5, the sink catalog)
 - Amends: [0084](0084-leak-guard.md) (the main protection moves from the text check to where a call sends data; decisions 2, 3, 5, 7, 8 and 12 change)
 - Relates to: [0042](0042-ask-tier-park-and-execute.md) (approvals), [0051](0051-session-home-generations.md) (home generations), [0057](0057-mcp-servers.md) (tool tiers), [0062](0062-code-host-connectors.md) (code-host repository list), [0080](0080-tool-set-matches-egress-and-escape-hosts.md) (no web egress from the sandbox), [0096](0096-mcp-oauth-sign-in.md) (MCP sign-in: a server that needs a sign-in keeps its sink classes, and the gateway scrubs its tokens from results)
 - Issue: old issue 625, part of #51; changes old issue 348, old issue 349, old issue 350, old issue 351, #70 and old issue 609
@@ -85,7 +85,12 @@ The class is declared **per tool**, not per server. Each tool's declaration says
 - which arguments are **address arguments** (where the call goes: `owner`, `repo`, `url`) and,
   by elimination, which are **payload arguments** (what it carries: a title, a body, a query);
 - what its results carry for the session legs (decision 4): untrusted input, private data or
-  neither. The declaration is pinned to the tool's content hash, like the rest of it. A tool
+  neither. The declaration is pinned to the tool's content hash, like the rest of it. *(Changed
+  2026-12-14, #1065: an admin's declaration is still checked against the content hash that the
+  admin read. A declaration of a sink catalog entry applies only while the tool's pin hash (#1132)
+  is one that the entry reviewed; see
+  [ADR 0092, amendment of 2026-12-14](0092-leak-guard-judge-model.md#amendment-2026-12-14-1065-a-reviewed-sink-catalog),
+  decision 3.)* A tool
   without its own declaration takes its server's legs (old issue 350), which are both until an admin says
   otherwise. Koinon's own tools declare theirs in code (`mcpguard.OwnResultLegs`): none of them
   returns third-party text or org data, so none sets a leg, and an own tool nobody declared sets both.
@@ -93,9 +98,15 @@ The class is declared **per tool**, not per server. Each tool's declaration says
 Declarations live on the MCP server records of old issue 350 (per tool, next to the server's kind and legs)
 and in the code-host connector's data for its own write tools (ADR 0062, `connector.yaml`). They are
 set through the admin API and the console and audited with before and after, like the data class.
+*(Changed 2026-12-14, #1065: a declaration is also set by the entry of Koinon's sink catalog that an
+admin linked the server to, for a tool whose text the entry reviewed. An admin's declaration wins.
+See [ADR 0092, amendment of 2026-12-14](0092-leak-guard-judge-model.md#amendment-2026-12-14-1065-a-reviewed-sink-catalog).)*
 A tool's declaration goes back to the default (`external-high`, server legs) when the server's URL
 changes (the old issue 350 rule) or when the tool's content hash changes (the ADR 0057 rule that moves a
-changed tool back to the ask tier): the declaration described the old tool.
+changed tool back to the ask tier): the declaration described the old tool. *(Changed 2026-12-14,
+#1065: also when the pin hash of an approved tool changes, as the sync applies it since #1132. A
+declaration of a catalog entry also goes back when the tool's pin hash is no longer one that the
+entry reviewed.)*
 
 ### 3. How one call's class is derived
 
@@ -268,8 +279,11 @@ vendor is refused in each session state; see the [amendment of 2026-12-13](#amen
   and the search and fetch tools of `lcm-upgrader` and `web-researcher`) reach this branch at once,
   whatever their tier, until the admin declares them. The test names the templates that do so, and
   their descriptions ask the admin to declare read-only query tools as sink class `none` and search
-  and fetch tools as `external-low`. Koinon ships no declarations for an admin's servers: a catalog of
-  known servers needs its own issue. Amendment 2026-11-17 (issue 1050); the first text said "never".
+  and fetch tools as `external-low`. Amendment 2026-11-17 (issue 1050); the first text said "never".
+  *(Changed 2026-12-14, #1065: Koinon ships a reviewed sink catalog of known servers' tools. With
+  their servers linked to it, the shipped templates reach this branch only through tools that are
+  neither declared nor catalogued, and the templates test checks it. See [ADR 0092, amendment of
+  2026-12-14](0092-leak-guard-judge-model.md#amendment-2026-12-14-1065-a-reviewed-sink-catalog).)*
 
 ### 6. Text matching: a frozen secondary alarm
 
@@ -290,24 +304,14 @@ Their role changes:
 - A match becomes an ADR 0042 approval showing the matched text (ADR 0084 decision 7 stays), on an
   `external-low` call that would otherwise pass, and on an `external-high` call before both legs.
   On an `external-high` call that is already an approval, the match is marked on the card.
-- **Ends and separators (#286).** An argument longer than `2*JoinEndBytes` (default 512, so 1024
-  bytes) contributes its two ends to a join, and the ends are measured in **raw bytes**, before any
-  decoding. The projected decoders read through a separator of any length, so a sender can pad a
-  half past the ends and the join then holds too few encoded symbols to match. **Known limit:** a
-  secret split across two arguments and encoded as separator-padded base64, with each half longer
-  than the join ends, passes the text match. The same holds for three nested variants, where the
-  padding sits one decoding layer down: base64 of padded base64, `\u` escapes of padded base64 and
-  percent-encoding of padded base64. The same text in one argument is still caught, and the byte
-  cap and the session legs bound the damage (decision 8). The text match stays a secondary alarm
-  (this decision's first bullets), so the gap is accepted, not hidden.
-  - **No separator cap.** Bounding the separator a projected decoder accepts would let a padded
-    secret in a single argument pass, which is caught today. It would also need its own bound per
-    decoder and per nesting depth.
-  - **The general fix is a later option, not a promise:** measure the join ends in decoded symbols
-    at every decoding layer. It is gated on a benchmark of CPU, memory and the benign work caps
-    (`MaxWorkBytes`, 32 MiB) and tracked in #369. Until it lands, the doc.go promise of a separator
-    "of any length" holds for one argument, and for a split only while each raw end still holds a
-    whole match window.
+- **Ends and separators (#286, #369).** An argument longer than `2*JoinEndBytes` (default 512, so
+  1024 bytes) contributes its two ends to the join of the arguments as sent, measured in raw bytes.
+  _(Changed 2026-12-14, #369: the ends are also measured in decoded symbols at every decoding
+  layer; see the [amendment of 2026-12-14](#amendment-2026-12-14-369-join-ends-in-decoded-symbols-at-every-layer).
+  A split in separator-padded base64, and in base64, `\u` escapes or percent-encoding of it, is
+  caught or refused.)_
+  - **No separator cap.** A projected decoder reads through a separator of any length, in one
+    argument and in a join.
   - Halves encoded in different chains (one percent-padded, one `\u`-padded) and arguments that are
     not adjacent in a join order are not paired; that cost class was removed with the any-pair joins.
 - **failClosed stays**, with the work budget and the 5 s backstop. A check that cannot finish
@@ -907,3 +911,48 @@ the request inspection of its MITM hooks
 - This adds two columns: `agent_versions.fetch_hosts` (generated) and
   `org_settings.forbid_agent_fetch_hosts` (migration `00142`).
 
+
+## Amendment (2026-12-14, #369): join ends in decoded symbols at every layer
+
+Scope set by procoduck on #1065 (2026-11-30), which absorbed #369. This amendment changes the
+"Ends and separators" bullet of decision 6.
+
+### Decision
+
+1. **Layer joins.** When an argument of a join order is longer than `2*JoinEndBytes`, the guard adds
+   joins of that order at each decoding layer. A layer is the arguments as sent, or the k-th decoding
+   of one chain of decoders of each argument (the k-th reading makes the k-th join).
+2. **Ends in symbols.** For each projection alphabet (base64, base64 URL-safe, base32, hex), the
+   guard joins the projections of the texts of a layer. Each projection is cut to `JoinEndBytes`
+   symbols at each end. The guard does this when a long text of the layer has a raw end of
+   `JoinEndBytes` bytes with fewer than `JoinEndBytes/4` symbols of the alphabet. A denser end holds
+   enough symbols in the raw join: 128 base64 symbols are 96 decoded bytes on each side of a
+   boundary, against a match window of 24 characters.
+3. **Ends of a layer.** For each chain, the guard also joins the texts of a layer with raw ends of
+   that layer, when an argument was cut and its text in the layer is less than a quarter of its
+   length.
+4. **Budgets.** A layer join is decoded from the depth that its chain used. The work budget
+   (`MaxWorkBytes`) and the clock apply to it, and a call over them fails closed.
+
+### Measurements
+
+On one core of a development machine (`go test -bench`, 20 runs, 5 counts):
+
+| Shape | Before | After |
+|---|---|---|
+| A benign call of 3 arguments (`BenchmarkTaintCheck`) | 0.94 to 0.97 ms | 0.95 to 1.08 ms |
+| 128 arguments of 3 KiB, base64 of UTF-16 of Russian, 3 key orders (`BenchmarkTaintCheckHeavy`) | 519 to 540 ms | 581 to 598 ms |
+
+The work caps of the benign specs (`internal/leakguard/evasion_test.go`) were measured again. The
+largest is 24.1 million bytes (128 arguments of 3 KiB, base64 of UTF-16 of Russian, through the three
+key orders), against a budget of 33.5 million (32 MiB). The table spec "a split padded past the join
+ends" (`internal/leakguard/taint_test.go`) covers the four shapes of #286 (padded base64, and base64,
+`\u` escapes and percent-encoding of it), a stream cut in two and halves encoded alone, three
+separator widths and two join orders.
+
+### Consequences
+
+- A split in separator-padded base64, at any of the promised nesting levels, is caught whatever the
+  width of the separators.
+- A call with long arguments costs more work: up to 52% more for UTF-8 Russian in base64 through the
+  three key orders, and about 11% more time for the heaviest shape.

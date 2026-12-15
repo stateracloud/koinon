@@ -60,6 +60,28 @@ func BenchmarkTaintCheck(b *testing.B) {
 	}
 }
 
+// BenchmarkTaintCheckHeavy is the heaviest benign shape of the work cap specs (evasion_test.go):
+// 128 arguments of 3 KiB, each base64 of UTF-16 of Russian, through CheckJoins with the three key
+// orders that mcpguard names. It measures the layer joins of each order (#369).
+func BenchmarkTaintCheckHeavy(b *testing.B) {
+	fp := newFingerprinter(testKey)
+	checker := leakguard.TaintChecker{Store: taintedStore(fp, privateLine)}
+	args, orders := keysAgainstKeyOrder(sliced(128, func(i int) string {
+		return b64(utf16le(string([]rune(russianProse)[i*50 : i*50+1500])))
+	}))
+	n := 0
+	for _, a := range args {
+		n += len(a)
+	}
+	b.SetBytes(int64(n))
+	for b.Loop() {
+		d, err := checker.CheckJoins(context.Background(), testScope, fp, args, orders...)
+		if err != nil || !d.Allow {
+			b.Fatalf("%+v %v", d, err)
+		}
+	}
+}
+
 func BenchmarkCheckURL(b *testing.B) {
 	p := leakguard.DefaultURLPolicy()
 	for b.Loop() {

@@ -521,6 +521,11 @@ type MCPTarget struct {
 	// [BuiltinA2A] target (ADR 0123 decision 10). All replicas read the same file. It is a secret:
 	// only the path is public.
 	HandleKeyFile string
+	// OrgID and ServerID name the org's MCP server of the target, as UUIDs (ADR 0096, amendment of 2026-12-14). The
+	// gateway reads the server's sign-in by them for each upstream request of a target with no static credential.
+	// Both are empty for a platform, ask or built-in target. They are names, never a credential.
+	OrgID    string
+	ServerID string
 }
 
 // TrustsAgentHeader says the gateway sends AgentHeader to t: t is one of Koinon's own services, which

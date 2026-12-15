@@ -129,9 +129,9 @@ var GatewayOAuthClientUpdateColumns = []string{
 	"registration_access_token", "registration_client_uri",
 }
 
-// SignInStoreFunction is the signature of the function that stores a redeemed MCP sign-in (ADR 0096 A1.4,
-// migration 00138). Only GatewayRole may call it.
-const SignInStoreFunction = "mcp_sign_in_store(uuid, uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[])"
+// SignInStoreFunction is the signature of the function that stores a redeemed MCP sign-in (ADR 0096 A1.4; the
+// client ID is the last argument since #1800). Only GatewayRole may call it.
+const SignInStoreFunction = "mcp_sign_in_store(uuid, uuid, uuid, uuid, text, text, jsonb, jsonb, timestamptz, text[], text)"
 
 // DCRClientStoreFunction is the signature of the function that stores a client that the gateway registered by DCR
 // (ADR 0096 A6.3, migration 00138). Only GatewayRole may call it.
@@ -279,7 +279,7 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 var AppSignInColumns = []string{
 	"org_id", "id", "owner_kind", "owner_id", "mcp_server_id", "issuer", "resource", "signed_in_by", "signed_in_at",
 	"expires_at", "scopes", "status", "refreshed_at", "last_error", "refresh_version", "lease_holder", "lease_until",
-	"created_at", "updated_at", "has_refresh_token",
+	"created_at", "updated_at", "has_refresh_token", "client_id",
 }
 
 // AppSignInFlowUpdateColumns are the columns of a pending flow the shared application role may UPDATE: the
