@@ -174,6 +174,44 @@ func (q *Queries) CreateMCPSignInFlow(ctx context.Context, arg CreateMCPSignInFl
 	return err
 }
 
+const createMCPSignInRevocationWarning = `-- name: CreateMCPSignInRevocationWarning :one
+INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason, removed_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+`
+
+type CreateMCPSignInRevocationWarningParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+	ServerName  string
+	Issuer      string
+	Reason      string
+	RemovedBy   pgtype.UUID
+}
+
+func (q *Queries) CreateMCPSignInRevocationWarning(ctx context.Context, arg CreateMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error) {
+	row := q.db.QueryRow(ctx, createMCPSignInRevocationWarning,
+		arg.OrgID,
+		arg.McpServerID,
+		arg.ServerName,
+		arg.Issuer,
+		arg.Reason,
+		arg.RemovedBy,
+	)
+	var i McpSignInRevocationWarning
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.ServerName,
+		&i.Issuer,
+		&i.Reason,
+		&i.RemovedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteExpiredMCPSignInFlows = `-- name: DeleteExpiredMCPSignInFlows :exec
 DELETE FROM mcp_sign_in_flows
 WHERE org_id = $1 AND expires_at <= now()
@@ -227,6 +265,24 @@ func (q *Queries) DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthCl
 	return i, err
 }
 
+const deleteMCPSignIn = `-- name: DeleteMCPSignIn :execrows
+DELETE FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2
+`
+
+type DeleteMCPSignInParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPSignIn(ctx context.Context, arg DeleteMCPSignInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMCPSignIn, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteMCPSignInFlow = `-- name: DeleteMCPSignInFlow :exec
 DELETE FROM mcp_sign_in_flows
 WHERE org_id = $1 AND id = $2
@@ -240,6 +296,33 @@ type DeleteMCPSignInFlowParams struct {
 func (q *Queries) DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFlowParams) error {
 	_, err := q.db.Exec(ctx, deleteMCPSignInFlow, arg.OrgID, arg.ID)
 	return err
+}
+
+const deleteMCPSignInRevocationWarning = `-- name: DeleteMCPSignInRevocationWarning :one
+DELETE FROM mcp_sign_in_revocation_warnings
+WHERE org_id = $1 AND id = $2
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+`
+
+type DeleteMCPSignInRevocationWarningParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPSignInRevocationWarning(ctx context.Context, arg DeleteMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error) {
+	row := q.db.QueryRow(ctx, deleteMCPSignInRevocationWarning, arg.OrgID, arg.ID)
+	var i McpSignInRevocationWarning
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.ServerName,
+		&i.Issuer,
+		&i.Reason,
+		&i.RemovedBy,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
@@ -366,6 +449,24 @@ func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAut
 	return i, err
 }
 
+const getMCPServerNameForSignIn = `-- name: GetMCPServerNameForSignIn :one
+SELECT name
+FROM mcp_servers
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPServerNameForSignInParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) GetMCPServerNameForSignIn(ctx context.Context, arg GetMCPServerNameForSignInParams) (string, error) {
+	row := q.db.QueryRow(ctx, getMCPServerNameForSignIn, arg.OrgID, arg.ID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const getMCPSignInFlowForGateway = `-- name: GetMCPSignInFlowForGateway :one
 
 SELECT org_id, id, mcp_server_id, issuer, resource, redirect_uri, scopes, expires_at
@@ -410,6 +511,42 @@ func (q *Queries) GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSign
 	return i, err
 }
 
+const getMCPSignInForRevocation = `-- name: GetMCPSignInForRevocation :one
+SELECT id, status, issuer, client_id, access_token, refresh_token
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPSignInForRevocationParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type GetMCPSignInForRevocationRow struct {
+	ID           pgtype.UUID
+	Status       string
+	Issuer       string
+	ClientID     pgtype.Text
+	AccessToken  []byte
+	RefreshToken []byte
+}
+
+// The gateway's side of a revocation: the tokens of a `revoked` sign-in, and the issuer and client that they were
+// issued by and to.
+func (q *Queries) GetMCPSignInForRevocation(ctx context.Context, arg GetMCPSignInForRevocationParams) (GetMCPSignInForRevocationRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInForRevocation, arg.OrgID, arg.ID)
+	var i GetMCPSignInForRevocationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.Issuer,
+		&i.ClientID,
+		&i.AccessToken,
+		&i.RefreshToken,
+	)
+	return i, err
+}
+
 const getMCPSignInIDOfServer = `-- name: GetMCPSignInIDOfServer :one
 SELECT id
 FROM mcp_sign_ins
@@ -423,6 +560,24 @@ type GetMCPSignInIDOfServerParams struct {
 
 func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, getMCPSignInIDOfServer, arg.OrgID, arg.McpServerID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getMCPSignInOfServer = `-- name: GetMCPSignInOfServer :one
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2
+`
+
+type GetMCPSignInOfServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+func (q *Queries) GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInOfServer, arg.OrgID, arg.McpServerID)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -566,9 +721,74 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 	return items, nil
 }
 
+const listMCPSignInIDs = `-- name: ListMCPSignInIDs :many
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1
+ORDER BY id
+`
+
+func (q *Queries) ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInIDs, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignInRevocationWarnings = `-- name: ListMCPSignInRevocationWarnings :many
+SELECT org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+FROM mcp_sign_in_revocation_warnings
+WHERE org_id = $1
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgtype.UUID) ([]McpSignInRevocationWarning, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInRevocationWarnings, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpSignInRevocationWarning
+	for rows.Next() {
+		var i McpSignInRevocationWarning
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.McpServerID,
+			&i.ServerName,
+			&i.Issuer,
+			&i.Reason,
+			&i.RemovedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMCPSignIns = `-- name: ListMCPSignIns :many
 SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
-       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email
+       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email,
+       (s.signed_in_by IS NULL OR NOT EXISTS (
+           SELECT 1 FROM org_memberships m WHERE m.org_id = s.org_id AND m.user_id = s.signed_in_by))::boolean AS signer_left
 FROM mcp_sign_ins s
 LEFT JOIN users u ON u.id = s.signed_in_by
 WHERE s.org_id = $1
@@ -587,9 +807,12 @@ type ListMCPSignInsRow struct {
 	HasRefreshToken pgtype.Bool
 	SignerName      string
 	SignerEmail     string
+	SignerLeft      bool
 }
 
-// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
+// the person is no longer a member of the org, or their user is gone (section 4, "Deleting a server or removing a
+// user revokes at the provider": such a sign-in is flagged, not kept in silence).
 func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInsRow, error) {
 	rows, err := q.db.Query(ctx, listMCPSignIns, orgID)
 	if err != nil {
@@ -611,6 +834,7 @@ func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]List
 			&i.HasRefreshToken,
 			&i.SignerName,
 			&i.SignerEmail,
+			&i.SignerLeft,
 		); err != nil {
 			return nil, err
 		}
@@ -642,6 +866,46 @@ func (q *Queries) MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignI
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const markMCPSignInRevoked = `-- name: MarkMCPSignInRevoked :one
+
+UPDATE mcp_sign_ins SET status = 'revoked'
+WHERE org_id = $1 AND id = $2
+RETURNING id, mcp_server_id, issuer, resource, signed_in_by, scopes, has_refresh_token
+`
+
+type MarkMCPSignInRevokedParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type MarkMCPSignInRevokedRow struct {
+	ID              pgtype.UUID
+	McpServerID     pgtype.UUID
+	Issuer          string
+	Resource        string
+	SignedInBy      pgtype.UUID
+	Scopes          []string
+	HasRefreshToken pgtype.Bool
+}
+
+// Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
+// to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
+// every case.
+func (q *Queries) MarkMCPSignInRevoked(ctx context.Context, arg MarkMCPSignInRevokedParams) (MarkMCPSignInRevokedRow, error) {
+	row := q.db.QueryRow(ctx, markMCPSignInRevoked, arg.OrgID, arg.ID)
+	var i MarkMCPSignInRevokedRow
+	err := row.Scan(
+		&i.ID,
+		&i.McpServerID,
+		&i.Issuer,
+		&i.Resource,
+		&i.SignedInBy,
+		&i.Scopes,
+		&i.HasRefreshToken,
+	)
+	return i, err
 }
 
 const releaseMCPSignInLease = `-- name: ReleaseMCPSignInLease :exec

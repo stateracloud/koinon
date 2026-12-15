@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/kubernetes"
@@ -18,8 +22,10 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/cli"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/keyset"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -49,6 +55,8 @@ type keysOptions struct {
 	dryRun bool
 	// emergency is the flag of passport-rotate.
 	emergency bool
+	// signInURL and signInKeyFile are the sign-in listener of koinon-gateway and its key, for revoke-sign-ins.
+	signInURL, signInKeyFile string
 }
 
 // prompterFor decides whether a keys command may ask the person (cli.PrompterFor); tests replace it.
@@ -161,6 +169,31 @@ func newKeysCommand() *cobra.Command {
 		"From the next passport, every pairwise subject and claim ID at every org server changes, so receivers see new subjects " +
 		"and must map them again. Koinon's own tool servers get the internal IDs and see no change. Use it only after a leak of the secret: " +
 		"it does not rotate on a schedule."
+	// revoke-sign-ins is the "revoke all sign-ins" step of the compromise runbook (ADR 0096 section 4 and A4.2).
+	revokeSignIns := confirmed(&cobra.Command{
+		Use:   "revoke-sign-ins",
+		Short: "After a compromise of koinon-gateway or of its key: revoke every MCP sign-in at its authorization server and delete Koinon's copy",
+		Long: "For each MCP sign-in (of one org with --org), set it revoked, ask koinon-gateway to revoke its tokens at the authorization " +
+			"server (RFC 7009), and delete it, also when the revocation fails. A failed revocation is audited and shown on the Servers " +
+			"page with the provider to revoke Koinon's access at by hand. Agents park until a person signs in again. Rotate the gateway " +
+			"key first.",
+		Args: cobra.NoArgs,
+		PreRunE: func(*cobra.Command, []string) error {
+			switch {
+			case o.dbURL == "":
+				return errors.New("--database-url is required")
+			case o.signInURL == "" || o.signInKeyFile == "":
+				return errors.New("--gateway-signin-url and --gateway-signin-key-file are required: koinon-gateway revokes the tokens")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runRevokeSignIns(cmd.Context(), o, cmd.OutOrStdout(), cmd.ErrOrStderr(), prompterFor(cmd))
+		},
+	})
+	revokeSignIns.Flags().StringVar(&o.org, "org", "", "revoke only the sign-ins of this org (a UUID)")
+	revokeSignIns.Flags().StringVar(&o.signInURL, "gateway-signin-url", "", "the sign-in listener of koinon-gateway")
+	revokeSignIns.Flags().StringVar(&o.signInKeyFile, "gateway-signin-key-file", "", "the file that holds the sign-in key of koinon-gateway")
 	keys.AddCommand(
 		sub("status", "List the KEKs, the active one and the values each wraps", cobra.NoArgs, true),
 		add,
@@ -173,6 +206,7 @@ func newKeysCommand() *cobra.Command {
 		sealMCP,
 		passportRotate,
 		pairwiseRotate,
+		revokeSignIns,
 		sub("verify", "Open every sealed value with the key set and report what does not open, and count the MCP credentials, MCP sign-ins and pending sign-in flows; read-only (the check after a restore)", cobra.NoArgs, true),
 		sub("compare", "Read the output of keys status of another install from standard input and check that this key set holds its KEKs with the same fingerprints and the same active KEK; only IDs and fingerprints cross (the check before and after a restore into a fresh namespace)", cobra.NoArgs, false),
 		sub("export", "Print the key set as a Secret manifest, the KEK backup (redirect it into a file; restore it with import)", cobra.NoArgs, false),
@@ -356,4 +390,91 @@ func keysKubeClient(kubeconfig string) (kubernetes.Interface, error) {
 		return nil, fmt.Errorf("kubernetes config: %w", err)
 	}
 	return kubernetes.NewForConfig(rc)
+}
+
+// runRevokeSignIns is "keys revoke-sign-ins" (ADR 0096 section 4, A4.2). It revokes and deletes every sign-in of
+// every org, or of --org, and prints one line for each, with the provider to revoke at by hand after a failure.
+func runRevokeSignIns(ctx context.Context, o keysOptions, out, errOut io.Writer, prompt *cli.Prompter) error {
+	if prompt != nil && !o.yes {
+		ok, err := prompt.Confirm(ctx, "Revoke every MCP sign-in?",
+			"Koinon deletes its copy of each sign-in, also when the authorization server does not confirm the revocation. "+
+				"Agents cannot call these servers until a person signs in again.")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return cli.ErrCancelled
+		}
+	}
+	client, err := signinroute.NewClient(signinroute.ClientConfig{URL: o.signInURL, KeyFile: o.signInKeyFile})
+	if err != nil {
+		return fmt.Errorf("--gateway-signin-url: %w", err)
+	}
+	// A wrong URL or key would make each revocation fail, and each sign-in would be deleted with no revocation.
+	if err := checkSignInListener(ctx, client); err != nil {
+		return err
+	}
+	pool, err := pgxpool.New(ctx, o.dbURL)
+	if err != nil {
+		return fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer pool.Close()
+	var orgs []pgtype.UUID
+	if o.org != "" {
+		var org pgtype.UUID
+		if err := org.Scan(o.org); err != nil || !org.Valid {
+			return fmt.Errorf("--org %q is not a UUID", o.org)
+		}
+		orgs = append(orgs, org)
+	} else if orgs, err = allOrgIDs(ctx, pool); err != nil {
+		return err
+	}
+	flows := mcpsignin.NewFlows(mcpsignin.FlowConfig{DB: pool, Gateway: client, Log: slog.New(slog.NewTextHandler(errOut, nil))})
+	var done, failed int
+	var first error
+	for _, org := range orgs {
+		revs, err := flows.RevokeAll(ctx, org, audit.CLI("keys revoke-sign-ins"))
+		if err != nil && first == nil {
+			first = fmt.Errorf("org %s: %w", org.String(), err)
+		}
+		for _, r := range revs {
+			done++
+			line := fmt.Sprintf("org %s: revoked the sign-in %s to server %s at %s", org.String(), r.SignInID, r.ServerID, r.Issuer)
+			if !r.Confirmed() {
+				failed++
+				line = fmt.Sprintf("org %s: deleted the sign-in %s to server %s; %s did not confirm the revocation (%s): revoke Koinon's access there by hand",
+					org.String(), r.SignInID, r.ServerID, r.Issuer, r.Result)
+			}
+			if _, err := fmt.Fprintln(out, line); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := fmt.Fprintf(out, "removed %d sign-in(s); %d revocation(s) not confirmed\n", done, failed); err != nil {
+		return err
+	}
+	return first
+}
+
+// checkSignInListener sends one revocation with no sign-in to the sign-in listener. A listener that takes the key
+// refuses it with 400 bad_request, and nothing is revoked; any other answer means that the URL or the key is wrong.
+func checkSignInListener(ctx context.Context, c *signinroute.Client) error {
+	_, err := c.Revoke(ctx, signinroute.RevokeRequest{})
+	var ce *signinroute.CallError
+	if errors.As(err, &ce) && ce.Status == http.StatusBadRequest && ce.Reason == signinroute.ReasonBadRequest {
+		return nil
+	}
+	if err == nil {
+		return errors.New("the sign-in listener of koinon-gateway took a revocation with no sign-in; check --gateway-signin-url")
+	}
+	return fmt.Errorf("the sign-in listener of koinon-gateway cannot be used, so no sign-in was changed: %w", err)
+}
+
+// allOrgIDs lists the IDs of every org, for an install-wide command.
+func allOrgIDs(ctx context.Context, db *pgxpool.Pool) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, `SELECT id FROM orgs ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list the orgs: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
 }

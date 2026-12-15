@@ -5,6 +5,8 @@ package services
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	connect "connectrpc.com/connect/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -85,6 +87,77 @@ var _ = Describe("McpServerService StartSignIn", func() {
 	})
 })
 
+// A server that a Secret declares cannot be deleted; the refused delete must not cost it its sign-in (ADR 0096 A4.1,
+// issue #1803).
+var _ = Describe("McpServerService DeleteServer with a sign-in", func() {
+	It("keeps the sign-in of a server whose delete is refused, and asks no gateway to revoke", func(ctx SpecContext) {
+		testenv.Require(testenv.Docker)
+		pool := pgtest.StartTemplate(ctx).NewDB(ctx)
+		org, user, _ := pgtest.NewOrg(ctx, pool)
+		s := &Server{pool: pool, q: store.New(pool), mcp: mcpservers.New(pool, nil)}
+		s.signIns = mcpsignin.NewFlows(mcpsignin.FlowConfig{DB: pool, Gateway: noGateway{}})
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url, source, managed_by_secret)
+			VALUES ($1, 'declared', 'https://files.example.com/mcp', 'secret', 'files-secret') RETURNING id`, org).Scan(&server)).To(Succeed())
+		_, err := pool.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
+			VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://files.example.com/mcp', 'needs_sign_in', 'koinon-test-client')`, org, server)
+		Expect(err).NotTo(HaveOccurred())
+		rctx := auth.WithPrincipal(context.Context(ctx), &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleOwner}}})
+
+		_, err = s.DeleteServer(rctx, &mcpserverv1alpha1.DeleteServerRequest{OrgId: org.String(), ServerId: server.String()})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		var status string
+		Expect(pool.QueryRow(ctx, `SELECT status FROM mcp_sign_ins WHERE org_id = $1`, org).Scan(&status)).To(Succeed())
+		Expect(status).To(Equal("needs_sign_in"), "the sign-in is not revoked")
+	})
+})
+
+// The answers of RevokeSignIn and DeleteServer carry the warning of a revocation that the authorization server did not
+// confirm (ADR 0096 A4.3, issue #1803).
+var _ = Describe("McpServerService revocation warnings", func() {
+	It("returns the warning with the provider in the answer of RevokeSignIn and of DeleteServer", func(ctx SpecContext) {
+		testenv.Require(testenv.Docker)
+		pool := pgtest.StartTemplate(ctx).NewDB(ctx)
+		org, user, _ := pgtest.NewOrg(ctx, pool)
+		s := &Server{pool: pool, q: store.New(pool), mcp: mcpservers.New(pool, nil)}
+		s.signIns = mcpsignin.NewFlows(mcpsignin.FlowConfig{DB: pool, Gateway: noEndpointGateway{}})
+		rctx := auth.WithPrincipal(context.Context(ctx), &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleOwner}}})
+		signIn := func(name string) (server, id pgtype.UUID) {
+			GinkgoHelper()
+			Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, $2, 'https://files.example.com/'||$2) RETURNING id`, org, name).Scan(&server)).To(Succeed())
+			Expect(pool.QueryRow(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
+				VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://files.example.com/'||$3, 'needs_sign_in', 'koinon-test-client') RETURNING id`, org, server, name).Scan(&id)).To(Succeed())
+			return server, id
+		}
+		want := "Koinon deleted its copy of this sign-in, but https://as.example.com did not confirm the revocation. Revoke Koinon's access at https://as.example.com by hand."
+
+		_, id := signIn("files")
+		res, err := s.RevokeSignIn(rctx, &mcpserverv1alpha1.RevokeSignInRequest{OrgId: org.String(), SignInId: id.String()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.GetRevocationWarning().GetText()).To(Equal(want))
+		Expect(res.GetRevocationWarning().GetReason()).To(Equal("no_endpoint"))
+		Expect(res.GetRevocationWarning().GetServerName()).To(Equal("files"))
+
+		server, _ := signIn("docs")
+		del, err := s.DeleteServer(rctx, &mcpserverv1alpha1.DeleteServerRequest{OrgId: org.String(), ServerId: server.String()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(del.GetRevocationWarning().GetText()).To(Equal(want))
+		Expect(del.GetRevocationWarning().GetIssuerHost()).To(Equal("as.example.com"))
+
+		list, err := s.ListSignIns(rctx, &mcpserverv1alpha1.ListSignInsRequest{OrgId: org.String()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list.GetSignIns()).To(BeEmpty())
+		Expect(list.GetRevocationWarnings()).To(HaveLen(2))
+	})
+})
+
+// noEndpointGateway answers each revocation as an authorization server with no revocation endpoint.
+type noEndpointGateway struct{ noGateway }
+
+func (noEndpointGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
+	return signinroute.RevokeResponse{Result: signinroute.RevokeNoEndpoint}, nil
+}
+
 // noGateway is a sign-in listener that must not be called.
 type noGateway struct{}
 
@@ -93,5 +166,9 @@ func (noGateway) Redeem(context.Context, signinroute.RedeemRequest) (signinroute
 }
 
 func (noGateway) Register(context.Context, signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
+	panic("the gateway is called while MCP sign-in is off")
+}
+
+func (noGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
 	panic("the gateway is called while MCP sign-in is off")
 }

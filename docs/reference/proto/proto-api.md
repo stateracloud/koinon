@@ -3291,6 +3291,7 @@ be set here. Credentials are write-only; they are never returned.
 | AcknowledgeToolReview | `koinon.mcpserver.v1alpha1.AcknowledgeToolReviewRequest` | `koinon.mcpserver.v1alpha1.AcknowledgeToolReviewResponse` | - | AcknowledgeToolReview clears a tool's review flag without changing its tier. |
 | CreateServer | `koinon.mcpserver.v1alpha1.CreateServerRequest` | `koinon.mcpserver.v1alpha1.CreateServerResponse` | - | CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with INVALID_ARGUMENT (planned for v0.2). |
 | DeleteServer | `koinon.mcpserver.v1alpha1.DeleteServerRequest` | `koinon.mcpserver.v1alpha1.DeleteServerResponse` | - | DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A declared server can be deleted only after its Secret was deleted (removed). |
+| DismissRevocationWarning | `koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest` | `koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse` | - | DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at the provider by hand. NOT_FOUND when the org has no such warning. |
 | GetAgentServers | `koinon.mcpserver.v1alpha1.GetAgentServersRequest` | `koinon.mcpserver.v1alpha1.GetAgentServersResponse` | - | GetAgentServers returns the servers an agent may use. |
 | GetServerSinkCatalog | `koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse` | - | GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to none. |
 | GetSinkCatalog | `koinon.mcpserver.v1alpha1.GetSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.GetSinkCatalogResponse` | - | GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the reviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person reviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to an entry with LinkServerSinkCatalog. |
@@ -3299,6 +3300,7 @@ be set here. Credentials are write-only; they are never returned.
 | ListSignIns | `koinon.mcpserver.v1alpha1.ListSignInsRequest` | `koinon.mcpserver.v1alpha1.ListSignInsResponse` | - | ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a token. |
 | ListTools | `koinon.mcpserver.v1alpha1.ListToolsRequest` | `koinon.mcpserver.v1alpha1.ListToolsResponse` | - | ListTools returns the tools of one server, or of all the org's servers when server_id is empty. |
 | ReviewAllTools | `koinon.mcpserver.v1alpha1.ReviewAllToolsRequest` | `koinon.mcpserver.v1alpha1.ReviewAllToolsResponse` | - | ReviewAllTools reviews the waiting tools of one server in one step (#1216, ADR 0125). It approves the text of each tool in the request at the hash the admin saw, without changing its tier, as AcknowledgeToolReview does. A tool whose text changed since (another hash) or that the server no longer lists fails the call with ABORTED (HTTP 409), and nothing changes. It also deletes the rows of tools that no admin ever reviewed and that the server no longer lists: they are not served, and they count toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and mcp_server.unreviewed_tools_removed once. |
+| RevokeSignIn | `koinon.mcpserver.v1alpha1.RevokeSignInRequest` | `koinon.mcpserver.v1alpha1.RevokeSignInResponse` | - | RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the authorization server did not confirm the revocation, the answer holds a warning that names the provider, and ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone". |
 | SetAgentServers | `koinon.mcpserver.v1alpha1.SetAgentServersRequest` | `koinon.mcpserver.v1alpha1.SetAgentServersResponse` | - | SetAgentServers replaces the servers an agent may use. |
 | SetServerClass | `koinon.mcpserver.v1alpha1.SetServerClassRequest` | `koinon.mcpserver.v1alpha1.SetServerClassResponse` | - | SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it carries. It works for declared servers too, which the declaring Secret does not describe. Audited as mcp_server.data_class.set. |
 | SetToolSink | `koinon.mcpserver.v1alpha1.SetToolSinkRequest` | `koinon.mcpserver.v1alpha1.SetToolSinkResponse` | - | SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The request names the content hash of the tool the admin reviewed; if the server republished the tool since, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as mcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to the default, audited as mcp_tool.declaration.reset. |
@@ -3390,7 +3392,9 @@ No fields.
 
 ### Message DeleteServerResponse
 
-No fields.
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| revocation_warning | 1 | `koinon.mcpserver.v1alpha1.RevocationWarning` | singular |  | revocation_warning is set when the server had a sign-in and its authorization server did not confirm the revocation of its tokens (ADR 0096 A4.3). Koinon deleted its copy. |
 
 ### Message DiscoverOAuthClientRequest
 
@@ -3407,6 +3411,17 @@ No fields.
 | identity | 2 | `koinon.mcpserver.v1alpha1.SignInClientIdentity` | singular |  |  |
 | client | 3 | `koinon.mcpserver.v1alpha1.OAuthClient` | singular |  | client is the org's client for the issuer, when it has one. |
 | reason | 4 | `string` | singular |  | reason says why for NEEDS_CLIENT, NO_CLIENT_AUTH and UNKNOWN; empty otherwise. |
+
+### Message DismissRevocationWarningRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| warning_id | 2 | `string` | singular |  |  |
+
+### Message DismissRevocationWarningResponse
+
+No fields.
 
 ### Message GetAgentServersRequest
 
@@ -3495,6 +3510,7 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | sign_ins | 1 | `koinon.mcpserver.v1alpha1.SignIn` | repeated |  |  |
+| revocation_warnings | 2 | `koinon.mcpserver.v1alpha1.RevocationWarning` | repeated |  | revocation_warnings are the failed revocations that no admin dismissed yet, newest first. |
 
 ### Message ListToolsRequest
 
@@ -3554,6 +3570,35 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | --- | --- | --- | --- | --- | --- |
 | tools | 1 | `koinon.mcpserver.v1alpha1.Tool` | repeated |  | tools are the tools the call approved, as they are now. |
 | removed | 2 | `int32` | singular |  | removed is how many absent rows that no admin reviewed the call deleted. |
+
+### Message RevocationWarning
+
+RevocationWarning is a sign-in that Koinon deleted while its authorization server did not confirm the revocation
+of its tokens (ADR 0096 A4.3). It names no token.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+| server_name | 3 | `string` | singular |  | server_name is the name of the server when the sign-in was removed; the server can be deleted since. |
+| issuer | 4 | `string` | singular |  |  |
+| issuer_host | 5 | `string` | singular |  |  |
+| reason | 6 | `string` | singular |  | reason is "no_endpoint", "unreachable", "error_response" or "gateway_unavailable". |
+| created_at | 7 | `google.protobuf.Timestamp` | singular |  |  |
+| text | 8 | `string` | singular |  | text is the warning for the operator: Koinon deleted its copy, and the operator revokes Koinon's access at the provider by hand. |
+
+### Message RevokeSignInRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| sign_in_id | 2 | `string` | singular |  |  |
+
+### Message RevokeSignInResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| revocation_warning | 1 | `koinon.mcpserver.v1alpha1.RevocationWarning` | singular |  | revocation_warning is set when the authorization server did not confirm the revocation. Koinon deleted its copy in every case. |
 
 ### Message Server
 
@@ -3691,6 +3736,7 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | scopes | 8 | `string` | repeated |  |  |
 | status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
 | renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
+| signer_left | 11 | `bool` | singular |  | signer_left is true when the person who signed in is no longer a member of the org. Agents still call the server with that person's account until an admin revokes the sign-in. |
 
 ### Message SinkCatalog
 

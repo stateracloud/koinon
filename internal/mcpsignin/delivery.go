@@ -566,23 +566,28 @@ func (d *Delivery) storeRefresh(ctx context.Context, q *store.Queries, st store.
 // errClientChanged is a sign-in whose OAuth client is not the client of the org at the issuer any more.
 var errClientChanged = errors.New("the OAuth client of the sign-in is not the client of the org any more")
 
-// refreshClient is the client that the refresh token was issued to (RFC 6749 section 6): the client ID that the
+// refreshClient is the client that the refresh token of st was issued to (signInClient).
+func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, meta *oauthex.AuthServerMeta) (gatewayClient, error) {
+	return signInClient(ctx, d.db, d.keys, st.OrgID, st.ClientID, meta)
+}
+
+// signInClient is the client that the tokens of a sign-in were issued to (RFC 6749 section 6): the client ID that the
 // sign-in stored. It is the org's client of the issuer when that client has the same client ID, with its method and
 // its secret; else the install's CIMD client, a public client. Another client ID is errClientChanged.
-func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, meta *oauthex.AuthServerMeta) (gatewayClient, error) {
-	if !st.ClientID.Valid || st.ClientID.String == "" {
+func signInClient(ctx context.Context, db store.DBTX, keys *secretstore.RecipientKeyring, org pgtype.UUID, clientID pgtype.Text, meta *oauthex.AuthServerMeta) (gatewayClient, error) {
+	if !clientID.Valid || clientID.String == "" {
 		return gatewayClient{}, errClientChanged
 	}
-	row, err := store.New(d.db).GetMCPOAuthClientForGateway(ctx, store.GetMCPOAuthClientForGatewayParams{OrgID: st.OrgID, Issuer: meta.Issuer})
+	row, err := store.New(db).GetMCPOAuthClientForGateway(ctx, store.GetMCPOAuthClientForGatewayParams{OrgID: org, Issuer: meta.Issuer})
 	switch {
-	case err == nil && row.ClientID == st.ClientID.String:
+	case err == nil && row.ClientID == clientID.String:
 		cl := gatewayClient{ClientChoice: ClientChoice{Kind: ClientStored, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod}}
 		if row.TokenEndpointAuthMethod != AuthNone {
 			var env secretstore.EnvelopeV2
 			if len(row.ClientSecret) == 0 || json.Unmarshal(row.ClientSecret, &env) != nil {
 				return gatewayClient{}, errors.New("the client has no usable secret")
 			}
-			plain, err := d.keys.Open(ClientSecretBinding(st.OrgID.String(), row.ID.String()), env)
+			plain, err := keys.Open(ClientSecretBinding(org.String(), row.ID.String()), env)
 			if err != nil {
 				return gatewayClient{}, errors.New("the client secret does not open with the gateway keys")
 			}
@@ -591,8 +596,8 @@ func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInState
 		return cl, nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return gatewayClient{}, fmt.Errorf("read the client of the issuer: %w", err)
-	case cimdClientID(st.ClientID.String):
-		return gatewayClient{ClientChoice: ClientChoice{Kind: ClientCIMD, ClientID: st.ClientID.String, AuthMethod: AuthNone}}, nil
+	case cimdClientID(clientID.String):
+		return gatewayClient{ClientChoice: ClientChoice{Kind: ClientCIMD, ClientID: clientID.String, AuthMethod: AuthNone}}, nil
 	}
 	return gatewayClient{}, errClientChanged
 }

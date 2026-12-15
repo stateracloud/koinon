@@ -5,6 +5,8 @@ import { getRouteApi, Link } from '@tanstack/react-router'
 import { ServerIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { OutwardSwitch } from '@/components/outward-switch'
+import { RevocationWarnings } from '@/components/revocation-warnings'
+import { SignerLeftBadge } from '@/components/server-sign-in'
 import { RequireAdmin } from '@/components/require-admin'
 import { HealthBadge, ServerStateBadges } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -15,11 +17,11 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { QueryError } from '@/components/ui/inline-error'
 import { PageHeader } from '@/components/ui/page-header'
 import { SkeletonRows } from '@/components/ui/skeleton'
-import { McpServerService, type Server, type Tool } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import { McpServerService, type Server, type SignIn, type Tool } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { OutwardTargetKind } from '@/gen/koinon/outward/v1alpha1/outward_pb'
 import { dataTableColumns, type DataTableColumn } from '@/lib/data-table'
 import { sourceLabel, summarizeTools, summaryText, tierExplanation, toolsOf, waitingNotice } from '@/lib/mcp-servers'
-import { mcpSignInResultText } from '@/lib/mcp-sign-in'
+import { mcpSignInResultText, signInsByServer } from '@/lib/mcp-sign-in'
 import { useOrg } from '@/lib/org-context'
 import { availabilityMinutes } from '@/lib/providers'
 
@@ -27,7 +29,7 @@ const route = getRouteApi('/app/org/mcp-servers')
 const col = dataTableColumns<ServerRow>()
 
 /** ServerRow is one server of the list with the tools that belong to it. */
-type ServerRow = { server: Server; tools: Tool[] | undefined }
+type ServerRow = { server: Server; tools: Tool[] | undefined; signIn: SignIn | undefined }
 
 /** ServersPage lists the org's remote MCP servers (ADR 0057, ADR 0126 section 6). Org admins and owners only. */
 export function ServersPage() {
@@ -47,10 +49,13 @@ function ServersContent() {
   const tools = useQuery(McpServerService.method.listTools, { orgId, serverId: '' })
   // The result of an MCP sign-in: the callback sends the browser back here (internal/mcpsignin).
   const { mcp_sign_in: signInResult } = route.useSearch()
+  // One read of the sign-ins for the whole table: each row gets the sign-in of its server.
+  const signIns = useQuery(McpServerService.method.listSignIns, { orgId })
   const rows = useMemo<ServerRow[]>(() => {
     const all = tools.data?.tools
-    return (servers.data?.servers ?? []).map((server) => ({ server, tools: all && toolsOf(all, server.id) }))
-  }, [servers.data, tools.data])
+    const byServer = signInsByServer(signIns.data?.signIns ?? [])
+    return (servers.data?.servers ?? []).map((server) => ({ server, tools: all && toolsOf(all, server.id), signIn: byServer.get(server.id) }))
+  }, [servers.data, tools.data, signIns.data])
 
   const columns = useMemo<DataTableColumn<ServerRow>[]>(
     () => [
@@ -72,6 +77,7 @@ function ServersContent() {
           <div className="flex flex-wrap gap-1">
             <HealthBadge health={c.row.original.server.health} reason={c.row.original.server.healthReason} />
             <ServerStateBadges server={c.row.original.server} />
+            <SignerLeftBadge signIn={c.row.original.signIn} />
           </div>
         ),
       }),
@@ -137,6 +143,7 @@ function ServersContent() {
           <AlertDescription>{mcpSignInResultText[signInResult]}</AlertDescription>
         </Alert>
       )}
+      <RevocationWarnings orgId={orgId} />
       <QueryError error={failed ?? undefined} />
       {servers.isPending || tools.isPending ? (
         <SkeletonRows label="Loading servers…" />
