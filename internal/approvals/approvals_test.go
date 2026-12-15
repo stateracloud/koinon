@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/connectors/github/githubtest"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/githubtools"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/questions"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runpark"
@@ -579,6 +580,32 @@ var _ = Describe("Service", func() {
 		run := f.getRun(ctx)
 		Expect(run.State).To(Equal(store.RunStateCanceled))
 		Expect(run.OutcomeReason.String).To(ContainSubstring("sign-in"))
+	})
+
+	// The delete of a server resumes the runs parked on it in its own transaction (ADR 0096 A3.3): the delete then
+	// sets their server to NULL, and the sweep has nothing left to do for them.
+	It("resumes a run parked on an MCP sign-in in the transaction that deletes its server", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(mcpservers.New(pool, nil).Delete(ctx, f.org, audit.User(f.admin), server.String())).To(Succeed())
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateParked))
+		Expect(run.ReadyAt.Valid).To(BeTrue(), "the delete resumed the run")
+		Expect(run.ParkMcpServerID.Valid).To(BeFalse(), "the delete set the server of the park to NULL")
+		readyAt := run.ReadyAt.Time
+
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(BeZero())
+		Expect(f.getRun(ctx).ReadyAt.Time).To(Equal(readyAt), "the sweep does not resume it again")
 	})
 
 	It("resumes a run parked on an MCP sign-in once an admin disables its server (ADR 0096 A3.3)", func(ctx SpecContext) {
