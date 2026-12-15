@@ -1520,6 +1520,13 @@ still refused when it is added, until slice 9.
    token request; Koinon does not read the `revocation_endpoint_auth_*` lists of RFC 8414. A DCR answer for
    `private_key_jwt` that names a signing algorithm other than ES256 is refused. `golang.org/x/oauth2` has no
    `private_key_jwt`, so the gateway adds `client_assertion_type` and `client_assertion` to the form itself.
+7. **One org for each client (maintainer decision 2026-12-15).** An OAuth client's issuer and client ID belong to one
+   org. A client registration is one org's: the authorization server gave the client ID to that org, and a sign-in
+   with it acts for that org. The constraint `mcp_oauth_clients_issuer_client_id` is unique over the issuer and the
+   client ID, for every source. An admin of another org cannot enter or replace a client with that pair: the API
+   answers `AlreadyExists` with the rule, and the OAuth clients page shows it. An org replaces its own client as
+   before. The gateway does not store a DCR client whose pair another org holds, and the sign-in step fails. The
+   client-assertion key stays one key of the install (item 2).
 
 **Prior art.** Read on 2026-12-14 in the source repositories and the specifications.
 
