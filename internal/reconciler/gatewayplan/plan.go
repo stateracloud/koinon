@@ -72,6 +72,9 @@ type Agent struct {
 	RunKeys []gateway.Key
 	// Tools are the MCP tools the active version's grants allow.
 	Tools []gateway.ToolGrant
+	// Progressive is set when the agent's tool surface is progressive (#1920): its tools/list has only
+	// search_tools and call_tool.
+	Progressive bool
 	// Egress are the agent's org egress routes (#1086 part B): its forge grants and its registry
 	// rule. Only an active agent's routes go into the state.
 	Egress []route.Route
@@ -349,6 +352,7 @@ type Draft struct {
 func (p *Planner) Begin(in Input) *Draft {
 	d := &Draft{p: p, in: in, Files: map[string][]byte{}}
 	tools := map[gateway.AgentRef][]gateway.ToolGrant{}
+	var progressive map[gateway.AgentRef]bool
 	var (
 		keys    []gateway.Key
 		runKeys []gateway.Key
@@ -364,6 +368,12 @@ func (p *Planner) Begin(in Input) *Draft {
 		}
 		if len(a.Tools) > 0 {
 			tools[a.Ref] = a.Tools
+		}
+		if a.Progressive {
+			if progressive == nil {
+				progressive = map[gateway.AgentRef]bool{}
+			}
+			progressive[a.Ref] = true
 		}
 		if p.cfg.EnvironmentTool && a.Active && a.Key.ID != "" {
 			tools[a.Ref] = append(slices.Clone(tools[a.Ref]), gateway.ToolGrant{Target: gateway.EnvironmentTarget, Tools: []string{gateway.EnvironmentToolRequest}})
@@ -390,6 +400,7 @@ func (p *Planner) Begin(in Input) *Draft {
 		targets = append(targets, gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment})
 	}
 	d.state = gateway.State{Keys: keys, Providers: providers, MCP: targets, Tools: tools}
+	d.state.Progressive = progressive
 	d.state.RunKeys = runKeys
 	d.state.EgressRoutes = egress
 	d.state.EgressActors = actors
@@ -862,6 +873,10 @@ func uuidKey(id pgtype.UUID) string { return execution.UUIDString(id.Bytes) }
 // mcpTarget is the server's gateway target.
 func (p *Planner) mcpTarget(s *MCPServer) gateway.MCPTarget {
 	t := gateway.MCPTarget{Name: s.target(), URL: s.URL, SSE: s.SSE, Org: s.Org.Slug}
+	// The IDs name the server's sign-in, which the gateway reads for each upstream request (ADR 0096 A1.5).
+	if s.Org.ID.Valid && s.ID.Valid {
+		t.OrgID, t.ServerID = s.Org.ID.String(), s.ID.String()
+	}
 	if s.File != "" {
 		t.CredentialHeader = s.CredentialHeader
 		t.CredentialPrefix = s.CredentialPrefix

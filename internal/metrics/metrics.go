@@ -54,6 +54,18 @@ func Serve(ctx context.Context, addr string, reg *prometheus.Registry, log *slog
 	if err != nil {
 		return fmt.Errorf("metrics listener: %w", err)
 	}
+	serve(ctx, ln, addr, reg, log)
+	return nil
+}
+
+// ServeListener serves reg on ln, a listener that is open already, in the background until ctx ends; then it
+// closes ln. A test hands over a listener it holds, so no other process can take the port first.
+func ServeListener(ctx context.Context, ln net.Listener, reg *prometheus.Registry, log *slog.Logger) {
+	serve(ctx, ln, ln.Addr().String(), reg, log)
+}
+
+// serve serves reg on ln until ctx ends. addr names the listener in the log.
+func serve(ctx context.Context, ln net.Listener, addr string, reg *prometheus.Registry, log *slog.Logger) {
 	srv := &http.Server{
 		Handler: Handler(reg), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -69,5 +81,4 @@ func Serve(ctx context.Context, addr string, reg *prometheus.Registry, log *slog
 			log.Error("metrics listener failed", "addr", addr, "err", err)
 		}
 	})
-	return nil
 }

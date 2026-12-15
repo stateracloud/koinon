@@ -47,6 +47,18 @@ if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate
   fail "model gateway accepts a drain timeout shorter than the maximum stream length"
 fi
 has "model gateway accepts a drain timeout equal to the maximum stream length" '--drain-timeout=600s$' "${model[@]}" --set gateway.model.koinon.drainTimeoutSeconds=600 "${model_only[@]}"
+# #1836: the caps of each copy. A call over one gets 503 with Retry-After before the provider is called.
+has "model gateway is told its call cap" '--model-max-calls=20$' "${model[@]}" "${model_only[@]}"
+has "model gateway is told its byte budget" '--model-max-mib=96$' "${model[@]}" "${model_only[@]}"
+has "model gateway call cap follows the value" '--model-max-calls=8$' "${model[@]}" "${model_only[@]}" --set gateway.model.koinon.maxCalls=8
+has "model gateway byte budget follows the value" '--model-max-mib=81$' "${model[@]}" "${model_only[@]}" --set gateway.model.koinon.maxInFlightMiB=81
+# A byte budget below 81 MiB cannot hold one call's largest request body and buffered answer; no cap is no bound.
+# The process takes at most 1048576 MiB.
+for bad in maxCalls=0 maxInFlightMiB=80 maxInFlightMiB=1048577; do
+  if "$HELM" template koinon "$CHART" --namespace koinon --set execution.substrate.allowUnhardened=true "${model[@]}" --set "gateway.model.koinon.$bad" >/dev/null 2>&1; then
+    fail "model gateway accepts $bad"
+  fi
+done
 has "model gateway is told the shutdown delay" '--shutdown-delay=5s$' "${model[@]}" "${model_only[@]}"
 has "model gateway readiness is /readyz" 'path: /readyz,' "${model[@]}" "${model_only[@]}"
 # 62-gateway-probes.sh checks the probe timing against the staterev constants (ADR 0132 decision 6).

@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/sinkcatalog"
 )
 
 type mcpServerJSON struct {
@@ -174,6 +175,82 @@ var _ = Describe("remote MCP servers", func() {
 		other := newEnv(ctx)
 		code, _ = other.call(ctx, other.token, http.MethodPut, "/mcp-servers/"+s.ID+"/tools/search/tier", map[string]any{"tier": "never"})
 		Expect(code).To(Equal(http.StatusNotFound))
+	})
+
+	It("lists the sink catalog, links a server to an entry, and unlinks it, with 404 for another org's server (#1065)", func(ctx SpecContext) {
+		code, raw := e.call(ctx, e.token, http.MethodGet, "/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		cat := decode[struct {
+			Version string
+			Entries []struct {
+				ID    string `json:"id"`
+				Tools []struct {
+					Name   string
+					Hashes []string
+					Tier   string
+					Sink   struct{ SinkClass string }
+				}
+			}
+		}](raw)
+		Expect(cat.Version).To(Equal(sinkcatalog.Default().Version))
+		Expect(cat.Entries).NotTo(BeEmpty())
+
+		_, raw = e.call(ctx, e.token, http.MethodPost, "/mcp-servers", map[string]any{"name": "prom", "url": "https://prom.example.com/mcp"})
+		s := decode[mcpServerJSON](raw)
+		raw0, err := sinkcatalog.ToolLists.ReadFile("toollists/prometheus-mcp-server-1.6.2.json")
+		Expect(err).NotTo(HaveOccurred())
+		listed, err := mcpservers.ToolListOf(raw0)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = e.mcp.SyncTools(ctx, e.org, pgOf(s.ID), listed)
+		Expect(err).NotTo(HaveOccurred())
+
+		code, _ = e.call(ctx, e.token, http.MethodGet, "/mcp-servers/"+s.ID+"/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusNotFound))
+		code, raw = e.call(ctx, e.token, http.MethodPut, "/mcp-servers/"+s.ID+"/sink-catalog", map[string]any{"entry": "no-such-entry"})
+		Expect(code).To(Equal(http.StatusBadRequest), string(raw))
+		code, raw = e.call(ctx, e.token, http.MethodPut, "/mcp-servers/"+s.ID+"/sink-catalog", map[string]any{"entry": "prometheus-mcp-server"})
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		Expect(string(raw)).To(ContainSubstring(`"entry":"prometheus-mcp-server"`))
+		code, raw = e.call(ctx, e.token, http.MethodGet, "/mcp-servers/"+s.ID+"/tools", nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		for _, t := range decode[struct{ Tools []mcpToolJSON }](raw).Tools {
+			Expect(t.Tier).To(Equal("auto"), t.Name)
+		}
+		Expect(string(raw)).To(ContainSubstring(`"sinkSource":"catalog"`))
+
+		other := newEnv(ctx)
+		code, _ = other.call(ctx, other.token, http.MethodPut, "/mcp-servers/"+s.ID+"/sink-catalog", map[string]any{"entry": "prometheus-mcp-server"})
+		Expect(code).To(Equal(http.StatusNotFound))
+		code, _ = other.call(ctx, other.token, http.MethodDelete, "/mcp-servers/"+s.ID+"/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusNotFound))
+
+		code, raw = e.call(ctx, e.token, http.MethodDelete, "/mcp-servers/"+s.ID+"/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusNoContent), string(raw))
+		_, raw = e.call(ctx, e.token, http.MethodGet, "/mcp-servers/"+s.ID+"/tools", nil)
+		for _, t := range decode[struct{ Tools []mcpToolJSON }](raw).Tools {
+			Expect(t.Tier).To(Equal("ask"), t.Name)
+		}
+		Expect(string(raw)).NotTo(ContainSubstring(`"sinkSource"`))
+	})
+
+	It("sends requiredUrls as an empty array, not null, for an entry that requires no URL (#1065)", func(ctx SpecContext) {
+		code, raw := e.call(ctx, e.token, http.MethodGet, "/sink-catalog", nil)
+		Expect(code).To(Equal(http.StatusOK), string(raw))
+		cat := decode[struct {
+			Entries []map[string]json.RawMessage
+		}](raw)
+		open := 0
+		for _, entry := range cat.Entries {
+			var id string
+			Expect(json.Unmarshal(entry["id"], &id)).To(Succeed())
+			want, ok := sinkcatalog.Default().Entry(id)
+			Expect(ok).To(BeTrue(), id)
+			if len(want.Requires.URLs) == 0 {
+				open++
+				Expect(string(entry["requiredUrls"])).To(Equal("[]"), id)
+			}
+		}
+		Expect(open).To(BeNumerically(">", 0), "the catalog has an entry that requires no URL")
 	})
 
 	It("replaces an agent's allowlist", func(ctx SpecContext) {

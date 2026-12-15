@@ -303,6 +303,9 @@ var _ = Describe("secret material", func() {
 		"MCP[].Builtin", "MCP[].HandleKeyFile",
 		// The ask target flag (#1315), reviewed 2026-11-25: it says the target is Koinon's mcpask proxy.
 		"MCP[].Ask",
+		// The IDs of an org's server (#1800), reviewed 2026-12-14: two UUIDs that name the server's sign-in row,
+		// never a token.
+		"MCP[].OrgID", "MCP[].ServerID",
 		"MCP[].RemoteAgents[].Agents[]", "MCP[].RemoteAgents[].CAFile", "MCP[].RemoteAgents[].CardHash", "MCP[].RemoteAgents[].CardURL",
 		"MCP[].RemoteAgents[].CredentialFile", "MCP[].RemoteAgents[].CredentialHeader", "MCP[].RemoteAgents[].CredentialPrefix",
 		"MCP[].RemoteAgents[].ID", "MCP[].RemoteAgents[].InsecureSkipVerify", "MCP[].RemoteAgents[].Name",
@@ -319,6 +322,8 @@ var _ = Describe("secret material", func() {
 		"Providers[].Models[].Thinking.On", "Providers[].Models[].Thinking.Thinks", "Providers[].Models[].Thinking.UsageSplit",
 		"Providers[].Name", "Providers[].Org", "Providers[].Type",
 		"Tools{}[].All", "Tools{}[].Target", "Tools{}[].Tools[]", "Tools{}~Name", "Tools{}~Org",
+		// The agents with a progressive tool surface (#1920), reviewed 2026-12-14: an org and an agent name.
+		"Progressive{}", "Progressive{}~Name", "Progressive{}~Org",
 		// The org egress routes (#1086 part B), reviewed 2026-11-24. Credential is the name of the
 		// credential the gateway attaches (#1086 part C resolves it), never its value.
 		"EgressRoutes[].Agent", "EgressRoutes[].AnyQuery", "EgressRoutes[].Block", "EgressRoutes[].Class", "EgressRoutes[].Credential",

@@ -99,13 +99,21 @@ func coveredBy(vs []Variant, child string) bool {
 }
 
 func decodeAll(s string, lim Limits, m *meter) ([]Variant, error) {
+	return decodeFrom(s, 0, false, lim, m)
+}
+
+// decodeFrom is decodeAll for a text that depth decodings already made (a layer join, #369). When
+// soft is set, a text that still decodes at MaxDepth is not decoded further and decoding stops at
+// MaxVariants, without an error: the caller decodes the same arguments elsewhere under the
+// fail-closed rule. The work and time budgets fail the call in both cases.
+func decodeFrom(s string, depth int, soft bool, lim Limits, m *meter) ([]Variant, error) {
 	type item struct {
 		v     Variant
 		depth int
 	}
 	seen := map[string]struct{}{s: {}}
 	out := []Variant{{Text: s}}
-	queue := []item{{Variant{Text: s}, 0}}
+	queue := []item{{Variant{Text: s}, depth}}
 	for len(queue) > 0 {
 		it := queue[0]
 		queue = queue[1:]
@@ -124,9 +132,15 @@ func decodeAll(s string, lim Limits, m *meter) ([]Variant, error) {
 					continue
 				}
 				if it.depth >= lim.MaxDepth {
+					if soft {
+						continue
+					}
 					return nil, &budgetError{ReasonDecodeDepth, fmt.Sprintf("an argument is encoded more than %d levels deep; the tool call could not be checked", lim.MaxDepth)}
 				}
 				if len(out) >= lim.MaxVariants {
+					if soft {
+						return out, nil
+					}
 					return nil, &budgetError{ReasonBudgetVariants, fmt.Sprintf("an argument decodes in more than %d ways; the tool call could not be checked", lim.MaxVariants)}
 				}
 				seen[child] = struct{}{}

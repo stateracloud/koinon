@@ -62,7 +62,9 @@ func sinkSummary(server, tool string, d sinkclass.Declaration) map[string]any {
 }
 
 // SetToolDeclaration sets a tool's declaration. It works for every source of server. Audited as
-// mcp_tool.declaration.set with the declaration before and after.
+// mcp_tool.declaration.set with the declaration before and after. The sink catalog is applied
+// again in the same transaction: a tier the catalog set goes back to ask, with no approved text. A
+// changed tool follows the text-change rule (docs/dev/sink-catalog.md, "A text change").
 //
 // expectedHash is the content hash of the tool the admin reviewed (Tool.ContentHash). The tool is read
 // under a row lock, and a different hash is ErrToolChanged: the declaration described text that is
@@ -81,7 +83,8 @@ func (s *Service) SetToolDeclaration(ctx context.Context, org pgtype.UUID, actor
 	}
 	var out store.McpTool
 	err = s.tx(ctx, func(q *store.Queries, b audit.Batch) error {
-		srv, err := q.GetMCPServer(ctx, store.GetMCPServerParams{OrgID: org, ID: sid})
+		// The server lock, as in SyncTools: the sink catalog applies below.
+		srv, err := q.LockMCPServerForToolSync(ctx, store.LockMCPServerForToolSyncParams{OrgID: org, ID: sid})
 		if err != nil {
 			return err
 		}
@@ -103,7 +106,13 @@ func (s *Service) SetToolDeclaration(ctx context.Context, org pgtype.UUID, actor
 			Org: org, Actor: actor, Action: "mcp_tool.declaration.set", TargetKind: "mcp_tool", TargetID: serverID + "/" + tool,
 			Before: sinkSummary(srv.Name, tool, sinkOf(cur)), After: sinkSummary(srv.Name, tool, sinkOf(out)),
 		})
-		return nil
+		// A tier the catalog set goes back to ask, with no approved text; a changed tool follows the
+		// text-change rule (ADR 0092 amendment 2026-12-14).
+		if err := s.applyCatalogAfterSync(ctx, q, b, org, srv); err != nil {
+			return err
+		}
+		out, err = q.GetMCPTool(ctx, store.GetMCPToolParams{OrgID: org, ServerID: sid, Name: tool})
+		return err
 	})
 	if err != nil {
 		return Tool{}, mapErr(err)
@@ -137,7 +146,7 @@ func recordToolDeclarationReset(ctx context.Context, q *store.Queries, b audit.B
 }
 
 // resetOnURLChange is what a changed URL does besides the update itself: the server's data class and
-// every tool's declaration go back to the default, each audited. It does nothing when the URL is the same.
+// every tool's declaration go back to the default, and its sink catalog link goes, each audited. It does nothing when the URL is the same.
 func resetOnURLChange(ctx context.Context, q *store.Queries, b audit.Batch, org pgtype.UUID, actor audit.Actor, cur, out store.McpServer) error {
 	if cur.Url == out.Url {
 		return nil
@@ -163,5 +172,6 @@ func resetOnURLChange(ctx context.Context, q *store.Queries, b audit.Batch, org 
 			Before: sinkSummary(cur.Name, r.Name, before), After: after,
 		})
 	}
-	return nil
+	// A sink catalog link was made for the server at the old URL (ADR 0092 amendment 2026-12-14).
+	return unlinkOnURLChange(ctx, q, b, org, actor, out)
 }

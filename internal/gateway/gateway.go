@@ -521,6 +521,11 @@ type MCPTarget struct {
 	// [BuiltinA2A] target (ADR 0123 decision 10). All replicas read the same file. It is a secret:
 	// only the path is public.
 	HandleKeyFile string
+	// OrgID and ServerID name the org's MCP server of the target, as UUIDs (ADR 0096, amendment of 2026-12-14). The
+	// gateway reads the server's sign-in by them for each upstream request of a target with no static credential.
+	// Both are empty for a platform, ask or built-in target. They are names, never a credential.
+	OrgID    string
+	ServerID string
 }
 
 // TrustsAgentHeader says the gateway sends AgentHeader to t: t is one of Koinon's own services, which
@@ -714,6 +719,9 @@ type MCPState struct {
 	MCP []MCPTarget
 	// Tools are per-agent MCP allowlists. An agent without grants sees no tools.
 	Tools map[AgentRef][]ToolGrant
+	// Progressive holds the agents whose tool surface is progressive (ADR 0132, amendment of 2026-12-14 for
+	// #1918): their tools/list has only search_tools and call_tool. Every other agent has the full surface.
+	Progressive map[AgentRef]bool
 }
 
 // WithoutInvalidLimits returns s without the keys and limits of agents whose Limit fails

@@ -255,6 +255,10 @@ message AgentModels {
 message MCPState {
   repeated MCPTarget targets = 1;
   repeated AgentTools tools = 2;
+  // progressive are the agents whose tool surface is progressive (#1920): their tools/list has only
+  // search_tools and call_tool. Every other agent has the full surface. A gateway that does not know the
+  // field serves the full surface to every agent.
+  repeated AgentRef progressive = 3;
 }
 
 // MCPTarget is an upstream MCP server. credential_file is where the target's credential is mounted in
@@ -282,6 +286,11 @@ message MCPTarget {
   // EgressCredential). Empty until the MCP slice of #1610.
   string credential_id = 14;
   string credential_hash = 15;
+  // org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The
+  // gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in
+  // target.
+  string org_id = 16;
+  string server_id = 17;
 }
 
 // RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).

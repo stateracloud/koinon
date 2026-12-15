@@ -19,6 +19,15 @@ type Metrics struct {
 	BreakerOpens *prometheus.CounterVec
 	// BreakersOpen is how many breakers of this gateway copy are open or half-open now.
 	BreakersOpen prometheus.Gauge
+	// CallsInFlight is how many model calls of this gateway copy hold a slot now: a stream is a call (#1836).
+	CallsInFlight prometheus.Gauge
+	// BytesInFlight is how many bytes of the byte budget the calls of this gateway copy hold now.
+	BytesInFlight prometheus.Gauge
+	// CallsRefusedBusy counts the calls refused with 503 because a cap of the copy was full, by cap: calls or bytes.
+	CallsRefusedBusy *prometheus.CounterVec
+	// AnswersUnbuffered counts the answers that passed through as they came because the byte budget had no room to
+	// hold them, by answer: a JSON answer, or a stream event.
+	AnswersUnbuffered *prometheus.CounterVec
 }
 
 // Results of a request, the label values of Requests.
@@ -31,6 +40,8 @@ const (
 	resBudget   = "budget_exceeded" // the key's spend reached its limit; the provider was not called
 	// resUnavailable: the breaker of the provider entry is open; the provider was not called.
 	resUnavailable = "provider_unavailable"
+	// resBusy: a cap of the gateway copy was full (#1836); the provider was not called.
+	resBusy = "busy"
 )
 
 // Why a breaker opened, the label values of BreakerOpens.
@@ -79,8 +90,24 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_model_breakers_open",
 			Help: "Circuit breakers of the model providers that are open or half-open in this gateway copy.",
 		}),
+		CallsInFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_gateway_model_calls_in_flight",
+			Help: "Model calls in flight in this gateway copy, open streams included.",
+		}),
+		BytesInFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_gateway_model_bytes_in_flight",
+			Help: "Bytes of the byte budget that the model calls of this gateway copy hold: request bodies, buffered JSON answers and open stream events.",
+		}),
+		CallsRefusedBusy: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_model_calls_refused_busy_total",
+			Help: "Model calls refused with 503 because a cap of this gateway copy was full, by cap: calls or bytes.",
+		}, []string{"cap"}),
+		AnswersUnbuffered: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_model_answers_unbuffered_total",
+			Help: "Model answers that passed through as they came because the byte budget had no room to hold them, by answer: json or event.",
+		}, []string{"answer"}),
 	}
-	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable} {
+	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable, resBusy} {
 		m.Requests.WithLabelValues(r)
 	}
 	for _, r := range []string{"base_url", "format", "price"} {
@@ -95,8 +122,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	for _, a := range []string{openFailures, openProbe} {
 		m.BreakerOpens.WithLabelValues(a)
 	}
+	for _, c := range []string{capCalls, capBytes} {
+		m.CallsRefusedBusy.WithLabelValues(c)
+	}
+	for _, a := range []string{unbufferedJSON, unbufferedEvent} {
+		m.AnswersUnbuffered.WithLabelValues(a)
+	}
 	if reg != nil {
-		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen)
+		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen, m.CallsInFlight,
+			m.BytesInFlight, m.CallsRefusedBusy, m.AnswersUnbuffered)
 	}
 	return m
 }
@@ -142,5 +176,39 @@ func (m *Metrics) breakerOpened() {
 func (m *Metrics) breakerClosed() {
 	if m != nil {
 		m.BreakersOpen.Dec()
+	}
+}
+
+// callStarted and callEnded move the gauge of calls in flight.
+func (m *Metrics) callStarted() {
+	if m != nil {
+		m.CallsInFlight.Inc()
+	}
+}
+
+func (m *Metrics) callEnded() {
+	if m != nil {
+		m.CallsInFlight.Dec()
+	}
+}
+
+// bytesHeld moves the gauge of the bytes that calls hold by n.
+func (m *Metrics) bytesHeld(n int64) {
+	if m != nil {
+		m.BytesInFlight.Add(float64(n))
+	}
+}
+
+// refusedBusy counts a call refused because the cap was full.
+func (m *Metrics) refusedBusy(full string) {
+	if m != nil {
+		m.CallsRefusedBusy.WithLabelValues(full).Inc()
+	}
+}
+
+// answerUnbuffered counts an answer that passed through because the byte budget had no room to hold it.
+func (m *Metrics) answerUnbuffered(answer string) {
+	if m != nil {
+		m.AnswersUnbuffered.WithLabelValues(answer).Inc()
 	}
 }
