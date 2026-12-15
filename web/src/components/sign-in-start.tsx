@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useMutation } from '@connectrpc/connect-query'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { InlineError } from '@/components/ui/inline-error'
+import { McpServerService, type Server, type SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import { describeError } from '@/lib/api-error'
+import { needsSignIn } from '@/lib/mcp-sign-in'
+
+/**
+ * SignInStart starts the org's sign-in to a server (ADR 0096 A2; issue #1805). It asks koinon-api for the
+ * authorization URL, names the authorization server ("You are signing in at {host}"), and lets the person continue
+ * there. The browser comes back to /oauth/callback, which sends it on to the Servers page with the result.
+ */
+export function SignInStart({ orgId, server, again }: { orgId: string; server: Server; again: boolean }) {
+  const start = useMutation(McpServerService.method.startSignIn)
+  const label = again ? `Sign in to ${server.name} again` : `Sign in to ${server.name}`
+  return (
+    <div className="grid gap-2">
+      {start.data ? (
+        <p className="text-sm">
+          You are signing in at {start.data.issuerHost}.{' '}
+          <a href={start.data.authorizationUrl} className="font-medium underline">
+            Continue to {start.data.issuerHost}
+          </a>
+        </p>
+      ) : (
+        <div>
+          <Button size="sm" aria-label={label} disabled={start.isPending} onClick={() => start.mutate({ orgId, serverId: server.id })}>
+            {again ? 'Sign in again' : 'Sign in'}
+          </Button>
+        </div>
+      )}
+      <InlineError message={start.error ? describeError(start.error).message : undefined} />
+    </div>
+  )
+}
+
+/** NeedsSignInBadge flags a server that waits for a sign-in in the servers table (issue #1805). */
+export function NeedsSignInBadge({ server, signIn }: { server: Server; signIn: SignIn | undefined }) {
+  if (!needsSignIn(server, signIn)) return null
+  return (
+    <Badge variant="outline" title={`An org admin signs in to ${server.name} on its page; agents cannot use it until then`}>
+      Needs sign-in
+    </Badge>
+  )
+}
