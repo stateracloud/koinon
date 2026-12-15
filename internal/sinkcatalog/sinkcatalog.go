@@ -148,7 +148,7 @@ func (u Upstream) validate() error {
 			return fmt.Errorf("env %q: a name of upper-case letters, digits and _, and a one-line value", k)
 		}
 		for _, p := range runnerEnvPrefixes {
-			if k == p || strings.HasPrefix(k, p+"_") {
+			if strings.HasPrefix(k, p) {
 				return fmt.Errorf("env %q: the recorder sets %s itself, or it changes how the runner starts code", k, p)
 			}
 		}
@@ -156,8 +156,9 @@ func (u Upstream) validate() error {
 	return nil
 }
 
-// runnerEnvPrefixes are names (and prefixes before _) an entry may not set: they would change what the runner loads
-// or where it writes, and the recorder sets PATH and HOME itself.
+// runnerEnvPrefixes are the starts of the names an entry may not set: a name that starts with one of them is
+// refused, with or without a _ after it (PYTHONPATH, NODE_PATH, LD_PRELOAD). Such names change what the runner
+// loads or where it writes, and the recorder sets PATH and HOME itself.
 var runnerEnvPrefixes = []string{"PATH", "HOME", "LD", "DYLD", "NODE", "NPM", "PYTHON", "UV", "PIP", "XDG", "GH", "GITHUB", "ACTIONS", "RUNNER"}
 
 var (

@@ -98,6 +98,10 @@ var _ = Describe("the sink catalog (ADR 0092 amendment 2026-12-14, #1065)", func
 		Entry("an upstream command with a path in it", "command: demo-mcp", "command: ../bin/sh", "command name"),
 		Entry("an upstream env name that is not a plain name", "DEMO_URL:", "\"LD_PRELOAD x\":", "env"),
 		Entry("an upstream env that changes how the runner starts code", "DEMO_URL:", "NODE_OPTIONS:", "changes how the runner"),
+		Entry("an upstream env name that starts with PYTHON", "DEMO_URL:", "PYTHONPATH:", "changes how the runner"),
+		Entry("an upstream env name that starts with NODE", "DEMO_URL:", "NODEOPTIONS:", "changes how the runner"),
+		Entry("an upstream env name that starts with PATH", "DEMO_URL:", "PATHEXT:", "changes how the runner"),
+		Entry("an upstream env name that starts with UV", "DEMO_URL:", "UVCACHE:", "changes how the runner"),
 	)
 
 	It("applies an entry that requires a URL only to a server at that URL", func() {

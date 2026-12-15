@@ -108,7 +108,8 @@ The workflow `sink-catalog-watch` (`.github/workflows/sink-catalog-watch.yml`) r
 on a manual run. Each entry has an `upstream` block: the registry (`npm` or `pypi`), the package, the
 command that starts the stdio server and the environment it needs. The package and the command are
 names only (no version, no option, no path), and the environment cannot set a runner or toolchain
-variable (`PATH`, `HOME`, `NODE_*`, `GITHUB_*` and the like).
+variable: a name that starts with `PATH`, `HOME`, `LD`, `DYLD`, `NODE`, `NPM`, `PYTHON`, `UV`, `PIP`, `XDG`,
+`GH`, `GITHUB`, `ACTIONS` or `RUNNER` is refused (for example `PYTHONPATH`, `NODE_PATH` and `LD_PRELOAD`).
 
 The workflow has two jobs:
 
