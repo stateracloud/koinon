@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, four times)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, five times)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -1588,7 +1588,9 @@ refused when it is added, until slice 9.
    prompt; a run that parked during a turn gets a note that names the server and asks the agent to call its tools
    again. A run whose sign-in still cannot be used parks again at the check before the sandbox.
 7. **Not in this slice.** A run parked on a server that the agent then loses its grant to waits until a sign-in, the
-   delete of the server or its expiry. A turn whose calls were refused for several servers parks on the first of them
+   delete of the server or its expiry. _(Changed: the sweep also resumes it. See the
+   [amendment of 2026-12-14 for #1802](#amendment-2026-12-14-hold-a-trigger-whose-run-parked-on-a-sign-in-1802),
+   item 4.)_ A turn whose calls were refused for several servers parks on the first of them
    by name; the run meets the others when it resumes. The hold of the trigger that started a parked run is slice 6.
 
 **Prior art.** Read on 2026-12-14.
@@ -1603,6 +1605,67 @@ refused when it is added, until slice 9.
 
 What Koinon does differently: no person is in the chat of an unattended run, so the run parks with a time limit and
 the org's admins sign in; a sign-in or the delete of the server resumes it.
+
+## Amendment 2026-12-14: hold a trigger whose run parked on a sign-in (#1802)
+
+Slice 6 (issue #1802) builds the hold of A3.2, the releases of A3.3, the audit events of A3.5 and "Run now" of A3.6.
+It settles these points that A3 left open. It changes item 7 of the amendment for #1801 (a marker there); ADR 0066
+and ADR 0072 have markers from the amendment of 2026-12-09.
+
+1. **What holds a trigger.** A run that parks on a sign-in (both parks of the amendment for #1801) holds its trigger
+   in the transaction of the park, when the run's origin is `scheduled` and a trigger created its task
+   (`tasks.created_by_trigger_id`). "Run now" also starts a run of origin `scheduled`, so its park holds the trigger
+   too. A direct message is an interactive run and holds nothing (A3.4). The hold row
+   (`trigger_sign_in_holds`) names the org, the trigger (`triggers.UUID` of the agent and the trigger ID), the agent,
+   the server, when the hold began and the number of skipped due times. The org and the trigger are its key: the
+   first park holds the trigger, and a later park keeps that hold. The audit event `agent.trigger.hold` names the
+   trigger and the server.
+2. **A held due time.** `services.CreateTriggeredTask` reads the hold `FOR UPDATE` inside the `durable.Once` claim of
+   the due time. For a held trigger it adds one to the count and records the effect `held`; it creates no task and
+   no run, and returns `ErrTriggerHeld`. The fire of the schedule treats that as a permanent skip. A replay of the
+   due time finds the effect `held` again, also after a release, so a release fires nothing that the hold skipped.
+3. **Run now.** For a manual fire, `CreateTriggeredTask` reads the hold before the claim. The hold ends when the
+   sweep of item 4 would end it: the org sign-in of the server is `active`, the server is disabled or removed, or
+   the agent may not use it. Then "Run now" fires, and the audit event names the person and the reason `run_now`.
+   Otherwise "Run now" is refused with `FailedPrecondition` and creates no task, and the hold stays. The error
+   carries the refusal reason `AUTHORIZATION_REQUIRED` (a new value of `koinon.refusal.v1.Reason`, add-only) and a
+   `google.rpc.ResourceInfo` with the server's ID and name, so the UI links to the server's page ("Sign in again").
+   The REST API gives 409 with the same reason. The workflow of "Run now" carries the server as data.
+4. **Releases.** Each release writes the audit event `agent.trigger.hold_release`, with the trigger, the server, the
+   skipped count and the reason:
+   - `sign_in`: a stored sign-in to the server (the resume of the amendment for #1801, item 6).
+   - `server_deleted`: the delete of the server. The foreign key also deletes the row.
+   - `sweep`: the approvals sweep, when the sign-in is `active`, the server is disabled or removed, or the agent lost
+     its grant (`agent_mcp_servers`). The sweep also resumes a run parked on a server that the agent lost its grant
+     to.
+   - `left_version`: the activation of a version releases the holds of the agent's triggers that are not in it, in
+     its transaction. The archive of the agent releases all of its holds. The sweep does the same check as a
+     backstop. An active version whose config does not parse releases nothing. An agent that goes back to draft
+     keeps its holds; the next activation checks them.
+   - `by_hand`: `ReleaseAgentTriggerHold`, admins and owners. The next due time fires, and its run checks the
+     sign-in again.
+   - `run_now`: item 3.
+5. **What people see.** `ListAgentTriggerHolds` (admins and owners) gives the held triggers of the agent's active
+   version with the server and the skipped count; the trigger list shows each hold with a link to the server and a
+   "Release hold" button. `ListSignInsResponse.waits` also gives the servers that held triggers wait for, with the
+   agent, the trigger and the skipped count (`SignInWait.held_triggers`). The "Sign in again" item names them, also
+   when no run waits.
+6. **Not in this slice.** Event triggers do not ship yet (A3.4). The REST API has no call to release a hold. The
+   workflow ID of "Run now" names the trigger and the second, so a second press in the same second gets the result
+   of the first, also a refusal.
+
+**Prior art.** Read on 2026-12-14.
+
+- Kubernetes CronJob (`.spec.suspend`): a suspended CronJob starts no Jobs, and the runs it skips count as missed.
+  On resume without `startingDeadlineSeconds`, the missed runs start at once.
+- Temporal Schedules (pause, `catchupWindow`): a paused schedule takes no actions, but a person can still trigger
+  one by hand; missed actions inside the catch-up window can run late.
+- Apache Airflow (a paused DAG, `catchup`): with `catchup=False`, a DAG that is enabled again does not backfill the
+  missed runs, but it creates one run for the latest interval.
+
+What Koinon does differently: a hold is not a pause that a person sets. It begins when a run parks and ends with the
+sign-in, so the skipped due times never run late; the count tells a person what did not run. "Run now" checks the
+sign-in first, so a manual fire does not park another run.
 
 ## Upstream verification
 

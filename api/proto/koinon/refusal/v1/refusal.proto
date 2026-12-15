@@ -58,4 +58,7 @@ enum Reason {
   PRICE_REFRESH_OFF = 13;
   // The credential of an MCP server is too short.
   CREDENTIAL_TOO_SHORT = 14;
+  // The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096
+  // A3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name.
+  AUTHORIZATION_REQUIRED = 15;
 }

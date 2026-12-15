@@ -122,6 +122,15 @@ service AgentService {
   // Admins and owners only.
   rpc RunAgentTrigger(RunAgentTriggerRequest) returns (RunAgentTriggerResponse);
 
+  // ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run
+  // that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).
+  // Admins and owners only.
+  rpc ListAgentTriggerHolds(ListAgentTriggerHoldsRequest) returns (ListAgentTriggerHoldsResponse);
+
+  // ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the
+  // sign-in again (ADR 0096 A3.3). Audited. Admins and owners only.
+  rpc ReleaseAgentTriggerHold(ReleaseAgentTriggerHoldRequest) returns (ReleaseAgentTriggerHoldResponse);
+
   // ArchiveAgent archives a draft or active agent and cancels its unfinished
   // runs. Admins and owners only.
   rpc ArchiveAgent(ArchiveAgentRequest) returns (ArchiveAgentResponse);
@@ -598,6 +607,40 @@ message RunAgentTriggerRequest {
 message RunAgentTriggerResponse {
   string task_id = 1;
 }
+
+// ListAgentTriggerHoldsRequest names the agent.
+message ListAgentTriggerHoldsRequest {
+  string org_id = 1;
+  string agent_id = 2;
+}
+
+// TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).
+message TriggerHold {
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 1;
+  // The MCP server whose sign-in the trigger waits for.
+  string mcp_server_id = 2;
+  string mcp_server_name = 3;
+  google.protobuf.Timestamp held_at = 4;
+  // The due times that the hold skipped. They do not fire when the hold ends.
+  int32 skipped = 5;
+}
+
+// ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.
+message ListAgentTriggerHoldsResponse {
+  repeated TriggerHold holds = 1;
+}
+
+// ReleaseAgentTriggerHoldRequest names the held trigger.
+message ReleaseAgentTriggerHoldRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 3;
+}
+
+// ReleaseAgentTriggerHoldResponse is empty.
+message ReleaseAgentTriggerHoldResponse {}
 
 // ListAgentSummariesRequest names the org and the page.
 message ListAgentSummariesRequest {

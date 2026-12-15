@@ -20,6 +20,7 @@ import (
 	"github.com/stateracloud/koinon/internal/runoutcome"
 	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
+	"github.com/stateracloud/koinon/internal/triggers"
 )
 
 // markSignIn makes the fake harness call a tool of the MCP server that the gateway refuses for its sign-in.
@@ -59,8 +60,8 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 	signIn := func(ctx context.Context, e *env, server pgtype.UUID) {
 		GinkgoHelper()
 		setStatus(ctx, e, server, "active")
-		_, err := audit.InTx(ctx, db, func(q *store.Queries, _ audit.Batch) error {
-			_, err := runpark.ResolveServer(ctx, q, e.org, server)
+		_, err := audit.InTx(ctx, db, func(q *store.Queries, b audit.Batch) error {
+			_, err := runpark.ResolveServer(ctx, q, b, e.org, server, "sign_in")
 			return err
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -141,6 +142,81 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 		Expect(prompts[1]).NotTo(ContainSubstring("approval requests"))
 	})
 
+	// A run that a trigger started holds the trigger while it waits; a sign-in releases the hold (A3.2, A3.5; #1802).
+	It("holds the trigger of a scheduled run that parks on a sign-in, and a sign-in releases the hold", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		server := signedIn(ctx, e, "needs_sign_in")
+		t := e.task(ctx, "read the file")
+		trigger := triggers.UUID(e.agent.ID, "nightly")
+		_, err := db.Exec(ctx, `UPDATE tasks SET created_by_kind = 'trigger', created_by_user_id = NULL,
+			created_by_trigger_id = $3 WHERE org_id = $1 AND id = $2`, e.org, t.ID, trigger)
+		Expect(err).NotTo(HaveOccurred())
+		r, err := q.CreateRun(ctx, store.CreateRunParams{
+			OrgID: e.org, AgentID: e.agent.ID, TaskID: t.ID, MaxWallClockSeconds: 1800,
+			Origin: store.NullRunOrigin{RunOrigin: store.RunOriginScheduled, Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		e.pool("agentd-a")
+		expectParkedOn(ctx, e, r, t, server)
+
+		var held pgtype.UUID
+		Expect(db.QueryRow(ctx, `SELECT mcp_server_id FROM trigger_sign_in_holds WHERE org_id = $1 AND trigger_id = $2`, e.org, trigger).
+			Scan(&held)).To(Succeed(), "the trigger is held")
+		Expect(held).To(Equal(server))
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHold, trigger)).To(Equal(1))
+
+		signIn(ctx, e, server)
+		var n int
+		Expect(db.QueryRow(ctx, `SELECT count(*) FROM trigger_sign_in_holds WHERE org_id = $1 AND trigger_id = $2`, e.org, trigger).
+			Scan(&n)).To(Succeed())
+		Expect(n).To(BeZero(), "the sign-in releases the hold")
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHoldRelease, trigger)).To(Equal(1))
+	})
+
+	It("holds the trigger at the park during a turn, and a later park keeps that hold", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		server := signedIn(ctx, e, "active")
+		refuseInTurn(e, server, true)
+		trigger := triggers.UUID(e.agent.ID, "nightly")
+		scheduled := func(text string) (store.Task, store.Run) {
+			t := e.task(ctx, text)
+			_, err := db.Exec(ctx, `UPDATE tasks SET created_by_kind = 'trigger', created_by_user_id = NULL,
+				created_by_trigger_id = $3 WHERE org_id = $1 AND id = $2`, e.org, t.ID, trigger)
+			Expect(err).NotTo(HaveOccurred())
+			r, err := q.CreateRun(ctx, store.CreateRunParams{
+				OrgID: e.org, AgentID: e.agent.ID, TaskID: t.ID, MaxWallClockSeconds: 1800,
+				Origin: store.NullRunOrigin{RunOrigin: store.RunOriginScheduled, Valid: true},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return t, r
+		}
+		t1, r1 := scheduled(markSignIn + ": read the file")
+		e.pool("agentd-a")
+		expectParkedOn(ctx, e, r1, t1, server)
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHold, trigger)).To(Equal(1), "the park during the turn holds the trigger")
+
+		// A run that the trigger started before the hold parks too (before its sandbox); the hold stays as it was.
+		_, r2 := scheduled("read the file again")
+		Eventually(runState(ctx, r2)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateParked))
+		var n int
+		Expect(db.QueryRow(ctx, `SELECT count(*) FROM trigger_sign_in_holds WHERE org_id = $1 AND trigger_id = $2`, e.org, trigger).
+			Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1))
+		Expect(auditCount(ctx, e, runpark.ActionTriggerHold, trigger)).To(Equal(1), "a later park writes no second hold event")
+	})
+
+	It("does not hold a trigger for a run that a person started", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		server := signedIn(ctx, e, "needs_sign_in")
+		t := e.task(ctx, "read the file")
+		r := e.enqueue(ctx, t)
+		e.pool("agentd-a")
+		expectParkedOn(ctx, e, r, t, server)
+		var n int
+		Expect(db.QueryRow(ctx, `SELECT count(*) FROM trigger_sign_in_holds WHERE org_id = $1`, e.org).Scan(&n)).To(Succeed())
+		Expect(n).To(BeZero())
+	})
+
 	It("does not park on the text of a tool result while the stored sign-in is active", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
 		server := signedIn(ctx, e, "active")
@@ -152,6 +228,15 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 		Expect(getRun(ctx, r).ParkReason.Valid).To(BeFalse())
 	})
 })
+
+// auditCount counts the audit events of action in the org for the trigger.
+func auditCount(ctx context.Context, e *env, action string, trigger pgtype.UUID) int {
+	GinkgoHelper()
+	var n int
+	Expect(db.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = $2
+		AND coalesce(summary->'after'->>'trigger', summary->'before'->>'trigger') = $3`, e.org, action, trigger.String()).Scan(&n)).To(Succeed())
+	return n
+}
 
 // setStatus sets the status of the org sign-in of the server, as the gateway or a sign-in does.
 func setStatus(ctx context.Context, e *env, server pgtype.UUID, status string) {

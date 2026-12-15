@@ -555,12 +555,27 @@ message SignIn {
   bool signer_left = 11;
 }
 
-// SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).
+// SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason
+// authorization_required).
 message SignInWait {
   string server_id = 1;
-  // runs is the number of runs that wait, and since when the first began to wait.
+  // runs is the number of parked runs that wait. It does not count the held triggers (held_triggers).
   int32 runs = 2;
+  // since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in
+  // again" item stands for the runs and the held triggers of the server.
   google.protobuf.Timestamp since = 3;
+  // held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first.
+  repeated HeldTrigger held_triggers = 4;
+}
+
+// HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.
+message HeldTrigger {
+  string agent_id = 1;
+  string agent_name = 2;
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 3;
+  // The due times that the hold skipped. They do not fire when the hold ends.
+  int32 skipped = 4;
 }
 
 // SinkCatalog is the sink catalog built into this release.

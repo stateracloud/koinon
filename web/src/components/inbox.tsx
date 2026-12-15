@@ -253,9 +253,28 @@ function SignInRow({ item }: { item: SignInItem }) {
   const runs = item.waitingRuns === 1 ? '1 run waits' : `${item.waitingRuns} runs wait`
   return (
     <div className="grid gap-1">
-      <p>
-        {runs} for a sign-in to <strong className="font-medium">{item.serverName}</strong>: its sign-in cannot be used.
-      </p>
+      {item.waitingRuns > 0 ? (
+        <p>
+          {runs} for a sign-in to <strong className="font-medium">{item.serverName}</strong>: its sign-in cannot be used.
+        </p>
+      ) : (
+        <p>
+          The sign-in to <strong className="font-medium">{item.serverName}</strong> cannot be used.
+        </p>
+      )}
+      {item.heldTriggers.length > 0 && (
+        <ul className="text-muted-foreground text-xs">
+          {item.heldTriggers.map((h) => (
+            <li key={`${h.agentId}:${h.triggerId}`}>
+              Trigger {h.triggerId} of{' '}
+              <Link to="/agents/$agentId" params={{ agentId: h.agentId }} className="hover:underline">
+                {h.agentName}
+              </Link>{' '}
+              is held: {h.skipped === 1 ? '1 due time skipped' : `${h.skipped} due times skipped`}.
+            </li>
+          ))}
+        </ul>
+      )}
       <p>
         <Link to="/mcp-servers/$serverId" params={{ serverId: item.serverId }} className="text-sm hover:underline">
           Sign in again

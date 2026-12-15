@@ -1093,7 +1093,7 @@ func (s *Service) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		}
 		// The runs that wait for a sign-in to the server resume with the delete (ADR 0096 A3.3): nothing they wait
 		// for comes back.
-		if _, err := runpark.ResolveServer(ctx, q, org, sid); err != nil {
+		if _, err := runpark.ResolveServer(ctx, q, b, org, sid, "server_deleted"); err != nil {
 			return err
 		}
 		if _, err := q.DeleteMCPServer(ctx, store.DeleteMCPServerParams{OrgID: org, ID: sid}); err != nil {

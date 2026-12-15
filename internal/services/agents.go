@@ -25,6 +25,7 @@ import (
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/runlimits"
 	"github.com/stateracloud/koinon/internal/runoutcome"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 	"github.com/stateracloud/koinon/templates"
 )
@@ -324,6 +325,10 @@ func (s *Server) ActivateAgent(ctx context.Context, req *agentv1alpha1.ActivateA
 		if err != nil {
 			return err
 		}
+		// A held trigger that is not in the new version is released (ADR 0096 A3.3).
+		if err := runpark.ReleaseLeftVersion(ctx, q, b, c.org, a.ID); err != nil {
+			return err
+		}
 		if req.GetApplyToOpenTickets() {
 			// Open tickets of the agent start a fresh session, with a handoff, at their next run.
 			marked, err := q.RequestSessionRestartForAgent(ctx, store.RequestSessionRestartForAgentParams{
@@ -537,6 +542,10 @@ func (s *Server) ArchiveAgent(ctx context.Context, req *agentv1alpha1.ArchiveAge
 		}
 		canceled, err := runoutcome.CancelForAgent(ctx, q, c.org, a.ID, runoutcome.Actor{UserID: c.actor()})
 		if err != nil {
+			return err
+		}
+		// An archived agent has no trigger in effect: its holds end (ADR 0096 A3.3).
+		if err := runpark.ReleaseLeftVersion(ctx, q, b, c.org, a.ID); err != nil {
 			return err
 		}
 		out, err = s.agentView(ctx, q, a, nil, nil)

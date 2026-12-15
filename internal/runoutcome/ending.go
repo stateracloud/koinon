@@ -87,7 +87,7 @@ func (o *Owner) EndTurn(ctx context.Context, d Delivered, turn Turn) (TurnEnd, e
 	var end TurnEnd
 	err := o.begin(ctx, func(q *store.Queries, b audit.Batch, src int64) error {
 		var err error
-		end, err = o.endTurnIn(ctx, q, src, d, turn)
+		end, err = o.endTurnIn(ctx, q, b, src, d, turn)
 		return err
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func (o *Owner) EndTurn(ctx context.Context, d Delivered, turn Turn) (TurnEnd, e
 	return end, nil
 }
 
-func (o *Owner) endTurnIn(ctx context.Context, q *store.Queries, src int64, d Delivered, turn Turn) (TurnEnd, error) {
+func (o *Owner) endTurnIn(ctx context.Context, q *store.Queries, b audit.Batch, src int64, d Delivered, turn Turn) (TurnEnd, error) {
 	var end TurnEnd
 	org := o.run.OrgID
 	if len(d.Approvals) > 0 {
@@ -165,7 +165,7 @@ func (o *Owner) endTurnIn(ctx context.Context, q *store.Queries, src int64, d De
 				if err := o.postReply(ctx, q); err != nil {
 					return end, err
 				}
-				return end, o.parkOnSignInIn(ctx, q, src, waits[0])
+				return end, o.parkOnSignInIn(ctx, q, b, src, waits[0])
 			}
 		}
 		if err := o.endRow(ctx, q, turn, "end_turn"); err != nil {

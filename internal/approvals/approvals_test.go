@@ -514,7 +514,10 @@ var _ = Describe("Service", func() {
 		var server pgtype.UUID
 		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
 			f.org).Scan(&server)).To(Succeed())
-		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+		// The agent may use the server: the sweep resumes a run parked on a server that the agent lost (#1802).
+		_, err := pool.Exec(ctx, `INSERT INTO agent_mcp_servers (org_id, agent_id, server_id) VALUES ($1, $2, $3)`, f.org, f.run.AgentID, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
 			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
 			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
 		})
@@ -556,7 +559,12 @@ var _ = Describe("Service", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		By("a sign-in after the expiry does not resume the run")
-		n, err := runpark.ResolveServer(ctx, q, f.org, server)
+		var n int
+		_, err = audit.InTx(ctx, pool, func(tq *store.Queries, b audit.Batch) error {
+			var rerr error
+			n, rerr = runpark.ResolveServer(ctx, tq, b, f.org, server, "sign_in")
+			return rerr
+		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(BeZero())
 		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse())
@@ -613,7 +621,10 @@ var _ = Describe("Service", func() {
 		var server pgtype.UUID
 		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
 			f.org).Scan(&server)).To(Succeed())
-		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+		// The agent may use the server: the sweep resumes a run parked on a server that the agent lost (#1802).
+		_, err := pool.Exec(ctx, `INSERT INTO agent_mcp_servers (org_id, agent_id, server_id) VALUES ($1, $2, $3)`, f.org, f.run.AgentID, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
 			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
 			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
 		})
@@ -629,6 +640,29 @@ var _ = Describe("Service", func() {
 		run := f.getRun(ctx)
 		Expect(run.State).To(Equal(store.RunStateParked))
 		Expect(run.ReadyAt.Valid).To(BeTrue(), "nothing the run waits for comes back")
+	})
+
+	It("resumes a run parked on an MCP sign-in once the agent loses its grant to the server (ADR 0096 A3.3, #1802)", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := pool.Exec(ctx, `INSERT INTO agent_mcp_servers (org_id, agent_id, server_id) VALUES ($1, $2, $3)`, f.org, f.run.AgentID, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse(), "the run waits while the agent may use the server")
+
+		_, err = pool.Exec(ctx, `DELETE FROM agent_mcp_servers WHERE org_id = $1 AND agent_id = $2`, f.org, f.run.AgentID)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeTrue(), "the run does not wait for a server that the agent may not use")
 	})
 
 	It("expires a request nobody decided and cancels its parked run with a task event", func(ctx SpecContext) {

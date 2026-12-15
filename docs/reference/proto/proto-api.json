@@ -114,10 +114,28 @@
               "deprecated": false
             },
             {
+              "name": "ListAgentTriggerHolds",
+              "description": "ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run\nthat the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).\nAdmins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest",
+              "responseType": "koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "ListAgents",
               "description": "ListAgents returns one page of the org's agents, oldest first. Viewers and above.",
               "requestType": "koinon.agent.v1alpha1.ListAgentsRequest",
               "responseType": "koinon.agent.v1alpha1.ListAgentsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "ReleaseAgentTriggerHold",
+              "description": "ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the\nsign-in again (ADR 0096 A3.3). Audited. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest",
+              "responseType": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -1846,6 +1864,51 @@
           ]
         },
         {
+          "name": "ListAgentTriggerHoldsRequest",
+          "fullName": "koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ListAgentTriggerHoldsRequest names the agent.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListAgentTriggerHoldsResponse",
+          "fullName": "koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "holds",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.TriggerHold",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "ListAgentsRequest",
           "fullName": "koinon.agent.v1alpha1.ListAgentsRequest",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1907,6 +1970,50 @@
               "description": "next_page_token is empty on the last page."
             }
           ]
+        },
+        {
+          "name": "ReleaseAgentTriggerHoldRequest",
+          "fullName": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ReleaseAgentTriggerHoldRequest names the held trigger.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "trigger_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            }
+          ]
+        },
+        {
+          "name": "ReleaseAgentTriggerHoldResponse",
+          "fullName": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ReleaseAgentTriggerHoldResponse is empty.",
+          "deprecated": false,
+          "fields": []
         },
         {
           "name": "ResumeAgentRequest",
@@ -2823,6 +2930,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "What a UI shows about the setting: \"this model always thinks; your off setting doesn't apply\"\nwhen off_overridden, empty otherwise."
+            }
+          ]
+        },
+        {
+          "name": "TriggerHold",
+          "fullName": "koinon.agent.v1alpha1.TriggerHold",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "trigger_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            },
+            {
+              "name": "mcp_server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The MCP server whose sign-in the trigger waits for."
+            },
+            {
+              "name": "mcp_server_name",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "held_at",
+              "number": 4,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "skipped",
+              "number": 5,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The due times that the hold skipped. They do not fire when the hold ends."
             }
           ]
         },
@@ -14456,6 +14617,51 @@
           ]
         },
         {
+          "name": "HeldTrigger",
+          "fullName": "koinon.mcpserver.v1alpha1.HeldTrigger",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "agent_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_name",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "trigger_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            },
+            {
+              "name": "skipped",
+              "number": 4,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The due times that the hold skipped. They do not fire when the hold ends."
+            }
+          ]
+        },
+        {
           "name": "LinkServerSinkCatalogRequest",
           "fullName": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -15773,7 +15979,7 @@
           "name": "SignInWait",
           "fullName": "koinon.mcpserver.v1alpha1.SignInWait",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
-          "description": "SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).",
+          "description": "SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason\nauthorization_required).",
           "deprecated": false,
           "fields": [
             {
@@ -15792,7 +15998,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "runs is the number of runs that wait, and since when the first began to wait."
+              "description": "runs is the number of parked runs that wait. It does not count the held triggers (held_triggers)."
             },
             {
               "name": "since",
@@ -15801,7 +16007,16 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": ""
+              "description": "since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One \"Sign in\nagain\" item stands for the runs and the held triggers of the server."
+            },
+            {
+              "name": "held_triggers",
+              "number": 4,
+              "type": "koinon.mcpserver.v1alpha1.HeldTrigger",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first."
             }
           ]
         },
@@ -20703,6 +20918,12 @@
               "number": 14,
               "deprecated": false,
               "description": "The credential of an MCP server is too short."
+            },
+            {
+              "name": "AUTHORIZATION_REQUIRED",
+              "number": 15,
+              "deprecated": false,
+              "description": "The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096\nA3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name."
             }
           ]
         }
