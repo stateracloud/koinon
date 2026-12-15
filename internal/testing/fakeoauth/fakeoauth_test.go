@@ -140,7 +140,7 @@ var _ = Describe("the fake OAuth server", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_ = resp0.Body.Close()
 		Expect(call(access, `{}`).StatusCode).To(Equal(http.StatusUnauthorized))
-		clientID, tok = signIn(res)
+		clientID, tok := signIn(res)
 		access = tok["access_token"].(string)
 
 		By("a call of the write tool with a read token gets insufficient_scope")
