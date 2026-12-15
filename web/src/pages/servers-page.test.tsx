@@ -112,7 +112,7 @@ const tools = [
   create(ToolSchema, { serverId: 's-sec', name: 'read', description: 'Read a page', tier: Tier.ASK, present: true }),
 ]
 
-function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning } = {}) {
+function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -227,7 +227,11 @@ function setup(opts: { role?: OrgRole; path?: string; failReviewAll?: string; fa
         return { tools: out, removed }
       },
       getAgentServers: () => ({ servers: opts.allowed ?? [] }),
-      listSignIns: () => ({ signIns, revocationWarnings: warnings }),
+      listSignIns: () => {
+        // A refetch that does not end: the page keeps the list it had before the revoke.
+        if (opts.holdListAfterRevoke && calls.revokes.length > 0) return new Promise<never>(() => {})
+        return { signIns, revocationWarnings: warnings }
+      },
       revokeSignIn: (req) => {
         calls.revokes.push(req)
         signIns = signIns.filter((x) => x.id !== req.signInId)
@@ -321,6 +325,34 @@ describe('Servers page', () => {
     await waitFor(() => expect(calls.revokes).toEqual([expect.objectContaining({ orgId: 'org-1', signInId: 'si-1' })]))
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Sign-in' })).not.toBeInTheDocument()
+  })
+
+  it('says that a confirmed revoke went through (ADR 0096 A4)', async () => {
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    await userEvent.click(within(section).getByRole('button', { name: /Revoke/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
+    await waitFor(() => expect(calls.revokes).toHaveLength(1))
+    expect(await screen.findByText('Revoked the sign-in of docs.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sign-in' })).not.toBeInTheDocument())
+  })
+
+  it('shows the warning of a failed revocation while the list of sign-ins loads again (ADR 0096 A4.3)', async () => {
+    const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      holdListAfterRevoke: true,
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+      revokeWarning: create(RevocationWarningSchema, { id: 'w-1', serverId: 's-docs', serverName: 'docs', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com', reason: 'unreachable', text }),
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    await userEvent.click(within(section).getByRole('button', { name: /Revoke/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
+    await waitFor(() => expect(calls.revokes).toHaveLength(1))
+    expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
   it('lists servers in a table with state, tools waiting, source and the outward switch', async () => {

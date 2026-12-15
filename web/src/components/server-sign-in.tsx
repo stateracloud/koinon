@@ -7,9 +7,9 @@ import { ConfirmAction } from '@/components/confirm-action'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { InlineError, QueryError } from '@/components/ui/inline-error'
-import { McpServerService, type Server } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import { McpServerService, type Server, type SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { signInStatusText, signInText } from '@/lib/mcp-sign-in'
-import { useOrg } from '@/lib/org-context'
+import { toast } from '@/lib/toast'
 
 /**
  * ServerSignIn is the org's sign-in to one server (ADR 0096 A2, A4): whose account the agents use, its state, a flag
@@ -20,15 +20,45 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
   const queryClient = useQueryClient()
   const list = useQuery(McpServerService.method.listSignIns, { orgId })
   const revoke = useMutation(McpServerService.method.revokeSignIn, {
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: McpServerService.method.listSignIns, cardinality: undefined }) }),
+    // The list loads again in the background: the answer of the revoke (its warning) shows at once.
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: createConnectQueryKey({ schema: McpServerService.method.listSignIns, cardinality: undefined }) })
+    },
   })
   const [warning, setWarning] = useState<string>()
-  const [error, setError] = useState<string>()
   const signIn = list.data?.signIns.find((s) => s.serverId === server.id)
-  if (list.error) return <QueryError error={list.error} />
-  if (!signIn) {
-    return warning ? <Alert variant="destructive"><AlertDescription>{warning}</AlertDescription></Alert> : null
-  }
+  // The warning of a failed revocation shows on its own: the list of sign-ins can still hold the revoked sign-in
+  // while it loads again, or fail to load.
+  return (
+    <>
+      {warning && (
+        <Alert variant="destructive">
+          <AlertDescription>{warning}</AlertDescription>
+        </Alert>
+      )}
+      {list.error ? (
+        <QueryError error={list.error} />
+      ) : (
+        signIn && (
+          <SignInSection
+            orgId={orgId}
+            server={server}
+            signIn={signIn}
+            onRevoke={async () => {
+              const res = await revoke.mutateAsync({ orgId, signInId: signIn.id })
+              setWarning(res.revocationWarning?.text)
+              if (!res.revocationWarning) toast(`Revoked the sign-in of ${server.name}.`)
+            }}
+          />
+        )
+      )}
+    </>
+  )
+}
+
+/** SignInSection is the sign-in of one server with its Revoke button. */
+function SignInSection({ server, signIn, onRevoke }: { orgId: string; server: Server; signIn: SignIn; onRevoke: () => Promise<void> }) {
+  const [error, setError] = useState<string>()
   const t = signInText(signIn, server.name)
   return (
     <section aria-label="Sign-in" className="bg-card grid gap-2 rounded-md border p-4">
@@ -54,8 +84,7 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
           confirmLabel="Revoke sign-in"
           onConfirm={async () => {
             setError(undefined)
-            const res = await revoke.mutateAsync({ orgId, signInId: signIn.id })
-            setWarning(res.revocationWarning?.text)
+            await onRevoke()
           }}
           onError={setError}
         />
@@ -65,11 +94,11 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
   )
 }
 
-/** SignerLeftBadge flags a server whose sign-in was made by a person who left the org (ADR 0096 section 4). */
-export function SignerLeftBadge({ server }: { server: Server }) {
-  const { org } = useOrg()
-  const list = useQuery(McpServerService.method.listSignIns, { orgId: org.orgId })
-  const signIn = list.data?.signIns.find((s) => s.serverId === server.id)
+/**
+ * SignerLeftBadge flags a server whose sign-in was made by a person who left the org (ADR 0096 section 4). The page
+ * reads the list of sign-ins once and gives each row its sign-in.
+ */
+export function SignerLeftBadge({ signIn }: { signIn: SignIn | undefined }) {
   if (!signIn?.signerLeft) return null
   return (
     <Badge variant="destructive" title={`${signIn.signerName || 'The person who signed in'} left the org; agents still use that account`}>
