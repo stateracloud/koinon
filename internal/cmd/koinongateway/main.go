@@ -17,7 +17,9 @@ package koinongateway
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -479,8 +481,20 @@ func run(ctx context.Context, cfg config) error {
 			if keys, _, err = startRecipientKeys(ctx, cfg, pool, reg, log); err != nil {
 				return err
 			}
-			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted.
-			gopts.Credentials = mcpgateway.StaticCredentials{Keys: keys.Keyring, OnOpenFailure: keys.CountFailure}
+			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted. An org's server
+			// with no static credential gets the token of its sign-in, when it has one (ADR 0096 A1.5, #1800).
+			static := mcpgateway.StaticCredentials{Keys: keys.Keyring, OnOpenFailure: keys.CountFailure}
+			// The active gateway key, which refreshed and redeemed sign-in tokens are sealed to. It is read again on
+			// the interval of koinon-api.
+			active := &gatewaykeys.PublicKeys{}
+			safego.Go(ctx, log, "signin-public-key", func(ctx context.Context) {
+				active.Run(ctx, pool, func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) })
+			})
+			delivery, err := signInDelivery(cfg, pool, keys, active, reg, log)
+			if err != nil {
+				return err
+			}
+			gopts.Credentials = mcpgateway.SignInCredentials{Static: static, SignIns: delivery}
 			// The forge credentials of the egress routes (#1086 part C) open with the same keys. The State names
 			// each by org ID, ID and hash; the copy fetches the envelope from koinon-api, checks the hash,
 			// opens it, and acks the revision only then (slice 1d of #1610). A pod without keys refuses every
@@ -501,7 +515,7 @@ func run(ctx context.Context, cfg config) error {
 				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
 			}
 			if cfg.signInAddr != "" {
-				if signInBackend, err = signInGateway(ctx, cfg, pool, keys, log); err != nil {
+				if signInBackend, err = signInGateway(cfg, pool, keys, active, log); err != nil {
 					return err
 				}
 			}
@@ -918,18 +932,63 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 
 // signInGateway is the gateway's side of an MCP sign-in (issue #1799): it reads the flow and the client with the
 // gateway's database login, opens client secrets with the loaded keys and seals what it gets to the active gateway
-// key, which it reads again on the interval of koinon-api. Its OAuth requests go through the URL policy of the
+// key (active). Its OAuth requests go through the URL policy of the
 // egress routes.
-func signInGateway(ctx context.Context, cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, log *slog.Logger) (*mcpsignin.Gateway, error) {
-	active := &gatewaykeys.PublicKeys{}
-	safego.Go(ctx, log, "signin-public-key", func(ctx context.Context) {
-		active.Run(ctx, pool, func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) })
-	})
+func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, log *slog.Logger) (*mcpsignin.Gateway, error) {
 	return mcpsignin.NewGateway(mcpsignin.GatewayConfig{
 		DB:        pool,
 		Keys:      keys.Keyring,
 		Recipient: active,
 		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Log:       log,
+	})
+}
+
+// maxLeaseHolder is the longest lease holder name that mcp_sign_ins takes.
+const maxLeaseHolder = 253
+
+// leaseHolder names this copy in the refresh lease: the host name, a slash and the boot nonce in hex. The nonce is
+// always whole; a long host name is cut to fit the 253 bytes of the column.
+func leaseHolder(host string, nonce []byte) string {
+	suffix := "/" + hex.EncodeToString(nonce)
+	if room := maxLeaseHolder - len(suffix); len(host) > room {
+		host = host[:max(room, 0)]
+	}
+	return host + suffix
+}
+
+// signInDelivery gives the token of a server's sign-in on each upstream request of the MCP path, and refreshes it
+// under the lease of the row (ADR 0096 A1.5, A1.6; issue #1800). The lease names this copy: the pod name and a
+// boot nonce, so a restarted pod does not take the lease of its earlier run for its own. Each refresh is counted by
+// its fixed outcome.
+func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, reg prometheus.Registerer, log *slog.Logger) (*mcpsignin.Delivery, error) {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "koinon-gateway"
+	}
+	nonce := make([]byte, 8)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	holder := leaseHolder(host, nonce)
+	refreshes := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "koinon_gateway_mcp_sign_in_refreshes_total",
+		Help: "Refreshes of MCP sign-in tokens that this copy ran, by outcome (ADR 0096 A1.6).",
+	}, []string{"outcome"})
+	for _, o := range []string{mcpsignin.RefreshOK, mcpsignin.RefreshInvalidGrant, mcpsignin.RefreshError, mcpsignin.RefreshNotStored, mcpsignin.RefreshClientChanged} {
+		refreshes.WithLabelValues(o)
+	}
+	// Registered once, at the start of the process, as every other metric of koinon-gateway.
+	if reg != nil {
+		reg.MustRegister(refreshes)
+	}
+	return mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+		DB:        pool,
+		Keys:      keys.Keyring,
+		Recipient: active,
+		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Holder:    holder,
+		OnRefresh: func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
 		Log:       log,
 	})
 }

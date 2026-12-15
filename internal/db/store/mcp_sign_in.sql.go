@@ -428,6 +428,92 @@ func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInID
 	return id, err
 }
 
+const getMCPSignInStateForGateway = `-- name: GetMCPSignInStateForGateway :one
+
+SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
+       has_refresh_token, client_id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2 AND owner_kind = 'org' AND owner_id = $1
+`
+
+type GetMCPSignInStateForGatewayParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+type GetMCPSignInStateForGatewayRow struct {
+	OrgID           pgtype.UUID
+	ID              pgtype.UUID
+	McpServerID     pgtype.UUID
+	Issuer          string
+	Resource        string
+	Status          string
+	RefreshVersion  int64
+	ExpiresAt       pgtype.Timestamptz
+	LeaseHolder     pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	HasRefreshToken pgtype.Bool
+	ClientID        pgtype.Text
+}
+
+// Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
+// sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
+func (q *Queries) GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSignInStateForGatewayParams) (GetMCPSignInStateForGatewayRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInStateForGateway, arg.OrgID, arg.McpServerID)
+	var i GetMCPSignInStateForGatewayRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.Issuer,
+		&i.Resource,
+		&i.Status,
+		&i.RefreshVersion,
+		&i.ExpiresAt,
+		&i.LeaseHolder,
+		&i.LeaseUntil,
+		&i.HasRefreshToken,
+		&i.ClientID,
+	)
+	return i, err
+}
+
+const getMCPSignInTokensForGateway = `-- name: GetMCPSignInTokensForGateway :one
+SELECT id, refresh_version, status, resource, access_token, refresh_token, expires_at
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPSignInTokensForGatewayParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type GetMCPSignInTokensForGatewayRow struct {
+	ID             pgtype.UUID
+	RefreshVersion int64
+	Status         string
+	Resource       string
+	AccessToken    []byte
+	RefreshToken   []byte
+	ExpiresAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetMCPSignInTokensForGateway(ctx context.Context, arg GetMCPSignInTokensForGatewayParams) (GetMCPSignInTokensForGatewayRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInTokensForGateway, arg.OrgID, arg.ID)
+	var i GetMCPSignInTokensForGatewayRow
+	err := row.Scan(
+		&i.ID,
+		&i.RefreshVersion,
+		&i.Status,
+		&i.Resource,
+		&i.AccessToken,
+		&i.RefreshToken,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const listMCPOAuthClients = `-- name: ListMCPOAuthClients :many
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
        created_at, updated_at
@@ -534,6 +620,44 @@ func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]List
 		return nil, err
 	}
 	return items, nil
+}
+
+const markMCPSignInNeedsSignIn = `-- name: MarkMCPSignInNeedsSignIn :execrows
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = $1, lease_holder = NULL, lease_until = NULL
+WHERE org_id = $2 AND id = $3 AND status = 'active'
+`
+
+type MarkMCPSignInNeedsSignInParams struct {
+	LastError pgtype.Text
+	OrgID     pgtype.UUID
+	ID        pgtype.UUID
+}
+
+// A sign-in that the gateway cannot use any more (A1.5, A1.6): `invalid_grant` at a refresh, a changed server URL,
+// an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
+// a sign-in again replaces them or koinon-api deletes the row.
+func (q *Queries) MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMCPSignInNeedsSignIn, arg.LastError, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseMCPSignInLease = `-- name: ReleaseMCPSignInLease :exec
+UPDATE mcp_sign_ins SET lease_holder = NULL, lease_until = NULL
+WHERE org_id = $1 AND id = $2 AND lease_holder = $3
+`
+
+type ReleaseMCPSignInLeaseParams struct {
+	OrgID  pgtype.UUID
+	ID     pgtype.UUID
+	Holder pgtype.Text
+}
+
+func (q *Queries) ReleaseMCPSignInLease(ctx context.Context, arg ReleaseMCPSignInLeaseParams) error {
+	_, err := q.db.Exec(ctx, releaseMCPSignInLease, arg.OrgID, arg.ID, arg.Holder)
+	return err
 }
 
 const replaceAdminMCPOAuthClient = `-- name: ReplaceAdminMCPOAuthClient :one
@@ -687,7 +811,8 @@ const storeMCPSignIn = `-- name: StoreMCPSignIn :one
 SELECT mcp_sign_in_store($1::uuid, $2::uuid, $3::uuid,
                          $4::uuid, $5::text, $6::text,
                          $7::jsonb, $8::jsonb,
-                         $9::timestamptz, $10::text[])::uuid AS id
+                         $9::timestamptz, $10::text[],
+                         $11::text)::uuid AS id
 `
 
 type StoreMCPSignInParams struct {
@@ -701,6 +826,7 @@ type StoreMCPSignInParams struct {
 	RefreshToken []byte
 	ExpiresAt    pgtype.Timestamptz
 	Scopes       []string
+	ClientID     string
 }
 
 func (q *Queries) StoreMCPSignIn(ctx context.Context, arg StoreMCPSignInParams) (pgtype.UUID, error) {
@@ -715,10 +841,77 @@ func (q *Queries) StoreMCPSignIn(ctx context.Context, arg StoreMCPSignInParams) 
 		arg.RefreshToken,
 		arg.ExpiresAt,
 		arg.Scopes,
+		arg.ClientID,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const storeMCPSignInRefresh = `-- name: StoreMCPSignInRefresh :one
+UPDATE mcp_sign_ins SET access_token = $1, refresh_token = coalesce($2::jsonb, refresh_token),
+    expires_at = $3, scopes = coalesce($4::text[], scopes),
+    refresh_version = refresh_version + 1, refreshed_at = now(), last_error = NULL, lease_holder = NULL, lease_until = NULL
+WHERE org_id = $5 AND id = $6 AND status = 'active' AND lease_holder = $7
+RETURNING refresh_version
+`
+
+type StoreMCPSignInRefreshParams struct {
+	AccessToken  []byte
+	RefreshToken []byte
+	ExpiresAt    pgtype.Timestamptz
+	Scopes       []string
+	OrgID        pgtype.UUID
+	ID           pgtype.UUID
+	Holder       pgtype.Text
+}
+
+// The write of a refresh (A1.6): the new envelopes, the expiry, a new refresh version and a free lease, in one
+// UPDATE that matches only while the row is `active` and the copy still holds the lease. A NULL refresh token keeps
+// the stored one (the AS did not rotate it); NULL scopes keep the stored scopes.
+func (q *Queries) StoreMCPSignInRefresh(ctx context.Context, arg StoreMCPSignInRefreshParams) (int64, error) {
+	row := q.db.QueryRow(ctx, storeMCPSignInRefresh,
+		arg.AccessToken,
+		arg.RefreshToken,
+		arg.ExpiresAt,
+		arg.Scopes,
+		arg.OrgID,
+		arg.ID,
+		arg.Holder,
+	)
+	var refresh_version int64
+	err := row.Scan(&refresh_version)
+	return refresh_version, err
+}
+
+const takeMCPSignInLease = `-- name: TakeMCPSignInLease :one
+UPDATE mcp_sign_ins SET lease_holder = $1, lease_until = now() + make_interval(secs => $2::float8)
+WHERE org_id = $3 AND id = $4 AND status = 'active' AND refresh_version = $5
+  AND (lease_until IS NULL OR lease_until <= now())
+RETURNING refresh_version
+`
+
+type TakeMCPSignInLeaseParams struct {
+	Holder         pgtype.Text
+	LeaseSeconds   float64
+	OrgID          pgtype.UUID
+	ID             pgtype.UUID
+	RefreshVersion int64
+}
+
+// The refresh lease (A1.6): one short UPDATE that matches only an `active` row of the version that the copy read,
+// whose lease is free or has run out.
+func (q *Queries) TakeMCPSignInLease(ctx context.Context, arg TakeMCPSignInLeaseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, takeMCPSignInLease,
+		arg.Holder,
+		arg.LeaseSeconds,
+		arg.OrgID,
+		arg.ID,
+		arg.RefreshVersion,
+	)
+	var refresh_version int64
+	err := row.Scan(&refresh_version)
+	return refresh_version, err
 }
 
 const takeMCPSignInPendingAuditsOfFlow = `-- name: TakeMCPSignInPendingAuditsOfFlow :many

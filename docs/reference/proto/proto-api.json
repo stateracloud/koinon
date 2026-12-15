@@ -12129,6 +12129,24 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "org_id",
+              "number": 16,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The\ngateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in\ntarget."
+            },
+            {
+              "name": "server_id",
+              "number": 17,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
