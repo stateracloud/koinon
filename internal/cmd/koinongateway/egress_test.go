@@ -72,12 +72,13 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 		routes := filepath.Join(GinkgoT().TempDir(), "routes.json")
 		Expect(os.WriteFile(routes, []byte(`{"routes":[{"name":"reg","class":"registry","host":"registry.example.test","methods":["GET"],"pathPrefixes":["/"]}]}`), 0o600)).To(Succeed())
 		cfg := config{
-			mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
+			mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, listenAddr: anyPort, healthAddr: anyPort, egressAddr: anyPort,
 			drain: 5 * time.Second, podUID: fakePodUID, namespace: "koinon", egressRoutesFile: routes,
 			// No server listens at the issuer: the start must not need it.
-			actorJWTIssuer: "https://" + freeAddr(),
+			actorJWTIssuer: "https://" + unservedAddr(),
 			actorJWTCAFile: filepath.Join(GinkgoT().TempDir(), "missing.pem"),
 		}
+		holdListeners(&cfg)
 		Expect(run(specCtx, cfg)).To(MatchError(ContainSubstring("Substrate CA file")), "a missing CA file stops the start")
 		notPEM := filepath.Join(GinkgoT().TempDir(), "ca.pem")
 		Expect(os.WriteFile(notPEM, []byte("not a certificate\n"), 0o600)).To(Succeed())
@@ -172,11 +173,12 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 		Expect(os.WriteFile(routes, []byte(`{"routes":[{"name":"npm","class":"registry","host":"registry.npmjs.org","methods":["GET"],"pathPrefixes":["/"]}]}`), 0o600)).To(Succeed())
 
 		cfg := config{
-			listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-			mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
+			listenAddr: anyPort, healthAddr: anyPort, egressAddr: anyPort,
+			mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
 			drain: 5 * time.Second, shutdownDelay: time.Second,
-			actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, egressRoutesFile: routes, namespace: "koinon",
+			actorJWTIssuer: "https://" + unservedAddr(), actorJWTCAFile: caFile, egressRoutesFile: routes, namespace: "koinon",
 		}
+		holdListeners(&cfg)
 		ctx, term := context.WithCancel(context.Background())
 		DeferCleanup(term)
 		done := make(chan error, 1)
@@ -229,11 +231,12 @@ var _ = Describe("koinon-gateway's egress listener", func() {
 
 		start := func(held bool, routesFile string) (string, func()) {
 			cfg := config{
-				listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-				mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
-				drain: time.Second, actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, egressRoutesFile: routesFile,
+				listenAddr: anyPort, healthAddr: anyPort, egressAddr: anyPort,
+				mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
+				drain: time.Second, actorJWTIssuer: "https://" + unservedAddr(), actorJWTCAFile: caFile, egressRoutesFile: routesFile,
 				namespace: "koinon", restoreHold: held,
 			}
+			holdListeners(&cfg)
 			ctx, term := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- run(ctx, cfg) }()
@@ -317,11 +320,12 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 	It("serves the route on the main listener behind the key, and answers 503 held while the install is held", func(specCtx SpecContext) {
 		start := func(held bool) (string, func()) {
 			cfg := config{
-				listenAddr: freeAddr(), healthAddr: freeAddr(), egressAddr: freeAddr(),
-				mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
-				drain: time.Second, actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, namespace: "koinon",
+				listenAddr: anyPort, healthAddr: anyPort, egressAddr: anyPort,
+				mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
+				drain: time.Second, actorJWTIssuer: "https://" + unservedAddr(), actorJWTCAFile: caFile, namespace: "koinon",
 				restoreHold: held, egressProbeKeyHashFile: hashFile,
 			}
+			holdListeners(&cfg)
 			ctx, term := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- run(ctx, cfg) }()

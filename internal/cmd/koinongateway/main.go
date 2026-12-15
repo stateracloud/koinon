@@ -152,6 +152,25 @@ type config struct {
 	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
+
+	// held are listeners a spec bound before run starts. It has no flag and is empty in every deployment.
+	held heldListeners
+}
+
+// heldListeners are open listeners that run serves on instead of binding the address of the same listener. A
+// spec binds 127.0.0.1:0 and hands the listener over open, so no other process can take the port between the
+// spec's choice of a port and run's start. The address field (listenAddr and the others) still switches the
+// listener on and off. A nil field: run binds the address, as in a deployment.
+type heldListeners struct {
+	main, health, metrics, egress, signIn net.Listener
+}
+
+// listen returns held when it is set, and otherwise binds addr.
+func listen(ctx context.Context, held net.Listener, addr string) (net.Listener, error) {
+	if held != nil {
+		return held, nil
+	}
+	return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 }
 
 func (c *config) flags(fs *pflag.FlagSet) {
@@ -600,7 +619,9 @@ func run(ctx context.Context, cfg config) error {
 		return err
 	}
 	scRef.Store(sc)
-	if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
+	if cfg.held.metrics != nil && cfg.metricsAddr != "" {
+		metrics.ServeListener(ctx, cfg.held.metrics, reg, log)
+	} else if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
 		return err
 	}
 
@@ -613,7 +634,7 @@ func run(ctx context.Context, cfg config) error {
 	if keys != nil {
 		keyReady = keys
 	}
-	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, func() bool {
+	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, cfg.held.health, func() bool {
 		return podReady(guardLoad, keyReady, copyCurrent(cfg.restoreHold, sc.Current))
 	}, log); err != nil {
 		return err
@@ -631,7 +652,7 @@ func run(ctx context.Context, cfg config) error {
 			mux.Handle(p, heldRefuse(cfg.restoreHold, mg.Handler()))
 		}
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listenAddr)
+	ln, err := listen(ctx, cfg.held.main, cfg.listenAddr)
 	if err != nil {
 		return fmt.Errorf("MCP listener: %w", err)
 	}
@@ -895,7 +916,7 @@ func serveEgress(ctx context.Context, cfg config, eg *egress.Gateway, log *slog.
 	if eg == nil {
 		return nil, nil
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.egressAddr)
+	ln, err := listen(ctx, cfg.held.egress, cfg.egressAddr)
 	if err != nil {
 		return nil, fmt.Errorf("egress listener: %w", err)
 	}
@@ -931,7 +952,7 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 	if err != nil {
 		return nil, nil, err
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.signInAddr)
+	ln, err := listen(ctx, cfg.held.signIn, cfg.signInAddr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sign-in listener: %w", err)
 	}
@@ -1066,15 +1087,15 @@ func readyzHandler(term context.Context, ready func() bool) http.HandlerFunc {
 }
 
 // serveHealth serves /healthz (the process runs) and /readyz (the gateway is ready and is not draining) on
-// addr. An empty addr serves nothing.
-func serveHealth(life, term context.Context, addr string, ready func() bool, log *slog.Logger) error {
+// addr, or on held when it is set. An empty addr serves nothing.
+func serveHealth(life, term context.Context, addr string, held net.Listener, ready func() bool, log *slog.Logger) error {
 	if addr == "" {
 		return nil
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", readyzHandler(term, ready))
-	ln, err := (&net.ListenConfig{}).Listen(life, "tcp", addr)
+	ln, err := listen(life, held, addr)
 	if err != nil {
 		return fmt.Errorf("health listener: %w", err)
 	}

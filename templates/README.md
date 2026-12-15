@@ -19,6 +19,13 @@ Agent templates: building blocks for the agent builder; the result is always a d
   legs (ADR 0091 decisions 2 and 4), so a call can need a person's decision. `legs_test.go` reads
   the declaration the template asks for (`testdata/legs/mcp-readonly-tool.json`: sink class `none`,
   results are private data; `lcm-upgrader` and `web-researcher` ask the same for their search and fetch tools) and names the templates that reach the approval branch without it.
+- Koinon's sink catalog (`internal/sinkcatalog`, ADR 0092 amendment 2026-12-14) has reviewed
+  declarations for the servers the shipped templates use: mcp-searxng (`searxng_web_search`,
+  `web_url_read`) and prometheus-mcp-server (its query tools). An admin who links such a server to
+  its entry (`PUT /admin/v1/mcp-servers/{id}/sink-catalog`) declares nothing by hand: each tool
+  whose text the entry reviewed gets the entry's declaration and tier, unless an admin declared
+  the tool, set its tier or made it require two approvers. Any other tool keeps the default. `legs_test.go` checks that, with the servers linked and no declaration of the admin's, no
+  shipped template reaches the approval branch.
 - `<id>.yaml`: one template per file, named after `metadata.id`, `apiVersion:
   templates.koinon.dev/v1alpha1`, `kind: Template`.
 - `schema/template.schema.json`: the JSON Schema (2020-12) every template must pass.
