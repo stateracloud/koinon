@@ -125,6 +125,8 @@ func writeBlock(w io.Writer, r EntryReport) error {
 const (
 	maxReportBytes = 64 << 10
 	maxReportLines = 500
+	// maxLineBytes is the most one line of a report may hold. Each line of the format is far shorter.
+	maxLineBytes = 4096
 )
 
 var (
@@ -146,7 +148,12 @@ func ParseReport(r io.Reader, c sinkcatalog.Catalog) ([]EntryReport, error) {
 	if len(raw) > maxReportBytes {
 		return nil, fmt.Errorf("the report is larger than %d bytes", maxReportBytes)
 	}
-	if n := strings.Count(string(raw), "\n"); n > maxReportLines {
+	// A last line with no line end is a line too.
+	lines := strings.Count(string(raw), "\n")
+	if len(raw) > 0 && raw[len(raw)-1] != '\n' {
+		lines++
+	}
+	if lines > maxReportLines {
 		return nil, fmt.Errorf("the report has more than %d lines", maxReportLines)
 	}
 	var out []EntryReport
@@ -154,7 +161,7 @@ func ParseReport(r io.Reader, c sinkcatalog.Catalog) ([]EntryReport, error) {
 	var entry sinkcatalog.Server
 	seen := map[string]bool{}
 	sc := bufio.NewScanner(strings.NewReader(string(raw)))
-	sc.Buffer(make([]byte, 0, 4096), 4096)
+	sc.Buffer(make([]byte, 0, maxLineBytes), maxLineBytes)
 	n := 0
 	for sc.Scan() {
 		n++
@@ -213,7 +220,9 @@ func ParseReport(r io.Reader, c sinkcatalog.Catalog) ([]EntryReport, error) {
 		}
 		cur.Changes = append(cur.Changes, ch)
 	}
-	if err := sc.Err(); err != nil {
+	if err := sc.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return nil, fmt.Errorf("line %d is longer than %d bytes", n+1, maxLineBytes)
+	} else if err != nil {
 		return nil, fmt.Errorf("line %d: %w", n+1, err)
 	}
 	if cur != nil && len(cur.Changes) == 0 {
