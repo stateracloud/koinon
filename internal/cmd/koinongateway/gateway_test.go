@@ -34,6 +34,7 @@ import (
 	gwv1 "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 func TestKoinonGateway(t *testing.T) {
@@ -340,6 +341,42 @@ var _ = Describe("koinon-gateway, served", func() {
 		Eventually(done, 10*time.Second).Should(Receive(BeNil()))
 		_, err = sess.ListTools(specCtx, nil)
 		Expect(err).To(HaveOccurred(), "a request after the drain is refused")
+	}, SpecTimeout(40*time.Second))
+})
+
+// #1878: the metrics listener serves until the process ends. The drain and the last flush of the usage export come
+// after SIGTERM, and their drops are the figures an alert reads.
+var _ = Describe("koinon-gateway, metrics at shutdown", func() {
+	It("serves /metrics during the shutdown delay and the drain", func(specCtx SpecContext) {
+		api := httptest.NewServer(http.NotFoundHandler())
+		DeferCleanup(api.Close)
+		tokenFile := filepath.Join(GinkgoT().TempDir(), "token")
+		Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
+		cfg := config{
+			actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
+			listenAddr: anyPort, healthAddr: anyPort, metricsAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile,
+			mcpPath: true, restoreHold: true, podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 2 * time.Second,
+		}
+		holdListeners(&cfg)
+		ctx, term := context.WithCancel(context.Background())
+		DeferCleanup(term)
+		done := make(chan error, 1)
+		go func() { done <- run(ctx, cfg) }()
+		metrics := func() int {
+			req, err := http.NewRequestWithContext(specCtx, http.MethodGet, "http://"+cfg.metricsAddr+"/metrics", nil)
+			Expect(err).NotTo(HaveOccurred())
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return 0
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		Eventually(metrics, racescale.D(10*time.Second), 50*time.Millisecond).Should(Equal(http.StatusOK))
+		term() // SIGTERM: the shutdown delay of 2 s starts
+		Consistently(metrics, time.Second, 100*time.Millisecond).Should(Equal(http.StatusOK), "the metrics listener serves after SIGTERM")
+		Eventually(done, racescale.D(15*time.Second)).Should(Receive(BeNil()))
+		Eventually(metrics, racescale.D(10*time.Second), 50*time.Millisecond).Should(BeZero(), "and stops once run returns")
 	}, SpecTimeout(40*time.Second))
 })
 

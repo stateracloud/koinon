@@ -195,6 +195,30 @@ var _ = Describe("the exporter", func() {
 		Eventually(e.Done()).Should(BeClosed())
 	}, SpecTimeout(20*time.Second))
 
+	// #1878: a record still queued when the last flush at shutdown ends is lost, and a lost record is a lost
+	// charge, so it counts as dropped.
+	It("counts the records still queued after the flush limit at shutdown as dropped", func(ctx SpecContext) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select { // the receiver does not answer within the flush limit
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+		}))
+		DeferCleanup(srv.Close)
+		e := usagewire.NewExporter(usagewire.ExporterOptions{
+			URL: srv.URL, Token: func() (string, error) { return "x", nil }, Interval: time.Hour,
+		})
+		for _, id := range []string{"a", "b", "c"} {
+			e.Record(record(id))
+		}
+		rctx, stop := context.WithCancel(ctx)
+		go e.Run(rctx, 200*time.Millisecond)
+		stop()
+		Eventually(e.Done(), 5*time.Second).Should(BeClosed())
+		Expect(e.Dropped()).To(Equal(int64(3)), "the records lost at shutdown are counted")
+		Expect(e.Queued()).To(BeZero(), "a record is counted once: dropped, not also queued")
+	}, SpecTimeout(20*time.Second))
+
 	It("drops the oldest record of a full queue and counts it", func() {
 		e := usagewire.NewExporter(usagewire.ExporterOptions{URL: "http://127.0.0.1:1", Token: func() (string, error) { return "x", nil }, MaxQueue: 2})
 		for _, id := range []string{"a", "b", "c"} {
