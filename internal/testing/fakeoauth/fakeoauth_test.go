@@ -129,7 +129,7 @@ var _ = Describe("the fake OAuth server", func() {
 	})
 
 	It("gives a token for its resource, rotates the refresh token, asks for more scope, and refuses a token for another resource", func() {
-		clientID, tok := signIn(res)
+		_, tok := signIn(res)
 		access := tok["access_token"].(string)
 		Expect(access).To(HavePrefix("koinon_test_not-a-real-access-"))
 		Expect(call(access, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`).StatusCode).To(Equal(http.StatusOK))

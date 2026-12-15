@@ -90,7 +90,9 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		Expect(u.Query().Get("resource")).To(Equal(fakeOAuthMCPURL), "RFC 8707: the resource is the server URL")
 		browser := fakeMCPClient()
 		browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		res, err := browser.Get(authURL)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, authURL, nil)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := browser.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		_ = res.Body.Close()
 		Expect(res.StatusCode).To(Equal(http.StatusFound))
@@ -100,7 +102,9 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		if edit != nil {
 			edit(q)
 		}
-		res, err = noRedirect.Get(c.Base + "/oauth/callback?" + q.Encode())
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, c.Base+"/oauth/callback?"+q.Encode(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		res, err = noRedirect.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		_ = res.Body.Close()
 		to, err := url.Parse(res.Header.Get("Location"))
