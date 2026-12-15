@@ -37,8 +37,9 @@ const fakeInCluster = "https://fakemcp.koinon-e2e-fakes.svc:8080"
 // time, a callback with the wrong issuer that is refused, a sign-in (DCR, S256 PKCE, the code exchange in
 // koinon-gateway), the token on the agent's call and on the prober's, a refresh with rotation that runs once for
 // concurrent calls, the 403 insufficient_scope step-up, and a token for another resource that the server refuses.
-// It leaves the agent with the servers it had (keep), and deletes the server, which revokes the sign-in.
-func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.Context, string, string, ...string) (int, []byte), org, agentID string, keep []string) {
+// It leaves the agent with the servers that it had when the step began (it reads them, as an earlier step may have
+// deleted a server), and deletes the server, which revokes the sign-in.
+func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.Context, string, string, ...string) (int, []byte), org, agentID string) {
 	GinkgoHelper()
 	fake := strings.TrimRight(os.Getenv("KOINON_E2E_FAKEMCP_URL"), "/")
 	kubectl := os.Getenv("KOINON_E2E_KUBECTL")
@@ -149,18 +150,29 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 	}).WithContext(ctx).WithTimeout(racescale.D(8 * time.Minute)).WithPolling(5 * time.Second).Should(Succeed())
 	setToolTierE2E(ctx, admin, srv.ID, "read_item", "auto")
 	setToolTierE2E(ctx, admin, srv.ID, "write_item", "auto")
-	servers := func(ids ...string) string {
-		parts := make([]string, 0, len(ids))
-		for _, id := range ids {
+	// The servers that the agent may use now, each with its tools as they are: the step adds its server to them, and
+	// puts them back at the end.
+	code, body = admin(ctx, http.MethodGet, "/agents/"+agentID+"/mcp-servers")
+	Expect(code).To(Equal(http.StatusOK), string(body))
+	var had struct {
+		Servers []json.RawMessage `json:"servers"`
+	}
+	Expect(json.Unmarshal(body, &had)).To(Succeed())
+	servers := func(extra ...string) string {
+		parts := make([]string, 0, len(had.Servers)+len(extra))
+		for _, s := range had.Servers {
+			parts = append(parts, string(s))
+		}
+		for _, id := range extra {
 			parts = append(parts, fmt.Sprintf(`{"serverId":%q}`, id))
 		}
 		return `{"servers":[` + strings.Join(parts, ",") + `]}`
 	}
-	code, body = admin(ctx, http.MethodPut, "/agents/"+agentID+"/mcp-servers", servers(append(keep, srv.ID)...))
+	code, body = admin(ctx, http.MethodPut, "/agents/"+agentID+"/mcp-servers", servers(srv.ID))
 	Expect(code).To(Equal(http.StatusOK), string(body))
 	DeferCleanup(func(ctx SpecContext) {
 		// The agent goes back to the servers it had, and the delete revokes the sign-in at the authorization server.
-		code, body := admin(ctx, http.MethodPut, "/agents/"+agentID+"/mcp-servers", servers(keep...))
+		code, body := admin(ctx, http.MethodPut, "/agents/"+agentID+"/mcp-servers", servers())
 		Expect(code).To(Equal(http.StatusOK), string(body))
 		code, body = admin(ctx, http.MethodDelete, "/mcp-servers/"+srv.ID)
 		Expect(code).To(BeElementOf(http.StatusOK, http.StatusNoContent), string(body))
