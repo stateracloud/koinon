@@ -5,6 +5,9 @@ package mcpsignin_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -14,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -39,6 +43,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -69,6 +74,8 @@ type fakeAS struct {
 	tokenAuth []string
 	registers []map[string]any
 	revoked   []string
+	// revokes are the forms of the revocation requests.
+	revokes []url.Values
 	// tokenDelay holds each answer of the token endpoint and the registration endpoint, onToken and onRegister run
 	// when a token or registration request comes in, noTokenType leaves token_type out of the answer, and
 	// registerMethod is the method that a registration answer names.
@@ -77,6 +84,8 @@ type fakeAS struct {
 	onRegister     func()
 	noTokenType    bool
 	registerMethod string
+	// registerAlg is the token_endpoint_auth_signing_alg that a registration answer names, if any.
+	registerAlg string
 	// suffix is added to the tokens that the token endpoint gives, so a spec can tell two sign-ins apart.
 	// revokeStatus is the status of the revocation endpoint (0 is 200), and onRevoke runs on each revocation request.
 	suffix       string
@@ -122,6 +131,7 @@ func newFakeAS() *fakeAS {
 		_ = r.ParseForm()
 		a.mu.Lock()
 		a.revoked = append(a.revoked, r.PostForm.Get("token"))
+		a.revokes = append(a.revokes, r.PostForm)
 		status, hook := a.revokeStatus, a.onRevoke
 		a.mu.Unlock()
 		if hook != nil {
@@ -184,7 +194,7 @@ func (a *fakeAS) register(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 	a.mu.Lock()
 	a.registers = append(a.registers, in)
-	method, delay, hook := a.registerMethod, a.tokenDelay, a.onRegister
+	method, alg, delay, hook := a.registerMethod, a.registerAlg, a.tokenDelay, a.onRegister
 	a.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -195,11 +205,20 @@ func (a *fakeAS) register(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	answer := map[string]any{
 		"client_id": "koinon-dcr-client", "client_secret": dcrSecret, "client_secret_expires_at": 0,
 		"registration_access_token": dcrRAT, "registration_client_uri": a.issuer + "/register/koinon-dcr-client",
 		"token_endpoint_auth_method": method, "redirect_uris": in["redirect_uris"],
-	})
+	}
+	if method == "private_key_jwt" && in["token_endpoint_auth_method"] == "private_key_jwt" {
+		// A key-based client gets no secret (RFC 7591 section 3.2.1).
+		delete(answer, "client_secret")
+		delete(answer, "client_secret_expires_at")
+	}
+	if alg != "" {
+		answer["token_endpoint_auth_signing_alg"] = alg
+	}
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 func (a *fakeAS) tokenRequests() []url.Values {
@@ -207,6 +226,13 @@ func (a *fakeAS) tokenRequests() []url.Values {
 	defer a.mu.Unlock()
 	return append([]url.Values(nil), a.tokens...)
 }
+
+// assertionKeys holds the current client-assertion key of the gateway in a spec, as the keeper does.
+type assertionKeys struct {
+	s atomic.Pointer[jws.PassportSigner]
+}
+
+func (k *assertionKeys) Current() *jws.PassportSigner { return k.s.Load() }
 
 // principals authenticates a browser request by the test header X-Test-User.
 type principals map[string]*auth.Principal
@@ -386,6 +412,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		served                 *sync.WaitGroup
 		apiLogs, gwLogs        *bytes.Buffer
 		people                 principals
+		assertion              *assertionKeys
 	)
 	BeforeEach(func(ctx SpecContext) {
 		org, admin, _ = pgtest.NewOrg(ctx, owner)
@@ -426,9 +453,15 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 				GinkgoWriter.Printf("koinon-api log:\n%s\nkoinon-gateway log:\n%s\n", apiLogs, gwLogs)
 			}
 		})
+		assertion = &assertionKeys{}
+		ak, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		Expect(err).NotTo(HaveOccurred())
+		as1, err := jws.NewClientAssertionSigner(ak)
+		Expect(err).NotTo(HaveOccurred())
+		assertion.s.Store(as1)
 		gwCfg = mcpsignin.GatewayConfig{
 			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, Policy: policy, TLS: tlsConfig,
-			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+			AssertionKeys: assertion, Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
 		}
 		backend, err := mcpsignin.NewGateway(gwCfg)
 		Expect(err).NotTo(HaveOccurred())
@@ -1168,6 +1201,209 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			"the answer that keys revoke-sign-ins checks before it changes a sign-in")
 		Expect(revokedTokens()).To(BeEmpty())
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1 AND status = 'active'`, org)).To(Equal(1))
+	})
+
+	// private_key_jwt (ADR 0096, amendment of 2026-12-14 for #1806). assertionOf checks the client assertion of a
+	// request with the current client-assertion key and returns its header and claims.
+	assertionOf := func(form url.Values) (map[string]any, map[string]any) {
+		GinkgoHelper()
+		Expect(form.Get("client_assertion_type")).To(Equal(mcpsignin.ClientAssertionType))
+		Expect(form.Has("client_secret")).To(BeFalse())
+		p := strings.Split(form.Get("client_assertion"), ".")
+		Expect(p).To(HaveLen(3))
+		sig, err := base64.RawURLEncoding.DecodeString(p[2])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sig).To(HaveLen(64))
+		pub, err := assertion.Current().PublicJWK().PublicKey()
+		Expect(err).NotTo(HaveOccurred())
+		h := sha256.Sum256([]byte(p[0] + "." + p[1]))
+		Expect(ecdsa.Verify(pub, h[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))).To(BeTrue(), "signed with the client-assertion key")
+		dec := func(s string) map[string]any {
+			raw, err := base64.RawURLEncoding.DecodeString(s)
+			Expect(err).NotTo(HaveOccurred())
+			var m map[string]any
+			Expect(json.Unmarshal(raw, &m)).To(Succeed())
+			return m
+		}
+		return dec(p[0]), dec(p[1])
+	}
+	enterKeyClient := func(ctx context.Context, audience string) {
+		GinkgoHelper()
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"private_key_jwt"})
+		_, err := mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionAudience: audience,
+		})
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	It("signs in, refreshes and revokes with private_key_jwt, with a new assertion for each request", func(ctx SpecContext) {
+		enterKeyClient(ctx, "")
+		id := signedIn(ctx)
+		jtis := map[any]bool{}
+		check := func(form url.Values) {
+			GinkgoHelper()
+			Expect(form.Get("client_id")).To(Equal("koinon-entered"))
+			hdr, claims := assertionOf(form)
+			Expect(hdr).To(HaveKeyWithValue("typ", "client-authentication+jwt"))
+			Expect(hdr).To(HaveKeyWithValue("alg", "ES256"))
+			Expect(claims).To(HaveKeyWithValue("iss", "koinon-entered"))
+			Expect(claims).To(HaveKeyWithValue("sub", "koinon-entered"))
+			Expect(claims).To(HaveKeyWithValue("aud", as.issuer), "the issuer, one string")
+			Expect(jtis).NotTo(HaveKey(claims["jti"]), "a new assertion for each request")
+			jtis[claims["jti"]] = true
+		}
+		reqs := as.tokenRequests()
+		Expect(reqs).To(HaveLen(1))
+		check(reqs[0])
+		as.mu.Lock()
+		Expect(as.tokenAuth[0]).To(BeEmpty(), "no Authorization header")
+		as.mu.Unlock()
+
+		By("the refresh")
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		tok, err := d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tok.Access).To(Equal(accessToken + "-refreshed"))
+		reqs = as.tokenRequests()
+		Expect(reqs).To(HaveLen(2))
+		Expect(reqs[1].Get("grant_type")).To(Equal("refresh_token"))
+		check(reqs[1])
+
+		By("the revocation")
+		r, err := flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Confirmed()).To(BeTrue())
+		as.mu.Lock()
+		revokes := append([]url.Values(nil), as.revokes...)
+		as.mu.Unlock()
+		Expect(revokes).To(HaveLen(2))
+		for _, f := range revokes {
+			check(f)
+		}
+	})
+
+	It("sends the token endpoint as the audience, with no typ, for a client that an admin set so", func(ctx SpecContext) {
+		enterKeyClient(ctx, mcpsignin.AudienceTokenEndpoint)
+		signedIn(ctx)
+		reqs := as.tokenRequests()
+		Expect(reqs).To(HaveLen(1))
+		hdr, claims := assertionOf(reqs[0])
+		Expect(hdr).NotTo(HaveKey("typ"))
+		Expect(claims).To(HaveKeyWithValue("aud", as.issuer+"/token"))
+	})
+
+	It("sends no token request for a private_key_jwt client without a current key, or with the token endpoint on another origin", func(ctx SpecContext) {
+		enterKeyClient(ctx, mcpsignin.AudienceTokenEndpoint)
+		saved := assertion.Current()
+		assertion.s.Store(nil)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("refused"))
+		Expect(as.tokenRequests()).To(BeEmpty())
+		Expect(apiLogs.String()).To(ContainSubstring("reason=no_client"), "the cause is Koinon's key, not the AS")
+		Expect(apiLogs.String()).NotTo(ContainSubstring("reason=authorization_server"))
+
+		assertion.s.Store(saved)
+		as.set("token_endpoint", "https://koinon-test-other.invalid/token")
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("refused"))
+		Expect(as.tokenRequests()).To(BeEmpty())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		Expect(apiLogs.String()).NotTo(ContainSubstring("reason=authorization_server"), "the cause is the client setting, not the AS")
+	})
+
+	It("sends no refresh or revocation assertion to a server that does not list private_key_jwt any more", func(ctx SpecContext) {
+		enterKeyClient(ctx, "")
+		id := signedIn(ctx)
+		as.set("token_endpoint_auth_methods_supported", []string{"client_secret_basic"})
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).To(HaveOccurred())
+		Expect(as.tokenRequests()).To(HaveLen(1), "only the token request of the sign-in")
+
+		r, err := flows.Revoke(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Result).To(Equal(signinroute.RevokeUnreachable))
+		Expect(revokedTokens()).To(BeEmpty())
+	})
+
+	It("does not start a private_key_jwt sign-in at a server whose signing algorithms do not include ES256", func(ctx SpecContext) {
+		enterKeyClient(ctx, "")
+		as.set("token_endpoint_auth_signing_alg_values_supported", []string{"RS256"})
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg), "the message names the cause")
+		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+
+	It("refuses a DCR answer for private_key_jwt whose signing algorithm is not ES256, and stores no client", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"private_key_jwt"})
+		as.set("registration_endpoint", as.issuer+"/register")
+		as.mu.Lock()
+		as.registerMethod, as.registerAlg = "private_key_jwt", "RS256"
+		as.mu.Unlock()
+		_, err := start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrGatewayRefused))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
+	It("stores no DCR client whose issuer and client ID belong to another org, and ends the sign-in", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		other, _, _ := pgtest.NewOrg(ctx, owner)
+		_, err := owner.Exec(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+			VALUES ($1, $2, 'admin', 'koinon-dcr-client', 'none')`, other, as.issuer)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = start(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(as.tokenRequests()).To(BeEmpty())
+		Expect(gwLogs.String()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+	})
+
+	It("registers a private_key_jwt client by DCR with the jwks_uri of the install when the server takes no public client", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"client_secret_basic", "private_key_jwt"})
+		as.set("registration_endpoint", as.issuer+"/register")
+		as.mu.Lock()
+		as.registerMethod = "private_key_jwt"
+		as.mu.Unlock()
+		signedIn(ctx)
+		as.mu.Lock()
+		regs := append([]map[string]any(nil), as.registers...)
+		as.mu.Unlock()
+		Expect(regs).To(HaveLen(1))
+		Expect(regs[0]).To(HaveKeyWithValue("token_endpoint_auth_method", "private_key_jwt"), "a key before a shared secret")
+		Expect(regs[0]).To(HaveKeyWithValue("jwks_uri", publicURL+mcpsignin.ClientJWKSPath))
+		Expect(regs[0]).To(HaveKeyWithValue("token_endpoint_auth_signing_alg", "ES256"))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1 AND source = 'dcr'
+			AND token_endpoint_auth_method = 'private_key_jwt' AND client_secret IS NULL AND assertion_audience = 'issuer'`, org)).To(Equal(1))
+		reqs := as.tokenRequests()
+		Expect(reqs).To(HaveLen(1))
+		Expect(reqs[0].Get("client_id")).To(Equal("koinon-dcr-client"))
+		_, claims := assertionOf(reqs[0])
+		Expect(claims).To(HaveKeyWithValue("aud", as.issuer))
 	})
 
 	It("lets a sign-in that completes during the revocation fail and leave no stored token", func(ctx SpecContext) {

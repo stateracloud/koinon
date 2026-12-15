@@ -3342,7 +3342,8 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 | issuer | 2 | `string` | singular |  | issuer must be an https URL with no query and no fragment, written exactly as the metadata of the authorization server names it. |
 | client_id | 3 | `string` | singular |  |  |
 | auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one. |
-| client_secret | 5 | `string` | singular |  | client_secret is the secret of a confidential client. Empty for NONE. |
+| client_secret | 5 | `string` | singular |  | client_secret is the secret of a CLIENT_SECRET_BASIC or CLIENT_SECRET_POST client. Empty for NONE and PRIVATE_KEY_JWT. |
+| assertion_audience | 6 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER. |
 
 ### Message CreateOAuthClientResponse
 
@@ -3486,6 +3487,7 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | clients | 1 | `koinon.mcpserver.v1alpha1.OAuthClient` | repeated |  |  |
+| client_jwks_url | 2 | `string` | singular |  | client_jwks_url is the URL of the public keys of the PRIVATE_KEY_JWT clients, to register at the authorization server as the jwks_uri. Empty when the install has no https public URL. |
 
 ### Message ListServersRequest
 
@@ -3539,6 +3541,7 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | secret_set | 6 | `bool` | singular |  | secret_set says the client has a client secret. The secret itself is never returned. |
 | created_at | 7 | `google.protobuf.Timestamp` | singular |  |  |
 | updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
+| assertion_audience | 9 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others. |
 
 ### Message ReplaceOAuthClientRequest
 
@@ -3548,7 +3551,8 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | id | 2 | `string` | singular |  | id is the client to replace. |
 | client_id | 3 | `string` | singular |  |  |
 | auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth is required. |
-| client_secret | 5 | `string` | singular |  | client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client secret method; NONE drops the secret. |
+| client_secret | 5 | `string` | singular |  | client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client secret method; NONE and PRIVATE_KEY_JWT drop the secret. |
+| assertion_audience | 6 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER. |
 
 ### Message ReplaceOAuthClientResponse
 
@@ -3879,10 +3883,20 @@ No fields.
 | --- | --- | --- | --- | --- | --- |
 | server | 1 | `koinon.mcpserver.v1alpha1.Server` | singular |  |  |
 
+### Enum AssertionAudience
+
+AssertionAudience is the aud of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of
+2026-12-14 for #1806).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| ASSERTION_AUDIENCE_UNSPECIFIED | 0 |  |
+| ASSERTION_AUDIENCE_ISSUER | 1 | ISSUER: the issuer of the authorization server, with the typ client-authentication+jwt. The default. |
+| ASSERTION_AUDIENCE_TOKEN_ENDPOINT | 2 | TOKEN_ENDPOINT: the token endpoint URL, with no typ, for servers that want it (Okta, Entra ID, Ory Hydra). The token endpoint must have the origin of the issuer. |
+
 ### Enum ClientAuthMethod
 
 ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).
-private_key_jwt is not supported yet (#1806).
 
 | Value | Number | Description |
 | --- | --- | --- |
@@ -3890,6 +3904,7 @@ private_key_jwt is not supported yet (#1806).
 | CLIENT_AUTH_METHOD_NONE | 1 | NONE: a public client. It sends no secret; PKCE protects the sign-in. |
 | CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC | 2 | CLIENT_SECRET_BASIC: the client ID and the secret in the Authorization header (RFC 6749 section 2.3.1). |
 | CLIENT_AUTH_METHOD_CLIENT_SECRET_POST | 3 | CLIENT_SECRET_POST: the client ID and the secret in the body of the token request. |
+| CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT | 4 | PRIVATE_KEY_JWT: a client assertion signed with a client-assertion key of Koinon (RFC 7523). The client has no secret; the authorization server reads the public keys at ListOAuthClientsResponse.client_jwks_url. |
 
 ### Enum Health
 

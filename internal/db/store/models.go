@@ -2494,6 +2494,7 @@ type McpOauthClient struct {
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
+	AssertionAudience       string
 }
 
 type McpServer struct {
@@ -2853,6 +2854,7 @@ type PassportSigningKey struct {
 	RetiredAt  pgtype.Timestamptz
 	RevokedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Purpose    string
 }
 
 type PlatformAdmin struct {

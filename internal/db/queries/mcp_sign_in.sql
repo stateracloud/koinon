@@ -8,36 +8,36 @@
 -- Every query on an org-owned table takes @org_id and filters on it (TestQueriesAreOrgScoped).
 
 -- name: CreateAdminMCPOAuthClient :one
-INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret,
-                               client_secret_expires_at, created_by)
-VALUES (@org_id, @id, @issuer, 'admin', @client_id, @token_endpoint_auth_method, sqlc.narg(client_secret),
-        sqlc.narg(client_secret_expires_at), sqlc.narg(created_by))
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience,
+                               client_secret, client_secret_expires_at, created_by)
+VALUES (@org_id, @id, @issuer, 'admin', @client_id, @token_endpoint_auth_method, @assertion_audience,
+        sqlc.narg(client_secret), sqlc.narg(client_secret_expires_at), sqlc.narg(created_by))
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: ListMCPOAuthClients :many
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id
 ORDER BY issuer;
 
 -- name: GetMCPOAuthClientByIssuer :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND issuer = @issuer;
 
 -- name: DeleteMCPOAuthClient :one
 DELETE FROM mcp_oauth_clients
 WHERE org_id = @org_id AND id = @id
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: GetMCPOAuthClientForUpdate :one
 -- The client that a replace changes, locked until the change commits (#1827).
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND id = @id
 FOR UPDATE;
@@ -47,19 +47,20 @@ FOR UPDATE;
 -- (#1827). A NULL client_secret makes a public client. The issuer does not change.
 UPDATE mcp_oauth_clients
 SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method,
-    client_secret = sqlc.narg(client_secret), client_secret_expires_at = NULL
+    assertion_audience = @assertion_audience, client_secret = sqlc.narg(client_secret), client_secret_expires_at = NULL
 WHERE org_id = @org_id AND id = @id AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: ReplaceAdminMCPOAuthClientKeepSecret :one
 -- Replaces the client ID and the client authentication of a confidential client that an admin entered, and keeps
 -- its sealed secret (#1827): koinon-api cannot read the secret, so it does not write the column.
 UPDATE mcp_oauth_clients
-SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method
+SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method,
+    assertion_audience = @assertion_audience
 WHERE org_id = @org_id AND id = @id AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
 -- reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
@@ -131,7 +132,7 @@ FROM mcp_sign_ins
 WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
 
 -- name: GetMCPOAuthClientForGateway :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND issuer = @issuer;
 

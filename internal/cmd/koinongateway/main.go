@@ -544,7 +544,9 @@ func run(ctx context.Context, cfg config) error {
 			safego.Go(ctx, log, "signin-public-key", func(ctx context.Context) {
 				active.Run(ctx, pool, func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) })
 			})
-			delivery, err := signInDelivery(cfg, pool, keys, active, reg, log)
+			// The client-assertion keys of private_key_jwt clients (#1806): their own keeper and rotation.
+			assertionKeys := startAssertionKeys(ctx, pool, keys, log)
+			delivery, err := signInDelivery(cfg, pool, keys, active, assertionKeys, reg, log)
 			if err != nil {
 				return err
 			}
@@ -569,7 +571,7 @@ func run(ctx context.Context, cfg config) error {
 				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
 			}
 			if cfg.signInAddr != "" {
-				if signInBackend, err = signInGateway(cfg, pool, keys, active, log); err != nil {
+				if signInBackend, err = signInGateway(cfg, pool, keys, active, assertionKeys, log); err != nil {
 					return err
 				}
 			}
@@ -997,13 +999,16 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 // gateway's database login, opens client secrets with the loaded keys and seals what it gets to the active gateway
 // key (active). Its OAuth requests go through the URL policy of the
 // egress routes.
-func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, log *slog.Logger) (*mcpsignin.Gateway, error) {
+func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, assertion mcpsignin.AssertionKeys,
+	log *slog.Logger,
+) (*mcpsignin.Gateway, error) {
 	return mcpsignin.NewGateway(mcpsignin.GatewayConfig{
-		DB:        pool,
-		Keys:      keys.Keyring,
-		Recipient: active,
-		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
-		Log:       log,
+		DB:            pool,
+		Keys:          keys.Keyring,
+		Recipient:     active,
+		AssertionKeys: assertion,
+		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Log:           log,
 	})
 }
 
@@ -1024,7 +1029,9 @@ func leaseHolder(host string, nonce []byte) string {
 // under the lease of the row (ADR 0096 A1.5, A1.6; issue #1800). The lease names this copy: the pod name and a
 // boot nonce, so a restarted pod does not take the lease of its earlier run for its own. Each refresh is counted by
 // its fixed outcome.
-func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, reg prometheus.Registerer, log *slog.Logger) (*mcpsignin.Delivery, error) {
+func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, assertion mcpsignin.AssertionKeys,
+	reg prometheus.Registerer, log *slog.Logger,
+) (*mcpsignin.Delivery, error) {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "koinon-gateway"
@@ -1046,13 +1053,14 @@ func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, ac
 		reg.MustRegister(refreshes)
 	}
 	return mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
-		DB:        pool,
-		Keys:      keys.Keyring,
-		Recipient: active,
-		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
-		Holder:    holder,
-		OnRefresh: func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
-		Log:       log,
+		DB:            pool,
+		Keys:          keys.Keyring,
+		AssertionKeys: assertion,
+		Recipient:     active,
+		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Holder:        holder,
+		OnRefresh:     func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
+		Log:           log,
 	})
 }
 

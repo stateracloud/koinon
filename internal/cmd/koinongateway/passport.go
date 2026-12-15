@@ -26,3 +26,17 @@ func startPassportKeys(ctx context.Context, pool *pgxpool.Pool, keys *gatewaykey
 	})
 	return k
 }
+
+// startAssertionKeys reads the client-assertion keys of private_key_jwt in the background, as startPassportKeys
+// reads the passport keys: the same table, rotation and sealing, with the purpose client_assertion (ADR 0096,
+// amendment of 2026-12-14 for #1806, item 2). The sign-in requests of a private_key_jwt client sign with the
+// current key of the returned keeper.
+func startAssertionKeys(ctx context.Context, pool *pgxpool.Pool, keys *gatewaykeys.Loader, log *slog.Logger) *passportkeys.Keeper {
+	k := passportkeys.NewKeeper(passportkeys.Gateway{
+		DB: pool, Keyring: keys.Keyring, Version: project.Version, Purpose: passportkeys.PurposeClientAssertion,
+	}, log.With("purpose", string(passportkeys.PurposeClientAssertion)))
+	safego.Go(ctx, log, "client-assertion-keys", func(ctx context.Context) {
+		k.Run(ctx, passportkeys.Interval)
+	})
+	return k
+}

@@ -86,7 +86,7 @@ func (g *Gateway) Revoke(ctx context.Context, in signinroute.RevokeRequest) (sig
 		log.Warn("mcp sign-in: the metadata of the authorization server cannot be used for the revocation", "reason", err.Error())
 		return result(signinroute.RevokeUnreachable)
 	}
-	cl, err := signInClient(ctx, g.db, g.keys, org, row.ClientID, meta)
+	cl, err := signInClient(ctx, g.db, g.keys, g.assertion, org, row.ClientID, meta)
 	if err != nil {
 		log.Warn("mcp sign-in: the client of the sign-in cannot be used for the revocation", "reason", err.Error())
 		return result(signinroute.RevokeUnreachable)
