@@ -260,7 +260,9 @@ type Metrics struct {
 	ProgressDropped *prometheus.CounterVec
 	// Calls counts the tool calls that ended, by outcome: the outcome of the call's audit row (#1839).
 	Calls *prometheus.CounterVec
-	// CallDuration is the time of the tool calls from their arrival to their end, by outcome (#1839).
+	// CallDuration is the time of the tool calls from their arrival to their end, by outcome (#1839). The time of a
+	// call in the ask tier includes the wait for the person's decision, so this metric alone does not show a slow
+	// MCP server.
 	CallDuration *prometheus.HistogramVec
 }
 
@@ -333,7 +335,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}, []string{"outcome"}),
 		CallDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "koinon_gateway_mcp_call_duration_seconds",
-			Help:    "Time of the MCP tool calls from their arrival at koinon-gateway to their end, by outcome.",
+			Help:    "Time of the MCP tool calls from their arrival at koinon-gateway to their end, by outcome. The time of a call that a person approved (ask tier) includes the wait for the person.",
 			Buckets: CallDurationBuckets,
 		}, []string{"outcome"}),
 	}
