@@ -259,7 +259,9 @@ type McpServerServiceClient interface {
 	// RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
 	// tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
 	// authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
-	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in.
+	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in
+	// is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of
+	// AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone".
 	RevokeSignIn(context.Context, *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error)
 	// DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
 	// the provider by hand. NOT_FOUND when the org has no such warning.
@@ -328,7 +330,9 @@ type McpServerServiceHandler interface {
 	// RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
 	// tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
 	// authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
-	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in.
+	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in
+	// is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of
+	// AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone".
 	RevokeSignIn(context.Context, *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error)
 	// DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
 	// the provider by hand. NOT_FOUND when the org has no such warning.

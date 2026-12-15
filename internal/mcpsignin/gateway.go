@@ -50,6 +50,9 @@ type GatewayConfig struct {
 	Policy catalog.URLPolicy
 	TLS    *tls.Config
 	Log    *slog.Logger
+	// RevokeLimit bounds a revocation when koinon-api's call has no deadline. Zero is
+	// signinroute.DefaultRevokeTimeout.
+	RevokeLimit time.Duration
 }
 
 // Gateway is the gateway's side of a sign-in (ADR 0096 A6.2, A6.3; issue #1799): it redeems the authorization
@@ -61,8 +64,10 @@ type Gateway struct {
 	keys      *secretstore.RecipientKeyring
 	recipient RecipientSource
 	client    *http.Client
-	disc      Discoverer
-	log       *slog.Logger
+	// revokeLimit bounds a revocation whose call has no deadline.
+	revokeLimit time.Duration
+	disc        Discoverer
+	log         *slog.Logger
 }
 
 var _ signinroute.Backend = (*Gateway)(nil)
@@ -76,7 +81,13 @@ func NewGateway(cfg GatewayConfig) (*Gateway, error) {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
 	c := NewHTTPClient(cfg.Policy, cfg.TLS)
-	return &Gateway{db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c}, log: cfg.Log}, nil
+	if cfg.RevokeLimit <= 0 {
+		cfg.RevokeLimit = signinroute.DefaultRevokeTimeout
+	}
+	return &Gateway{
+		db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c}, log: cfg.Log,
+		revokeLimit: cfg.RevokeLimit,
+	}, nil
 }
 
 // AccessTokenBinding is the AAD binding of the access token of a sign-in: the org, the table, the row and the

@@ -82,6 +82,8 @@ type fakeAS struct {
 	suffix       string
 	revokeStatus int
 	onRevoke     func()
+	// metaDelay holds each answer of the metadata endpoint.
+	metaDelay time.Duration
 }
 
 func newFakeAS() *fakeAS {
@@ -101,10 +103,16 @@ func newFakeAS() *fakeAS {
 	}
 	a.h.mu.Lock()
 	defer a.h.mu.Unlock()
-	a.h.routes["/.well-known/oauth-authorization-server"] = func(w http.ResponseWriter, _ *http.Request) {
+	a.h.routes["/.well-known/oauth-authorization-server"] = func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		b, _ := json.Marshal(a.meta)
+		delay := a.metaDelay
 		a.mu.Unlock()
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(b)
 	}
@@ -374,6 +382,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		flows                  *mcpsignin.Flows
 		fromGateway            *recorder
 		flowCfg                mcpsignin.FlowConfig
+		gwCfg                  mcpsignin.GatewayConfig
 		served                 *sync.WaitGroup
 		apiLogs, gwLogs        *bytes.Buffer
 		people                 principals
@@ -417,10 +426,11 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 				GinkgoWriter.Printf("koinon-api log:\n%s\nkoinon-gateway log:\n%s\n", apiLogs, gwLogs)
 			}
 		})
-		backend, err := mcpsignin.NewGateway(mcpsignin.GatewayConfig{
+		gwCfg = mcpsignin.GatewayConfig{
 			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, Policy: policy, TLS: tlsConfig,
 			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
-		})
+		}
+		backend, err := mcpsignin.NewGateway(gwCfg)
 		Expect(err).NotTo(HaveOccurred())
 		dir := GinkgoT().TempDir()
 		const key = "koinon_test_not-a-real-signin-key-00000000"
@@ -1110,6 +1120,38 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			"the stored tokens by the revocation, and the new tokens by the refresh that could not store them")
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
 	})
+
+	// The revocation does not stop when koinon-api leaves, but it ends at koinon-api's deadline, or at the revoke limit
+	// when the call has none. The gateway then answers that the AS cannot be reached, and deletes nothing.
+	DescribeTable("ends a revocation whose discovery is slow at the limit, and keeps the row for koinon-api to delete",
+		func(ctx SpecContext, limit time.Duration, deadline time.Duration) {
+			id := signedIn(ctx)
+			_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'revoked' WHERE org_id = $1 AND id = $2`, org, id)
+			Expect(err).NotTo(HaveOccurred())
+			as.mu.Lock()
+			as.metaDelay = racescale.D(10 * time.Second)
+			as.mu.Unlock()
+			cfg := gwCfg
+			cfg.RevokeLimit = limit
+			backend, err := mcpsignin.NewGateway(cfg)
+			Expect(err).NotTo(HaveOccurred())
+			cctx := context.Context(ctx)
+			if deadline > 0 {
+				var cancel context.CancelFunc
+				cctx, cancel = context.WithTimeout(ctx, deadline)
+				defer cancel()
+			}
+			began := time.Now()
+			res, err := backend.Revoke(cctx, signinroute.RevokeRequest{OrgID: org.String(), SignInID: id.String()})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Result).To(Equal(signinroute.RevokeUnreachable))
+			Expect(time.Since(began)).To(BeNumerically("<", racescale.D(5*time.Second)), "the revocation ends at the limit, not after the slow AS")
+			Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1 AND id = $2 AND status = 'revoked'`, org, id)).
+				To(Equal(1), "the gateway deletes nothing: koinon-api deletes the row")
+		},
+		Entry("the limit of the gateway, when the call has no deadline", 300*time.Millisecond, time.Duration(0)),
+		Entry("the deadline of koinon-api's call", time.Duration(0), 300*time.Millisecond),
+	)
 
 	It("revokes only a revoked sign-in at the gateway, and refuses a call that names none", func(ctx SpecContext) {
 		id := signedIn(ctx)

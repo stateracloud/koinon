@@ -13636,7 +13636,7 @@
             },
             {
               "name": "RevokeSignIn",
-              "description": "RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its\ntokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the\nauthorization server did not confirm the revocation, the answer holds a warning that names the provider, and\nListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in.",
+              "description": "RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its\ntokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the\nauthorization server did not confirm the revocation, the answer holds a warning that names the provider, and\nListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in\nis deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of\nAIP-135 without allow_missing): a client that retries reads NOT_FOUND as \"the sign-in is gone\".",
               "requestType": "koinon.mcpserver.v1alpha1.RevokeSignInRequest",
               "responseType": "koinon.mcpserver.v1alpha1.RevokeSignInResponse",
               "clientStreaming": false,

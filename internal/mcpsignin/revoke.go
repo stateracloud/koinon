@@ -73,7 +73,14 @@ func (g *Gateway) Revoke(ctx context.Context, in signinroute.RevokeRequest) (sig
 		log.Warn("mcp sign-in: the tokens to revoke do not open with the gateway keys")
 		return result(signinroute.RevokeUnreachable)
 	}
-	ctx = context.WithoutCancel(ctx)
+	// The revocation does not stop when koinon-api leaves the call (it deletes the row in every case), but it ends
+	// at the deadline of that call, or at the revoke limit when the call has none.
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(g.revokeLimit)
+	}
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	defer cancel()
 	meta, err := g.disc.AuthServerMetadata(ctx, row.Issuer)
 	if err != nil {
 		log.Warn("mcp sign-in: the metadata of the authorization server cannot be used for the revocation", "reason", err.Error())
