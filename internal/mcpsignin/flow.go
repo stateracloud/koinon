@@ -558,8 +558,9 @@ type SignIn struct {
 // SignInWait is a server that parked runs wait for a sign-in to (ADR 0096 A3.1).
 type SignInWait struct {
 	ServerID string
-	// Runs is the number of runs that wait, and Since when the first run or hold began to wait.
-	Runs  int32
+	// Runs is the number of parked runs that wait; it does not count the held triggers (Held).
+	Runs int32
+	// Since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger.
 	Since time.Time
 	// Held are the triggers that are held until the sign-in (ADR 0096 A3.2).
 	Held []HeldTrigger

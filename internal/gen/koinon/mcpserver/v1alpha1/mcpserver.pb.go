@@ -3100,8 +3100,10 @@ func (x *SignIn) GetSignerLeft() bool {
 type SignInWait struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	ServerId string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	// runs is the number of runs that wait, and since when the first run or hold began to wait.
-	Runs  int32                  `protobuf:"varint,2,opt,name=runs,proto3" json:"runs,omitempty"`
+	// runs is the number of parked runs that wait. It does not count the held triggers (held_triggers).
+	Runs int32 `protobuf:"varint,2,opt,name=runs,proto3" json:"runs,omitempty"`
+	// since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in
+	// again" item stands for the runs and the held triggers of the server.
 	Since *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
 	// held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first.
 	HeldTriggers  []*HeldTrigger `protobuf:"bytes,4,rep,name=held_triggers,json=heldTriggers,proto3" json:"held_triggers,omitempty"`

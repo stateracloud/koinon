@@ -1566,13 +1566,16 @@ export type SignInWait = Message<"koinon.mcpserver.v1alpha1.SignInWait"> & {
   serverId: string;
 
   /**
-   * runs is the number of runs that wait, and since when the first run or hold began to wait.
+   * runs is the number of parked runs that wait. It does not count the held triggers (held_triggers).
    *
    * @generated from field: int32 runs = 2;
    */
   runs: number;
 
   /**
+   * since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in
+   * again" item stands for the runs and the held triggers of the server.
+   *
    * @generated from field: google.protobuf.Timestamp since = 3;
    */
   since?: Timestamp | undefined;

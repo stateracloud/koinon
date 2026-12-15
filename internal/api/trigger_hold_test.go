@@ -197,6 +197,9 @@ var _ = Describe("a trigger held for an MCP sign-in", func() {
 		Expect(w.GetServerId()).To(Equal(server.String()))
 		Expect(w.GetRuns()).To(BeZero(), "a hold waits without a parked run")
 		Expect(w.GetHeldTriggers()).To(HaveLen(1))
+		var heldAt time.Time
+		Expect(e.pool.QueryRow(ctx, `SELECT held_at FROM trigger_sign_in_holds WHERE org_id = $1`, org).Scan(&heldAt)).To(Succeed())
+		Expect(w.GetSince().AsTime()).To(BeTemporally("==", heldAt), "since is the first wait of a run or a hold")
 		Expect([]any{w.GetHeldTriggers()[0].GetAgentId(), w.GetHeldTriggers()[0].GetTriggerId(), w.GetHeldTriggers()[0].GetSkipped()}).
 			To(Equal([]any{agent.GetId(), "daily-check", int32(1)}))
 

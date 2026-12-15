@@ -3811,8 +3811,8 @@ authorization_required).
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | server_id | 1 | `string` | singular |  |  |
-| runs | 2 | `int32` | singular |  | runs is the number of runs that wait, and since when the first run or hold began to wait. |
-| since | 3 | `google.protobuf.Timestamp` | singular |  |  |
+| runs | 2 | `int32` | singular |  | runs is the number of parked runs that wait. It does not count the held triggers (held_triggers). |
+| since | 3 | `google.protobuf.Timestamp` | singular |  | since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in again" item stands for the runs and the held triggers of the server. |
 | held_triggers | 4 | `koinon.mcpserver.v1alpha1.HeldTrigger` | repeated |  | held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first. |
 
 ### Message SinkCatalog
