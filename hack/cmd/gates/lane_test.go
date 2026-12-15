@@ -22,7 +22,7 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
-// The cases of hack/lane-gates-test.sh run against this form in the parity test. These specs hold what
+// The cases of hack/lane-gates-test.sh run against this form. These specs hold what
 // is hard to write in shell: --wait on a run that answers kill -0 with EPERM, and a run (or its --start
 // supervisor) stopped by a signal.
 

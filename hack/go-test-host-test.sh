@@ -5,14 +5,12 @@
 # the Docker ping and clock check, host-slept detection from `pmset -g log`, the slot lock, and their
 # wiring in a run. Stubs stand in for uname, pmset, docker and caffeinate; no Docker is needed.
 #
-# Parity (ADR 0118, group port #1687): every check runs against the bash form (the functions of
-# hack/go-test-host.sh, and hack/go-test.sh) and the Go form (`gates go-test-host <guard>` and `gates
-# go-test`, hack/cmd/gates). Each call logs its exit code (and its stdout, but for keep-awake's pid);
-# the two logs must agree. GO_TEST_FORMS="bash" or "go" runs one form only (no parity check then).
-# The takeover race needs a kill override inside the bash function, so it runs against bash only; the
-# Go spec "puts back a slot another waiter took over" covers the Go form.
+# Runs the Go tool only (`gates go-test-host <guard>` and `gates go-test`, hack/cmd/gates; the bash form is
+# gone, #1690). The takeover race and "release frees only its own slot" are Go specs now: hack/cmd/gates
+# host_test.go, "puts back a slot another waiter took over during its takeover" and "does not free a slot
+# it does not own".
 #
-# The runs (gt) of each form work in a copy of the module, $top/<form>/repo (the tracked and the
+# The runs (gt) work in a copy of the module, $top/go/repo (the tracked and the
 # untracked, not ignored files): a run writes reports into a package directory and the fixture is a
 # package, so nothing of this test goes into the checkout itself.
 
@@ -23,7 +21,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 top=$(mktemp -d "${TMPDIR:-/tmp}/go-test-host-test.XXXXXX")
-tmp=$top # each form works in $top/<form> (set in its subshell)
+tmp=$top # the run works in $top/go (set in its subshell)
 bg=()
 fixtures=("$top")
 cleanup() {
@@ -34,61 +32,26 @@ trap cleanup EXIT
 fail() { echo "FAIL ($form): $*"; exit 1; }
 form=-
 
-read -ra forms <<<"${GO_TEST_FORMS:-bash go}"
 gates=$top/gates
 go build -o "$gates" ./hack/cmd/gates
 
-# shellcheck source=hack/go-test-host.sh
-source hack/go-test-host.sh
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" >"$bin/$1"; chmod +x "$bin/$1"; }
 
-# guard FN ARG...: one host guard in the form under test. Prints its stdout, returns its exit code and
-# logs both for the parity check.
+# guard FN ARG...: one host guard of the Go tool. Prints its stdout and returns its exit code.
 guard() {
 	local fn=$1 rc=0 out
 	shift
-	if [[ $form == bash ]]; then
-		out=$(
-			case $fn in
-			keep-awake) host_caffeinate_pid= && host_keep_awake "$1" && echo "$host_caffeinate_pid" ;;
-			docker-preflight) host_docker_preflight ;;
-			iso-epoch) host_iso_epoch "$1" ;;
-			slept-between) host_slept_between "$1" "$2" ;;
-			acquire-slot) host_slot_dir= && host_acquire_slot && host_release_slot ;;
-			esac
-		) || rc=$?
-	else
-		out=$("$gates" go-test-host "$fn" "$@") || rc=$?
-	fi
-	# The paths of each form are under $top/<form>: log them without it.
-	local args="$*"
-	args=${args//"$tmp"/TMP}
-	if [[ $fn == keep-awake ]]; then
-		echo "$fn $args rc=$rc pid=${out:+set}" >>"$top/parity.$form"
-	else
-		echo "$fn $args rc=$rc out=$out" >>"$top/parity.$form"
-	fi
+	out=$("$gates" go-test-host "$fn" "$@") || rc=$?
 	[[ -z $out ]] || echo "$out"
 	return "$rc"
 }
 
-# gt ARG...: a go-test run in the form under test, in the form's copy of the module; logs the exit code
-# for the parity check.
-gt() {
-	local rc=0
-	case $form in
-	bash) (cd "$repo" && hack/go-test.sh "$@") || rc=$? ;;
-	go) (cd "$repo" && "$gates" go-test "$@") || rc=$? ;;
-	esac
-	local args="$*"
-	args=${args//"${fxpkg:-no-fixture}"/FIXTURE}
-	echo "go-test $args rc=$rc" >>"$top/parity.$form"
-	return "$rc"
-}
+# gt ARG...: a go-test run in the copy of the module.
+gt() { (cd "$repo" && "$gates" go-test "$@"); }
 
-# make_repo: the form's copy of the module in $repo, with a Ginkgo suite of one spec for the runs that must
-# take a slot (its ./path in $fxpkg). One per form: a serial suite run writes its reports into the package
-# directory, so two forms running at once must not share it.
+# make_repo: the copy of the module in $repo, with a Ginkgo suite of one spec for the runs that must
+# take a slot (its ./path in $fxpkg). A serial suite run writes its reports into the package
+# directory, so the checkout itself stays clean.
 make_repo() {
 	repo=$tmp/repo
 	mkdir -p "$repo"
@@ -100,7 +63,7 @@ make_repo() {
 	fxpkg=./internal/zzhostfixture
 }
 
-# make_stubs: the stubs of one form, in $bin; the files they write are under that form's $tmp.
+# make_stubs: the stubs, in $bin; the files they write are under $tmp.
 make_stubs() {
 	bin=$tmp/bin
 	mkdir -p "$bin"
@@ -224,7 +187,7 @@ checks() {
 	echo "ok ($form): at most N runs hold a slot, a dead owner's slot is reused, release frees it"
 
 	# An owner that is alive but cannot be signalled (EPERM, as in a sandbox; pid 1 is such a process for
-	# a normal user) keeps its slot. (That release frees only its own slot is checked for bash below and by
+	# a normal user) keeps its slot. (That release frees only its own slot is checked by
 	# the Go spec "does not free a slot it does not own": a CLI call is a new process and owns no slot.)
 	slots=$tmp/slots-eperm
 	mkdir -p "$slots/slot.1"
@@ -248,7 +211,6 @@ checks() {
 	[[ $rc == 3 ]] || { echo "$out" | tail -10; fail "a run that slept must exit 3, got $rc"; }
 	grep -q 'go-test verdict: notrun reason="host slept"' <<<"$out" || { echo "$out" | tail -10; fail "no host slept verdict"; }
 	[[ $(<"$tmp/rc") == 3 ]] || fail "KOINON_RC_FILE must hold 3 for a run that slept, has $(<"$tmp/rc")"
-	echo "rc-file host slept: $(<"$tmp/rc")" >>"$top/parity.$form"
 	[[ $(<"$tmp/caff-run.args") =~ ^-i\ -s\ -w\ [0-9]+$ ]] || fail "the run did not hold caffeinate -i -s -w <pid>: $(<"$tmp/caff-run.args")"
 	echo "ok ($form): a run holds caffeinate; a run during which the host slept exits 3 with notrun reason=\"host slept\""
 
@@ -288,96 +250,20 @@ checks() {
 	[[ $rc == 0 ]] || { echo "$out" | tail -10; fail "the run after the slot wait must pass, got $rc"; }
 	! grep -q 'reason="host slept"' <<<"$out" || { echo "$out" | tail -10; fail "a Sleep during the slot wait marked the run"; }
 	[[ -z $(/bin/ls -A "$slots") ]] || fail "the run left its slot behind: $(/bin/ls -A "$slots")"
-	echo "slot-wait slots left: $(/bin/ls -A "$slots" | wc -l | tr -d ' ')" >>"$top/parity.$form"
 	echo "ok ($form): a Suite run waits for a slot, and its sleep window starts after the slot"
 }
 
-# The forms run at the same time, each in its own directory and with its own stubs.
-pids=()
-for form in "${forms[@]}"; do
-	: >"$top/parity.$form"
-	(
-		# shellcheck disable=SC2030 # each form keeps its own list of background processes
-		bg=()
-		trap 'for p in ${bg[@]+"${bg[@]}"}; do kill "$p" 2>/dev/null || true; done' EXIT
-		tmp=$top/$form
-		mkdir -p "$tmp"
-		make_repo
-		make_stubs
-		checks
-	) >"$top/out.$form" 2>&1 &
-	pids+=("$!")
-	# shellcheck disable=SC2031 # the parent's list: the form subshell itself
-	bg+=("$!")
-done
-failed=0
-for i in "${!pids[@]}"; do
-	wait "${pids[$i]}" || failed=1
-	cat "$top/out.${forms[$i]}"
-done
-form=-
-((failed == 0)) || { echo "FAIL: a form failed (above)"; exit 1; }
-tmp=$top/race
+form=go
+tmp=$top/go
 mkdir -p "$tmp"
+make_repo
+make_stubs
+checks
+form=-
 
-# Takeover race (bash form only, see the header): waiter A saw the dead owner's pid, then waiter B took the
-# slot over (new live pid) before A's mv. A must put B's slot back, not delete it. The kill override plays
-# B's takeover once, right after A's check.
-export KOINON_GO_SLOTS=1 KOINON_GO_SLOTS_DIR=$tmp/slots-race KOINON_GO_SLOT_POLL=0.2
-mkdir -p "$KOINON_GO_SLOTS_DIR/slot.1"
-start_live
-echo 999999 >"$KOINON_GO_SLOTS_DIR/slot.1/pid"
-(
-	host_slot_dir=
-	# host_acquire_slot has a local named tmp, so the override keeps its paths in other variables.
-	race_flag=$tmp/race-done
-	race_pid=$live
-	# shellcheck disable=SC2329 # called by host_acquire_slot
-	kill() {
-		if [[ $1 == -0 && ! -e $race_flag ]]; then
-			: >"$race_flag"
-			echo "$race_pid" >"$KOINON_GO_SLOTS_DIR/slot.1/pid"
-			echo "kill: ($2) - No such process" >&2
-			return 1
-		fi
-		builtin kill "$@"
-	}
-	host_acquire_slot 2>/dev/null
-	echo got >"$tmp/got-race"
-) &
-waiter=$!
-bg+=("$waiter")
-sleep 1
-[[ -e $tmp/race-done ]] || fail "race test did not reach the takeover"
-[[ ! -e $tmp/got-race ]] || fail "a waiter took a slot that another waiter had taken over"
-[[ $(<"$KOINON_GO_SLOTS_DIR/slot.1/pid") == "$live" ]] || fail "the taken-over slot was deleted or changed: $(/bin/ls "$KOINON_GO_SLOTS_DIR")"
-[[ -z $(/bin/ls -d "$KOINON_GO_SLOTS_DIR"/*.stale.* 2>/dev/null || true) ]] || fail "a stale dir was left behind"
-kill "$waiter" "$live" 2>/dev/null || true
-# A slot is not freed by a run that does not own it.
-host_slot_dir=$KOINON_GO_SLOTS_DIR/slot.1 host_release_slot
-[[ $(<"$KOINON_GO_SLOTS_DIR/slot.1/pid") == "$live" ]] || fail "release removed a slot owned by another pid"
-unset KOINON_GO_SLOTS KOINON_GO_SLOTS_DIR KOINON_GO_SLOT_POLL
-echo "ok (bash): release frees only its own slot"
-echo "ok (bash): a slot taken over by another waiter during a stale takeover is restored, not deleted"
-
-# Both forms of lane-gates (hack/lane-gates.sh, `gates lane` in hack/cmd/gates/lane.go) classify the Docker
-# and host-slept messages that both forms of go-test print.
-for lg in hack/lane-gates.sh hack/cmd/gates/lane.go; do
-	grep -q "Docker answers but gave no clock" "$lg" || fail "$lg must classify the no-clock message"
-	grep -q "Docker did not answer within" "$lg" || fail "$lg must classify the no-ping message"
-	grep -q 'host slept' "$lg" || fail "$lg does not classify host slept"
-done
-echo "ok: lane-gates classifies the host guard messages"
-
-# Parity: both forms gave the same exit code (and output) on every call.
-tmp=$top
-if [[ -e $tmp/parity.bash && -e $tmp/parity.go ]]; then
-	sort "$tmp/parity.bash" >"$tmp/parity.bash.sorted"
-	sort "$tmp/parity.go" >"$tmp/parity.go.sorted"
-	if ! diff "$tmp/parity.bash.sorted" "$tmp/parity.go.sorted" >"$tmp/parity.diff"; then
-		cat "$tmp/parity.diff"
-		echo "FAIL: the bash and the Go form differ (< bash, > go)"
-		exit 1
-	fi
-	echo "ok: bash and Go agree on $(wc -l <"$tmp/parity.go" | tr -d ' ') calls"
-fi
+# `gates lane` classifies the Docker and host-slept messages that `gates go-test` prints.
+lg=hack/cmd/gates/lane.go
+grep -q "Docker answers but gave no clock" "$lg" || fail "$lg must classify the no-clock message"
+grep -q "Docker did not answer within" "$lg" || fail "$lg must classify the no-ping message"
+grep -q 'host slept' "$lg" || fail "$lg does not classify host slept"
+echo "ok: lane classifies the host guard messages"

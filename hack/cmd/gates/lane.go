@@ -22,13 +22,13 @@ import (
 	"github.com/stateracloud/koinon/hack/internal/pathrules"
 )
 
-// lane: the local gate command (koinon#321), the Go form of hack/lane-gates.sh (ADR 0118 group port,
-// #1689). It runs the CI gates a change touches and blocks until it has a verdict. Same arguments,
+// lane: the local gate command (koinon#321), it replaced the bash form (ADR 0118 group port,
+// #1689; deleted in #1690). It runs the CI gates a change touches and blocks until it has a verdict. Same arguments,
 // environment, test hooks, log directory, verdict lines, --start/--wait files and exit codes; the usage
-// text below holds the contract. hack/lane-gates-test.sh runs against both forms and compares them.
+// text below holds the contract. hack/lane-gates-test.sh runs the cases against this form.
 //
 // The heavy CI jobs come from `changes ci` (hack/cmd/changes over hack/internal/pathrules, built once
-// into the run's directory), not from hack/ci-changes.sh; the gates of preflight from this binary's own
+// into the run's directory), not from the bash change detection (deleted in #1690); the gates of preflight from this binary's own
 // `preflight` subcommand (a copy of the binary in the run's directory, so a cleaned Go build cache does
 // not break a long run). The `lane` lines of the rules (HACK_PATHS_RULES, else hack/paths.rules of the
 // repository root) say which local gate stands for a CI job.
@@ -38,11 +38,11 @@ import (
 // a process group of its own and gets the signal; no later gate starts, no gate line or summary is
 // printed for the stopped run, and the process ends by the same signal. SIGQUIT is ignored.
 //
-// Deliberate differences from the bash form: a run is stopped as above (the bash form's workers print
-// fail lines for the gates a signal ended); --wait reads a run whose pid answers kill -0 with EPERM as
+// Deliberate differences from the deleted bash form: a run is stopped as above (the bash form's workers
+// printed fail lines for the gates a signal ended); --wait reads a run whose pid answers kill -0 with EPERM as
 // alive (a run in another sandbox), not as gone; the --start run writes its exit code also when a signal
 // ends it (128+n, which --wait reports as "exited N before it had a verdict"); preflight is this binary
-// and is not built; the CI jobs come from `changes ci`, built, not from hack/ci-changes.sh.
+// and is not built; the CI jobs come from `changes ci`, built.
 
 const laneUsage = `The local gate command (koinon#321): runs the CI gates a change touches and blocks until it has a
 verdict. Needs only Docker (and kind for the e2e, which is not run here).

@@ -186,7 +186,7 @@ case_ "Q6: cancel-in-progress true on a single-quoted required name fails" 1 'ru
 
 # T1
 case_ "T1: ginkgo flake attempts in a script fail" 1 'rule=T1 verdict=fail' \
-	'printf "go tool ginkgo --flake-attempts=3 ./...\n" >"$r/hack/go-test.sh"'
+	'printf "go tool ginkgo --flake-attempts=3 ./...\n" >"$r/hack/run-tests.sh"'
 case_ "T1: FlakeAttempts in Go code fails" 1 'rule=T1 verdict=fail' \
 	'mkdir -p "$r/internal/x"; printf "var _ = It(\"x\", FlakeAttempts(2), func() {})\n" >"$r/internal/x/x_test.go"'
 case_ "T1: a retry action in a workflow fails" 1 'rule=T1 verdict=fail' \
@@ -216,7 +216,7 @@ case_ "T1: --retries N in a workflow fails" 1 'rule=T1 verdict=fail' \
 case_ "T1: --retries=0 passes" 0 'rule=T1 verdict=pass' \
 	'printf "      - run: pnpm exec playwright test --retries=0\n" >>"$r/.github/workflows/ci.yml"'
 case_ "T1: gotestsum --rerun-fails fails" 1 'rule=T1 verdict=fail' \
-	'printf "gotestsum --rerun-fails=2 ./...\n" >"$r/hack/go-test.sh"'
+	'printf "gotestsum --rerun-fails=2 ./...\n" >"$r/hack/run-tests.sh"'
 case_ "T1: Vitest retry in a config fails" 1 'rule=T1 verdict=fail' \
 	'printf "export default { test: { retry: 2 } }\n" >"$r/web/vitest.config.ts"'
 case_ "T1: react-query retry in web/src passes" 0 'rule=T1 verdict=pass' \
@@ -246,7 +246,7 @@ case_ "T1: FlakeAttempts(1) passes" 0 'rule=T1 verdict=pass' \
 case_ "T1: a Go string and a Go comment that name FlakeAttempts pass" 0 'rule=T1 verdict=pass' \
 	'mkdir -p "$r/internal/x"; printf "var s = \"FlakeAttempts\"\n// FlakeAttempts(3) is banned\n" >"$r/internal/x/x.go"'
 case_ "T1: a shell comment that names --rerun-fails passes" 0 'rule=T1 verdict=pass' \
-	'printf "go test ./... # never use --rerun-fails\n" >"$r/hack/go-test.sh"'
+	'printf "go test ./... # never use --rerun-fails\n" >"$r/hack/run-tests.sh"'
 # T1, scope of the retries key
 case_ "T1: retries in an API client in web/src passes" 0 'rule=T1 verdict=pass' \
 	'mkdir -p "$r/web/src/lib"; printf "export const c = createClient({ retries: 3 })\n" >"$r/web/src/lib/api.ts"'
@@ -273,7 +273,7 @@ case_ "T1: Dockerfile fails" 1 'rule=T1 verdict=fail' \
 	'printf "RUN gotestsum --rerun-fails=2 ./...\n" >"$r/Dockerfile.test"'
 # Git mode: tracked and untracked files
 case_ "T1: git mode sees a tracked file" 1 'rule=T1 verdict=fail' \
-	'printf "gotestsum --rerun-fails=2 ./...\n" >"$r/hack/go-test.sh"; git -C "$r" init -q; git -C "$r" add -A'
+	'printf "gotestsum --rerun-fails=2 ./...\n" >"$r/hack/run-tests.sh"; git -C "$r" init -q; git -C "$r" add -A'
 case_ "T1: git mode sees an untracked file" 1 'rule=T1 verdict=fail' \
 	'git -C "$r" init -q; git -C "$r" add -A; printf "gotestsum --rerun-fails=2 ./...\n" >"$r/hack/new.sh"'
 case_ "T2: git mode sees an expired waiver in an untracked file" 1 'rule=T2 verdict=fail' \
@@ -285,11 +285,11 @@ case_ "T1: ginkgo -flake-attempts 2 in a Makefile fails" 1 'rule=T1 verdict=fail
 case_ "T1: ginkgo -flake-attempts=3 in a workflow fails" 1 'rule=T1 verdict=fail' \
 	'printf "      - run: ginkgo -flake-attempts=3 ./...\n" >>"$r/.github/workflows/ci.yml"'
 case_ "T1: go test -ginkgo.flake-attempts=3 fails" 1 'rule=T1 verdict=fail' \
-	'printf "go test ./... -ginkgo.flake-attempts=3\n" >"$r/hack/go-test.sh"'
+	'printf "go test ./... -ginkgo.flake-attempts=3\n" >"$r/hack/run-tests.sh"'
 case_ "T1: go test --ginkgo.flake-attempts 2 fails" 1 'rule=T1 verdict=fail' \
-	'printf "go test ./... --ginkgo.flake-attempts 2\n" >"$r/hack/go-test.sh"'
+	'printf "go test ./... --ginkgo.flake-attempts 2\n" >"$r/hack/run-tests.sh"'
 case_ "T1: --flake-attempts=1 passes" 0 'rule=T1 verdict=pass' \
-	'printf "go tool ginkgo --flake-attempts=1 ./...\n" >"$r/hack/go-test.sh"'
+	'printf "go tool ginkgo --flake-attempts=1 ./...\n" >"$r/hack/run-tests.sh"'
 case_ "T1: a # inside a quoted string does not hide a retry" 1 'rule=T1 verdict=fail' \
 	'printf "      - run: echo \"step #1\" && npx playwright test --retries 2\n" >>"$r/.github/workflows/ci.yml"'
 case_ "T1: the source of the port holds the patterns as text and is not scanned" 0 'rule=T1 verdict=pass' \

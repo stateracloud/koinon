@@ -75,7 +75,7 @@ Koinon) and `contributor` (changes Koinon).
 ## Checks
 
 - `hack/doc-meta-lint.sh` checks the ADRs, research notes and spikes here. It runs in the `quick
-  checks` job and in `hack/preflight.sh` with the ADR gate. `hack/doc-meta-lint-test.sh` tests it.
+  checks` job and in `go tool gates preflight` with the ADR gate. `hack/doc-meta-lint-test.sh` tests it.
 - In the docs repository, `pnpm build` checks the frontmatter and `hack/notion-sync.mjs --emit`
   checks the tags against this repository's `tags.txt` at main.
 

@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/ci-changes.sh (old issue 563): which CI jobs a change to a path turns on. Every table and
-# derived call also runs `ci` of the Go tool hack/cmd/changes (what ci.yml runs) and fails when the two
-# answers differ, while the local gates still run the bash form. Two parts:
+# Tests `ci` of the Go tool hack/cmd/changes (old issue 563; the bash change detection is gone,
+# #1690): which CI jobs a change to a path turns on, as ci.yml and `gates lane` run it. Two parts:
 #   1. A table of path(s) -> the jobs that must run, a positive and a negative case for every
 #      group, and one row for each input the filters once missed (audit F3-F6).
 #   2. Derived cases: every input the gate scripts really read must turn its job on. The inputs are
@@ -23,31 +22,27 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-changes-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 fails=0 total=0
-script=hack/ci-changes.sh
 go build -o "$tmp/changes" ./hack/cmd/changes
+script=("$tmp/changes" ci)
 
-# The harnesses and chartsmoke suite package directories, computed once (the script's own `go list`);
+# The harnesses and chartsmoke suite package directories, computed once (the tool's own `go list`);
 # the table rows reuse them; rows at the end run the real `go list` path.
-harnesses_dirs=$(bash $script --harnesses-dirs)
-[[ -n $harnesses_dirs ]] || { echo "FAIL: $script --harnesses-dirs printed nothing"; exit 1; }
-chartsmoke_dirs=$(bash $script --chartsmoke-dirs)
-[[ -n $chartsmoke_dirs ]] || { echo "FAIL: $script --chartsmoke-dirs printed nothing"; exit 1; }
+harnesses_dirs=$("${script[@]}" --harnesses-dirs)
+[[ -n $harnesses_dirs ]] || { echo "FAIL: ${script[*]} --harnesses-dirs printed nothing"; exit 1; }
+chartsmoke_dirs=$("${script[@]}" --chartsmoke-dirs)
+[[ -n $chartsmoke_dirs ]] || { echo "FAIL: ${script[*]} --chartsmoke-dirs printed nothing"; exit 1; }
 
-# ci_both [VAR=value...] -- <paths...>: the bash answer (name=value lines); a different answer of the Go
-# tool is written to $tmp/differ, which fails the test at the end.
-ci_both() {
-	local env=() sh go
+# ci_run [VAR=value...] -- <paths...>: the answer of `changes ci --stdin` (name=value lines).
+ci_run() {
+	local env=()
 	while [[ $1 != -- ]]; do env+=("$1"); shift; done
 	shift
-	sh=$(printf '%s\n' "$@" | env "${env[@]}" CI_CHANGES_HARNESSES_DIRS="$harnesses_dirs" CI_CHANGES_CHARTSMOKE_DIRS="$chartsmoke_dirs" bash $script --stdin)
-	go=$(printf '%s\n' "$@" | env "${env[@]}" CI_CHANGES_HARNESSES_DIRS="$harnesses_dirs" CI_CHANGES_CHARTSMOKE_DIRS="$chartsmoke_dirs" "$tmp/changes" ci --stdin)
-	[[ $sh == "$go" ]] || echo "${env[*]} [$*]: bash [${sh//$'\n'/ }] go [${go//$'\n'/ }]" >>"$tmp/differ"
-	printf '%s\n' "$sh"
+	printf '%s\n' "$@" | env "${env[@]}" CI_CHANGES_HARNESSES_DIRS="$harnesses_dirs" CI_CHANGES_CHARTSMOKE_DIRS="$chartsmoke_dirs" "${script[@]}" --stdin
 }
 
 # jobs_for <paths...>: the sorted jobs that turn on, space separated.
 jobs_for() {
-	ci_both -- "$@" | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '
+	ci_run -- "$@" | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' '
 }
 
 # The path-gate jobs of #572 (tidy: go-tidy and go-lint, shell: lint-shell, scripts) and #579 (vuln: go-vuln) and #684 (fuzz) have their own table in
@@ -103,7 +98,6 @@ expect "" hack/ci-changes-test.sh # a change detection test: the `scripts` job r
 expect "" .github/workflows/e2e-kind.yml
 expect "chart" .github/actions/fetch-pinned/action.yml # the chart job fetches promtool with it
 # ...but the scripts the Go jobs run, a non-script file of hack/ and an unknown path do.
-expect "go" hack/go-test.sh
 expect "go" hack/golangci-lint.sh
 expect "go" hack/zzz-unknown.txt
 expect "go" some-new-top-level-file
@@ -185,23 +179,21 @@ expect "$all" Makefile
 expect "$all" go.mod
 expect "$all" go.sum
 expect "$all" .github/workflows/ci.yml
-expect "$all" hack/ci-changes.sh
 expect "$all" hack/cmd/changes/main.go
 expect "$all" hack/internal/pathrules/pathrules.go
 expect "$all" hack/paths.rules
-expect "$all" hack/paths-lib.sh
 # CI_CHANGES_IGNORE_PLUMBING=1 (hack/pr-merge.sh --admin) drops the CI-plumbing rule but keeps the build inputs.
 expect_ignoring() { # <want harnesses value> <paths...>
 	local want=$1 got
 	shift
-	got=$(ci_both CI_CHANGES_IGNORE_PLUMBING=1 -- "$@" | sed -n 's/^harnesses=//p')
+	got=$(ci_run CI_CHANGES_IGNORE_PLUMBING=1 -- "$@" | sed -n 's/^harnesses=//p')
 	total=$((total + 1))
 	if [[ $got != "$want" ]]; then
 		echo "FAIL: ignoring plumbing, harnesses for [$*]: want $want, got $got"
 		fails=$((fails + 1))
 	fi
 }
-for f in .github/workflows/ci.yml hack/ci-changes.sh hack/cmd/changes/main.go hack/paths.rules hack/paths-lib.sh; do
+for f in .github/workflows/ci.yml hack/cmd/changes/main.go hack/paths.rules hack/internal/pathrules/pathrules.go; do
 	expect_ignoring false "$f"
 done
 expect_ignoring false .github/workflows/ci.yml .github/CODEOWNERS
@@ -271,22 +263,22 @@ expect_gates "fuzz shell scripts" hack/go-fuzz.sh
 # Read the script's output fully before grepping: harnesses and chartsmoke are not the last jobs, so `grep -q` in
 # a pipefail pipeline would SIGPIPE the script mid-write and look like a miss.
 total=$((total + 4))
-out=$(printf 'internal/execution/run.go\n' | bash $script --stdin) || true
+out=$(printf 'internal/execution/run.go\n' | "${script[@]}" --stdin) || true
 if ! grep -qx 'harnesses=true' <<<"$out"; then
 	echo "FAIL: go list path: internal/execution/run.go does not turn on harnesses"
 	fails=$((fails + 1))
 fi
-out=$(printf 'internal/zzz-not-imported/x.go\n' | bash $script --stdin) || true
+out=$(printf 'internal/zzz-not-imported/x.go\n' | "${script[@]}" --stdin) || true
 if grep -qx 'harnesses=true' <<<"$out"; then
 	echo "FAIL: go list path: an unrelated package turns on harnesses"
 	fails=$((fails + 1))
 fi
-out=$(printf 'internal/preflight/preflight.go\n' | bash $script --stdin) || true
+out=$(printf 'internal/preflight/preflight.go\n' | "${script[@]}" --stdin) || true
 if ! grep -qx 'chartsmoke=true' <<<"$out"; then
 	echo "FAIL: go list path: internal/preflight/preflight.go does not turn on chartsmoke"
 	fails=$((fails + 1))
 fi
-out=$(printf 'internal/zzz-not-imported/x.go\n' | bash $script --stdin) || true
+out=$(printf 'internal/zzz-not-imported/x.go\n' | "${script[@]}" --stdin) || true
 if grep -qx 'chartsmoke=true' <<<"$out"; then
 	echo "FAIL: go list path: an unrelated package turns on chartsmoke"
 	fails=$((fails + 1))
@@ -392,7 +384,7 @@ for p in "${chart_inputs[@]}"; do
 done
 
 # harnesses, independent of the script: a real `go list` of the suite (import paths, not .Dir, so
-# no path stripping is shared with ci-changes.sh). The packages the audit named, and the suite
+# no path stripping is shared with the tool). The packages the audit named, and the suite
 # itself, must be in it; then each package directory (and a file below it) must turn harnesses on.
 mod=$(go list -m)
 real_dirs=$(GOOS=linux go list -deps -test -f '{{.ImportPath}}' ./test/harnesses/... | awk '{print $1}' | grep -F "$mod/" | grep -v '\.test$' | sed -e "s#^$mod/##" -e 's#_test$##' | sort -u) # test/harnesses_test is the external test package of test/harnesses
@@ -410,7 +402,7 @@ while IFS= read -r d; do
 done <<<"$real_dirs"
 # Fail closed: a dirs list without test/harnesses (a path strip that found nothing) turns harnesses on.
 total=$((total + 1))
-out=$(printf 'internal/zzz-not-imported/x.go\n' | CI_CHANGES_HARNESSES_DIRS=$'internal/execution\ninternal/prices' CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash $script --stdin) || true
+out=$(printf 'internal/zzz-not-imported/x.go\n' | CI_CHANGES_HARNESSES_DIRS=$'internal/execution\ninternal/prices' CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs "${script[@]}" --stdin) || true
 if ! grep -qx 'harnesses=true' <<<"$out"; then
 	echo "FAIL: a dirs list without test/harnesses must fail closed (harnesses=true)"
 	fails=$((fails + 1))
@@ -440,7 +432,7 @@ for p in charts/koinon/values.yaml hack/versions.env test/chartsmoke/smoke_test.
 done
 # Fail closed: a dirs list without test/chartsmoke turns chartsmoke on.
 total=$((total + 1))
-out=$(printf 'internal/zzz-not-imported/x.go\n' | CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$'cmd/koinon-api\ninternal/preflight' bash $script --stdin) || true
+out=$(printf 'internal/zzz-not-imported/x.go\n' | CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$'cmd/koinon-api\ninternal/preflight' "${script[@]}" --stdin) || true
 if ! grep -qx 'chartsmoke=true' <<<"$out"; then
 	echo "FAIL: a dirs list without test/chartsmoke must fail closed (chartsmoke=true)"
 	fails=$((fails + 1))
@@ -448,9 +440,9 @@ fi
 
 # An empty change list is not "nothing changed": it runs everything (fail closed).
 total=$((total + 1))
-all=$(bash $script | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' ')
+all=$("${script[@]}" | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' ')
 [[ -n $all ]] || { echo "FAIL: no-argument run printed no jobs"; exit 1; }
-if [[ $(printf '' | CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash $script --stdin | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' ') != "$all" ]]; then
+if [[ $(printf '' | CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs "${script[@]}" --stdin | sed -n 's/^\(.*\)=true$/\1/p' | sort | tr '\n' ' ') != "$all" ]]; then
 	echo "FAIL: an empty change list must turn every job on"
 	fails=$((fails + 1))
 fi
@@ -461,12 +453,12 @@ total=$((total + 1))
 	cd "$tmp"
 	git init -q -b main .
 	git config user.email t@example.invalid && git config user.name t
-	mkdir charts docs hack # the script cds to its own checkout: give the scratch repo a copy
-	cp "$OLDPWD/hack/ci-changes.sh" "$OLDPWD/hack/paths-lib.sh" "$OLDPWD/hack/paths.rules" hack/
+	mkdir charts docs hack # the tool reads the rules of --root: give the scratch repo a copy
+	cp "$OLDPWD/hack/paths.rules" hack/
 	echo a >charts/a.yaml && echo b >docs/b.md
 	git add -A && git commit -q -m base
 	git mv charts/a.yaml docs/a.yaml && git commit -q -m rename
-	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash hack/ci-changes.sh HEAD~1
+	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs "$tmp/changes" --root . ci HEAD~1
 ) >"$tmp/rename.out" 2>&1 || true
 if ! grep -qx 'chart=true' "$tmp/rename.out"; then
 	echo "FAIL: renaming charts/a.yaml to docs/ must turn chart on: $(tr '\n' ' ' <"$tmp/rename.out")"
@@ -478,18 +470,10 @@ total=$((total + 1))
 (
 	cd "$tmp"
 	echo c >charts/é.yaml && git add -A && git commit -q -m non-ascii
-	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs bash hack/ci-changes.sh HEAD~1
+	CI_CHANGES_HARNESSES_DIRS=$harnesses_dirs CI_CHANGES_CHARTSMOKE_DIRS=$chartsmoke_dirs "$tmp/changes" --root . ci HEAD~1
 ) >"$tmp/nonascii.out" 2>&1 || true
 if ! grep -qx 'chart=true' "$tmp/nonascii.out"; then
 	echo "FAIL: adding charts/é.yaml must turn chart on: $(tr '\n' ' ' <"$tmp/nonascii.out")"
-	fails=$((fails + 1))
-fi
-
-# The Go tool gave the same answer on every call above.
-total=$((total + 1))
-if [[ -s $tmp/differ ]]; then
-	echo "FAIL: changes ci and hack/ci-changes.sh differ:"
-	sed 's/^/    /' "$tmp/differ"
 	fails=$((fails + 1))
 fi
 

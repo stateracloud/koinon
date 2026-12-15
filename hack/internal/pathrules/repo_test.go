@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package pathrules
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+// The checks of the old hack/paths-test.sh sections 2, 3, 3b and 3c and its `vuln` and `fuzz` rule cases
+// (#1690): the rules file of this repository against ci.yml, the Makefile and the scripts it names. Section 1
+// (a bad rules file is an error) is the "rejects a bad file" table in pathrules_test.go; section 4 (example
+// change sets) is hack/cmd/changes/repo_test.go.
+var _ = Describe("the rules file of this repository", func() {
+	var (
+		r  *Rules
+		ci string // .github/workflows/ci.yml
+	)
+
+	BeforeEach(func() {
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(filepath.Join(wd, "..", "..", ".."))).To(Succeed()) // the repository root: ScriptRefs and the input checks read paths from it
+		DeferCleanup(os.Chdir, wd)
+		r, err = Load("hack/paths.rules")
+		Expect(err).NotTo(HaveOccurred())
+		b, err := os.ReadFile(".github/workflows/ci.yml")
+		Expect(err).NotTo(HaveOccurred())
+		ci = string(b)
+	})
+
+	// section returns the lines of ci.yml from the line that starts with from up to the next job header.
+	section := func(from string) string {
+		jobHeader := regexp.MustCompile(`^  [a-z][a-z-]*:$`)
+		var out []string
+		in := false
+		for _, l := range strings.Split(ci, "\n") {
+			if !in && strings.HasPrefix(l, from) {
+				in = true
+			} else if in && jobHeader.MatchString(l) {
+				break
+			}
+			if in {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+
+	// Section 2.
+	Describe("the jobs", func() {
+		It("are the path outputs of the changes job of ci.yml", func() {
+			out := regexp.MustCompile(`(?m)^      ([a-z]+): \$\{\{ steps\.paths\.outputs\.([a-z]+) \}\}$`)
+			var have []string
+			for _, m := range out.FindAllStringSubmatch(section("  changes:"), -1) {
+				if m[1] == m[2] {
+					have = append(have, m[1])
+				}
+			}
+			want := r.Jobs()
+			sort.Strings(have)
+			sort.Strings(want)
+			Expect(have).To(Equal(want), "jobs in hack/paths.rules against the paths outputs of ci.yml")
+		})
+
+		It("each have a lane line (`gates lane` would report it as not run)", func() {
+			for _, j := range r.Jobs() {
+				Expect(r.Raw("lane", j)).NotTo(BeEmpty(), "job %s has no lane line", j)
+			}
+		})
+	})
+
+	// Section 3.
+	Describe("the script steps of ci.yml", func() {
+		listed := func() (checks, skips []string) {
+			for _, c := range r.ScriptChecks() {
+				checks = append(checks, strings.Fields(c.Command)[0])
+			}
+			for _, l := range r.Raw("script-skip", "-") {
+				if f := strings.Fields(l); len(f) > 0 {
+					skips = append(skips, f[0])
+				}
+			}
+			return checks, skips
+		}
+
+		It("are each a script-check or a script-skip line", func() {
+			checks, skips := listed()
+			in := map[string]bool{}
+			for _, s := range append(append([]string{}, checks...), skips...) {
+				in[s] = true
+			}
+			runStep := regexp.MustCompile(`(?m)^ +(?:- )?run: (hack/[A-Za-z0-9_./-]+)(?: [^$"\n]*)?$`)
+			blockLine := regexp.MustCompile(`(?m)^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)(?: .*)?$`) // also the lines of a `run: |` block
+			steps := map[string]bool{}
+			for _, sec := range []string{section("  quick-checks:"), section("  scripts:")} {
+				for _, m := range runStep.FindAllStringSubmatch(sec, -1) {
+					steps[m[1]] = true
+				}
+				for _, m := range blockLine.FindAllStringSubmatch(sec, -1) {
+					steps[m[1]] = true
+				}
+			}
+			Expect(len(steps)).To(BeNumerically(">=", 30), "the parser found too few script steps in ci.yml (it is stale)")
+			for st := range steps {
+				Expect(in).To(HaveKey(st), "ci.yml runs %s; add it to hack/paths.rules as script-check or script-skip", st)
+			}
+		})
+
+		It("every listed script is an executable file", func() {
+			checks, skips := listed()
+			for _, c := range append(checks, skips...) {
+				if c == "go" { // `go tool <name>` (a ported check, ADR 0118): the tool is in go.mod and `go tool` checks it
+					continue
+				}
+				st, err := os.Stat(c)
+				Expect(err).NotTo(HaveOccurred(), "script-check/script-skip names %s", c)
+				Expect(st.Mode().IsRegular() && st.Mode()&0o111 != 0).To(BeTrue(), "%s is not an executable file", c)
+			}
+		})
+
+		It("is in the checks or in the skips, not both", func() {
+			checks, skips := listed()
+			for _, s := range skips {
+				Expect(checks).NotTo(ContainElement(s), "%s is in both script-check and script-skip", s)
+			}
+		})
+	})
+
+	// Section 3b.
+	Describe("each script-check line", func() {
+		It("names its inputs (#990): the local gate runs a line only when one of them changed", func() {
+			for _, c := range r.ScriptChecks() {
+				Expect(c.Inputs).NotTo(BeElementOf("-", ""), "script-check line has no inputs= annotation: %s", c.Command)
+			}
+		})
+
+		It("names inputs that exist, its own script among them, and every repository path its script names", func() {
+			for _, c := range r.ScriptChecks() {
+				if c.Inputs == "guard" {
+					continue
+				}
+				f := strings.Fields(c.Command)
+				sc := f[0]
+				for _, i := range strings.Split(c.Inputs, ",") {
+					_, err := os.Stat(i)
+					Expect(err).NotTo(HaveOccurred(), "script-check %s: input %s does not exist", sc, i)
+				}
+				if sc == "go" && len(f) >= 3 && f[1] == "tool" { // no script of its own, none to read for names: the source of the tool is the input
+					Expect(InputsHit(c.Inputs, "hack/cmd/"+f[2]+"/x.go")).To(BeTrue(), "script-check go tool %s: hack/cmd/%s/ is not among its inputs", f[2], f[2])
+					continue
+				}
+				Expect(InputsHit(c.Inputs, sc)).To(BeTrue(), "script-check %s: its own script is not among its inputs", sc)
+				// Tripwire: a repository path the script names (a file it sources or reads) must be an input, or a
+				// change to it would not select the check. Names built from variables are invisible here: add them by hand.
+				refs, err := ScriptRefs(sc)
+				Expect(err).NotTo(HaveOccurred())
+				for _, ref := range refs {
+					Expect(InputsHit(c.Inputs, ref)).To(BeTrue(), "script-check %s names %s, which is not in its inputs (add it, or mark the line inputs=guard)", sc, ref)
+				}
+			}
+		})
+
+		It("is selected by a change of the preflight code, through a line that is not a guard (a change that selects nothing is a green gate with no check behind it)", func() {
+			n := 0
+			for _, c := range r.ScriptChecks() {
+				if c.Inputs != "guard" && InputsHit(c.Inputs, "hack/cmd/gates/preflight.go") {
+					n++
+				}
+			}
+			Expect(n).To(BeNumerically(">=", 1))
+		})
+
+		It("selects the paths rules test (hack/paths-rules-test.sh, the old paths-test.sh) for a change of any hack script, of ci.yml, the Makefile and docs/dev/ci.md", func() {
+			for _, changed := range []string{"hack/board.sh", ".github/workflows/ci.yml", "Makefile", "docs/dev/ci.md", "hack/paths.rules", "hack/internal/pathrules/pathrules.go", "hack/cmd/changes/ci.go"} {
+				hit := false
+				for _, c := range r.ScriptChecks() {
+					if strings.HasPrefix(c.Command, "hack/paths-rules-test.sh") && InputsHit(c.Inputs, changed) {
+						hit = true
+					}
+				}
+				Expect(hit).To(BeTrue(), "a change to %s does not select hack/paths-rules-test.sh", changed)
+			}
+		})
+
+		It("selects the agentsmd lint for a docs-only change, and ci.yml runs it in the always-on quick checks job (issue 1045)", func() {
+			var line string
+			for _, c := range r.ScriptChecks() {
+				if strings.HasPrefix(c.Command, "hack/agentsmd-lint.sh") {
+					line = c.Inputs
+				}
+			}
+			Expect(line).NotTo(BeEmpty())
+			Expect(InputsHit(line, "docs/maintainers/agent-workflow.md")).To(BeTrue(), "inputs=%s", line)
+			Expect(section("  quick-checks:")).To(ContainSubstring("run: hack/agentsmd-lint.sh"))
+		})
+	})
+
+	// Section 3c.
+	Describe("the harness timeout (#990, #980)", func() {
+		It("is one value: the Makefile target has -timeout 30m and ci.yml runs that target", func() {
+			b, err := os.ReadFile("Makefile")
+			Expect(err).NotTo(HaveOccurred())
+			target := regexp.MustCompile(`(?s)\nharness-suite:.*?\n\n`).FindString(string(b))
+			Expect(target).To(MatchRegexp(`-timeout 30m`), "Makefile harness-suite has no -timeout 30m (Go's default is 10m; #980)")
+			Expect(section("  harnesses:")).To(MatchRegexp(`make (harness-suite|test-harnesses)`),
+				"the ci.yml harnesses job must run make harness-suite (or make test-harnesses), so the Makefile's -timeout 30m applies in CI (#990)")
+		})
+	})
+
+	// The `vuln` rule itself (`everything` turns every job on for go.mod and go.sum, so the changes-level tests
+	// cannot see a narrowed rule) and the `fuzz` rule (#684).
+	DescribeTable("the vuln and fuzz rules",
+		func(job, path string, want bool) {
+			Expect(r.Triggers(job, path)).To(Equal(want), "%s rule for %s", job, path)
+		},
+		Entry("vuln: go.mod", "vuln", "go.mod", true),
+		Entry("vuln: go.sum", "vuln", "go.sum", true),
+		Entry("vuln: the script", "vuln", "hack/govulncheck.sh", true),
+		Entry("vuln: the nightly workflow", "vuln", ".github/workflows/govulncheck.yml", true),
+		Entry("vuln: the tool pins", "vuln", "hack/versions.env", true),
+		Entry("vuln: a nested go.mod is deliberately not scanned", "vuln", "internal/foo/go.mod", false),
+		Entry("vuln: a nested go.sum", "vuln", "docs/go.sum", false),
+		Entry("vuln: a Go file", "vuln", "internal/x.go", false),
+		Entry("vuln: the script's test", "vuln", "hack/govulncheck-test.sh", false),
+		Entry("fuzz: a fuzzed package", "fuzz", "internal/leakguard/taint.go", true),
+		Entry("fuzz: a test of a fuzzed package", "fuzz", "internal/mcpsanitize/mcpsanitize_test.go", true),
+		Entry("fuzz: the scrub package", "fuzz", "internal/tracing/scrub/jsonscrub.go", true),
+		Entry("fuzz: the script", "fuzz", "hack/go-fuzz.sh", true),
+		Entry("fuzz: a package that is not fuzzed", "fuzz", "internal/mcpguard/result.go", false),
+		Entry("fuzz: the parent of a fuzzed package", "fuzz", "internal/tracing/tracing.go", false),
+		Entry("fuzz: a package whose name starts like a fuzzed one", "fuzz", "internal/leakguardx/a.go", false),
+		Entry("fuzz: the script's test", "fuzz", "hack/go-fuzz-test.sh", false),
+	)
+})

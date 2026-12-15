@@ -53,10 +53,7 @@ want_tool "make breaking" breaking --against '.git#branch=main'
 
 # 3. The preflight gate `proto` and `make generate` (hack/generate.sh): no bare buf call, they go through hack/buf.sh.
 bare='(^|[[:space:];&|])buf (lint|breaking|generate|build|format|dep|export|convert|config|push|curl|registry|--)'
-! grep -nE "^[^#]*$bare" hack/preflight.sh || fail "hack/preflight.sh calls a bare buf"
-grep -q 'hack/buf.sh lint' hack/preflight.sh || fail "preflight gate proto does not run hack/buf.sh lint"
-grep -q 'hack/buf.sh breaking' hack/preflight.sh || fail "preflight gate proto does not run hack/buf.sh breaking"
-# The Go form (`gates preflight`, #1688): no command named "buf"; the gate runs hack/buf.sh lint and breaking.
+# `gates preflight` (#1688): no command named "buf"; the gate runs hack/buf.sh lint and breaking.
 gopf=hack/cmd/gates/preflight.go
 ! grep -nE '^[^/]*"buf"' "$gopf" || fail "$gopf runs a bare buf"
 grep -q '"hack/buf.sh", "lint"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh lint"
