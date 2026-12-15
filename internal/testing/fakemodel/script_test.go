@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -313,6 +314,28 @@ turns:
 				Expect(resp.StatusCode).To(Equal(http.StatusBadRequest), "a failed command leaves no turn that matches")
 				_ = resp.Body.Close()
 			}
+		})
+
+		It("quotes the last line of a tool result that starts with quoteLine after the text, so a diagnosis carries the error", func(ctx SpecContext) {
+			_, ts := start(fakemodel.Script{Model: "m", Turns: []fakemodel.Turn{
+				{When: fakemodel.When{ToolResult: "bash"}, Text: "Diagnosis: it failed.", QuoteLine: "tool-error: "},
+				{Text: "first"},
+			}})
+			after := func(result string) string {
+				var c oaCompletion
+				decode(post(ctx, ts.URL+"/v1/chat/completions", map[string]any{"model": "m", "messages": []map[string]any{
+					userMsg("hi"),
+					{"role": "assistant", "content": nil, "tool_calls": []map[string]any{{
+						"id": "call_1", "type": "function", "function": map[string]any{"name": "bash", "arguments": "{}"},
+					}}},
+					{"role": "tool", "tool_call_id": "call_1", "content": result},
+				}}), &c)
+				return *c.Choices[0].Message.Content
+			}
+			Expect(after("tool-error: exit=1 first\nnoise\ntool-error: exit=2 last\nmore noise\n")).
+				To(Equal("Diagnosis: it failed. tool-error: exit=2 last"))
+			Expect(after("no such line\n")).To(Equal("Diagnosis: it failed."), "no line: the text alone")
+			Expect(after("tool-error: "+strings.Repeat("x", 500))).To(HaveLen(len("Diagnosis: it failed. ")+200), "the quote is cut")
 		})
 	})
 })

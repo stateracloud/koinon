@@ -250,6 +250,11 @@ message Agent {
   // "full" (the default: tools/list gives every tool the agent may call) or "progressive" (tools/list
   // gives only search_tools and call_tool).
   string tool_surface = 35;
+  // Whether Koinon's egress controls do not protect the agent (ADR 0113 decision 6, ADR 0129 decision 9):
+  // its effective level is unrestricted (the level is "unrestricted" and the platform enabled it), or an active
+  // "*" entry of its environment is in effect. The agent can then send data to any host. Output only: the
+  // server computes it on each read.
+  bool unrestricted_network = 36;
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.
@@ -646,6 +651,8 @@ message AgentSummary {
   // The inbox items of the caller for this agent: approvals the caller may decide, questions the
   // caller may answer, the caller's tasks that wait on input, and an unhealthy agent for an admin.
   int32 waiting_on_you = 18;
+  // Whether Koinon's egress controls do not protect the agent: Agent.unrestricted_network.
+  bool unrestricted_network = 19;
 }
 
 // SetAgentPlacementRequest sets both values; an empty team and an unset reports_to clear them.

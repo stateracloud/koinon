@@ -15,7 +15,7 @@ import { CostSchema, RunSchema, RunService, RunState } from '@/gen/koinon/run/v1
 import { ActorKind, TaskEventSchema, TaskSchema, TaskService, TaskState, type AppendMessageRequest } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string; proposedFetchHosts?: string[]; approvedFetchHosts?: string[]; runs?: { id: string; taskId: string; state: RunState }[] } = {}) {
+function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; resumeFails?: boolean; restarting?: number; scopes?: boolean; archived?: boolean; waitCause?: string; waitClears?: boolean; waitAppears?: boolean; unrestrictedNetwork?: boolean; tab?: string; tasks?: { id: string; title: string; agentId: string; state: TaskState; usd?: string }[]; instructions?: string; proposedFetchHosts?: string[]; approvedFetchHosts?: string[]; runs?: { id: string; taskId: string; state: RunState }[] } = {}) {
   const appends: AppendMessageRequest[] = []
   const resumes: ResumeAgentRequest[] = []
   const archives: { agentId: string }[] = []
@@ -59,6 +59,7 @@ function setup(opts: { role?: OrgRole; unhealthy?: boolean; draft?: boolean; res
       unhealthyReason: unhealthyAt ? 'its sandbox was recreated three times in a row' : '',
       proposedFetchHosts: opts.proposedFetchHosts ?? [],
       approvedFetchHosts: opts.approvedFetchHosts ?? [],
+      unrestrictedNetwork: opts.unrestrictedNetwork ?? false,
     })
   const runLimitsView = () => ({
     agentId: 'a-1',
@@ -208,6 +209,26 @@ describe('AgentPage sandbox wait', () => {
     setup({ waitCause: 'a_cause_of_a_newer_server' })
     await screen.findByText('Repo helper')
     expect(screen.queryByText(/Waiting for a free worker/)).not.toBeInTheDocument()
+  })
+})
+
+// The page shows the server's flag unrestrictedNetwork as it comes. Which agents the server marks (the unrestricted
+// level that the platform enabled, or an active * in effect) is specified in internal/agentenv/spec_test.go ("an agent
+// outside the egress controls") and internal/api/agent_environment_test.go ("an agent marked as outside the egress
+// controls").
+describe('AgentPage unrestricted network', () => {
+  it('shows the Unrestricted network badge with its warning when the server flags the agent as unrestrictedNetwork', async () => {
+    setup({ unrestrictedNetwork: true })
+    const badge = await screen.findByText('Unrestricted network')
+    expect(badge.closest('[data-tone]')).toHaveAttribute('data-tone', 'attention')
+    await userEvent.hover(badge)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent("Koinon's egress controls do not protect this agent")
+  })
+
+  it('shows no badge when the server does not flag the agent', async () => {
+    setup({ unrestrictedNetwork: false })
+    expect(await screen.findByRole('heading', { name: 'Repo helper' })).toBeInTheDocument()
+    expect(screen.queryByText('Unrestricted network')).not.toBeInTheDocument()
   })
 })
 

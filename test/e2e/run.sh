@@ -259,6 +259,12 @@ digest=$(OUT="$OUT" CLUSTER="$CLUSTER" "$here/kind/substrate.sh" harness | tail 
 # what it deploys. The suite starts its containers with its own entrypoint and needs no cluster.
 step "Substrate: harness contract suite against the overlay image ($IMAGE_REPO/sandbox-substrate:e2e)"
 (cd "$root" && KOINON_HARNESS_IMAGE_OPENCODE="$IMAGE_REPO/sandbox-substrate:e2e" make harness-suite)
+# The actors of this run get the overlay with the e2e package clients on top (pip, uv and curl; #1748), so the agent
+# environment story runs the real clients through the gateway. The contract suite above ran on the overlay alone: the
+# clients are a test layer, never part of a harness image.
+step "e2e package clients on the overlay (kind/images.sh clients)"
+digest=$(CLUSTER="$CLUSTER" "$here/kind/images.sh" clients "$IMAGE_REPO/sandbox-substrate:e2e" | tail -n1)
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the e2e client layer (got '$digest')" >&2; exit 1; }
 # The CIDR of the docker network "kind" (the kind registry's range): the image cache needs an egress rule for it. The network
 # exists only after kind/up.sh, so the values file is written again here with the range filled in.
 KIND_CIDR=$(docker network inspect kind --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/' | head -n1 || true)
@@ -278,7 +284,7 @@ for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e
 done
 step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
 "${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
-done_step "Substrate: harness overlay pushed, koinon-api substrate install --platform kind (gvisor)"
+done_step "Substrate: harness overlay and its e2e client layer pushed, koinon-api substrate install --platform kind (gvisor)"
 
 step "fakes ($FAKES)"
 # The fake MCP server serves HTTPS (ADR 0120: a credential goes only over HTTPS). One throw-away CA and

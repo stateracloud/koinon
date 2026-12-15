@@ -604,7 +604,7 @@ func (q *Queries) ListAgentActivationsAllOrgs(ctx context.Context) ([]ListAgentA
 
 const listAgentSummaries = `-- name: ListAgentSummaries :many
 SELECT a.id, a.display_name, a.status, a.harness, a.model AS model_setting, a.team, a.created_at,
-       a.unhealthy_at, a.reports_to_agent_id, pa.display_name AS reports_to_agent_name,
+       a.unhealthy_at, a.environment_level, a.reports_to_agent_id, pa.display_name AS reports_to_agent_name,
        ru.id AS reports_to_user_id, ru.display_name AS reports_to_user_name,
        lv.config AS latest_config, av.config AS active_config, coalesce(ab.daily_limit::text, '')::text AS own_daily_limit,
        coalesce(lr.state::text, '')::text AS last_run_state, lr.at AS last_run_at,
@@ -706,6 +706,7 @@ type ListAgentSummariesRow struct {
 	Team                 string
 	CreatedAt            pgtype.Timestamptz
 	UnhealthyAt          pgtype.Timestamptz
+	EnvironmentLevel     string
 	ReportsToAgentID     pgtype.UUID
 	ReportsToAgentName   pgtype.Text
 	ReportsToUserID      pgtype.UUID
@@ -756,6 +757,7 @@ func (q *Queries) ListAgentSummaries(ctx context.Context, arg ListAgentSummaries
 			&i.Team,
 			&i.CreatedAt,
 			&i.UnhealthyAt,
+			&i.EnvironmentLevel,
 			&i.ReportsToAgentID,
 			&i.ReportsToAgentName,
 			&i.ReportsToUserID,

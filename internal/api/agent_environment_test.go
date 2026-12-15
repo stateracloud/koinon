@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/apiassembly"
 	"github.com/stateracloud/koinon/internal/db/store"
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 )
@@ -115,5 +116,72 @@ var _ = Describe("the agent environment RPCs", func() {
 		Expect(hosts(res.GetEnvironment())).To(ConsistOf("docs.example.org"))
 		_, err = owner.agents.DecideAgentEnvironmentEntry(ctx, &agentv1alpha1.DecideAgentEnvironmentEntryRequest{OrgId: org, AgentId: agent.GetId(), EntryId: pending, Approve: true})
 		Expect(codeOf(err)).To(Equal(connect.CodeFailedPrecondition), "an entry that is no longer pending")
+	})
+})
+
+// The badge of an agent that Koinon's egress controls do not protect (ADR 0113 decision 6, ADR 0129 decision 9):
+// the server marks it on GetAgent, ListAgents and ListAgentSummaries.
+var _ = Describe("an agent marked as outside the egress controls", func() {
+	var (
+		e     *env
+		org   string
+		owner *client
+	)
+	BeforeEach(func(ctx SpecContext) {
+		e = newEnv(ctx, envOptions{settings: func(s *apiassembly.Settings) { s.AgentEnvironment.UnrestrictedEnabled = true }})
+		org, owner = e.newTeamOrg(ctx)
+	})
+	// marked reads the mark of one agent from each of the three reads.
+	marked := func(ctx SpecContext, id string) []bool {
+		got, err := owner.agents.GetAgent(ctx, &agentv1alpha1.GetAgentRequest{OrgId: org, AgentId: id})
+		Expect(err).NotTo(HaveOccurred())
+		out := []bool{got.GetAgent().GetUnrestrictedNetwork()}
+		list, err := owner.agents.ListAgents(ctx, &agentv1alpha1.ListAgentsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		for _, a := range list.GetAgents() {
+			if a.GetId() == id {
+				out = append(out, a.GetUnrestrictedNetwork())
+			}
+		}
+		sums, err := owner.agents.ListAgentSummaries(ctx, &agentv1alpha1.ListAgentSummariesRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		for _, a := range sums.GetAgents() {
+			if a.GetAgentId() == id {
+				out = append(out, a.GetUnrestrictedNetwork())
+			}
+		}
+		Expect(out).To(HaveLen(3))
+		return out
+	}
+	agentWith := func(ctx SpecContext, req *agentv1alpha1.SetAgentEnvironmentRequest) string {
+		a := owner.activeAgent(ctx, org)
+		req.OrgId, req.AgentId = org, a.GetId()
+		_, err := owner.agents.SetAgentEnvironment(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		return a.GetId()
+	}
+
+	It("marks an agent at the unrestricted level that the platform enabled", func(ctx SpecContext) {
+		id := agentWith(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{Level: "unrestricted"})
+		Expect(marked(ctx, id)).To(Equal([]bool{true, true, true}))
+	})
+
+	It("marks a custom agent with an active *, and not once the * is revoked", func(ctx SpecContext) {
+		id := agentWith(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{Level: "custom", Hosts: []string{"pypi.org", "*"}})
+		Expect(marked(ctx, id)).To(Equal([]bool{true, true, true}))
+		got, err := owner.agents.GetAgentEnvironment(ctx, &agentv1alpha1.GetAgentEnvironmentRequest{OrgId: org, AgentId: id})
+		Expect(err).NotTo(HaveOccurred())
+		for _, en := range got.GetEnvironment().GetEntries() {
+			if en.GetHost() == "*" {
+				_, err := owner.agents.RevokeAgentEnvironmentEntry(ctx, &agentv1alpha1.RevokeAgentEnvironmentEntryRequest{OrgId: org, AgentId: id, EntryId: en.GetId()})
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+		Expect(marked(ctx, id)).To(Equal([]bool{false, false, false}))
+	})
+
+	It("does not mark a custom agent with no *", func(ctx SpecContext) {
+		id := agentWith(ctx, &agentv1alpha1.SetAgentEnvironmentRequest{Level: "custom", Hosts: []string{"pypi.org", "*.example.org"}})
+		Expect(marked(ctx, id)).To(Equal([]bool{false, false, false}))
 	})
 })

@@ -385,6 +385,11 @@ func (s *Server) plan(path, query string, header http.Header, model string, body
 	s.seq++
 	t := e.script.Turns[idx]
 	t.ToolCalls = resolveTools(t.ToolCalls, conv.tools)
+	if t.QuoteLine != "" {
+		if q := quote(conv.toolResultTexts, t.QuoteLine); q != "" {
+			t.Text += " " + q
+		}
+	}
 	t.Usage = estimateUsage(t, len(body))
 	return reply{model: model, turn: t, turnIdx: idx, seq: s.seq, created: time.Now().Unix(), faults: e.script.Faults}, nil
 }

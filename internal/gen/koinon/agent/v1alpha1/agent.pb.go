@@ -222,9 +222,14 @@ type Agent struct {
 	// The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918):
 	// "full" (the default: tools/list gives every tool the agent may call) or "progressive" (tools/list
 	// gives only search_tools and call_tool).
-	ToolSurface   string `protobuf:"bytes,35,opt,name=tool_surface,json=toolSurface,proto3" json:"tool_surface,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ToolSurface string `protobuf:"bytes,35,opt,name=tool_surface,json=toolSurface,proto3" json:"tool_surface,omitempty"`
+	// Whether Koinon's egress controls do not protect the agent (ADR 0113 decision 6, ADR 0129 decision 9):
+	// its effective level is unrestricted (the level is "unrestricted" and the platform enabled it), or an active
+	// "*" entry of its environment is in effect. The agent can then send data to any host. Output only: the
+	// server computes it on each read.
+	UnrestrictedNetwork bool `protobuf:"varint,36,opt,name=unrestricted_network,json=unrestrictedNetwork,proto3" json:"unrestricted_network,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *Agent) Reset() {
@@ -501,6 +506,13 @@ func (x *Agent) GetToolSurface() string {
 		return x.ToolSurface
 	}
 	return ""
+}
+
+func (x *Agent) GetUnrestrictedNetwork() bool {
+	if x != nil {
+		return x.UnrestrictedNetwork
+	}
+	return false
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.
@@ -3062,9 +3074,11 @@ type AgentSummary struct {
 	NextScheduledAt *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=next_scheduled_at,json=nextScheduledAt,proto3" json:"next_scheduled_at,omitempty"`
 	// The inbox items of the caller for this agent: approvals the caller may decide, questions the
 	// caller may answer, the caller's tasks that wait on input, and an unhealthy agent for an admin.
-	WaitingOnYou  int32 `protobuf:"varint,18,opt,name=waiting_on_you,json=waitingOnYou,proto3" json:"waiting_on_you,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WaitingOnYou int32 `protobuf:"varint,18,opt,name=waiting_on_you,json=waitingOnYou,proto3" json:"waiting_on_you,omitempty"`
+	// Whether Koinon's egress controls do not protect the agent: Agent.unrestricted_network.
+	UnrestrictedNetwork bool `protobuf:"varint,19,opt,name=unrestricted_network,json=unrestrictedNetwork,proto3" json:"unrestricted_network,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AgentSummary) Reset() {
@@ -3221,6 +3235,13 @@ func (x *AgentSummary) GetWaitingOnYou() int32 {
 		return x.WaitingOnYou
 	}
 	return 0
+}
+
+func (x *AgentSummary) GetUnrestrictedNetwork() bool {
+	if x != nil {
+		return x.UnrestrictedNetwork
+	}
+	return false
 }
 
 // SetAgentPlacementRequest sets both values; an empty team and an unset reports_to clear them.
@@ -4539,7 +4560,7 @@ var File_koinon_agent_v1alpha1_agent_proto protoreflect.FileDescriptor
 
 const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
-	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xa8\r\n" +
+	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xdb\r\n" +
 	"\x05Agent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12!\n" +
@@ -4582,7 +4603,8 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x12sandbox_wait_cause\x18  \x01(\tR\x10sandboxWaitCause\x120\n" +
 	"\x14proposed_fetch_hosts\x18! \x03(\tR\x12proposedFetchHosts\x120\n" +
 	"\x14approved_fetch_hosts\x18\" \x03(\tR\x12approvedFetchHosts\x12!\n" +
-	"\ftool_surface\x18# \x01(\tR\vtoolSurface\"u\n" +
+	"\ftool_surface\x18# \x01(\tR\vtoolSurface\x121\n" +
+	"\x14unrestricted_network\x18$ \x01(\bR\x13unrestrictedNetwork\"u\n" +
 	"\x0eAgentReportsTo\x12\x1b\n" +
 	"\bagent_id\x18\x01 \x01(\tH\x00R\aagentId\x12\x19\n" +
 	"\auser_id\x18\x02 \x01(\tH\x00R\x06userId\x12!\n" +
@@ -4742,7 +4764,7 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x1aListAgentSummariesResponse\x12;\n" +
 	"\x06agents\x18\x01 \x03(\v2#.koinon.agent.v1alpha1.AgentSummaryR\x06agents\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x127\n" +
-	"\tday_start\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bdayStart\"\xd3\x06\n" +
+	"\tday_start\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bdayStart\"\x86\a\n" +
 	"\fAgentSummary\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12:\n" +
@@ -4764,7 +4786,8 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x12input_tokens_today\x18\x0f \x01(\x03R\x10inputTokensToday\x125\n" +
 	"\x17cache_read_tokens_today\x18\x10 \x01(\x03R\x14cacheReadTokensToday\x12F\n" +
 	"\x11next_scheduled_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x0fnextScheduledAt\x12$\n" +
-	"\x0ewaiting_on_you\x18\x12 \x01(\x05R\fwaitingOnYou\"\xa6\x01\n" +
+	"\x0ewaiting_on_you\x18\x12 \x01(\x05R\fwaitingOnYou\x121\n" +
+	"\x14unrestricted_network\x18\x13 \x01(\bR\x13unrestrictedNetwork\"\xa6\x01\n" +
 	"\x18SetAgentPlacementRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x19\n" +
 	"\bagent_id\x18\x02 \x01(\tR\aagentId\x12\x12\n" +

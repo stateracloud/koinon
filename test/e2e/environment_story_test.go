@@ -4,8 +4,10 @@ package e2e_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -39,17 +41,31 @@ const storiesEnvModel = "stories-env"
 // layer outside the guest replaces with the actor's token). The public host is cmd/koinon-fakepublic, at an
 // external IP outside every range that the URL policy of a "*" route refuses (kind/fakes.yaml).
 //
-// Not here: a real pip install (the harness image has no pip, and pip sends no actor token header: ADR 0129
-// decision 14), and the replay of a restored sandbox (home_restore_test.go restores one).
+// E9 to E11 run the real uv, pip and curl of the e2e client layer (kind/clients/Dockerfile, #1748): the actors of
+// the kind run use the overlay with that layer, and no product image has these clients. uv and pip install under
+// the minimum age that agentd sets (ADR 0113 decision 8), and the gateway logs each request with the agent's
+// identity.
+//
+// Not here: the replay of a restored sandbox (home_restore_test.go restores one).
 var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), func() {
 	var (
 		c     *e2eclient.Client
 		org   string
 		agent string
+		// orgSlug names the org in the gateway's log lines (the actor of the gateway key: reconciler agentRef).
+		orgSlug string
 	)
 
 	BeforeAll(func(ctx SpecContext) {
 		c, org = storiesSignIn(ctx, strings.TrimRight(os.Getenv("KOINON_E2E_API_URL"), "/"))
+		me, err := c.Auth.WhoAmI(ctx, &authv1alpha1.WhoAmIRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		for _, m := range me.GetMemberships() {
+			if m.GetOrgId() == org {
+				orgSlug = m.GetOrgSlug()
+			}
+		}
+		Expect(orgSlug).NotTo(BeEmpty(), "the slug of the story org")
 		ts, err := c.Templates.ListTemplates(ctx, &templatev1alpha1.ListTemplatesRequest{})
 		Expect(err).NotTo(HaveOccurred())
 		var tmpl string
@@ -191,7 +207,7 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		Expect(ap.GetStatus()).To(Equal(approvalv1alpha1.Status_STATUS_PENDING))
 		Expect(ap.GetRunId()).To(Equal(run))
 		// An agent scope: approved once, "*" would belong to this task and end with it (internal/agentenv,
-		// Activate), and E7 and E8 run in tasks of their own.
+		// Activate), and E7 to E11 run in tasks of their own.
 		_, err = c.Approvals.Approve(ctx, &approvalv1alpha1.ApproveRequest{
 			OrgId: org, ApprovalId: ap.GetId(), ArgsSha256: ap.GetArgsSha256(),
 			Scope: approvalv1alpha1.ScopeKind_SCOPE_KIND_AGENT, ScopeUntil: timestamppb.New(time.Now().Add(time.Hour)),
@@ -215,6 +231,11 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		t, run := task(ctx, "Env public page", "env public page: read the page of the public host")
 		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
 		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("The public page was fetched through the gateway")))
+
+		By("the agent with an active * is marked as outside the egress controls (#1748)")
+		got, err := c.Agents.GetAgent(ctx, &agentv1alpha1.GetAgentRequest{OrgId: org, AgentId: agent})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetAgent().GetUnrestrictedNetwork()).To(BeTrue())
 	})
 
 	It("E8. installs a package from an index whose links the gateway rewrites to its own form", func(ctx SpecContext) {
@@ -222,4 +243,90 @@ var _ = Describe("the agent environment (ADR 0129)", Ordered, Label("stories"), 
 		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
 		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("The package was installed through the rewritten index")))
 	})
+
+	// E9 to E11 run the real clients of the e2e client layer (kind/clients/Dockerfile, #1748). uv and pip reach the
+	// fake index at <KOINON_EGRESS_URL>public.koinon-e2e.example/simple/ with the public placeholder as the password
+	// of the index URL and no other header, under the minimum age that agentd sets (ADR 0113 decision 8).
+	clientInstall := func(ctx SpecContext, title, message, reply string) {
+		GinkgoHelper()
+		kubectl := os.Getenv("KOINON_E2E_KUBECTL")
+		Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL (a kubectl bound to the e2e cluster's context)")
+		before := len(fakePublicRequests(ctx, kubectl))
+		since := time.Now().Add(-time.Minute)
+		t, run := task(ctx, title, message)
+		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
+		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring(reply)))
+
+		By("the fake public host served the wheel, without the placeholder or the actor token: the request came through the gateway")
+		got := fakePublicRequests(ctx, kubectl)
+		Expect(len(got)).To(BeNumerically(">=", before))
+		var wheel int
+		for _, r := range got[before:] {
+			if r.Method == http.MethodGet && strings.HasPrefix(r.Path, "/files/koinon_e2e_hello-") {
+				wheel++
+			}
+			Expect(r.Authorization).To(BeFalse(), "the gateway sends no Authorization of the guest upstream: %+v", r)
+			Expect(r.ActorToken).To(BeFalse(), "the gateway removes the actor token: %+v", r)
+		}
+		Expect(wheel).To(BeNumerically(">=", 1), "the client downloaded the wheel: %+v", got[before:])
+
+		By("the gateway logged the requests of this run to the public host as allowed, with the agent's identity")
+		Expect(gatewayEgressLog(ctx, kubectl, since, orgSlug, agent, run, "public.koinon-e2e.example")).NotTo(BeEmpty())
+	}
+
+	It("E9. installs a package with the real uv through the gateway, under the minimum age", func(ctx SpecContext) {
+		clientInstall(ctx, "Env uv install", "env uv install: install the koinon-e2e-hello package with uv",
+			"The package was installed with uv through the gateway")
+	})
+
+	It("E10. installs a package with the real pip through the gateway, under the minimum age", func(ctx SpecContext) {
+		clientInstall(ctx, "Env pip install", "env pip install: install the koinon-e2e-hello package with pip",
+			"The package was installed with pip through the gateway")
+	})
+
+	It("E11. fetches a page with curl at KOINON_EGRESS_URL and the header KOINON_EGRESS_HEADER, and gets HTTP 200", func(ctx SpecContext) {
+		t, run := task(ctx, "Env curl page", "env curl page: fetch the page of the public host with curl")
+		awaitRun(ctx, c, org, run, 6*time.Minute, succeeded)
+		Expect(agentReplies(ctx, c, org, t)).To(ContainElement(ContainSubstring("curl fetched the public page through the gateway with HTTP 200")))
+	})
 })
+
+// fakePublicRequest is one request that the fake public host saw (cmd/koinon-fakepublic, GET /_fake/requests).
+type fakePublicRequest struct {
+	Method        string `json:"method"`
+	Path          string `json:"path"`
+	Authorization bool   `json:"authorization"`
+	ActorToken    bool   `json:"actorToken"`
+}
+
+// fakePublicRequests reads the fake public host's requests through the API server's service proxy, so the suite
+// needs no port-forward. The service proxy does not check the fake's certificate.
+func fakePublicRequests(ctx context.Context, kubectl string) []fakePublicRequest {
+	GinkgoHelper()
+	out, err := exec.CommandContext(ctx, kubectl, "get", "--raw",
+		"/api/v1/namespaces/koinon-e2e-fakes/services/https:fakepublic:443/proxy/_fake/requests").Output()
+	Expect(err).NotTo(HaveOccurred(), "GET /_fake/requests of the fake public host")
+	var got []fakePublicRequest
+	Expect(json.Unmarshal(out, &got)).To(Succeed(), string(out))
+	return got
+}
+
+// gatewayEgressLog returns the "egress request" lines of koinon-gateway (internal/gateway/egress, Gateway.log) since
+// the given time for one run's allowed requests to host: result=allowed and the actor of the run (the org's slug,
+// the agent's ID and the run's ID, as the gateway key names them).
+// The line names no token, path or query.
+func gatewayEgressLog(ctx context.Context, kubectl string, since time.Time, orgSlug, agent, run, host string) []string {
+	GinkgoHelper()
+	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "logs", "-l", "app.kubernetes.io/component=mcp-gateway",
+		"--all-containers", "--tail=-1", "--max-log-requests=20", "--since-time="+since.UTC().Format(time.RFC3339)).CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "kubectl logs koinon-mcp-gateway: %s", out)
+	var lines []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, "egress request") && strings.Contains(l, "result=allowed") &&
+			(strings.Contains(l, "host="+host+" ") || strings.Contains(l, "host="+host+":")) &&
+			strings.Contains(l, "org="+orgSlug+" ") && strings.Contains(l, "agent="+agent) && strings.Contains(l, "run="+run) {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}

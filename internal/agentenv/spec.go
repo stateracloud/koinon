@@ -112,3 +112,28 @@ func SpecOf(level Level, c Ceiling, rows []store.AgentEnvironmentEntry) (Spec, e
 	}
 	return s, nil
 }
+
+// UnrestrictedNetwork reports whether Koinon's egress controls do not protect the agent, for the badge of ADR
+// 0113 decision 6 and ADR 0129 decision 9. It is true when the effective level is unrestricted (the agent's
+// level is unrestricted and the platform enabled it), or when an active "*" entry is in effect. rows are the
+// agent's active entries (ListActiveAgentEnvironmentEntries). A "*" is in effect only where SpecOf keeps it: not
+// at the off level, and not while the platform has not enabled "*". The mark follows the agent's configuration,
+// not the state of the install, so an install without an egress listener marks the same agents.
+func UnrestrictedNetwork(level Level, c Ceiling, rows []store.AgentEnvironmentEntry) bool {
+	if level == LevelOff || !c.UnrestrictedEnabled {
+		return false
+	}
+	if level == LevelUnrestricted {
+		return true
+	}
+	for _, r := range rows {
+		if r.State != "active" || Kind(r.Kind) != KindNetwork {
+			continue
+		}
+		var v NetworkValue
+		if json.Unmarshal(r.Value, &v) == nil && v.Host == "*" {
+			return true
+		}
+	}
+	return false
+}

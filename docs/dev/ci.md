@@ -228,8 +228,12 @@ a standard runner has no KVM, ADR 0119 D10). `SUITE=web` (`make test-e2e-web`) a
 
 - `kind/up.sh` makes the cluster with kube-network-policies and CloudNativePG only.
 - `kind/substrate.sh harness` builds the substrate overlay of the harness image (guest front and launcher) and pushes it as
-  `<registry>/<cluster>/sandbox-substrate:e2e`; its digest goes into `values.yaml` (Substrate runs only an image pinned by
-  digest, #1192).
+  `<registry>/<cluster>/sandbox-substrate:e2e`. The harness contract suite runs against it.
+- `kind/images.sh clients` adds the e2e package clients (pip, uv and curl, pinned in `kind/clients/Dockerfile`) on that
+  overlay and pushes the result as `sandbox-substrate:e2e-clients`. Its digest goes into `values.yaml` (Substrate runs only
+  an image pinned by digest, #1192), so the agent environment story runs the real clients (#1748). It builds on the
+  default builder, which reads the overlay from the local daemon. The build reaches `files.pythonhosted.org` for the
+  pip and uv wheels and `ghcr.io` for the pinned `harness-base-fetch` image, the source of curl; it makes no apt call.
 - run.sh runs the quickstart's `substrate-install` block (`koinon-api substrate install --platform kind`).
   `kind/substrate.sh tools` gives the block its variables and a `koinon-api` wrapper that adds `--sandbox-classes
   gvisor`. The source is a clone at the pinned commit (`SUBSTRATE_SOURCE`, else a shallow fetch into
