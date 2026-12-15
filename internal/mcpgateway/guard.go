@@ -267,7 +267,8 @@ type Metrics struct {
 }
 
 // CallDurationBuckets are the bounds of CallDuration, in seconds: the OTel MCP buckets of
-// mcp.server.operation.duration.
+// mcp.server.operation.duration. The top bound fits the default: a call with an ask waits up to two
+// stages of DefaultCallTimeout (240 s). With a longer CallTimeout, a longer call counts in the +Inf bucket only.
 var CallDurationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
 
 // outcomes is every Outcome, the label values of Calls and CallDuration.

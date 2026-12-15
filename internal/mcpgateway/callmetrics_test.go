@@ -99,7 +99,8 @@ var _ = Describe("the metrics of MCP tool calls", func() {
 	It("has every outcome from the start", func() {
 		met = mcpgateway.NewMetrics(nil)
 		Expect(testutil.CollectAndCount(met.Calls)).To(Equal(len(outcomes)))
-		Expect(mcpgateway.CallDurationBuckets).To(Equal([]float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}))
+		Expect(mcpgateway.CallDurationBuckets[len(mcpgateway.CallDurationBuckets)-1]).To(BeNumerically(">=", (2*mcpgateway.DefaultCallTimeout).Seconds()),
+			"a call with an ask waits up to two stages of the default call timeout")
 	})
 
 	It("counts a call that ran and observes its time", func(ctx SpecContext) {

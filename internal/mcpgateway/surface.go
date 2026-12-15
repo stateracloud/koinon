@@ -48,6 +48,8 @@ func (g *Gateway) serveSearch(ctx context.Context, agent gateway.AgentRef, args 
 		row.Outcome = OutcomeToolError
 	}
 	row.Duration = time.Since(start)
+	// A search is a tool call of the agent: it counts with the outcome of its audit row, as tools/call does.
+	g.o.Metrics.called(row.Outcome, row.Duration)
 	if g.o.Audit != nil {
 		if err := g.o.Audit.Record(scrubCtx(ctx, agent), row); err != nil {
 			g.o.Logger.ErrorContext(scrubCtx(ctx, agent), "audit row not written", "error", errKind(err))

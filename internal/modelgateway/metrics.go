@@ -41,14 +41,16 @@ type Metrics struct {
 	// UpstreamDuration is the time of the same call from the moment the gateway sends it to the provider, by result
 	// and provider type. The difference to RequestDuration is the gateway's own time before the send.
 	UpstreamDuration *prometheus.HistogramVec
-	// TimeToFirstToken is the time from the arrival of a streamed call to the first bytes of its answer's body, by
+	// TimeToFirstToken is the time from the arrival of a streamed call to the first bytes of its answer's body from
+	// the provider (the client can get them a little later: the gateway holds back a partial event), by
 	// provider type and format. An answer that is not a stream has none.
 	TimeToFirstToken *prometheus.HistogramVec
 }
 
 // DurationBuckets are the bounds of RequestDuration and UpstreamDuration, in seconds: the OTel GenAI buckets of
 // gen_ai.client.operation.duration and gen_ai.server.request.duration, with 120, 300 and 600 added, because a model
-// call may last up to MaxStream (600 s).
+// call may last up to MaxStream (600 s). The bounds assume the default: with a longer --max-stream, a longer
+// call counts in the +Inf bucket only.
 var DurationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
 
 // TTFTBuckets are the bounds of TimeToFirstToken, in seconds: the OTel GenAI buckets of
@@ -143,7 +145,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		}, []string{"result", "provider_type"}),
 		TimeToFirstToken: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "koinon_gateway_model_time_to_first_token_seconds",
-			Help:    "Time of the streamed model calls from their arrival at the gateway to the first bytes of the answer's body, by provider type and format.",
+			Help:    "Time of the streamed model calls from their arrival at the gateway to the first bytes of the answer's body from the provider, by provider type and format.",
 			Buckets: TTFTBuckets,
 		}, []string{"provider_type", "format"}),
 	}

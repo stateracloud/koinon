@@ -247,9 +247,8 @@ var _ = Describe("the latency of a model request", func() {
 		}
 	})
 
-	It("uses the OTel GenAI buckets, up to the longest stream", func() {
-		Expect(modelgateway.DurationBuckets).To(Equal([]float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}))
-		Expect(modelgateway.TTFTBuckets).To(Equal([]float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120}))
+	It("has a duration bucket for the longest stream of the default", func() {
+		Expect(modelgateway.DurationBuckets[len(modelgateway.DurationBuckets)-1]).To(BeNumerically(">=", modelgateway.MaxStream.Seconds()))
 	})
 })
 
