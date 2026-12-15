@@ -18,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/connectors/github/githubtest"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/githubtools"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/questions"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runpark"
@@ -506,6 +507,128 @@ var _ = Describe("Service", func() {
 			Expect(a.gh.Snapshot("widgets").Pulls).To(HaveLen(2))
 			Expect(a.gh.Snapshot("widgets").Refs).To(And(HaveKey(a.branch("fix-typo")), HaveKey(b.branch("fix-typo"))))
 		})
+	})
+
+	It("cancels a run whose park on an MCP sign-in expired, and moves its task back to To do (ADR 0096 A3.1)", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+			OrgID: f.org, ID: f.task.ID, ToState: store.TaskStateInputRequired,
+			FromStates: []string{string(store.TaskStateSubmitted), string(store.TaskStateWorking)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).State).To(Equal(store.RunStateParked), "before the expiry nothing happens")
+
+		_, err = pool.Exec(ctx, `UPDATE runs SET park_expires_at = now() - interval '1 minute' WHERE org_id = $1 AND id = $2`, f.org, f.run.ID)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(Equal(1))
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateCanceled))
+		Expect(run.OutcomeReason.String).To(ContainSubstring("sign-in"))
+		Expect(f.getTask(ctx).State).To(Equal(store.TaskStateSubmitted))
+		evs := f.taskEvents(ctx)
+		Expect(string(evs[len(evs)-1].Payload)).To(ContainSubstring(`sign_in_expired`))
+	})
+
+	// A run past its park expiry was already canceled (ADR 0096 A3.3): a sign-in that is usable when the expiry has
+	// passed does not resume it, in the sweep or in the transaction of a sign-in.
+	It("cancels a run whose park on an MCP sign-in expired, also when its sign-in is active again", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(-time.Minute), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("a sign-in after the expiry does not resume the run")
+		n, err := runpark.ResolveServer(ctx, q, f.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(BeZero())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse())
+
+		By("the sweep cancels it, although the sign-in of its server is active")
+		// The database has one active gateway key at most: the spec uses the one that is there, or adds it.
+		key := "gk-00000000000000a1"
+		if pool.QueryRow(ctx, `SELECT key_id FROM gateway_recipient_keys WHERE state = 'active'`).Scan(&key) != nil {
+			_, err = pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+				VALUES ($1, 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-0001-padding'::bytea, 'active', now())`, key)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		_, err = pool.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token, status, client_id)
+			VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp',
+			jsonb_build_object('fmt', 2, 'recipient_key_id', $3::text, 'note', 'koinon_test_not-a-real-envelope'), 'active', 'koinon')`,
+			f.org, server, key)
+		Expect(err).NotTo(HaveOccurred())
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(Equal(1))
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateCanceled))
+		Expect(run.OutcomeReason.String).To(ContainSubstring("sign-in"))
+	})
+
+	// The delete of a server resumes the runs parked on it in its own transaction (ADR 0096 A3.3): the delete then
+	// sets their server to NULL, and the sweep has nothing left to do for them.
+	It("resumes a run parked on an MCP sign-in in the transaction that deletes its server", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(mcpservers.New(pool, nil).Delete(ctx, f.org, audit.User(f.admin), server.String())).To(Succeed())
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateParked))
+		Expect(run.ReadyAt.Valid).To(BeTrue(), "the delete resumed the run")
+		Expect(run.ParkMcpServerID.Valid).To(BeFalse(), "the delete set the server of the park to NULL")
+		readyAt := run.ReadyAt.Time
+
+		res, err := f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RunsCanceled).To(BeZero())
+		Expect(f.getRun(ctx).ReadyAt.Time).To(Equal(readyAt), "the sweep does not resume it again")
+	})
+
+	It("resumes a run parked on an MCP sign-in once an admin disables its server (ADR 0096 A3.3)", func(ctx SpecContext) {
+		f := newFixture(ctx, "standard")
+		var server pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'files', 'https://mcp.example.com/mcp') RETURNING id`,
+			f.org).Scan(&server)).To(Succeed())
+		_, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: f.org, ID: f.run.ID, Epoch: f.run.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.getRun(ctx).ReadyAt.Valid).To(BeFalse(), "the run waits while the server is served")
+
+		_, err = pool.Exec(ctx, `UPDATE mcp_servers SET admin_disabled_at = now(), admin_disabled_by = 'admin' WHERE org_id = $1 AND id = $2`, f.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = f.svc.Sweep(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		run := f.getRun(ctx)
+		Expect(run.State).To(Equal(store.RunStateParked))
+		Expect(run.ReadyAt.Valid).To(BeTrue(), "nothing the run waits for comes back")
 	})
 
 	It("expires a request nobody decided and cancels its parked run with a task event", func(ctx SpecContext) {

@@ -54,3 +54,48 @@ func Resolve(ctx context.Context, q *store.Queries, org, runID pgtype.UUID) erro
 	}
 	return err
 }
+
+// ResolveUsableServers is the sweep of the parks on a sign-in: it makes claimable every run parked on a server whose
+// sign-in is `active` again, or that is disabled, removed or deleted, and moves their tasks back from Waiting on you.
+// It returns the number of runs.
+func ResolveUsableServers(ctx context.Context, q *store.Queries, org pgtype.UUID) (int, error) {
+	runs, err := q.ResolveRunsParkedOnUsableServers(ctx, org)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range runs {
+		if err := backToWorking(ctx, q, org, r.TaskID); err != nil {
+			return 0, err
+		}
+	}
+	return len(runs), nil
+}
+
+// backToWorking moves a task from Waiting on you back to working.
+func backToWorking(ctx context.Context, q *store.Queries, org, task pgtype.UUID) error {
+	_, err := q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+		OrgID: org, ID: task, ToState: store.TaskStateWorking,
+		FromStates: []string{string(store.TaskStateInputRequired)},
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return nil
+}
+
+// ResolveServer makes every run that is parked on the sign-in of the MCP server claimable (reason
+// authorization_required), and moves their tasks back from Waiting on you: a person signed in to the server, or the
+// server is deleted (ADR 0096 A3.3). A run whose sign-in still cannot be used parks again at the check before its
+// sandbox. It returns the number of runs.
+func ResolveServer(ctx context.Context, q *store.Queries, org, server pgtype.UUID) (int, error) {
+	runs, err := q.ResolveRunsParkedOnMCPServer(ctx, store.ResolveRunsParkedOnMCPServerParams{OrgID: org, McpServerID: server})
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range runs {
+		if err := backToWorking(ctx, q, org, r.TaskID); err != nil {
+			return 0, err
+		}
+	}
+	return len(runs), nil
+}

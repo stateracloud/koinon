@@ -29,6 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -379,6 +380,20 @@ func (f *Flows) audit(ctx context.Context, take func(q *store.Queries) ([]store.
 			}
 			ev.After = m
 			b.Org(ev)
+			if r.TargetKind != "mcp_sign_in" {
+				continue
+			}
+			// A stored sign-in resumes the runs that wait for its server, in the transaction of its audit event
+			// (ADR 0096 A3.3). A sign-in that is not active any more resumes nothing.
+			server, err := q.GetActiveMCPSignInServer(ctx, store.GetActiveMCPSignInServerParams{OrgID: r.OrgID, ID: r.TargetID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if _, err := runpark.ResolveServer(ctx, q, r.OrgID, server); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -538,6 +553,27 @@ type SignIn struct {
 	// SignerLeft says the person who signed in is no longer a member of the org (section 4): the sign-in is
 	// flagged, and an admin decides whether to revoke it.
 	SignerLeft bool
+}
+
+// SignInWait is a server that parked runs wait for a sign-in to (ADR 0096 A3.1).
+type SignInWait struct {
+	ServerID string
+	// Runs is the number of runs that wait, and Since when the first began to wait.
+	Runs  int32
+	Since time.Time
+}
+
+// Waits returns the servers that parked runs of the org wait for a sign-in to, the longest wait first.
+func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error) {
+	rows, err := store.New(f.cfg.DB).ListMCPSignInWaits(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignInWait, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SignInWait{ServerID: r.McpServerID.String(), Runs: r.Runs, Since: r.Since.Time})
+	}
+	return out, nil
 }
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).

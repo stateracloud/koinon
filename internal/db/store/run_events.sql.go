@@ -222,6 +222,38 @@ func (q *Queries) AppendRunEventOnce(ctx context.Context, arg AppendRunEventOnce
 	return i, err
 }
 
+const getLatestRunEventOfKind = `-- name: GetLatestRunEventOfKind :one
+SELECT org_id, id, run_id, seq, epoch, kind, payload, created_at, source_seq, content_purged_at FROM run_events
+WHERE org_id = $1 AND run_id = $2 AND kind = $3
+ORDER BY seq DESC
+LIMIT 1
+`
+
+type GetLatestRunEventOfKindParams struct {
+	OrgID pgtype.UUID
+	RunID pgtype.UUID
+	Kind  string
+}
+
+// The newest event of a kind of the run: the last run.parked, for the note of a resumed run.
+func (q *Queries) GetLatestRunEventOfKind(ctx context.Context, arg GetLatestRunEventOfKindParams) (RunEvent, error) {
+	row := q.db.QueryRow(ctx, getLatestRunEventOfKind, arg.OrgID, arg.RunID, arg.Kind)
+	var i RunEvent
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.RunID,
+		&i.Seq,
+		&i.Epoch,
+		&i.Kind,
+		&i.Payload,
+		&i.CreatedAt,
+		&i.SourceSeq,
+		&i.ContentPurgedAt,
+	)
+	return i, err
+}
+
 const getRunEventBySource = `-- name: GetRunEventBySource :one
 SELECT org_id, id, run_id, seq, epoch, kind, payload, created_at, source_seq, content_purged_at FROM run_events
 WHERE org_id = $1 AND run_id = $2 AND epoch = $3 AND source_seq = $4::bigint

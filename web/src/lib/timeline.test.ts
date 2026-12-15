@@ -209,6 +209,15 @@ describe('buildTimeline', () => {
     ])
   })
 
+  it('names the MCP server that a run waits for a sign-in to (ADR 0096 A3.1)', () => {
+    const items = buildTimeline(
+      [taskEvent(1, 100, { case: 'runParked', value: { reason: 'authorization_required', mcpServerId: 'srv-1', mcpServerName: 'files', signInStatus: 'needs_sign_in' } })],
+      {},
+    )
+    expect(items).toHaveLength(1)
+    expect('text' in items[0] ? items[0].text : '').toMatch(/waits for a sign-in to the MCP server files.*An org admin signs in again/)
+  })
+
   it('shows a park and its approval task events', () => {
     const base = { approvalId: 'ap-1', tool: 'create_pull_request', target: 'github:Acme/Widgets', argsSha256: 'ab' }
     const items = buildTimeline(

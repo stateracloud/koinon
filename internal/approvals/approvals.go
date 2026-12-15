@@ -597,6 +597,9 @@ func (s *Service) Sweep(ctx context.Context) (SweepResult, error) {
 
 const expiredMessage = "approval request expired: nobody decided within 7 days"
 
+// signInExpiredMessage is the outcome of a run whose park on an MCP sign-in expired (ADR 0096 A3.1).
+const signInExpiredMessage = "the MCP sign-in that the run waited for was not renewed within 7 days"
+
 func (s *Service) sweepOrg(ctx context.Context, org pgtype.UUID, res *SweepResult) error {
 	_, err := audit.InTx(ctx, s.pool, func(q *store.Queries, b audit.Batch) error {
 		expired, err := q.ExpirePendingApprovalRequests(ctx, org)
@@ -631,9 +634,23 @@ func (s *Service) sweepOrg(ctx context.Context, org pgtype.UUID, res *SweepResul
 			return err
 		}
 		for _, r := range parked {
-			if r.ParkReason.RunParkReason == store.RunParkReasonApproval {
+			switch r.ParkReason.RunParkReason {
+			case store.RunParkReasonApproval:
 				runs[r.ID] = true
+			case store.RunParkReasonAuthorizationRequired:
+				canceled, err := cancelExpiredSignInPark(ctx, q, org, r.ID)
+				if err != nil {
+					return err
+				}
+				if canceled {
+					res.RunsCanceled++
+				}
 			}
+		}
+		// A run parked on a sign-in resumes once its sign-in is active again or its server is gone (ADR 0096 A3.3),
+		// also when the resume of the sign-in itself was not written. A park past its expiry was canceled above.
+		if _, err := runpark.ResolveUsableServers(ctx, q, org); err != nil {
+			return err
 		}
 		for id := range runs {
 			canceled, err := s.cancelExpiredRun(ctx, q, org, id)
@@ -730,6 +747,31 @@ func (s *Service) cancelExpiredRun(ctx context.Context, q *store.Queries, org, r
 		return false, err
 	}
 	s.log.Info("parked run canceled: approval expired", "org", org.String(), "run", runID.String())
+	return true, nil
+}
+
+// cancelExpiredSignInPark cancels a run whose park on an MCP sign-in expired, and moves its task from Waiting on you
+// to To do, as for an expired approval.
+func cancelExpiredSignInPark(ctx context.Context, q *store.Queries, org, runID pgtype.UUID) (bool, error) {
+	run, err := q.LockRun(ctx, store.LockRunParams{OrgID: org, ID: runID})
+	if err != nil {
+		return false, err
+	}
+	if run.State != store.RunStateParked || run.ParkReason.RunParkReason != store.RunParkReasonAuthorizationRequired || run.ReadyAt.Valid {
+		return false, nil // resumed or ended meanwhile
+	}
+	if _, err := runoutcome.CancelUnowned(ctx, q, org, runID, runoutcome.Cancellation{
+		Reason: runoutcome.ReasonSignInExpired, Message: signInExpiredMessage, Actor: runoutcome.System,
+	}); err != nil {
+		return false, err
+	}
+	_, err = q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+		OrgID: org, ID: run.TaskID, ToState: store.TaskStateSubmitted,
+		FromStates: []string{string(store.TaskStateInputRequired)},
+	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
 	return true, nil
 }
 

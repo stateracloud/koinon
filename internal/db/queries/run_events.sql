@@ -41,6 +41,13 @@ WHERE org_id = @org_id AND run_id = @run_id AND seq > @after_seq
 ORDER BY seq
 LIMIT @max_events;
 
+-- name: GetLatestRunEventOfKind :one
+-- The newest event of a kind of the run: the last run.parked, for the note of a resumed run.
+SELECT * FROM run_events
+WHERE org_id = @org_id AND run_id = @run_id AND kind = @kind
+ORDER BY seq DESC
+LIMIT 1;
+
 -- name: AppendRunEventOnce :one
 -- AppendRunEvent with the writer's own sequence number: an event already
 -- recorded under (run, epoch, source_seq) is not recorded again, so retrying

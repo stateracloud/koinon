@@ -27,6 +27,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gbytes"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/migrations"
@@ -180,6 +181,8 @@ type oauthServer struct {
 	seen []seen
 	// rejectAll makes the server answer 401 to every request.
 	rejectAll atomic.Bool
+	// needScope makes the server answer 403 insufficient_scope to every request (RFC 6750 section 3.1).
+	needScope atomic.Bool
 	// gate, when set, runs before the token check of a tools/call request; it can hold the request.
 	gate func(auth string)
 }
@@ -214,6 +217,11 @@ func newOAuthServer(name string, as *signInAS) *oauthServer {
 		o.mu.Unlock()
 		if gate != nil && msg.Method == "tools/call" {
 			gate(auth)
+		}
+		if o.needScope.Load() {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="files:write"`)
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
 		if o.rejectAll.Load() || (as != nil && !as.accepts(strings.TrimPrefix(auth, "Bearer "))) {
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -253,27 +261,30 @@ func (f fixedRecipient) Current() (secretstore.RecipientPublicKey, error) { retu
 // Two gateway copies share one database, as two replicas do.
 var _ = Describe("MCP sign-in tokens in the gateway", func() {
 	var (
-		owner, gwdb *pgxpool.Pool
-		gk          *secretstore.RecipientKey
-		as          *signInAS
-		files, docs *oauthServer
-		static      *oauthServer
-		plain       *oauthServer
-		plainID     pgtype.UUID
-		staticFile  string
-		org         pgtype.UUID
-		slug        string
-		filesID     pgtype.UUID
-		docsID      pgtype.UUID
-		staticID    pgtype.UUID
-		agent       gateway.AgentRef
-		outcomes    *outcomeLog
+		// deliveryLogs is what the deliveries of the spec log.
+		deliveryLogs *gbytes.Buffer
+		owner, gwdb  *pgxpool.Pool
+		gk           *secretstore.RecipientKey
+		as           *signInAS
+		files, docs  *oauthServer
+		static       *oauthServer
+		plain        *oauthServer
+		plainID      pgtype.UUID
+		staticFile   string
+		org          pgtype.UUID
+		slug         string
+		filesID      pgtype.UUID
+		docsID       pgtype.UUID
+		staticID     pgtype.UUID
+		agent        gateway.AgentRef
+		outcomes     *outcomeLog
 		// signInClient is the client ID that signIn stores; "" is the CIMD client of an install.
 		signInClient string
 	)
 	const staticToken = "koinon_test_static-not-a-real-token"
 
 	BeforeEach(func(ctx SpecContext) {
+		deliveryLogs = gbytes.NewBuffer()
 		owner = pgtest.Start(ctx)
 		db := stdlib.OpenDBFromPool(owner)
 		DeferCleanup(func() { _ = db.Close() })
@@ -373,7 +384,7 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 			DB: gwdb, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedRecipient{pub: gk.Public()},
 			Policy: catalog.URLPolicy{AllowedHosts: []string{host}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 			Holder: o.holder, Lease: 2 * time.Second, OnRefresh: outcomes.add,
-			Log: slog.New(slog.NewTextHandler(GinkgoWriter, nil)),
+			Log: slog.New(slog.NewTextHandler(io.MultiWriter(GinkgoWriter, deliveryLogs), nil)),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		gw := mcpgateway.New(mcpgateway.Options{
@@ -629,6 +640,62 @@ var _ = Describe("MCP sign-in tokens in the gateway", func() {
 		expectRefused(call(ctx, s, "files_read_item", nil))
 		Expect(as.refreshCount()).To(Equal(1))
 		Expect(len(files.requests())-before).To(Equal(2), "the request, and one retry with the refreshed token")
+		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"), "a person must sign in again, and the runs that need it park (A3.1)")
+	})
+
+	It("gives a clean error on a 403 insufficient_scope, with no retry, and makes the sign-in needs_sign_in (decision 2.2)", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		files.needScope.Store(true)
+		before := len(files.requests())
+		res := call(ctx, s, "files_read_item", nil)
+		expectRefused(res)
+		Expect(text(res)).To(ContainSubstring(mcpgateway.SignInScope))
+		Expect(len(files.requests())-before).To(Equal(1), "no retry: only a new sign-in with more scope helps")
+		Expect(as.refreshCount()).To(BeZero())
+		Expect(status(ctx, filesID)).To(Equal("needs_sign_in"))
+	})
+
+	It("keeps a sign-in made again after a delete active when the server refuses the token of the deleted one", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		// While the call waits for the server, an admin revokes the sign-in and signs in again: a new row, at the
+		// same refresh version as the deleted one.
+		files.needScope.Store(true)
+		var once sync.Once
+		files.mu.Lock()
+		files.gate = func(string) {
+			once.Do(func() {
+				defer GinkgoRecover()
+				exec(context.Background(), `DELETE FROM mcp_sign_ins WHERE org_id = $1`, org)
+				signIn(context.Background(), filesID, files.url(), time.Hour)
+			})
+		}
+		files.mu.Unlock()
+		expectRefused(call(ctx, s, "files_read_item", nil))
+		Expect(status(ctx, filesID)).To(Equal("active"), "the refusal was of the deleted row")
+	})
+
+	It("keeps a newer sign-in active when the server refuses the token of an older one", func(ctx SpecContext) {
+		signIn(ctx, filesID, files.url(), time.Hour)
+		s := copyOf(ctx, copyOpts{holder: "copy-a"})
+		Expect(call(ctx, s, "files_read_item", nil).IsError).To(BeFalse())
+		// While the call waits for the server, a person signs in again: the row has a newer version.
+		files.needScope.Store(true)
+		var once sync.Once
+		files.mu.Lock()
+		files.gate = func(string) {
+			once.Do(func() {
+				exec(context.Background(), `UPDATE mcp_sign_ins SET refresh_version = refresh_version + 1 WHERE org_id = $1`, org)
+			})
+		}
+		files.mu.Unlock()
+		expectRefused(call(ctx, s, "files_read_item", nil))
+		Expect(status(ctx, filesID)).To(Equal("active"), "the refusal was of the older version")
+		Expect(string(deliveryLogs.Contents())).To(ContainSubstring("mcp sign-in: the refused token is not the stored sign-in"),
+			"the refusal that changes nothing is logged")
 	})
 
 	It("sends no token after the server URL changed, and makes the sign-in needs_sign_in (A1.5)", func(ctx SpecContext) {

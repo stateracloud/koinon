@@ -81,6 +81,13 @@ func (s *Server) ListSignIns(ctx context.Context, req *mcpserverv1alpha1.ListSig
 			Status: si.Status, Renewable: si.HasRefreshToken, SignerLeft: si.SignerLeft,
 		})
 	}
+	waits, err := s.signIns.Waits(ctx, c.org)
+	if err != nil {
+		return nil, s.signInError(err)
+	}
+	for _, w := range waits {
+		res.Waits = append(res.Waits, &mcpserverv1alpha1.SignInWait{ServerId: w.ServerID, Runs: w.Runs, Since: timestamppb.New(w.Since)})
+	}
 	warnings, err := s.signIns.Warnings(ctx, c.org)
 	if err != nil {
 		return nil, s.signInError(err)

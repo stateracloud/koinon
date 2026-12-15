@@ -5,21 +5,20 @@ area: work-model
 tags: [runs, database, tasks, triggers]
 decides: design.md#30
 amends: ["0056"]
-relates: ["0096"]
 ---
 # 0030. Postgres run state machine with an ownership epoch
 
 - Status: Accepted; amended 2026-12-08 and 2026-12-09 (below); the classification of the failure classes
   amendment changed by [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13)
 - Amended by: [0065](0065-work-model-tasks-inbox.md), [0066](0066-triggers-and-scheduling.md),
-  [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13: an open provider breaker is `throttled`)
+  [0097](0097-koinon-owned-gateway.md) (amendment of 2026-12-13: an open provider breaker is `throttled`),
+  [0096](0096-mcp-oauth-sign-in.md) (amendment of 2026-12-14 for #1801: starting to parked)
 - Amends: [0056](0056-model-providers-pricing-and-budgets-per-org.md) point 7 of its amendment of 2026-10-29
   (the amendment of 2026-12-09 below: the reason of a provider 403 appends no harness text)
 - Date: 2026-10-21
 - Area: work-model
 - Tags: runs, database, tasks, triggers
 - Decision: [design.md#30](../design.md)
-- Relates to: [0096](0096-mcp-oauth-sign-in.md) (the park reason `authorization_required`, resumed by an MCP sign-in)
 
 > Note (2026-11-11): `agentd` runs in the control plane, not in the sandbox ([0049](0049-v01-scope-decisions.md); see the amendment in [0016](0016-harness-and-deployment.md)). Read "the `agentd` instance in the sandbox" below as the `agentd` instance that owns the agent's run. The alarms table and the `AgentStateStore` interface were replaced; the amendments below say how.
 
@@ -76,11 +75,16 @@ stateDiagram-v2
     parked --> canceled: timeout alarm or user cancel
     starting --> failed
     starting --> queued: sandbox not ready in time (ADR 0066)
+    starting --> parked: an MCP sign-in cannot be used (ADR 0096)
     succeeded --> [*]
     failed --> [*]
     canceled --> [*]
     note right of parked: sandbox suspended; alarm row holds timeout
 ```
+
+_(Changed: a run that is starting parks on an MCP sign-in that cannot be used, before its sandbox and harness; the
+park reason is `authorization_required`, and a sign-in resumes it. See [0096](0096-mcp-oauth-sign-in.md), the
+amendment of 2026-12-14 for #1801.)_
 
 ## Alternatives considered
 

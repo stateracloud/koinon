@@ -57,6 +57,18 @@ func approval(n byte, status store.ApprovalStatus, result, errText, note string)
 	}
 }
 
+// A run resumes after a park on a sign-in: the note names the server, also when the run has decided requests the
+// agent has not seen yet (ADR 0096 A3.1).
+var _ = Describe("The note of a resumed park", func() {
+	It("names the server of a park on a sign-in, with or without outcomes", func() {
+		Expect(agentd.ParkNote("files", true, "")).To(ContainSubstring(`the sign-in to the MCP server "files" could not be used`))
+		n := agentd.ParkNote("files", true, "\n- approved: deploy")
+		Expect(n).To(ContainSubstring(`the sign-in to the MCP server "files" could not be used`))
+		Expect(n).To(HaveSuffix(agentd.ParkResumeNote), "the outcomes follow the note")
+		Expect(agentd.ParkNote("", false, "\n- approved: deploy")).To(Equal(agentd.ParkResumeNote))
+	})
+})
+
 var _ = Describe("Prompt shapes (golden)", func() {
 	It("a question the person answered", func() {
 		golden("outcomes_question_answered", agentd.RenderOutcomes([]store.Question{question(1, store.QuestionStateAnswered, "us-east-1")}, nil))

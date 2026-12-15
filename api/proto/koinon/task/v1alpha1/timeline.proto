@@ -135,11 +135,15 @@ message RunQueued {
 
 // RunParked records a run that waits for a person.
 message RunParked {
-  // "approval" or "input_required".
+  // "approval", "input_required" or "authorization_required" (an MCP sign-in cannot be used).
   string reason = 1;
   // The approvals and the questions that the run waits for.
   repeated string approval_ids = 2;
   repeated string question_ids = 3;
+  // For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in.
+  string mcp_server_id = 4;
+  string mcp_server_name = 5;
+  string sign_in_status = 6;
 }
 
 // RunEnded records a run that failed or was canceled.

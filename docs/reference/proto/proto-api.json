@@ -14632,6 +14632,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "revocation_warnings are the failed revocations that no admin dismissed yet, newest first."
+            },
+            {
+              "name": "waits",
+              "number": 3,
+              "type": "koinon.mcpserver.v1alpha1.SignInWait",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also\nwhen it has no sign-in row (a revoke deleted it)."
             }
           ]
         },
@@ -15757,6 +15766,42 @@
               "oneof": "",
               "deprecated": false,
               "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
+            }
+          ]
+        },
+        {
+          "name": "SignInWait",
+          "fullName": "koinon.mcpserver.v1alpha1.SignInWait",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SignInWait is an MCP server that parked runs wait for a sign-in to (reason authorization_required).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "runs",
+              "number": 2,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "runs is the number of runs that wait, and since when the first began to wait."
+            },
+            {
+              "name": "since",
+              "number": 3,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
             }
           ]
         },
@@ -23436,7 +23481,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "\"approval\" or \"input_required\"."
+              "description": "\"approval\", \"input_required\" or \"authorization_required\" (an MCP sign-in cannot be used)."
             },
             {
               "name": "approval_ids",
@@ -23452,6 +23497,33 @@
               "number": 3,
               "type": "string",
               "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "mcp_server_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in."
+            },
+            {
+              "name": "mcp_server_name",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "sign_in_status",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
               "oneof": "",
               "deprecated": false,
               "description": ""

@@ -82,3 +82,6 @@ func SearchTools(ctx context.Context, g *Gateway, agent gateway.AgentRef, args j
 
 // SearchLimits are the default, the least and the most matches of one search.
 func SearchLimits() [3]int { return [3]int{searchLimitDefault, searchLimitMin, searchLimitMax} }
+
+// InsufficientScope exposes the check of a 403 answer for the bearer error insufficient_scope.
+func InsufficientScope(resp *http.Response) bool { return insufficientScope(resp) }

@@ -85,6 +85,7 @@ SET state = 'starting',
     park_reason = NULL,
     parked_at = NULL,
     park_expires_at = NULL,
+    park_mcp_server_id = NULL,
     started_at = coalesce(runs.started_at, now()),
     claimed_at = now()
 FROM next
@@ -235,6 +236,48 @@ SET state = 'parked',
     heartbeat_at = NULL
 WHERE org_id = @org_id AND id = @id AND epoch = @epoch AND state = 'running'
 RETURNING *;
+
+-- name: ParkRunOnSignIn :one
+-- starting | running -> parked, on the MCP sign-in of a server that cannot be used (ADR 0096 A3.1): the check
+-- before the sandbox parks a starting run, the end of a turn a running one. The owner releases the run; a sign-in
+-- to the server resolves the park (ResolveRunsParkedOnMCPServer).
+UPDATE runs
+SET state = 'parked',
+    park_reason = 'authorization_required',
+    park_mcp_server_id = @mcp_server_id,
+    parked_at = now(),
+    park_expires_at = @park_expires_at,
+    lease_expires_at = NULL,
+    heartbeat_at = NULL
+WHERE org_id = @org_id AND id = @id AND epoch = @epoch AND state IN ('starting', 'running')
+RETURNING *;
+
+-- name: ResolveRunsParkedOnMCPServer :many
+-- Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
+-- gone (ADR 0096 A3.3). They stay parked until an owner claims them. A park past its expiry is not resumed: the
+-- approvals sweep cancels it.
+UPDATE runs
+SET ready_at = now()
+WHERE org_id = @org_id AND park_mcp_server_id = @mcp_server_id AND state = 'parked'
+  AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND (park_expires_at IS NULL OR park_expires_at >= now())
+RETURNING id, task_id;
+
+-- name: ResolveRunsParkedOnUsableServers :many
+-- The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
+-- `active` again, or whose server an admin disabled, its Secret removed or a delete took. It resumes a run whose
+-- resume a stored sign-in did not write (koinon-api stopped before the audit event). A park past its expiry is not
+-- resumed: the sweep cancels it.
+UPDATE runs
+SET ready_at = now()
+WHERE runs.org_id = @org_id AND runs.state = 'parked' AND runs.park_reason = 'authorization_required' AND runs.ready_at IS NULL
+  AND (runs.park_expires_at IS NULL OR runs.park_expires_at >= now())
+  AND (runs.park_mcp_server_id IS NULL
+    OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
+               AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
+    OR EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = runs.org_id AND si.mcp_server_id = runs.park_mcp_server_id
+               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active'))
+RETURNING runs.id, runs.task_id;
 
 -- name: ResolveRunPark :one
 -- Makes a parked run claimable again (approval decided, input given). It

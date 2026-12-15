@@ -115,6 +115,16 @@ LEFT JOIN users u ON u.id = s.signed_in_by
 WHERE s.org_id = @org_id
 ORDER BY s.signed_in_at DESC;
 
+-- name: ListMCPSignInWaits :many
+-- The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
+-- waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.
+SELECT park_mcp_server_id::uuid AS mcp_server_id, count(*)::integer AS runs, min(parked_at)::timestamptz AS since
+FROM runs
+WHERE org_id = @org_id AND state = 'parked' AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND park_mcp_server_id IS NOT NULL
+GROUP BY park_mcp_server_id
+ORDER BY min(parked_at);
+
 -- The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 -- of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
 -- through the store functions.
@@ -194,6 +204,15 @@ WHERE org_id = @org_id AND id = @id AND lease_holder = @holder;
 UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = @last_error, lease_holder = NULL, lease_until = NULL
 WHERE org_id = @org_id AND id = @id AND status = 'active';
 
+-- name: MarkMCPSignInRefused :execrows
+-- The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+-- A3.1): a person must sign in again, and the runs that need it park. Only the row, the version and the resource
+-- that the refused token came from change: a newer sign-in, a sign-in made again after a delete, or a sign-in for
+-- another URL stays `active`.
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = @last_error, lease_holder = NULL, lease_until = NULL
+WHERE org_id = @org_id AND id = @id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id
+  AND status = 'active' AND refresh_version = @refresh_version AND resource = @resource;
+
 -- Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
 -- to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
 -- every case.
@@ -217,6 +236,12 @@ ORDER BY id;
 -- name: DeleteMCPSignIn :execrows
 DELETE FROM mcp_sign_ins
 WHERE org_id = @org_id AND id = @id;
+
+-- name: GetActiveMCPSignInServer :one
+-- The server of an org sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+SELECT mcp_server_id
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND id = @id AND status = 'active' AND owner_kind = 'org' AND owner_id = @org_id;
 
 -- name: GetMCPServerNameForSignIn :one
 SELECT name
