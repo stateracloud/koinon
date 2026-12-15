@@ -146,7 +146,9 @@ gone <tool>
 error <id>
 ```
 
-The digest is the npm integrity, or a wheel `sha256` digest that the registry lists for the release.
+The digest is the `sha512` npm integrity, or a wheel `sha256` digest that the registry lists for the release, or
+`-` when the registry lists none. A digest in another form fails the entry: its issue says that it could not be
+recorded.
 Review the change as above; the issue lists the reviewed hashes and the new ones. The same steps run
 by hand (Docker is necessary for `record` and `watch`):
 

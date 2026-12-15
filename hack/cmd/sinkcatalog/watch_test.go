@@ -305,16 +305,35 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			r, err = Latest(context.Background(), http.DefaultClient, reg(), entry("prometheus-mcp-server"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r).To(Equal(Release{Version: "1.7.0", Digest: "sha256:" + strings.Repeat("2", 64)}))
+			npmAnswer = `{"version":"2.13.0","dist":{"integrity":"sha1-` + strings.Repeat("A", 27) + `= ` + integrity + `"}}`
+			r, err = Latest(context.Background(), http.DefaultClient, reg(), entry("mcp-searxng"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.Digest).To(Equal(integrity), "the sha512 hash of a list")
 		})
 
-		It("refuses a version that is not a release version, and drops a digest it does not know", func() {
+		It("refuses a version that is not a release version, and a digest of a form it does not know", func() {
 			npmAnswer = `{"version":"2.13.0 --yes evil","dist":{}}`
 			_, err := Latest(context.Background(), http.DefaultClient, reg(), entry("mcp-searxng"))
 			Expect(err).To(MatchError(ContainSubstring("does not look like a release version")))
-			npmAnswer = `{"version":"2.13.0","dist":{"integrity":"md5-abc"}}`
+			for _, integrity := range []string{"md5-abc", "sha1-" + strings.Repeat("A", 27) + "=", "sha512-short=="} {
+				npmAnswer = `{"version":"2.13.0","dist":{"integrity":"` + integrity + `"}}`
+				_, err = Latest(context.Background(), http.DefaultClient, reg(), entry("mcp-searxng"))
+				Expect(err).To(MatchError(ContainSubstring("a digest of a form the check does not take")), integrity)
+			}
+			pypiAnswer = `{"info":{"version":"1.7.0"},"urls":[{"packagetype":"bdist_wheel","digests":{"sha256":"XYZ"}}]}`
+			_, err = Latest(context.Background(), http.DefaultClient, reg(), entry("prometheus-mcp-server"))
+			Expect(err).To(MatchError(ContainSubstring("a digest of a form the check does not take")))
+		})
+
+		It("writes - for a release with no digest", func() {
+			npmAnswer = `{"version":"2.13.0","dist":{}}`
 			r, err := Latest(context.Background(), http.DefaultClient, reg(), entry("mcp-searxng"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.Digest).To(Equal("-"))
+			pypiAnswer = `{"info":{"version":"1.7.0"},"urls":[{"packagetype":"sdist","digests":{"sha256":"` + strings.Repeat("1", 64) + `"}}]}`
+			r, err = Latest(context.Background(), http.DefaultClient, reg(), entry("prometheus-mcp-server"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(r.Digest).To(Equal("-"), "only a wheel has the digest of what runs")
 		})
 
 		DescribeTable("takes a version that starts with two to four numbers, with a pre-release and a build part, and nothing else",

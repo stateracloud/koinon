@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/stateracloud/koinon/internal/sinkcatalog"
 )
@@ -59,6 +60,13 @@ func Latest(ctx context.Context, client *http.Client, reg Registries, u sinkcata
 			return r, err
 		}
 		r = Release{Version: a.Version, Digest: a.Dist.Integrity}
+		// An integrity value can list more than one hash (Subresource Integrity); the sha512 one is the digest.
+		for _, f := range strings.Fields(a.Dist.Integrity) {
+			if strings.HasPrefix(f, "sha512-") {
+				r.Digest = f
+				break
+			}
+		}
 	case sinkcatalog.RegistryPyPI:
 		var a struct {
 			Info struct {
@@ -87,8 +95,13 @@ func Latest(ctx context.Context, client *http.Client, reg Registries, u sinkcata
 	if len(r.Version) > maxVersionBytes || !releaseVersionRE.MatchString(r.Version) {
 		return Release{}, fmt.Errorf("%s %s: the newest version %q does not look like a release version", u.Registry, u.Package, r.Version)
 	}
-	if r.Digest == "" || !digestRE.MatchString(r.Digest) {
+	// A release with no digest has "-". A digest that the registry gave in another form fails the entry, so that
+	// the issue of the entry shows it.
+	switch {
+	case r.Digest == "":
 		r.Digest = "-"
+	case r.Digest == "-" || !digestRE.MatchString(r.Digest):
+		return Release{}, fmt.Errorf("%s %s: the newest release has a digest of a form the check does not take", u.Registry, u.Package)
 	}
 	return r, nil
 }
