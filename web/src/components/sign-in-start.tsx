@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useMutation } from '@connectrpc/connect-query'
+import { useEffect, useRef } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InlineError } from '@/components/ui/inline-error'
@@ -15,6 +16,11 @@ import { needsSignIn } from '@/lib/mcp-sign-in'
  */
 export function SignInStart({ orgId, server, again }: { orgId: string; server: Server; again: boolean }) {
   const start = useMutation(McpServerService.method.startSignIn)
+  // The focus goes to the link once, when the start answers; a later render does not take it back.
+  const link = useRef<HTMLAnchorElement>(null)
+  useEffect(() => {
+    if (start.data) link.current?.focus()
+  }, [start.data])
   // The visible text is the whole name of the button (WCAG 2.5.3).
   const label = again ? `Sign in to ${server.name} again` : `Sign in to ${server.name}`
   return (
@@ -25,7 +31,7 @@ export function SignInStart({ orgId, server, again }: { orgId: string; server: S
         {start.data && (
           <>
             You are signing in at {start.data.issuerHost}.{' '}
-            <a ref={(a) => a?.focus()} href={start.data.authorizationUrl} className="font-medium underline">
+            <a ref={link} href={start.data.authorizationUrl} className="font-medium underline">
               Continue to {start.data.issuerHost}
             </a>
           </>
