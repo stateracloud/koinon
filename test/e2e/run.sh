@@ -166,8 +166,9 @@ diagnostics() {
     "${K[@]}" -n "$NS" logs "deploy/koinon-$c" --all-containers --tail=-1 >"$d/koinon-$c.log" 2>&1 || true
   done
   # koinon-mcp-gateway runs two replicas at least, and a request can reach any of them: every pod's log,
-  # each line prefixed with its pod. These are the pods that run now. The log of each gateway pod since the Helm
-  # install, also of a pod that a later step replaced, is in $OUT/pod-logs (kind/follow-logs.sh, #1792).
+  # each line prefixed with its pod. These are the pods that run now. The log of each pod of the followed
+  # components since the Helm install, also of a pod that a later step replaced, is in $OUT/pod-logs
+  # (kind/follow-logs.sh, #1792).
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=mcp-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-mcp-gateway.log" 2>&1 || true
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
@@ -369,10 +370,13 @@ T0=$(date +%s)
 e1 install
 done_step "helm install --wait"
 
-# Follow the log of each gateway pod for the rest of the run, one file a pod in $OUT/pod-logs (#1792): a later step
-# can replace a pod, and diagnostics() reads only the pods that run at the end. The egress listener is in
-# koinon-mcp-gateway.
-for c in mcp-gateway model-gateway; do
+# Follow the log of each pod of these components for the rest of the run, one file a pod in $OUT/pod-logs (#1792):
+# a later step can replace a pod, and diagnostics() reads only the pods that run at the end, and only on a failure.
+# The egress listener is in koinon-mcp-gateway. reconciler and agentd log the "agent start phase" lines of the
+# phase table (ADR 0132, #1334), which a green run needs too; the api log shows the requests that start an agent.
+# hack/e2e-follow-logs-test.sh checks this list against the code and the chart: keep it one line of plain words.
+followed_components=(api reconciler agentd mcp-gateway model-gateway)
+for c in "${followed_components[@]}"; do
   KUBECTL="${K[*]}" "$here/kind/follow-logs.sh" "$OUT/pod-logs" "$NS" "app.kubernetes.io/component=$c" "koinon-$c" &
   pids+=($!)
   followers+=($!)

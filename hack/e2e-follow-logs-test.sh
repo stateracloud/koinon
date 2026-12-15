@@ -7,7 +7,9 @@
 #   - after a drop that ends with a kubectl error line, the next follow still starts from the last timestamp;
 #   - only Running pods are listed (a pod that has not started has no log), and a pod being deleted is not
 #     followed again;
-#   - a stop leaves no follow running.
+#   - a stop leaves no follow running;
+#   - test/e2e/run.sh follows the components whose code logs the "agent start phase" lines (the phase table of
+#     ADR 0132, #1334), and each component it follows is a component name that the chart selects pods by.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -19,6 +21,21 @@ follower=
 # On exit, also end the stub follows, so a failed stop leaves no process behind.
 trap '[[ -n $follower ]] && kill "$follower" 2>/dev/null; [[ -f $tmp/pids ]] && { xargs kill <"$tmp/pids" 2>/dev/null || true; }; rm -rf "$tmp"' EXIT
 fail() { echo "e2e-follow-logs-test: $*" >&2; exit 1; }
+
+# run.sh follows the pods of each component in followed_components, by the label app.kubernetes.io/component.
+line=$(grep -E '^followed_components=\(' "$root/test/e2e/run.sh") || fail "test/e2e/run.sh has no followed_components=(...) line"
+read -r -a followed <<<"$(sed -E 's/^followed_components=\((.*)\)$/\1/' <<<"$line")"
+[[ ${#followed[@]} -gt 0 ]] || fail "followed_components in test/e2e/run.sh is empty"
+# Each package under internal/ whose code logs "agent start phase" runs in the component of the same name.
+sources=$({ grep -rlF --include='*.go' --exclude='*_test.go' '"agent start phase"' "$root/internal" || true; } | sed -E "s|^$root/internal/([^/]+)/.*|\1|" | sort -u)
+[[ -n $sources ]] || fail "no code under internal/ logs \"agent start phase\""
+for s in $sources; do
+  [[ " ${followed[*]} " == *" $s "* ]] || fail "internal/$s logs \"agent start phase\", but test/e2e/run.sh does not follow the $s pods: ${followed[*]}"
+done
+for c in "${followed[@]}"; do
+  grep -rqE "koinon\.selectorLabels\" \(list [.\$] \"$c\"\)|range \\\$component := list .*\"$c\"" "$root/charts/koinon/templates" ||
+    fail "test/e2e/run.sh follows component $c, but the chart selects no pods by app.kubernetes.io/component=$c"
+done
 
 # The stub kubectl. `get pods` prints $tmp/running (the Running pods) and records its arguments. `logs -f pod/<p>`
 # records its pid and arguments, prints one timestamped line, then waits; when $tmp/drop-<p> exists it exits after
