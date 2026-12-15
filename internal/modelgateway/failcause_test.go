@@ -167,10 +167,12 @@ var _ = Describe("the cause of a failed or refused model request", func() {
 			}, "connect_error", "error_kind=tls"),
 		)
 
-		// A dial that did not end in time never reached the provider, as a refused dial: connect_error.
+		// A dial that did not end in time never reached the provider, as a refused dial: connect_error. A connection
+		// that the provider closed or reset after the connect reached it: upstream_error.
 		It("gives the result of each kind of a call that got no answer head", func() {
 			Expect(modelgateway.TransportResult(failkind.ConnectTimeout)).To(Equal("connect_error"))
 			Expect(modelgateway.TransportResult(failkind.Connect)).To(Equal("connect_error"))
+			Expect(modelgateway.TransportResult(failkind.Reset)).To(Equal("upstream_error"))
 			Expect(modelgateway.TransportResult(failkind.Timeout)).To(Equal("upstream_error"))
 		})
 

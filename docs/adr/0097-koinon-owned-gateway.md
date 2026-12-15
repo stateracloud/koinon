@@ -2536,7 +2536,8 @@ fixed bound.
 3. **The error kind of a failed MCP call.** The audit row of an MCP call (`mcp_call_log.error_kind`) and the log
    line of a failed call have one error kind from a fixed set (`failkind.Kind`): `connect`, `connect_timeout` (a
    dial that did not end in time), `dns`, `tls`, `policy`, `timeout` (an exchange that did not end in time after
-   the connect), `http_4xx`, `http_5xx`, `too_large`, `jsonrpc`, `canceled`, or `error` for any other failure. The gateway finds
+   the connect), `reset` (a connection that the upstream closed or reset before its answer was complete),
+   `http_4xx`, `http_5xx`, `too_large`, `jsonrpc`, `canceled`, or `error` for any other failure. The gateway finds
    the kind from typed errors, not from error texts. A row with no failure has an empty kind.
 
 **Prior art.** The egress path already gives a fixed reason for each upstream failure (the amendment of

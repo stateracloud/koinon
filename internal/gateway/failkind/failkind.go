@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"strconv"
 	"syscall"
@@ -35,6 +36,8 @@ const (
 	Policy Kind = "policy"
 	// Timeout: the exchange did not end in time, after the connection.
 	Timeout Kind = "timeout"
+	// Reset: the upstream closed or reset the connection after the connect, before its answer was complete.
+	Reset Kind = "reset"
 	// HTTP4xx and HTTP5xx: the upstream answered with an HTTP status of 400 to 499, or of 500 or more.
 	HTTP4xx Kind = "http_4xx"
 	HTTP5xx Kind = "http_5xx"
@@ -50,7 +53,7 @@ const (
 
 // Kinds is every kind, so each series of a metric exists from the start.
 func Kinds() []Kind {
-	return []Kind{Connect, ConnectTimeout, DNS, TLS, Policy, Timeout, HTTP4xx, HTTP5xx, TooLarge, JSONRPC, Canceled, Other}
+	return []Kind{Connect, ConnectTimeout, DNS, TLS, Policy, Timeout, Reset, HTTP4xx, HTTP5xx, TooLarge, JSONRPC, Canceled, Other}
 }
 
 // StatusError is an HTTP answer that the gateway takes as a failure. Its text holds only the status.
@@ -107,6 +110,10 @@ func Of(err error) Kind {
 	}
 	if timedOut {
 		return Timeout
+	}
+	if errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return Reset
 	}
 	return Other
 }

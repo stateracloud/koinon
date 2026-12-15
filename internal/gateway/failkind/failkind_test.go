@@ -67,6 +67,36 @@ var _ = Describe("the kind of an upstream failure", func() {
 		Expect(failkind.Of(err)).To(Equal(failkind.ConnectTimeout))
 	})
 
+	It("names a connection that the upstream closed or reset before a full answer reset", func(ctx SpecContext) {
+		for name, serve := range map[string]func(net.Conn){
+			"close before the head": func(c net.Conn) { _ = c.Close() },
+			"short head": func(c net.Conn) {
+				_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"))
+				_ = c.Close()
+			},
+			"reset": func(c net.Conn) {
+				_ = c.(*net.TCPConn).SetLinger(0)
+				_ = c.Close()
+			},
+		} {
+			l, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			go func() {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				buf := make([]byte, 4096)
+				_, _ = c.Read(buf)
+				serve(c)
+			}()
+			err = get(ctx, "http://"+l.Addr().String()+"/")
+			_ = l.Close()
+			Expect(err).To(HaveOccurred(), name)
+			Expect(failkind.Of(err)).To(Equal(failkind.Reset), "%s: %v", name, err)
+		}
+	})
+
 	It("names a certificate that the gateway cannot verify tls", func(ctx SpecContext) {
 		srv := httptest.NewTLSServer(http.NotFoundHandler())
 		DeferCleanup(srv.Close)
