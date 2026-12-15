@@ -278,6 +278,55 @@ var _ = Describe("the kind of a failed MCP call", func() {
 		Expect(row.ErrorKind).To(Equal(failkind.JSONRPC))
 	})
 
+	// The size mark is for one try: a reply over the limit on the first try does not name a later, other failure
+	// on the new session.
+	It("gives the second try on a new session its own kind", func(ctx SpecContext) {
+		h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+			s := mcp.NewServer(&mcp.Implementation{Name: "kinds", Version: "0"}, nil)
+			s.AddTool(&mcp.Tool{Name: "work", InputSchema: map[string]any{"type": "object"}}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil
+			})
+			return s
+		}, nil)
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(`"tools/call"`)) {
+				switch calls.Add(1) {
+				case 1:
+					// The target does not know the session. The answer has no length, and its body is over the limit.
+					w.Header().Set("Content-Type", "text/plain")
+					w.WriteHeader(http.StatusNotFound)
+					w.(http.Flusher).Flush()
+					_, _ = w.Write([]byte(strings.Repeat("n", 4<<10)))
+					return
+				case 2:
+					var msg struct {
+						ID json.RawMessage `json:"id"`
+					}
+					_ = json.Unmarshal(body, &msg)
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "the server failed"},
+					})
+					return
+				}
+			}
+			h.ServeHTTP(w, r)
+		}))
+		DeferCleanup(func() { srv.CloseClientConnections(); srv.Close() })
+		e := setupWith(ctx, srv.URL, mcpgateway.Options{MaxResponseBytes: 2 << 10})
+		res, err := e.session.CallTool(ctx, &mcp.CallToolParams{Name: "t_work"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeTrue())
+		Expect(calls.Load()).To(BeEquivalentTo(2), "the call was sent once more on a new session")
+		row := lastRow(e)
+		Expect(row.Outcome).To(Equal(mcpgateway.OutcomeUpstreamError))
+		Expect(row.ErrorKind).To(Equal(failkind.JSONRPC))
+	})
+
 	It("does not trip the size limit when it reads an error answer", func(ctx SpecContext) {
 		s := httptest.NewServer(answerServer("call_500_big", &answerCounts{}))
 		DeferCleanup(s.Close)

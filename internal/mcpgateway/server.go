@@ -584,7 +584,6 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The upstream call has its own full limit: a long wait for a person must not shorten it.
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
-	cctx, over := withOverMark(cctx)
 	cctx, guarded := withGuardMark(cctx)
 	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
@@ -605,9 +604,6 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Verdict = je.Message
 		finish(OutcomeRefusedGuard)
 		return refusedResult(je.Message)
-	}
-	if over.over.Load() {
-		err = fmt.Errorf("%w: %w", ErrResponseTooLarge, err)
 	}
 	return g.upstreamFailed(ctx, &row, finish, err)
 }
@@ -637,9 +633,18 @@ func (g *Gateway) upstreamFailed(ctx context.Context, row *AuditRow, finish func
 // and it does not prove that this call ran nothing.
 func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
 	for attempt := 0; ; attempt++ {
-		u, err := g.session(cctx, t, agent)
+		// The size mark is for one try: a reply over the limit on a try that is sent again does not name the
+		// failure of the next try.
+		tctx, over := withOverMark(cctx)
+		sized := func(err error) error {
+			if over.over.Load() {
+				return fmt.Errorf("%w: %w", ErrResponseTooLarge, err)
+			}
+			return err
+		}
+		u, err := g.session(tctx, t, agent)
 		if err != nil {
-			return nil, err
+			return nil, sized(err)
 		}
 		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
 		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
@@ -650,7 +655,7 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 			token, remove = g.progress.add(u.gt.conn.Load(), sink, tool)
 			params.SetProgressToken(token)
 		}
-		actx, notHandled := withNotHandled(cctx)
+		actx, notHandled := withNotHandled(tctx)
 		res, err := u.session.CallTool(actx, params)
 		u.release()
 		remove()
@@ -662,11 +667,11 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 		// message (a status error, a lost session) is no such proof (#1840).
 		var se *SignInError
 		if targetRPCError(err) || errors.As(err, &se) || cctx.Err() != nil {
-			return nil, err
+			return nil, sized(err)
 		}
 		g.evict(u) // a lost connection: the next call connects again
 		if attempt > 0 || !notHandled.Load() {
-			return nil, err
+			return nil, sized(err)
 		}
 		g.o.Logger.InfoContext(ctx, "an upstream MCP server did not know the session; the call is sent once more on a new session",
 			"target", t.Name)

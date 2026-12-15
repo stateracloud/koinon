@@ -32,7 +32,7 @@ type limitTransport struct {
 	onLimit func()
 }
 
-// overMark records, for one call, that a reply went over the limit. The SDK reads the body of a reply and
+// overMark records, for one try of a call, that a reply went over the limit. The SDK reads the body of a reply and
 // formats a read error as text, so the call finds the cause here (issue #1840), through the context of the
 // call, which the SDK gives to the request of its message.
 type overMark struct{ over atomic.Bool }
