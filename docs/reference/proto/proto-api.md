@@ -3271,6 +3271,9 @@ be set here. Credentials are write-only; they are never returned.
 | CreateServer | `koinon.mcpserver.v1alpha1.CreateServerRequest` | `koinon.mcpserver.v1alpha1.CreateServerResponse` | - | CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with INVALID_ARGUMENT (planned for v0.2). |
 | DeleteServer | `koinon.mcpserver.v1alpha1.DeleteServerRequest` | `koinon.mcpserver.v1alpha1.DeleteServerResponse` | - | DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A declared server can be deleted only after its Secret was deleted (removed). |
 | GetAgentServers | `koinon.mcpserver.v1alpha1.GetAgentServersRequest` | `koinon.mcpserver.v1alpha1.GetAgentServersResponse` | - | GetAgentServers returns the servers an agent may use. |
+| GetServerSinkCatalog | `koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse` | - | GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to none. |
+| GetSinkCatalog | `koinon.mcpserver.v1alpha1.GetSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.GetSinkCatalogResponse` | - | GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the reviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person reviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to an entry with LinkServerSinkCatalog. |
+| LinkServerSinkCatalog | `koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse` | - | LinkServerSinkCatalog links a server to a sink catalog entry and applies the entry to the server's tools. Each tool that the entry names, with a tool hash (Tool.tool_hash) the entry reviewed, gets the entry's declaration, unless an admin declared the tool with SetToolSink: the admin's declaration wins. Such a tool also gets the entry's suggested tier when no admin set its tier; that approves its current text. Every other tool keeps the default: external-high with the server's legs, and the ask tier. The entry applies again after each sync of the server's tools. A change of the server's URL removes the link. A link to another entry first puts back what the old entry set. An unknown entry, or an entry that requires a server URL for a server at another URL, is INVALID_ARGUMENT. Audited as mcp_server.sink_catalog.link; a link to the entry the server is linked to already applies it again and writes no event. |
 | ListServers | `koinon.mcpserver.v1alpha1.ListServersRequest` | `koinon.mcpserver.v1alpha1.ListServersResponse` | - |  |
 | ListSignIns | `koinon.mcpserver.v1alpha1.ListSignInsRequest` | `koinon.mcpserver.v1alpha1.ListSignInsResponse` | - | ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a token. |
 | ListTools | `koinon.mcpserver.v1alpha1.ListToolsRequest` | `koinon.mcpserver.v1alpha1.ListToolsResponse` | - | ListTools returns the tools of one server, or of all the org's servers when server_id is empty. |
@@ -3281,6 +3284,7 @@ be set here. Credentials are write-only; they are never returned.
 | SetToolTier | `koinon.mcpserver.v1alpha1.SetToolTierRequest` | `koinon.mcpserver.v1alpha1.SetToolTierResponse` | - | SetToolTier moves a tool to a tier and clears its review flag. |
 | SetToolTwoApprovers | `koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest` | `koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse` | - | SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs two approvers: distinct admins or owners, neither the ticket's creator. Off by default. |
 | StartSignIn | `koinon.mcpserver.v1alpha1.StartSignInRequest` | `koinon.mcpserver.v1alpha1.StartSignInResponse` | - | StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of the authorization server to send the browser to, after the checks of A7. The browser comes back to /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=&lt;result&gt;. koinon-gateway redeems the code: koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server is refused when it is added. |
+| UnlinkServerSinkCatalog | `koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse` | - | UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the default, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND when the server has no link. Audited as mcp_server.sink_catalog.unlink. |
 | UpdateServer | `koinon.mcpserver.v1alpha1.UpdateServerRequest` | `koinon.mcpserver.v1alpha1.UpdateServerResponse` | - |  |
 
 ### Message AcknowledgeToolReviewRequest
@@ -3395,6 +3399,45 @@ No fields.
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
 | servers | 1 | `koinon.mcpserver.v1alpha1.Allowance` | repeated |  |  |
+
+### Message GetServerSinkCatalogRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+
+### Message GetServerSinkCatalogResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| link | 1 | `koinon.mcpserver.v1alpha1.SinkCatalogLink` | singular |  |  |
+
+### Message GetSinkCatalogRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+
+### Message GetSinkCatalogResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| catalog | 1 | `koinon.mcpserver.v1alpha1.SinkCatalog` | singular |  |  |
+
+### Message LinkServerSinkCatalogRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+| entry | 3 | `string` | singular |  | entry is the id of a sink catalog entry (GetSinkCatalog). |
+
+### Message LinkServerSinkCatalogResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| link | 1 | `koinon.mcpserver.v1alpha1.SinkCatalogLink` | singular |  |  |
 
 ### Message ListOAuthClientsRequest
 
@@ -3628,6 +3671,51 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
 | renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
 
+### Message SinkCatalog
+
+SinkCatalog is the sink catalog built into this release.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| version | 1 | `string` | singular |  | version identifies the catalog; it changes whenever an entry does. |
+| entries | 2 | `koinon.mcpserver.v1alpha1.SinkCatalogEntry` | repeated |  |  |
+
+### Message SinkCatalogEntry
+
+SinkCatalogEntry is one reviewed server of the sink catalog.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  | id is what LinkServerSinkCatalog takes. |
+| title | 2 | `string` | singular |  |  |
+| source | 3 | `string` | singular |  | source is where the server's code is published. |
+| releases | 4 | `string` | repeated |  | releases are the server releases whose tool lists were recorded and reviewed. |
+| required_urls | 5 | `string` | repeated |  | required_urls, when not empty, are the only server URLs the entry applies to (exact match). |
+| tools | 6 | `koinon.mcpserver.v1alpha1.SinkCatalogTool` | repeated |  |  |
+
+### Message SinkCatalogLink
+
+SinkCatalogLink is a server's link to a sink catalog entry.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| server_id | 1 | `string` | singular |  |  |
+| entry | 2 | `string` | singular |  |  |
+| linked_by | 3 | `string` | singular |  | linked_by is who linked the server, as the audit log names them. |
+| linked_at | 4 | `google.protobuf.Timestamp` | singular |  |  |
+| catalog_version | 5 | `string` | singular |  | catalog_version is the version of the sink catalog built into this release. |
+
+### Message SinkCatalogTool
+
+SinkCatalogTool is one reviewed tool of a sink catalog entry.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| name | 1 | `string` | singular |  |  |
+| hashes | 2 | `string` | repeated |  | hashes are the reviewed tool hashes (Tool.tool_hash). |
+| sink | 3 | `koinon.mcpserver.v1alpha1.ToolSink` | singular |  |  |
+| tier | 4 | `koinon.mcpserver.v1alpha1.Tier` | singular |  | tier is the suggested tier: TIER_ASK or TIER_AUTO. |
+
 ### Message StartSignInRequest
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3668,6 +3756,7 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | tool_hash | 19 | `string` | singular |  | tool_hash is the hash of the tool text the server published last, as the gateway pins it: every member the model sees (name, title, description, annotations, input and output schema), sanitised. An approval (SetToolTier, AcknowledgeToolReview) approves this text and takes this hash. Empty before the first sync that recorded it. |
 | tool_json | 20 | `string` | singular |  | tool_json is that text, as JSON. The console shows it before an admin approves it. |
 | approved_hash | 21 | `string` | singular |  | approved_hash is the hash of the text an admin approved. Empty while no admin approved one. When tool_hash differs, the text is pending: the gateway does not serve it until an admin approves it. |
+| sink_source | 22 | `string` | singular |  | sink_source says who set sink: "admin" for a declaration made with SetToolSink, "catalog" for a linked sink catalog entry. Empty for the default. |
 
 ### Message ToolReview
 
@@ -3689,6 +3778,17 @@ ToolSink is what a tool declares about its calls (ADR 0091 decision 2).
 | address_args | 3 | `string` | repeated |  | address_args name the arguments that say where a call goes. Every other argument is payload. |
 | result_untrusted_input | 4 | `bool` | optional |  | result_untrusted_input and result_private_data say what the tool's results carry for the session legs. Unset is the server's own leg. |
 | result_private_data | 5 | `bool` | optional |  |  |
+
+### Message UnlinkServerSinkCatalogRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+
+### Message UnlinkServerSinkCatalogResponse
+
+No fields.
 
 ### Message UpdateServerRequest
 

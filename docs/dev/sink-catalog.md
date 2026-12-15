@@ -11,14 +11,18 @@ The decision is [ADR 0092, amendment of 2026-12-14][adr0092]; the declarations t
 
 ## What an admin does
 
-An admin links a server to one catalog entry, once:
+An admin links a server to one catalog entry, once. In the console, the page of the server has a
+**Sink catalog** section: **Link to catalog entry** offers the entries that apply at the server's URL,
+**Change catalog entry** links another one, and **Unlink** removes the link. With the admin API:
 
 ```sh
 curl -X PUT .../admin/v1/mcp-servers/<server id>/sink-catalog -d '{"entry":"prometheus-mcp-server"}'
 ```
 
 `GET /admin/v1/sink-catalog` lists the entries of the running release. `DELETE` on the same path
-removes the link. Both are audited (`mcp_server.sink_catalog.link` and `.unlink`).
+removes the link. The Connect API (`McpServerService`) has the same calls: `GetSinkCatalog`,
+`GetServerSinkCatalog`, `LinkServerSinkCatalog` and `UnlinkServerSinkCatalog`. All of them are audited the same
+way (`mcp_server.sink_catalog.link` and `.unlink`).
 
 The rules:
 
@@ -99,4 +103,4 @@ list, and add the new hash next to the old one (orgs that run the old release ke
 does not, change the declaration or leave the tool out.
 
 A scheduled job that records the upstream lists and opens an issue on a change is a follow-up
-(#1929). Linking in the console and in the Connect API is a follow-up too (#1930).
+(#1929).

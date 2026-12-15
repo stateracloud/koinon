@@ -74,6 +74,9 @@ func (s *Service) WithSinkCatalog(c sinkcatalog.Catalog) *Service {
 	return s
 }
 
+// SinkCatalog returns the catalog the service applies: the built-in one, or the one WithSinkCatalog set.
+func (s *Service) SinkCatalog() sinkcatalog.Catalog { return s.catalog() }
+
 func (s *Service) catalog() sinkcatalog.Catalog {
 	if s.sinkCatalog != nil {
 		return *s.sinkCatalog
