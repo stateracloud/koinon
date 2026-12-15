@@ -903,6 +903,21 @@ merge has no queue build). The gate ignores
 call with no paging; anything else fails the gate), and also accepts a green `merge_group`
 `quickstart` run on a commit with the tagged commit's tree; a failed or cancelled newest run still fails it (#444, ADR 0102).
 
+## Dependency checks (ADR 0079, ADR 0118)
+
+`go tool depcheck` (`hack/cmd/depcheck`, #1696) holds two checks. `depcheck age [<base>]` is the dependency cooldown
+of ADR 0079: every version that the change since the merge base with `<base>` (default `origin/main`) adds or changes must be
+at least `MIN_AGE_DAYS` (3) days old. It reads `go.mod`, workflows, Dockerfiles, `hack/versions.env`, `mise.toml`, chart
+dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `scan.go` lists the sources. `DEP_AGE_WAIVER`
+turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
+`depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
+The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
+and `hack/preflight.sh` run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
+the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
+their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
+specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
+for the Go form).
+
 ## Ubuntu snapshot bump (issue 33)
 
 The OpenCode harness image gets its apt packages at exact versions from one `snapshot.ubuntu.com` ID, through
@@ -916,7 +931,7 @@ it starts the `harness-base` workflow, see below) keeps them current with `go to
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
   ID, so ADR 0079's 3 days hold by construction; the script refuses an explicit younger ID, and
-  `hack/dep-age-check.sh` dates the `ARG UBUNTU_SNAPSHOT` of any pull request (a hand edit included)
+  `go tool depcheck age` dates the `ARG UBUNTU_SNAPSHOT` of any pull request (a hand edit included)
   by the ID's own timestamp, with the usual `dependency-age-waiver` path for the security fast path.
 - It verifies `InRelease` with `gpgv` and the Ubuntu archive keyring, checks each `Packages` index
   against the SHA256 `InRelease` lists, takes the highest version per pin across the three pockets

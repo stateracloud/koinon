@@ -586,7 +586,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEP_AGE_WAIVER: ${{ steps.waiver.outputs.by }}
           BASE: origin/${{ github.base_ref }}
-        run: hack/dep-age-check.sh "$BASE"
+        # The Go form of hack/dep-age-check.sh (ADR 0118, #1696). `go tool`, not `go run`: the exit code reaches the step.
+        run: go tool depcheck age "$BASE"
 
   # The web checks run as parallel jobs (old issue 218), each its own check; `web` below aggregates them and
   # keeps the required check name stable.
@@ -954,7 +955,8 @@ jobs:
       - run: hack/apt-retries-test.sh
       - run: hack/e2e-docker-test.sh
       - run: hack/versions-check-test.sh
-      - run: hack/versions-check.sh
+      # The Go form of hack/versions-check.sh (ADR 0118, #1696); the test above runs both forms and compares them.
+      - run: go tool depcheck versions
       - run: hack/pr-wait-test.sh
       - run: hack/pr-merge-test.sh
       - run: hack/ci-fail-test.sh

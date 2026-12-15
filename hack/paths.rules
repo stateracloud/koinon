@@ -219,6 +219,7 @@ lane scripts - preflight
 # (go, generate, chart, web, tidy and scripts use the `job` rules above, so preflight and CI agree.)
 gate go \.go$
 gate deps (^|/)(go\.mod|go\.sum|package\.json|pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Dockerfile[^/]*)$
+gate deps ^hack/cmd/depcheck/
 gate proto \.proto$
 gate proto ^hack/(buf\.sh|tools/buf/)
 gate migrate ^internal/db/migrations/
@@ -242,6 +243,7 @@ gate audit \.go$
 gate audit ^internal/db/queries/.*\.sql$
 gate audit ^hack/audit-batch-lint
 gate versions ^(hack/versions|hack/e2e-toolchain/|CONTRIBUTING\.md$|\.github/workflows/[^/]*\.yml$|hack/chart-check\.sh$|hack/[^/]*\.sh$|test/e2e/.*\.sh$)
+gate versions ^hack/cmd/depcheck/
 # --- script checks: what `preflight` runs of the `quick checks`, `lint-shell` and `scripts` jobs -------
 # Checks that take seconds (measured 2026-11-09 on a Mac: at most 15 s each). The gates adr,
 # migrate, mktemp, pinned, bash5, audit, versions, shell, actionlint and zizmor run their own.
@@ -284,7 +286,7 @@ script-check - inputs=hack/drill-sweep-test.sh,test/drill/sweep.sh hack/drill-sw
 script-check - inputs=go.mod,hack/drill-run-test.sh,test/drill/run.sh,test/drill/sweep.sh,test/drill/topctx/,test/drill/topology/,test/e2e/kind/imagerepo.sh,test/e2e/kind/down.sh,test/drill/topology.go hack/drill-run-test.sh
 script-check - inputs=hack/agent-state-test.sh,hack/agent-state.sh hack/agent-state-test.sh
 script-check - inputs=hack/backup-restore-mode-test.sh,test/e2e/backup-restore.sh hack/backup-restore-mode-test.sh
-script-check - inputs=hack/dep-age-check-test.sh,hack/dep-age-check.sh,hack/e2e-toolchain/Dockerfile,hack/e2e-toolchain/web.Dockerfile hack/dep-age-check-test.sh
+script-check - inputs=go.mod,hack/cmd/depcheck/,hack/dep-age-check-test.sh,hack/dep-age-check.sh,hack/e2e-toolchain/Dockerfile,hack/e2e-toolchain/web.Dockerfile,hack/versions.env,test/e2e/kind/up.sh hack/dep-age-check-test.sh
 script-check - inputs=go.mod,hack/cmd/snapshotbump/,hack/testdata/ubuntu-snapshot/,hack/ubuntu-snapshot-bump_test.sh,hack/ubuntu-snapshot-bump.sh,internal/project/ hack/ubuntu-snapshot-bump_test.sh
 script-check - inputs=hack/buf-breaking-against-test.sh,hack/buf-breaking-against.sh hack/buf-breaking-against-test.sh
 script-check - inputs=Makefile,hack/buf-test.sh,hack/buf.sh,hack/cmd/gates/preflight.go,hack/generate.sh,hack/preflight.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/versions-check-test.sh,hack/versions-check.sh,hack/versions.env,.github/workflows/ci.yml hack/buf-test.sh

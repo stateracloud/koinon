@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
+# CI and preflight run its Go form, `go tool depcheck versions` (hack/cmd/depcheck, ADR 0118, #1696);
+# hack/versions-check-test.sh fails when the two forms differ. Change both, or only the Go form
+# once this file is deleted (#1698).
+#
 # Fails on drift between hack/versions.env (the one place tool versions live, old issue 544) and the copies
 # that cannot read it:
 #   - hack/e2e-toolchain/Dockerfile: ARG <TOOL>_VERSION and <TOOL>_SHA256_<arch> for kind, ko, helm, kubectl
