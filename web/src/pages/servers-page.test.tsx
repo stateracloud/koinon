@@ -927,6 +927,17 @@ describe('Agent MCP allowlist', () => {
     expect(await d.findByText(/Not linked\./)).toBeInTheDocument()
   })
 
+  it('preselects an entry the form offers when the linked entry is no longer in the catalog (#1930)', async () => {
+    const calls = setup({ links: [['s-docs', create(SinkCatalogLinkSchema, { serverId: 's-docs', entry: 'retired-entry', linkedBy: 'user u-1', catalogVersion: '2026-11-01.1' })]] })
+    const d = await serverPage()
+    await userEvent.click(await d.findByRole('button', { name: 'Change catalog entry of docs' }))
+    const form = within(d.getByRole('form', { name: 'Sink catalog entry of docs' }))
+    expect(form.getByLabelText('Catalog entry')).toHaveValue('prometheus-mcp-server')
+    await userEvent.click(form.getByRole('button', { name: 'Save entry' }))
+    await waitFor(() => expect(calls.links).toHaveLength(1))
+    expect(calls.links[0].entry).toBe('prometheus-mcp-server')
+  })
+
   it('shows a refused link and keeps the form (#1930)', async () => {
     const calls = setup({ failLink: 'the sink catalog entry applies only to a server at one of its URLs' })
     const d = await serverPage()

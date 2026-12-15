@@ -38,7 +38,9 @@ export function ServerSinkCatalog({ server: s, orgId, actions }: { server: Serve
   const currentEntry = entries.find((e) => e.id === current?.entry)
 
   function open() {
-    setEntry(current?.entry ?? fitting[0]?.id ?? '')
+    // Preselect the linked entry only when the form offers it: a newer catalog can drop an entry that a link still names.
+    const linked = current?.entry
+    setEntry(linked && fitting.some((e) => e.id === linked) ? linked : (fitting[0]?.id ?? ''))
     setError(undefined)
     setEditing(true)
   }
