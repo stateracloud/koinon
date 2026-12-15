@@ -37,21 +37,26 @@ export KOINON_GO_SLOTS_DIR=$tmp/slots KOINON_DOCKER=koinon-no-such-docker
 REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc go tool gates go-test ./internal/contract-missing-package >/dev/null 2>&1 || true
 if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "go tool gates go-test writes the status file on exit"; else bad "go tool gates go-test does not write KOINON_RC_FILE on exit"; fi
 
-# (#846) The maintainer scripts name no org in code: every script that hack/README.md lists exists and is
-# executable (a *-lib.sh file is only sourced), and the repository and board come from hack/repo-lib.sh alone. (The README table is read only for
-# its rows of one script; it is not compared with the prose of the script headers.)
+# (#846) Every script that hack/README.md lists (each backticked *.sh of the first column) exists and is
+# executable (a *-lib.sh file is only sourced). The scripts that act on a repository (the rows of one script)
+# name no org in code: the repository and board come from hack/repo-lib.sh alone. The multi-script rows hold
+# image and module names (ghcr.io/<org>/..., a Go module path), which are not a choice of repository.
+# The README is read for its names only; it is not compared with the prose of the script headers.
 # shellcheck disable=SC2016 # backticks are Markdown, not a command
-listed=$(sed -n 's/^| `\([^`]*\.sh\)` |.*/\1/p' hack/README.md | sort)
+listed=$(awk -F'|' '/^\| `/ { print $2 }' hack/README.md | grep -o '`[^`]*\.sh`' | tr -d '`' | sort -u)
+single=$(sed -n 's/^| `\([^`]*\.sh\)` |.*/\1/p' hack/README.md | sort)
 [[ -n $listed ]] || bad "hack/README.md lists no maintainer scripts"
 org_ok=1
 for s in $listed; do
 	[[ -f hack/$s ]] || { bad "hack/README.md lists hack/$s, which does not exist"; org_ok=0; continue; }
-	# A *-lib.sh file is sourced, so it needs no execute bit.
 	[[ $s == *-lib.sh || -x hack/$s ]] || { bad "hack/$s is listed in hack/README.md but is not executable"; org_ok=0; }
+done
+for s in $single; do
+	[[ -f hack/$s ]] || continue
 	# Comment lines (indented ones too) may name the org; code may not.
 	if grep -n 'stateracloud' "hack/$s" | grep -vE '^[0-9]+:[[:space:]]*#' >/dev/null; then bad "hack/$s names the org in code; use hack/repo-lib.sh"; org_ok=0; fi
 done
-[[ $org_ok == 0 ]] || ok "every maintainer script in hack/README.md exists, is executable and names no org outside comments"
+[[ $org_ok == 0 ]] || ok "every script in hack/README.md exists and is executable; the single-script rows name no org outside comments"
 
 # shellcheck source=hack/repo-lib.sh
 (

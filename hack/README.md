@@ -9,9 +9,10 @@ a checkout and the tools in CONTRIBUTING.md.
 ## Maintainer scripts
 
 The scripts below drive the maintainers' workflow: claims, merging pull requests, and
-releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
-names what needs the upstream project's rights and what still works from a fork.
-`hack/repo-contract-test.sh` checks that each listed script exists, is executable (a `-lib.sh` file is sourced) and names no org in code.
+releases. Most headers say so (`# Maintainer script (hack/README.md): ...`) and name what needs the upstream
+project's rights and what still works from a fork. `hack/repo-contract-test.sh` checks that every script in the
+first column exists and is executable (a `-lib.sh` file is sourced), and that the scripts with a row of their own
+name no org in code.
 
 | Script | Needs maintainer rights for |
 | --- | --- |

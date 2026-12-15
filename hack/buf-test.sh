@@ -28,7 +28,7 @@ export FAKE_LOG="$tmp/log"
 want_tool() { # <name> <buf args...>: the log has exactly the pinned-tool call and no global buf
 	local name=$1
 	shift
-	grep -qF -- "go tool -modfile=$root/hack/tools/buf/go.mod buf $*" "$FAKE_LOG" || fail "$name: no pinned-tool call 'buf $*': $(cat "$FAKE_LOG")"
+	grep -qxF -- "go tool -modfile=$root/hack/tools/buf/go.mod buf $*" "$FAKE_LOG" || fail "$name: no pinned-tool call 'buf $*': $(cat "$FAKE_LOG")"
 	! grep -q 'a global buf ran' "$FAKE_LOG" || fail "$name: a global buf ran"
 	echo "ok: $name"
 }
@@ -73,6 +73,10 @@ printf 'message X {\n  MethodAnnotation method = 50000;\n}\n' >"$fx/third_party/
 PATH="$tmp/bin:$PATH" TMPDIR=$tmp GENERATE_ROOT=$fx "$root/hack/generate.sh" >"$tmp/generate.out" 2>&1 || fail "hack/generate.sh failed: $(cat "$tmp/generate.out") log: $(cat "$FAKE_LOG")"
 want_tool "hack/generate.sh buf generate" generate
 want_tool "hack/generate.sh buf generate googleapis template" generate --template buf.gen.googleapis.yaml
+want_tool "hack/generate.sh buf generate docs template" generate --template buf.gen.docs.yaml
+# The substrate call ends in the path of a temp directory: match the line up to that path.
+grep -qF -- "go tool -modfile=$root/hack/tools/buf/go.mod buf generate --template buf.gen.substrate.yaml $tmp/" "$FAKE_LOG" || fail "hack/generate.sh: no pinned-tool call for the substrate template: $(cat "$FAKE_LOG")"
+echo "ok: hack/generate.sh buf generate substrate template"
 echo "ok: preflight and generate use hack/buf.sh"
 
 # 4. No script, Makefile or workflow runs a global buf or installs one with buf-action.
