@@ -48,10 +48,16 @@ for bad in koinon-test-not-a-real-ca '@E2E_EGRESS_CA@' '-----BEGIN CERTIFICATE--
   [[ $msg == *"egress.caBundle holds no PEM certificate"* ]] ||
     fail "the egress CA bundle '$bad' renders, or fails for another reason, but it holds no PEM certificate: $msg"
 done
-# The same placeholder is the CA bundle of MCP sign-in (a YAML anchor, issue #1805): either guard may refuse it first.
-msg=$("$HELM" template koinon "$CHART" --namespace koinon -f test/e2e/kind/koinon-values.yaml 2>&1 >/dev/null || true)
-[[ $msg == *"egress.caBundle holds no PEM certificate"* || $msg == *"api.mcpSignIn.caBundle holds no PEM certificate"* ]] ||
-  fail "the kind e2e values with an unfilled egress CA placeholder render, or fail for another reason: $msg"
+# The same placeholder is the CA bundle of MCP sign-in (a YAML anchor, issue #1805). Each guard must refuse it on its
+# own: with the sign-in bundle cleared, the egress guard; with the egress bundle filled, the sign-in guard.
+msg=$("$HELM" template koinon "$CHART" --namespace koinon -f test/e2e/kind/koinon-values.yaml \
+  --set-string api.mcpSignIn.caBundle= 2>&1 >/dev/null || true)
+[[ $msg == *"egress.caBundle holds no PEM certificate"* ]] ||
+  fail "the kind e2e values with an unfilled egress CA placeholder render, or fail for another reason than the egress guard: $msg"
+msg=$("$HELM" template koinon "$CHART" --namespace koinon -f test/e2e/kind/koinon-values.yaml \
+  --set-file gateway.mcp.koinon.egress.caBundle="$eg_ca" 2>&1 >/dev/null || true)
+[[ $msg == *"api.mcpSignIn.caBundle holds no PEM certificate"* ]] ||
+  fail "the kind e2e values with an unfilled sign-in CA placeholder render, or fail for another reason than the sign-in guard: $msg"
 has "the egress CA guard is off with the listener off" 'kind: Deployment' \
   --set-string gateway.mcp.koinon.egress.caBundle=koinon-test-not-a-real-ca "${off[@]}" "${eg_gw[@]}"
 
