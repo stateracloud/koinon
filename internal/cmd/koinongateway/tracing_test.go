@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -294,6 +295,36 @@ var _ = Describe("koinon-gateway's trace export (issue #1838)", func() {
 		}
 		Expect(tr.shutdown(context.Background())).To(Succeed())
 		Expect(len(exp.GetSpans())).To(BeNumerically("~", 1000, 150))
+	})
+})
+
+// The exporter reaches the flag's endpoint only: it follows no redirect and uses no proxy from the environment.
+var _ = Describe("koinon-gateway's trace exporter connection (issue #1838)", func() {
+	It("sends spans to the endpoint of the flag only, follows no redirect and uses no proxy", func() {
+		var elsewhere atomic.Int32
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			elsewhere.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+		}))
+		DeferCleanup(other.Close)
+		var first atomic.Int32
+		receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			first.Add(1)
+			_, _ = io.Copy(io.Discard, r.Body)
+			http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		}))
+		DeferCleanup(receiver.Close)
+
+		tr, err := newGatewayTracing(tracingConfig{endpoint: receiver.URL, sampleRate: 1}, mcpgateway.NewCredentialScrub(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, sp := tr.tracer.Start(context.Background(), "chat m")
+		sp.End()
+		_ = tr.shutdown(context.Background()) // the endpoint answers with a redirect, so the export fails
+		Expect(first.Load()).To(BeNumerically(">=", 1), "the spans went to the endpoint of the flag")
+		Expect(elsewhere.Load()).To(BeZero(), "the exporter followed no redirect")
+
+		c := traceHTTPClient()
+		Expect(c.Transport.(*http.Transport).Proxy).To(BeNil(), "no proxy from the environment")
 	})
 })
 

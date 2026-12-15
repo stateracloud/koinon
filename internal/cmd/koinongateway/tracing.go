@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"time"
@@ -112,6 +113,8 @@ func newGatewayTracing(cfg tracingConfig, scrub *mcpgateway.CredentialScrub, exp
 		exp, err = otlptracehttp.New(context.Background(),
 			// The endpoint, its scheme and its path come from the flag only, never from an OTEL_ variable.
 			otlptracehttp.WithEndpointURL(joinTracesPath(cfg.endpoint)),
+			// The connection goes to that endpoint only: no proxy, no redirect.
+			otlptracehttp.WithHTTPClient(traceHTTPClient()),
 			otlptracehttp.WithTimeout(traceExportTimeout),
 			otlptracehttp.WithCompression(otlptracehttp.GzipCompression),
 			otlptracehttp.WithRetry(otlptracehttp.RetryConfig{
@@ -152,4 +155,17 @@ func (t *gatewayTracing) shutdown(ctx context.Context) error {
 func joinTracesPath(base string) string {
 	u, _ := url.Parse(base) // validate parsed it
 	return u.JoinPath("v1", "traces").String()
+}
+
+// traceHTTPClient is the HTTP client of the OTLP exporter. It dials the endpoint of the flag directly: it uses no
+// proxy from the environment and follows no redirect, so the spans go to the receiver that the flag names and to no
+// other host (as the run trace export does, internal/tracing/export).
+func traceHTTPClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return &http.Client{
+		Transport:     t,
+		Timeout:       traceExportTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
