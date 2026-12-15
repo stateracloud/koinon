@@ -124,6 +124,20 @@ var _ = Describe("koinon-gateway's startup", func() {
 		}
 	})
 
+	// #1836: the model path has no unbounded mode, and one call alone must fit in the byte budget with its largest
+	// request body and buffered answer (modelgateway.MinMaxBytes, 81 MiB). The budget is at most 1 TiB (1048576 MiB).
+	It("refuses a model call cap below 1 and a byte budget below one call's largest buffers", func() {
+		model := []string{"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID, "--mcp-path=false", "--model-path", "--model-copies", "1"}
+		for _, bad := range [][]string{{"--model-max-calls", "0"}, {"--model-max-calls", "-1"}, {"--model-max-mib", "80"}, {"--model-max-mib", "0"}, {"--model-max-mib", "1048577"}} {
+			err := checkWithJWT(NewRootCommand(), append(slices.Clone(model), bad...), nil)
+			Expect(err).To(HaveOccurred(), strings.Join(bad, " "))
+			Expect(err.Error()).To(ContainSubstring(bad[0]))
+		}
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-max-calls", "1", "--model-max-mib", "81"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), append(slices.Clone(model), "--model-max-mib", "1048576"), nil)).To(Succeed())
+		Expect(checkWithJWT(NewRootCommand(), slices.Clone(model), nil)).To(Succeed(), "the defaults are valid")
+	})
+
 	// #1778: each copy of the model path enforces its share of a budget limit, so it must be told how many
 	// copies there are.
 	It("needs the number of model path copies with the model path, and refuses fewer than 1", func() {
