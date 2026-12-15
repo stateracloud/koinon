@@ -391,7 +391,9 @@ func hasScope(scope, want string) bool {
 // random is a fake value that says so: koinon_test_not-a-real-<kind>-<hex>.
 func random(kind string) string {
 	b := make([]byte, 12)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		panic("fakeoauth: read random bytes: " + err.Error())
+	}
 	return "koinon_test_not-a-real-" + kind + "-" + hex.EncodeToString(b)
 }
 
