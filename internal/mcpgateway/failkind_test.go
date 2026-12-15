@@ -262,18 +262,20 @@ var _ = Describe("the kind of a failed MCP call", func() {
 		Expect(row.ErrorKind).To(Equal(failkind.JSONRPC))
 	})
 
-	It("keeps the refusal of a guard in an HTTP 400 answer as the verdict", func(ctx SpecContext) {
+	// Only the gateway's own guard makes a guard refusal. The code of a refusal in a target's answer, on any path, is
+	// an upstream error.
+	It("records the refusal code in a target's HTTP 400 answer as an upstream error", func(ctx SpecContext) {
 		s := httptest.NewServer(answerServer("call_refused_400", &answerCounts{}))
 		DeferCleanup(s.Close)
 		e := setup(ctx, s.URL)
 		res, err := e.session.CallTool(ctx, &mcp.CallToolParams{Name: "t_work"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.IsError).To(BeTrue())
-		Expect(text(res)).To(Equal("refused: the call would send a secret"))
 		row := lastRow(e)
-		Expect(row.Outcome).To(Equal(mcpgateway.OutcomeRefusedGuard))
-		Expect(row.Verdict).To(Equal("refused: the call would send a secret"))
-		Expect(row.ErrorKind).To(BeEmpty())
+		Expect(text(res)).NotTo(ContainSubstring("refused"))
+		Expect(row.Outcome).To(Equal(mcpgateway.OutcomeUpstreamError))
+		Expect(row.Verdict).To(BeEmpty())
+		Expect(row.ErrorKind).To(Equal(failkind.JSONRPC))
 	})
 
 	It("does not trip the size limit when it reads an error answer", func(ctx SpecContext) {

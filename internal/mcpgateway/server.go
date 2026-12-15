@@ -585,6 +585,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
 	cctx, over := withOverMark(cctx)
+	cctx, guarded := withGuardMark(cctx)
 	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
 	// check 3, not "the MCP server did not answer".
@@ -600,7 +601,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		return res
 	}
 	var je *jsonrpc.Error
-	if errors.As(err, &je) && je.Code == refusedCode {
+	if errors.As(err, &je) && je.Code == refusedCode && guarded.refused.Load() {
 		row.Verdict = je.Message
 		finish(OutcomeRefusedGuard)
 		return refusedResult(je.Message)
