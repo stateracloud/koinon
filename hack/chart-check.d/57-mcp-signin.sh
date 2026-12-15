@@ -42,8 +42,17 @@ ms_refuses() {
   fi
 }
 ms_refuses "a sign-in CA bundle while sign-in is off" 'api.mcpSignIn.caBundle needs api.mcpSignIn.enabled' "${ms_b[@]}"
-ms_refuses "MCP sign-in without a public URL" 'api.mcpSignIn.enabled needs an https publicUrl' --set api.mcpSignIn.enabled=true
-ms_refuses "MCP sign-in with an http public URL" 'api.mcpSignIn.enabled needs an https publicUrl' \
+ms_refuses "MCP sign-in with an http public URL on another host than loopback" 'api.mcpSignIn.enabled needs a publicUrl that is https' \
   --set api.mcpSignIn.enabled=true --set publicUrl=http://koinon.example.test
+# An empty publicUrl means https (a kubectl port-forward install, values.yaml), and http on loopback is a callback
+# that koinon-api takes (mcpsignin.CallbackURL): both render.
+ms_renders() {
+  local what=$1
+  shift
+  render "$@" "${ms_api[@]}" >/dev/null 2>"$ms_err" || fail "$what must render: $(head -c 300 "$ms_err")"
+}
+ms_renders "MCP sign-in with no publicUrl" --set api.mcpSignIn.enabled=true
+ms_renders "MCP sign-in with an http publicUrl on localhost" --set api.mcpSignIn.enabled=true --set publicUrl=http://localhost:8080
+ms_renders "MCP sign-in with an http publicUrl on 127.0.0.1" --set api.mcpSignIn.enabled=true --set publicUrl=http://127.0.0.1:8080
 ms_refuses "a sign-in CA bundle without a PEM certificate" 'api.mcpSignIn.caBundle holds no PEM certificate' \
   "${ms_on[@]}" --set-string api.mcpSignIn.caBundle=koinon-test-not-a-real-ca

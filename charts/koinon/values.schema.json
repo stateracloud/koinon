@@ -144,7 +144,7 @@
         "mcpSignIn": {
           "type": "object",
           "additionalProperties": false,
-          "description": "MCP sign-in (ADR 0096): off by default; needs an https publicUrl",
+          "description": "MCP sign-in (ADR 0096): off by default. A set publicUrl must be https, or http on localhost; an empty one means https",
           "properties": {
             "enabled": {"type": "boolean"},
             "caBundle": {"type": "string", "description": "PEM bundle of extra CA roots for the calls to authorization servers; empty: the system roots only"}
