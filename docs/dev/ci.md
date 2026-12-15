@@ -293,10 +293,19 @@ the run-1 story suite, `test/e2e/stories_test.go` (label `stories`, issue #992),
 same install: user stories through the generated Connect clients with the fake model (an agent from a template by UUID,
 an MCP tool in tier `ask`, a question to the task's creator, `CancelRun` mid-turn and the resume, trace settings, org
 settings), each server rule a step that fails when the rule goes. A pull request and the merge queue never run it
-(the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and sets the `quickstart` job output
-`stories_red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
-`stories_red` starts the `bisect` job, and `go tool releasegate bisect` finds the merge that did it (it dispatches with
-`stories: true`, where the suite is blocking so the candidate run reads pass or fail). The job limit is 60 minutes on
+(the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and
+writes the marker `stories-red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
+The `stories issue` job (#1926, `go tool releasegate stories-issue`) runs after the quickstart on every nightly run of
+main. A red pass opens one issue with the label `stories-red`, or comments on the open one. The issue names the run,
+the head commit, the failed specs (from `stories-junit.xml`) and the count of red nights in its title. The first green
+pass closes the issue. The count lives in the open issue's title: if a person closes the issue while the stories are
+still red, the next red night opens a new issue at 1 red night. The job reads the verdict from the files of the
+`stories-result` artifact (`releasegate stories-issue` decides, and its tests cover each case). One job runs at a time
+(a concurrency group), and a re-run of a night writes nothing. The job is `continue-on-error` and has only `contents: read` and `issues: write`. A red story pass
+does not start the `bisect` job, so it never opens or comments on an `e2e-regression` issue. A dispatch with
+`stories: true` and `stories_issue_dry_run: true` prints the issue and writes nothing. The suite is `ContinueOnFailure`:
+a red story does not skip the stories after it. Its Ginkgo suite timeout (13 minutes) is below the go test timeout (15), so
+a hang still leaves a report. The job limit is 60 minutes on
 the schedule and on that dispatch (estimate, not yet measured; 35 otherwise). It calls no paid model (ADR 0025, amended 2026-11-14).
 
 Guide examples that need no cluster live in `test/docs-examples/*.e1`. `hack/docs-examples.sh` (CI job

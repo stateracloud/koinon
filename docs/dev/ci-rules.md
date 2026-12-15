@@ -78,8 +78,8 @@ budget is L1. Scope: general pattern. In force: now.
 **S4. MUST** run slow, destructive and fault-injection proofs (restore drill, upgrade, chaos) on a schedule
 or at release, not on each pull request. A red scheduled run MUST open or update one issue.
 Why: they are too slow for L1, and a red nightly nobody reads proves nothing.
-Check: review for the stage; `hack/e2e-bisect-test.sh` (the nightly and main e2e) and `hack/drill-issue-test.sh`
-(the drill) for the issue. The nightly `govulncheck` run notifies the maintainer through the failed
+Check: review for the stage; `hack/e2e-bisect-test.sh` (the nightly and main e2e), the `stories-issue` specs of
+`hack/cmd/releasegate` (the nightly story suite) and `hack/drill-issue-test.sh` (the drill) for the issue. The nightly `govulncheck` run notifies the maintainer through the failed
 run only; it opens no issue yet.
 Source: [Firecracker tests README](https://github.com/firecracker-microvm/firecracker/blob/main/tests/README.md)
 (three lanes: required, optional, periodic). The upgrade test is "from v0.3". Scope: general pattern. In force: now.
