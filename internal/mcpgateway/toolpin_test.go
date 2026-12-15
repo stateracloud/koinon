@@ -4,6 +4,7 @@ package mcpgateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -321,5 +322,44 @@ var _ = Describe("pinned tool lists (#1132)", func() {
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(len(toolNames(ctx, connect(ctx, f.URL, key.Material)))).To(BeNumerically("<=", mcptoolpin.MaxTools))
+	})
+})
+
+// A built-in target has no upstream: a check of its tool list never makes an upstream failure. A built-in kind
+// that has no code fails closed in the built-in call, with its own answer.
+var _ = Describe("the tool-list check of a built-in target", func() {
+	agent := gateway.AgentRef{Org: "acme", Name: "builtin-reader"}
+
+	It("leaves a built-in kind with no code to the built-in call", func(ctx SpecContext) {
+		guard := &pinGuard{}
+		guard.approve(mcptoolpin.Published{Name: "echo", InputSchema: json.RawMessage(`{"type":"object"}`)})
+		audit := &auditLog{}
+		builtins := map[string]mcpgateway.Builtin{gateway.BuiltinA2A: keyEchoBuiltin{}}
+		gw := mcpgateway.New(mcpgateway.Options{Guard: guard, Audit: audit, Builtins: builtins})
+		DeferCleanup(gw.Drain)
+		mux := http.NewServeMux()
+		mux.Handle("/mcp", gw.Handler())
+		front := httptest.NewServer(mux)
+		DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+		key := mustKey(agent)
+		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+			Keys: []gateway.Key{key.Key},
+			MCPState: gateway.MCPState{
+				MCP:   []gateway.MCPTarget{{Name: "agents", Org: "acme", Builtin: gateway.BuiltinA2A, HandleKeyFile: "/koinon-test/unused"}},
+				Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "agents", Tools: []string{"echo"}}}},
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// The code of the kind goes after the apply: the tool-list check before the call cannot list the target.
+		delete(builtins, gateway.BuiltinA2A)
+		s := connect(ctx, front.URL, key.Material)
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "agents_echo"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeTrue())
+		Expect(text(res)).To(Equal("the target is not available"))
+		audit.mu.Lock()
+		defer audit.mu.Unlock()
+		Expect(audit.rows).NotTo(BeEmpty())
+		Expect(audit.rows[len(audit.rows)-1].Outcome).To(Equal(mcpgateway.OutcomeUpstreamError))
 	})
 })

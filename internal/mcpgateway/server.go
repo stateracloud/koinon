@@ -507,11 +507,16 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// A replica that has not checked this target's list lately checks it now: the list may have been
 	// served by another replica, and a changed tool must not pass because this one never saw it.
 	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) {
-		if ok, err := g.recheck(ctx, t, agent); err != nil {
+		ok, err := g.recheck(ctx, t, agent)
+		switch {
+		case err != nil && t.Builtin != "":
+			// A built-in target has no upstream: its list fails only when this process has no code for its
+			// kind. The built-in call below fails closed for that, with its own answer.
+		case err != nil:
 			// The target did not answer the list: an upstream failure, not a refusal of the guard. The call
 			// still fails closed.
 			return g.upstreamFailed(ctx, &row, finish, err)
-		} else if !ok {
+		case !ok:
 			row.Verdict = reasonToolListUnreadable
 			finish(OutcomeRefusedGuard)
 			return refusedResult(reasonToolListUnreadable)
