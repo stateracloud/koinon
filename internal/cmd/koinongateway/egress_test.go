@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -342,21 +343,21 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 				Eventually(g.done, racescale.D(10*time.Second)).Should(Receive(BeNil()))
 			}
 		}
-		// running stops the spec with the error of run when run returned before stop: a request
-		// to a gateway that is gone gets no answer, and the spec must say why.
-		running := func(g gw) {
+		// exited returns the error of run when run returned before the spec stopped it, and nil
+		// while it runs: a request to a gateway that is gone gets no answer, and the spec must say why.
+		exited := func(g gw) error {
 			select {
 			case err := <-g.done:
 				if err == nil {
 					err = errors.New("run returned nil")
 				}
-				StopTrying("the gateway stopped before the spec stopped it").Wrap(err).Now()
+				return fmt.Errorf("the gateway stopped before the spec stopped it: %w", err)
 			default:
+				return nil
 			}
 		}
 		// post returns the transport error too: a request with no HTTP answer fails with it.
 		post := func(g gw, key, body string) (int, string, error) {
-			running(g)
 			req, err := http.NewRequestWithContext(specCtx, http.MethodPost, "http://"+g.addr+proberoute.Path, strings.NewReader(body))
 			Expect(err).NotTo(HaveOccurred())
 			if key != "" {
@@ -373,6 +374,9 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 		// answers waits until a POST gets the status want; a failure names the last transport error.
 		answers := func(g gw, key, body string, want int) {
 			Eventually(func(o Gomega) {
+				if err := exited(g); err != nil {
+					StopTrying(err.Error()).Now()
+				}
 				code, _, err := post(g, key, body)
 				o.Expect(err).NotTo(HaveOccurred(), "POST to %s", g.addr)
 				o.Expect(code).To(Equal(want))
@@ -380,6 +384,7 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 		}
 		// once is one POST that must get an HTTP answer.
 		once := func(g gw, key, body string) (int, string) {
+			Expect(exited(g)).To(Succeed())
 			code, out, err := post(g, key, body)
 			Expect(err).NotTo(HaveOccurred(), "POST to %s", g.addr)
 			return code, out
