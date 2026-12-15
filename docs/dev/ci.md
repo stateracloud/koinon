@@ -695,7 +695,8 @@ that file and nowhere else.
   variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever
   changed. A
   step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
-  the same specs fail when a `run: hack/...` step of `ci.yml` is in neither list.
+  the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
+  is in neither list (a ported check is keyed on its tool and command, not on `go`).
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
   sets through `changes ci` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
