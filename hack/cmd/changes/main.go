@@ -14,7 +14,7 @@
 // run need the e2e (its `decide` job). Each function's comment holds its rule.
 //
 // The bash form of `ci` is gone (#1690, docs/dev/ci.md "Old script names"); `gates lane` runs `ci`. hack/ci-changes-test.sh
-// tests it over the real rules, repo_test.go over the example change sets.
+// tests it over the real rules; hack/cmd/changes/repo_test.go over the example change sets.
 //
 // --root is the checkout whose hack/paths.rules is read, default the working directory.
 // HACK_PATHS_RULES replaces the rules file.

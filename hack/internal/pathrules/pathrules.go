@@ -126,10 +126,9 @@ func Parse(r io.Reader, name string) (*Rules, error) {
 	return rules, nil
 }
 
-// portable reports whether a pattern means the same in POSIX ERE (bash `[[ =~ ]]`, the reader of the
-// deleted bash form, which hack/paths.rules was written for) and in Go's RE2: outside a bracket expression the only escape is `\.` and there is
-// no `(?` (Perl syntax) and no non-greedy quantifier; inside one there is no backslash (literal in
-// POSIX, an escape in RE2).
+// portable reports whether a pattern means the same in POSIX ERE (bash `[[ =~ ]]`) and in Go's RE2:
+// outside a bracket expression the only escape is `\.` and there is no `(?` (Perl syntax) and no
+// non-greedy quantifier; inside one there is no backslash (literal in POSIX, an escape in RE2).
 func portable(re string) bool {
 	for i := 0; i < len(re); i++ {
 		switch re[i] {
