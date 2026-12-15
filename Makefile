@@ -295,6 +295,10 @@ DEV_KIND_CLUSTER ?= koinon-dev
 dev: ## Run the inner loop with Tilt against the current kube context (dev-kind-up's kind, or a cluster listed in hack/dev/local.yaml)
 	tilt up
 
+.PHONY: eval-tool-search
+eval-tool-search: ## Run the recall eval of search_tools over real MCP tool lists and print recall@5 (docs/dev/tool-search-eval.md)
+	KOINON_TOOL_SEARCH_EVAL=1 $(GO) test -count=1 -v ./internal/mcpgateway -run '^TestMCPGateway$$' -ginkgo.focus 'the recall of search_tools' -ginkgo.silence-skips
+
 .PHONY: load-gateway
 load-gateway: ## Gateway load suite (issue 280): cloud only, never in CI or `make test`; see docs/dev/load-tests.md
 	hack/load-gateway.sh $(LOAD_ARGS)
