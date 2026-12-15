@@ -55,7 +55,10 @@ type dockerLint struct {
 }
 
 func (d *dockerLint) main(files []string) int {
-	dir := "" // the bash form runs `cd $root` before it lists the tracked files: their names are relative to it
+	// dir is "" (the CWD) for FILE arguments, as in the bash form: it does not cd, so the rules, hadolint (cmd.Dir)
+	// and the relative FILE paths all use the CWD, and only --config points at the root. The bash form runs
+	// `cd $root` just before it lists the tracked files: their names are relative to it.
+	dir := ""
 	if len(files) == 0 {
 		if !d.needRoot() {
 			return 2

@@ -227,6 +227,25 @@ var _ = Describe("dockerfile-lint", func() {
 		Expect(e.String()).To(Equal("tag:1: digest: base image alpine:3 is not pinned by @sha256:<digest> (or # dockerfile-lint: allow=digest <reason>)\n"))
 	})
 
+	It("a relative FILE from a subdirectory is read against the CWD by the rules and by hadolint, as in the bash form (no cd to the root)", func() {
+		sub := filepath.Join(root, "sub")
+		write(sub, "Dockerfile", "FROM alpine:3\n")               // a finding only if the rules read this file
+		write(root, "Dockerfile", "FROM alpine@sha256:"+d64+"\n") // the root's own file is clean: reading it would hide the finding
+		cwd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(sub)).To(Succeed())
+		DeferCleanup(os.Chdir, cwd)
+		write(root, "bin/hadolint", "#!/bin/sh\n[ \"$1\" != --version ] || { echo 'Haskell Dockerfile Linter 2.14.0'; exit 0; }\necho \"$PWD $*\" >"+hadolintLog+"\n")
+		r := lint("Dockerfile")
+		Expect(r.rc).To(Equal(1), r.all())
+		Expect(r.stderr).To(HavePrefix("Dockerfile:1: digest:"))
+		log, err := os.ReadFile(hadolintLog)
+		Expect(err).NotTo(HaveOccurred())
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(log)).To(Equal(wd + " --config " + root + "/.hadolint.yaml Dockerfile\n"))
+	})
+
 	It("the keywords and names are folded as ASCII only, as awk does in the C locale", func() {
 		// U+017F (long s) upper-cases to S in Unicode: a name written with it is no secret name in awk
 		Expect(checkDockerfile("F", "FROM alpine@sha256:"+d64+"\nENV \u017fECRET=x\n")).To(BeEmpty())
