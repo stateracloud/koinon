@@ -97,23 +97,35 @@ const (
 )
 
 // leftOutSet remembers the tools each (target, agent) list left out, with the reason a call to each
-// is refused, so a call to one is refused without a call to the target. It is updated by every list
-// and by a list_changed notification.
+// is refused, so a call to one is refused without a call to the target. It also remembers the tools the
+// list served: only those name a span (#1838). It is updated by every list and by a list_changed
+// notification.
 type leftOutSet struct {
-	mu sync.Mutex
-	m  map[poolKey]map[string]string
-	at map[poolKey]time.Time
+	mu     sync.Mutex
+	m      map[poolKey]map[string]string
+	served map[poolKey]map[string]struct{}
+	at     map[poolKey]time.Time
 }
 
-// set records the tools one list left out: changed names the tools whose text is not the approved
-// text (or that the gateway could not check), waiting the tools no admin reviewed yet.
-func (s *leftOutSet) set(k poolKey, changed, waiting []string) {
+// set records one list: served names the tools the gateway serves from it (the guard's Serve, or the
+// whole list on a passthrough), changed the tools whose text is not the approved text (or that the
+// gateway could not check), waiting the tools no admin reviewed yet.
+func (s *leftOutSet) set(k poolKey, served, changed, waiting []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.at == nil {
 		s.at = map[poolKey]time.Time{}
 	}
 	s.at[k] = time.Now()
+	if s.served == nil {
+		s.served = map[poolKey]map[string]struct{}{}
+	}
+	// No size hint: the list comes from a server.
+	names := map[string]struct{}{}
+	for _, n := range served {
+		names[n] = struct{}{}
+	}
+	s.served[k] = names
 	if len(changed)+len(waiting) == 0 {
 		delete(s.m, k)
 		return
@@ -150,12 +162,37 @@ func (s *leftOutSet) refusal(k poolKey, tool string) (string, bool) {
 	return r, ok
 }
 
+// serves reports whether the last list of k, checked within ttl, served the tool: the gateway vetted it
+// for that target and agent.
+func (s *leftOutSet) serves(k poolKey, tool string, ttl time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.at[k]
+	if !ok || time.Since(t) >= ttl {
+		return false
+	}
+	_, ok = s.served[k][tool]
+	return ok
+}
+
+// withheld drops the tools a list of k served: the guard withheld its newest list.
+func (s *leftOutSet) withheld(k poolKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.served, k)
+}
+
 func (s *leftOutSet) forget(target string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k := range s.m {
 		if k.target == target {
 			delete(s.m, k)
+		}
+	}
+	for k := range s.served {
+		if k.target == target {
+			delete(s.served, k)
 		}
 	}
 	for k := range s.at {
@@ -237,16 +274,21 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 		g.o.Metrics.toolLeft(leftUnreadable)
 		g.o.Logger.WarnContext(scrubCtx(ctx, agent), "tools/list: list withheld", "target", t.Name)
 		// The tools an earlier list left out stay out, and the check is no longer fresh: a call checks again.
+		// The tools an earlier list served no longer name a span.
+		g.left.withheld(key)
 		return nil, nil, false
 	case v.Passthrough:
-		g.left.set(key, left, nil)
 		out := make([]*mcp.Tool, 0, len(l.Tools))
+		names := make([]string, 0, len(l.Tools))
 		for _, p := range l.Tools {
 			out = append(out, byName[p.Name])
+			names = append(names, p.Name)
 		}
+		g.left.set(key, names, left, nil)
 		return out, left, true
 	}
 	out := make([]*mcp.Tool, 0, len(v.Serve))
+	names := make([]string, 0, len(v.Serve))
 	for _, s := range v.Serve {
 		// Only a tool the target listed can be served: the guard cannot add one.
 		if _, listed := byName[s.Name]; !listed {
@@ -254,6 +296,7 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 		}
 		if m, ok := served(s); ok {
 			out = append(out, m)
+			names = append(names, s.Name)
 		}
 	}
 	for _, n := range v.Left {
@@ -266,7 +309,7 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 		g.o.Metrics.toolLeft(leftUnreviewed)
 	}
 	left = append(left, v.Left...)
-	g.left.set(key, left, v.Waiting)
+	g.left.set(key, names, left, v.Waiting)
 	return out, append(left, v.Waiting...), true
 }
 

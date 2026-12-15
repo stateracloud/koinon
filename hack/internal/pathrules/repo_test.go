@@ -116,6 +116,9 @@ var _ = Describe("the rules file of this repository", func() {
 		It("every listed script is an executable file", func() {
 			checks, skips := listed()
 			for _, c := range append(checks, skips...) {
+				if c == "go" { // `go tool <name>` (a ported check, ADR 0118): the tool is in go.mod and `go tool` checks it
+					continue
+				}
 				st, err := os.Stat(c)
 				Expect(err).NotTo(HaveOccurred(), "script-check/script-skip names %s", c)
 				Expect(st.Mode().IsRegular() && st.Mode()&0o111 != 0).To(BeTrue(), "%s is not an executable file", c)
@@ -143,10 +146,15 @@ var _ = Describe("the rules file of this repository", func() {
 				if c.Inputs == "guard" {
 					continue
 				}
-				sc := strings.Fields(c.Command)[0]
+				f := strings.Fields(c.Command)
+				sc := f[0]
 				for _, i := range strings.Split(c.Inputs, ",") {
 					_, err := os.Stat(i)
 					Expect(err).NotTo(HaveOccurred(), "script-check %s: input %s does not exist", sc, i)
+				}
+				if sc == "go" && len(f) >= 3 && f[1] == "tool" { // no script of its own, none to read for names: the source of the tool is the input
+					Expect(InputsHit(c.Inputs, "hack/cmd/"+f[2]+"/x.go")).To(BeTrue(), "script-check go tool %s: hack/cmd/%s/ is not among its inputs", f[2], f[2])
+					continue
 				}
 				Expect(InputsHit(c.Inputs, sc)).To(BeTrue(), "script-check %s: its own script is not among its inputs", sc)
 				// Tripwire: a repository path the script names (a file it sources or reads) must be an input, or a

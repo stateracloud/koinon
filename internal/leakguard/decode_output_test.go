@@ -339,6 +339,11 @@ func FuzzDecodeRoundTrip(f *testing.F) {
 				continue
 			}
 			in := enc(s)
+			if strings.HasPrefix(name, "base64") && allHex(strings.TrimRight(in, "=")) {
+				// a run of hex digits is not read as base64 at all (doc.go): the base64 of
+				// "wA7wA7wA7" is "d0E3d0E3d0E3"
+				continue
+			}
 			vs, err := Decode(context.Background(), in, Limits{})
 			if err != nil {
 				continue // a budget: the caller fails closed

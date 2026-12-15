@@ -6,7 +6,7 @@ The detail behind the short CI bullets in `AGENTS.md` and `.github/AGENTS.md`. T
 those files; this page says how the gates work and why.
 
 The rules a CI check must follow, with their reasons and checks, are in [ci-rules.md](ci-rules.md) (ADR 0111). This page
-describes how the jobs work today. `hack/ci-rules-check.sh` (job `scripts`) checks the rules a script can decide.
+describes how the jobs work today. `go tool cirules ci-rules-check` (job `scripts`; the Go form of `hack/ci-rules-check.sh`, #1691) checks the rules a script can decide.
 
 ## Go test suites
 
@@ -837,8 +837,8 @@ settings. `hack/apt-retries-test.sh` (the `scripts` job) fails on any apt call w
 chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it when envtest does
 not start.
 
-Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `hack/dockerfile-lint.sh`
-(#175; preflight gate `dockerfile`, steps of the `scripts` CI job). It runs hadolint, pinned in
+Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
+(#175; preflight gate `dockerfile`; the lint and its parity test run in preflight only, no CI job runs them yet). It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,
@@ -911,7 +911,7 @@ dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `s
 turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
 `depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
 The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
-and `hack/preflight.sh` run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
+run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
 the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
 their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
 specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
@@ -1026,7 +1026,7 @@ bump that grows the image is a visible decision.
 ## Workflow security review
 
 Reviewed 2026-11-09 for a public repository (#58). Rule: Koinon CI runs on GitHub-hosted runners only
-(ADR 0047, amended 2026-11-09). `hack/runner-lint.sh` enforces it in the `scripts` job (required, so it
+(ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (the Go form of `hack/runner-lint.sh`, #1691; `hack/runner-lint-test.sh` fails when the two differ) enforces it in the `scripts` job (required, so it
 reports on every pull request, push and merge group build); it also runs in `go tool gates preflight` as the
 `runnerlint` gate (it also holds the trigger rule below). Redo this review when a workflow gains a trigger, a secret or a permission.
 

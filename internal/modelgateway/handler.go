@@ -30,6 +30,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -334,7 +335,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	ctx, stop := context.WithDeadlineCause(r.Context(), arrival.Add(g.o.MaxStream), errMaxStream)
 	defer stop()
 	if g.o.Tracer != nil {
-		ctx, c.span = g.o.Tracer.Start(ctx, "model.call", trace.WithSpanKind(trace.SpanKindClient))
+		ctx, c.span = g.o.Tracer.Start(ctx, semconv.SpanName(semconv.OperationChat, c.rec.Model),
+			trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(c.startAttributes(rt.p.Type)...))
 		defer c.span.End()
 	}
 	base, _ := url.Parse(rt.p.BaseURL)
@@ -684,9 +686,7 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 		c.g.o.Metrics.request(result)
 		c.charge() // before the record leaves, so the agent's next call already sees the spend
 		if c.span != nil {
-			c.span.SetAttributes(attribute.String("gen_ai.request.model", c.rec.Model),
-				attribute.String("koinon.format", string(c.rec.Format)), attribute.Bool("koinon.stream", c.rec.Stream),
-				attribute.Int64("http.response.status_code", c.rec.Status), attribute.String("koinon.result", result))
+			c.span.SetAttributes(c.endAttributes(result)...)
 			if result != resOK {
 				c.span.SetStatus(codes.Error, result)
 			}
@@ -695,6 +695,67 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 			c.g.o.Sink(c.rec)
 		}
 	})
+}
+
+// startAttributes are the attributes of the call's span that are known when it starts. The span is the
+// gen_ai.client.inference span of the conventions (semconv.Commit). It names the agent, the run and the request
+// by ID only: never the org slug and never the name of the org's provider entry. The provider is its type.
+func (c *call) startAttributes(providerType string) []attribute.KeyValue {
+	if providerType == "" {
+		providerType = semconv.ProviderOther
+	}
+	a := []attribute.KeyValue{
+		attribute.String(semconv.GenAIOperationName, semconv.OperationChat),
+		attribute.String(semconv.GenAIProviderName, providerType),
+		attribute.String(semconv.GenAIRequestModel, c.rec.Model),
+		attribute.Bool(semconv.GenAIRequestStream, c.rec.Stream),
+		attribute.String(semconv.GenAIAgentID, c.rec.Agent.Name),
+		attribute.String(semconv.KoinonRequest, c.rec.RequestID),
+	}
+	if c.rec.Run != "" {
+		a = append(a, attribute.String(semconv.KoinonRun, c.rec.Run))
+	}
+	if c.rec.MaxTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIRequestMaxTokens, c.rec.MaxTokens))
+	}
+	return a
+}
+
+// endAttributes are the attributes of the call's span from its finished record: the usage the provider reported,
+// the status and, on an error, its class.
+func (c *call) endAttributes(result string) []attribute.KeyValue {
+	r := c.rec
+	var a []attribute.KeyValue
+	if r.Status != 0 {
+		a = append(a, attribute.Int64(semconv.HTTPResponseStatusCode, r.Status))
+	}
+	if r.ResponseID != "" {
+		a = append(a, attribute.String(semconv.GenAIResponseID, r.ResponseID))
+	}
+	if r.InputKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageInputTokens, r.InputTokens))
+	}
+	if r.OutputKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageOutputTokens, r.OutputTokens))
+	}
+	if r.CacheReadTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIUsageCacheReadTokens, r.CacheReadTokens))
+	}
+	if r.CacheWriteTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIUsageCacheWriteTokens, r.CacheWriteTokens))
+	}
+	if r.ReasoningKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageReasoningTokens, r.ReasoningTokens))
+	}
+	if result != resOK {
+		// The provider's HTTP status when it sent an error, else the gateway's own class of the failure.
+		errType := result
+		if r.Status >= 400 {
+			errType = strconv.FormatInt(r.Status, 10)
+		}
+		a = append(a, attribute.String(semconv.ErrorType, errType))
+	}
+	return a
 }
 
 // response runs on the upstream's answer, before its headers go to the client.

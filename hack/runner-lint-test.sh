@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Tests hack/runner-lint.sh offline with fixture trees in a temp dir.
+#
+# Parity (ADR 0118, group port; #1691): the cases run against the bash form (hack/runner-lint.sh) and the Go
+# form (`cirules runner-lint`, hack/cmd/cirules), one run of this script for each (hack/cirules-parity-lib.sh).
+# The two must print the same lines and exit with the same codes. CIRULES_FORMS="bash" or "go" runs one form.
 # shellcheck disable=SC2015  # ok and bad never fail, so A && ok || bad is an if-else here
 # shellcheck disable=SC2016  # fixtures are written with single quotes on purpose
 
@@ -11,9 +15,12 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-script="$repo/hack/runner-lint.sh"
+# shellcheck source=hack/cirules-parity-lib.sh
+. "$repo/hack/cirules-parity-lib.sh"
+cirules_parity_parent "$0"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/runner-lint-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+export CIRULES_TMP=$tmp
 fail=0
 ok() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
@@ -25,8 +32,9 @@ case_() {
 	local r=$tmp/r$n out rc
 	mkdir -p "$r/$(dirname "$3")"
 	printf '%b\n' "$4" >"$r/$3"
-	out=$("$script" "$r" 2>&1)
-	rc=$?
+	cirules_run runner-lint "$r"
+	out=$(<"$CR_ALL")
+	rc=$CR_RC
 	if [[ $rc -eq $2 ]]; then ok "$1"; else bad "$1: exit $rc, want $2 ($out)"; fi
 }
 
@@ -75,6 +83,8 @@ case_ "a commented timeout is none"   1 $CI 'jobs:\n  a:\n    runs-on: ubuntu-la
 case_ "a reusable-workflow job"       0 $CI 'jobs:\n  a:\n    uses: ./.github/workflows/x.yml'
 
 # The real tree is clean.
-out=$("$script" 2>&1) && ok "the repository is clean" || bad "the repository: $out"
+cirules_run runner-lint
+out=$(<"$CR_ALL")
+[[ $CR_RC -eq 0 ]] && ok "the repository is clean" || bad "the repository: $out"
 
 exit "$fail"

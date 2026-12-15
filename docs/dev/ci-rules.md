@@ -46,7 +46,7 @@ Each rule has these fields:
   not bind before v0.3.
 - **Not when**: one line, only where it helps.
 
-Run `hack/ci-rules-check.sh` to check the rules that a text scan can decide. It prints one line per rule:
+Run `go tool cirules ci-rules-check` (the Go form of `hack/ci-rules-check.sh`, #1691; `hack/ci-rules-check-test.sh` runs both and fails when they differ) to check the rules that a text scan can decide. It prints one line per rule:
 `rule=<ID> verdict=pass|fail|report`. A `report` never fails.
 
 ## Rules

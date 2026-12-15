@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -215,9 +216,14 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 			Expect(be.calls).To(BeZero())
 		})
 
-		It("keeps the revocation at 501 until slice 7", func(ctx SpecContext) {
-			code, _ := send(ctx, http.MethodPost, signinroute.PathRevoke, withKey, `{}`)
-			Expect(code).To(Equal(http.StatusNotImplemented))
+		It("passes a revocation to the backend and answers its result", func(ctx SpecContext) {
+			be.revoke = signinroute.RevokeResponse{Result: signinroute.RevokeNoEndpoint}
+			code, out := send(ctx, http.MethodPost, signinroute.PathRevoke, withKey, `{"orgId":"o","signInId":"s"}`)
+			Expect(code).To(Equal(http.StatusOK))
+			Expect(out).To(MatchJSON(`{"result":"no_endpoint"}`))
+			Expect(be.revokeIn).To(Equal(signinroute.RevokeRequest{OrgID: "o", SignInID: "s"}))
+			code, _ = send(ctx, http.MethodPost, signinroute.PathRevoke, withKey, `{"orgId":"o","signInId":"s","token":"x"}`)
+			Expect(code).To(Equal(http.StatusBadRequest), "a field that the call does not have is refused")
 		})
 	})
 
@@ -236,6 +242,24 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 			Expect(errors.As(err, &ce)).To(BeTrue())
 			Expect(ce.Status).To(Equal(http.StatusUnauthorized), "the client read the new key")
 			Expect(err.Error()).NotTo(ContainSubstring(otherKey))
+		})
+
+		It("gives a revocation its own, longer time limit", func(ctx SpecContext) {
+			slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(300 * time.Millisecond)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"result":"revoked"}`)
+			}))
+			DeferCleanup(slow.Close)
+			c, err := signinroute.NewClient(signinroute.ClientConfig{URL: slow.URL, KeyFile: keyFile, Timeout: 100 * time.Millisecond, RevokeTimeout: 5 * time.Second})
+			Expect(err).NotTo(HaveOccurred())
+			out, err := c.Revoke(ctx, signinroute.RevokeRequest{OrgID: "o", SignInID: "s"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out.Result).To(Equal(signinroute.RevokeConfirmed))
+			err = c.Call(ctx, signinroute.PathRedeem, nil, nil)
+			var ce *signinroute.CallError
+			Expect(errors.As(err, &ce)).To(BeTrue())
+			Expect(ce.Status).To(BeZero(), "the other calls keep their limit")
 		})
 
 		It("sends nothing to a path that is not a sign-in call", func(ctx SpecContext) {
@@ -308,6 +332,8 @@ type fakeBackend struct {
 	calls      int
 	redeemIn   signinroute.RedeemRequest
 	registerIn signinroute.RegisterRequest
+	revokeIn   signinroute.RevokeRequest
+	revoke     signinroute.RevokeResponse
 	redeem     signinroute.RedeemResponse
 	register   signinroute.RegisterResponse
 	err        error
@@ -317,6 +343,12 @@ func (f *fakeBackend) Redeem(_ context.Context, in signinroute.RedeemRequest) (s
 	f.calls++
 	f.redeemIn = in
 	return f.redeem, f.err
+}
+
+func (f *fakeBackend) Revoke(_ context.Context, in signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
+	f.calls++
+	f.revokeIn = in
+	return f.revoke, f.err
 }
 
 func (f *fakeBackend) Register(_ context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {
