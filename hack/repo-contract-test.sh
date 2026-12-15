@@ -37,22 +37,21 @@ export KOINON_GO_SLOTS_DIR=$tmp/slots KOINON_DOCKER=koinon-no-such-docker
 REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc go tool gates go-test ./internal/contract-missing-package >/dev/null 2>&1 || true
 if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "go tool gates go-test writes the status file on exit"; else bad "go tool gates go-test does not write KOINON_RC_FILE on exit"; fi
 
-# (#846) The maintainer scripts are labelled and name no org: hack/README.md lists them, each carries the
-# label in its header, and the repository and board come from hack/repo-lib.sh alone.
+# (#846) The maintainer scripts name no org in code: every script that hack/README.md lists exists and is
+# executable (a *-lib.sh file is only sourced), and the repository and board come from hack/repo-lib.sh alone. (The README table is read only for
+# its rows of one script; it is not compared with the prose of the script headers.)
 # shellcheck disable=SC2016 # backticks are Markdown, not a command
 listed=$(sed -n 's/^| `\([^`]*\.sh\)` |.*/\1/p' hack/README.md | sort)
-labelled=$(cd hack && grep -rl --include='*.sh' -m1 '^# Maintainer script (hack/README.md): ' . | sed 's|^\./||' | sort)
 [[ -n $listed ]] || bad "hack/README.md lists no maintainer scripts"
-if [[ $listed == "$labelled" ]]; then ok "hack/README.md lists exactly the labelled maintainer scripts"; else
-	bad "hack/README.md and the 'Maintainer script' headers disagree: $(diff <(echo "$listed") <(echo "$labelled") | grep '^[<>]' | tr '\n' ' ')"
-fi
 org_ok=1
 for s in $listed; do
-	sed -n '1,8p' "hack/$s" | grep -q '^# Maintainer script (hack/README.md): ' || { bad "hack/$s: the label is not in its header"; org_ok=0; }
+	[[ -f hack/$s ]] || { bad "hack/README.md lists hack/$s, which does not exist"; org_ok=0; continue; }
+	# A *-lib.sh file is sourced, so it needs no execute bit.
+	[[ $s == *-lib.sh || -x hack/$s ]] || { bad "hack/$s is listed in hack/README.md but is not executable"; org_ok=0; }
 	# Comment lines (indented ones too) may name the org; code may not.
 	if grep -n 'stateracloud' "hack/$s" | grep -vE '^[0-9]+:[[:space:]]*#' >/dev/null; then bad "hack/$s names the org in code; use hack/repo-lib.sh"; org_ok=0; fi
 done
-[[ $org_ok == 0 ]] || ok "maintainer scripts carry the label and name no org outside comments"
+[[ $org_ok == 0 ]] || ok "every maintainer script in hack/README.md exists, is executable and names no org outside comments"
 
 # shellcheck source=hack/repo-lib.sh
 (

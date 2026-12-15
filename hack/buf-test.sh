@@ -51,16 +51,28 @@ want_tool "make lint-proto" lint
 PATH="$tmp/bin:$PATH" make -s breaking
 want_tool "make breaking" breaking --against '.git#branch=main'
 
-# 3. The preflight gate `proto` and `make generate` (hack/generate.sh): no bare buf call, they go through hack/buf.sh.
+# 3. The callers run the pinned tool. `gates preflight --only proto` and hack/generate.sh run with the stub `go` and the
+# poisoned `buf` on the PATH; the log must hold the pinned-tool calls and no global buf. gates is built first, with
+# the real go, so the stub only sees what the callers run.
 bare='(^|[[:space:];&|])buf (lint|breaking|generate|build|format|dep|export|convert|config|push|curl|registry|--)'
-# `gates preflight` (#1688): no command named "buf"; the gate runs hack/buf.sh lint and breaking.
-gopf=hack/cmd/gates/preflight.go
-! grep -nE '^[^/]*"buf"' "$gopf" || fail "$gopf runs a bare buf"
-grep -q '"hack/buf.sh", "lint"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh lint"
-grep -q '"hack/buf.sh", "breaking"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh breaking"
-# generate.sh calls a shell function `buf`; that function must be the one-line delegate to hack/buf.sh.
-grep -qE '^buf\(\) \{ GO=\$GO "\$buf_sh" "\$@"; \}$' hack/generate.sh || fail "the buf function of hack/generate.sh is not the delegate to hack/buf.sh"
-grep -q '^buf_sh=.*/buf.sh$' hack/generate.sh || fail "hack/generate.sh does not name hack/buf.sh"
+go build -o "$tmp/gates" ./hack/cmd/gates || fail "cannot build hack/cmd/gates"
+: >"$FAKE_LOG"
+against=$(git merge-base HEAD HEAD)
+PATH="$tmp/bin:$PATH" TMPDIR=$tmp CI='' KOINON_GATE_REUSE=0 "$tmp/gates" preflight --only proto --base HEAD --no-reuse >"$tmp/proto.out" 2>&1 || fail "gates preflight --only proto failed: $(cat "$tmp/proto.out") log: $(cat "$FAKE_LOG")"
+want_tool "gates preflight proto lint" lint
+want_tool "gates preflight proto breaking" breaking --against ".git#ref=$against"
+
+# hack/generate.sh in a fixture tree (GENERATE_ROOT); the stub go makes `go build -o X` a no-op program.
+printf '#!/usr/bin/env bash\necho "go $*" >>"$FAKE_LOG"\nif [[ ${1:-} == build && ${2:-} == -o ]]; then printf "#!/bin/sh\\nexit 0\\n" >"$3"; chmod +x "$3"; fi\n' >"$tmp/bin/go"
+fx=$tmp/fixture
+mkdir -p "$fx/third_party/substrate/proto" "$fx/api/admin/v1"
+printf 'message X {\n  MethodAnnotation method = 50000;\n}\n' >"$fx/third_party/substrate/proto/ateapi.proto"
+: >"$fx/api/admin/v1/openapi.yaml"
+: >"$fx/api/admin/v1/oapi-codegen.yaml"
+: >"$FAKE_LOG"
+PATH="$tmp/bin:$PATH" TMPDIR=$tmp GENERATE_ROOT=$fx "$root/hack/generate.sh" >"$tmp/generate.out" 2>&1 || fail "hack/generate.sh failed: $(cat "$tmp/generate.out") log: $(cat "$FAKE_LOG")"
+want_tool "hack/generate.sh buf generate" generate
+want_tool "hack/generate.sh buf generate googleapis template" generate --template buf.gen.googleapis.yaml
 echo "ok: preflight and generate use hack/buf.sh"
 
 # 4. No script, Makefile or workflow runs a global buf or installs one with buf-action.
