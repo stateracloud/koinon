@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,6 +28,10 @@ import (
 // sign-in cannot be used and runs wait for it.
 const NotificationSignInRequired = "mcp.sign_in_required"
 
+// SignInMissing is the status of a wait on a server that asks for a sign-in (mcp_servers.sign_in_required) and has
+// no org sign-in yet (issue #1805).
+const SignInMissing = "missing"
+
 // SignInWait is the sign-in of a server that a run parks on.
 type SignInWait struct {
 	ServerID   pgtype.UUID
@@ -38,17 +44,26 @@ type SignInWait struct {
 	Version int64
 }
 
-// UnusableSignIns gives the org sign-ins of the servers that the agent may use that cannot be used, by server
-// name. A server without a sign-in is not in it (the "needs a sign-in" mark comes with slice 9 of #237).
+// UnusableSignIns gives the sign-ins of the servers that the agent may use that cannot be used, by server name: an
+// org sign-in that is not active, and a server that asks for a sign-in and has none (status SignInMissing, no
+// sign-in ID; issue #1805).
 func UnusableSignIns(ctx context.Context, q *store.Queries, org, agent pgtype.UUID) ([]SignInWait, error) {
 	rows, err := q.ListUnusableSignInsOfAgent(ctx, store.ListUnusableSignInsOfAgentParams{OrgID: org, AgentID: agent})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]SignInWait, 0, len(rows))
+	unsigned, err := q.ListUnsignedMarkedServersOfAgent(ctx, store.ListUnsignedMarkedServersOfAgentParams{OrgID: org, AgentID: agent})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignInWait, 0, len(rows)+len(unsigned))
 	for _, r := range rows {
 		out = append(out, SignInWait{ServerID: r.McpServerID, ServerName: r.ServerName, SignInID: r.SignInID, Status: r.Status, Version: r.RefreshVersion})
 	}
+	for _, r := range unsigned {
+		out = append(out, SignInWait{ServerID: r.McpServerID, ServerName: r.ServerName, Status: SignInMissing})
+	}
+	slices.SortStableFunc(out, func(a, b SignInWait) int { return strings.Compare(a.ServerName, b.ServerName) })
 	return out, nil
 }
 
@@ -58,6 +73,10 @@ var ErrSignInUsable = errors.New("runoutcome: the sign-ins of the agent's server
 
 // SignInMessage is the text of the task note and the notification of a run that waits for the sign-in of w.
 func SignInMessage(w SignInWait) string {
+	if w.Status == SignInMissing {
+		return fmt.Sprintf("The run waits for a sign-in to the MCP server %s: nobody has signed in to it yet. "+
+			"An org admin signs in on the server's page, and the run resumes.", w.ServerName)
+	}
 	return fmt.Sprintf("The run waits for a sign-in to the MCP server %s: its sign-in cannot be used (%s). "+
 		"An org admin signs in again on the server's page, and the run resumes.", w.ServerName, w.Status)
 }
@@ -155,7 +174,11 @@ func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, b audit.Ba
 	if err != nil {
 		return err
 	}
+	// Once for each failure of a sign-in; a server that nobody signed in to yet, once for the server.
 	dedupe := fmt.Sprintf("%s:%s:%d", NotificationSignInRequired, w.SignInID.String(), w.Version)
+	if !w.SignInID.Valid {
+		dedupe = fmt.Sprintf("%s:server:%s", NotificationSignInRequired, w.ServerID.String())
+	}
 	for _, u := range users {
 		if _, err := q.InsertNotification(ctx, store.InsertNotificationParams{
 			OrgID: org, UserID: u, Kind: NotificationSignInRequired, DedupeKey: dedupe, Payload: raw,

@@ -3699,6 +3699,7 @@ Server is a remote MCP server of the org. It never holds the credential.
 | insecure_skip_verify | 26 | `bool` | singular |  | insecure_skip_verify says the server's certificate is NOT verified (as curl -k): TLS is used, but the server's identity is not checked and its credential can be sent to an impostor. https only; never set together with ca_bundle. |
 | unreviewed_tools_capped_at | 27 | `google.protobuf.Timestamp` | singular |  | unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room. Unset otherwise. |
 | show_unreviewed_tools | 28 | `bool` | singular |  | show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default. |
+| sign_in_required | 29 | `bool` | singular |  | sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox. |
 
 ### Message ServerClass
 

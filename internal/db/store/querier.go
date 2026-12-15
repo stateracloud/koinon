@@ -1485,6 +1485,11 @@ type Querier interface {
 	ListUndeliveredApprovalRequestsForRun(ctx context.Context, arg ListUndeliveredApprovalRequestsForRunParams) ([]ApprovalRequest, error)
 	// A run's questions whose outcome the agent has not been sent yet (asked, open or resolved).
 	ListUndeliveredQuestionsForRun(ctx context.Context, arg ListUndeliveredQuestionsForRunParams) ([]Question, error)
+	// The servers that the agent may use that ask for a sign-in (sign_in_required, issue #1805) and have no org sign-in
+	// row: a run of the agent parks on the first, as on a sign-in that is not active. A disabled or removed server is
+	// left out, as in ListUnusableSignInsOfAgent. The server rows are locked FOR SHARE; a sign-in row that is stored at
+	// the same time is a new row, so its resume can miss the park: the approvals sweep resumes the run then.
+	ListUnsignedMarkedServersOfAgent(ctx context.Context, arg ListUnsignedMarkedServersOfAgentParams) ([]ListUnsignedMarkedServersOfAgentRow, error)
 	// The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
 	// the agent parks on the first. A server that an admin disabled, or that its Secret removed, is left out: the
 	// gateway does not serve it. The sign-in rows are locked FOR SHARE: a park in the same transaction commits before a

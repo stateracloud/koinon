@@ -167,16 +167,26 @@ const PreflightUserAgent = "koinon-preflight"
 // of a sign-in (apiassembly.Settings.MCPSignIn), so both follow one switch. An unreachable server, or one that
 // rejects the credential, is not refused here: it may be declared before it runs, and the prober reports its health.
 func OAuthPreflight(policy catalog.URLPolicy, signIn bool) Preflight {
+	inspect := OAuthInspect(policy, signIn)
 	return func(ctx context.Context, p PreflightRequest) error {
+		_, err := inspect(ctx, p)
+		return err
+	}
+}
+
+// OAuthInspect is OAuthPreflight that also says what it found: with MCP sign-in on, a server that asks each user to
+// sign in is added with the mark SignInRequired (issue #1805).
+func OAuthInspect(policy catalog.URLPolicy, signIn bool) Inspect {
+	return func(ctx context.Context, p PreflightRequest) (PreflightResult, error) {
 		d := Diagnose(ctx, policy, p)
 		switch {
 		case d.NeedsOAuth && !signIn:
-			return &InvalidError{Msg: OAuthMessage}
+			return PreflightResult{}, &InvalidError{Msg: OAuthMessage}
 		case d.BadCertificate:
 			// A certificate that does not verify is the admin's to fix now (a missing CA), and a
 			// server saved this way would never connect. A server that is only down stays open.
-			return &InvalidError{Msg: CertificateMessage}
+			return PreflightResult{}, &InvalidError{Msg: CertificateMessage}
 		}
-		return nil
+		return PreflightResult{SignInRequired: d.NeedsOAuth}, nil
 	}
 }

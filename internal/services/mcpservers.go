@@ -56,7 +56,7 @@ func (s *Server) mcpServerProto(org, slug string, m mcpservers.Server) *mcpserve
 		CreatedAt: timestamppb.New(m.CreatedAt), UpdatedAt: timestamppb.New(m.UpdatedAt),
 		GatewayTarget: mcpservers.TargetName(slug, m.Name),
 		Kind:          m.Kind, DataClass: m.DataClass, CodeHostConnectionId: m.CodeHostConnectionID, CaBundle: m.CABundle, InsecureSkipVerify: m.InsecureSkipVerify,
-		ShowUnreviewedTools: m.ShowUnreviewedTools,
+		ShowUnreviewedTools: m.ShowUnreviewedTools, SignInRequired: m.SignInRequired,
 	}
 }
 

@@ -63,6 +63,9 @@ var _ = Describe("Diagnose", func() {
 		req := mcpservers.PreflightRequest{URL: srv.URL + "/mcp", Transport: mcpservers.TransportStreamableHTTP}
 		Expect(mcpservers.OAuthPreflight(policy, false)(context.Background(), req)).To(MatchError(mcpservers.OAuthMessage))
 		Expect(mcpservers.OAuthPreflight(policy, true)(context.Background(), req)).To(Succeed(), "the switch of the sign-in start")
+		res, err := mcpservers.OAuthInspect(policy, true)(context.Background(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.SignInRequired).To(BeTrue(), "with sign-in on, the server is marked: it needs a sign-in (issue #1805)")
 	})
 
 	It("does not mistake a server that wants a static credential for OAuth", func() {

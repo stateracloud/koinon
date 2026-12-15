@@ -2535,6 +2535,7 @@ type McpServer struct {
 	InsecureSkipVerify      bool
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
+	SignInRequired          bool
 }
 
 type McpServerSinkCatalog struct {

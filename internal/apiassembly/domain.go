@@ -126,7 +126,7 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 	d.tokens = tokens.New(pool, nil).WithBinding(out.Binding)
 	d.catalog = catalog.New(pool, d.catKeys, out.Logger).WithURLPolicy(d.urlPolicy)
 	// A server that asks each user to sign in is refused when it is added while MCP sign-in is off (set.MCPSignIn).
-	d.mcp = mcpservers.New(pool, out.Logger).WithURLPolicy(d.urlPolicy).WithPreflight(mcpservers.OAuthPreflight(d.urlPolicy, set.MCPSignIn)).WithRestoreHold(d.hold)
+	d.mcp = mcpservers.New(pool, out.Logger).WithURLPolicy(d.urlPolicy).WithInspect(mcpservers.OAuthInspect(d.urlPolicy, set.MCPSignIn)).WithRestoreHold(d.hold)
 	if set.MCPRecipient != nil {
 		d.mcp.WithRecipient(set.MCPRecipient)
 	}

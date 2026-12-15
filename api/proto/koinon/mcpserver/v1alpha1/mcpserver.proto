@@ -193,6 +193,10 @@ message Server {
   // show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
   // text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
   bool show_unreviewed_tools = 28;
+  // sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time
+  // check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it
+  // (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox.
+  bool sign_in_required = 29;
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).
