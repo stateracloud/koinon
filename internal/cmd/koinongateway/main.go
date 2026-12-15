@@ -152,6 +152,10 @@ type config struct {
 	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
+	// usageInterval is how often the model path sends a partial batch of usage records. No flag sets it, so
+	// it is zero (the exporter's default of 1 s) in every deployment. A spec sets it longer than the spec, so
+	// that only the last flush at shutdown can deliver a record (#1841).
+	usageInterval time.Duration
 
 	// held are listeners a spec bound before run starts. It has no flag and is empty in every deployment.
 	held heldListeners
@@ -566,6 +570,7 @@ func run(ctx context.Context, cfg config) error {
 	if cfg.modelPath {
 		exp = usagewire.NewExporter(usagewire.ExporterOptions{
 			URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, Logger: log,
+			Interval: cfg.usageInterval,
 		})
 		mopts := modelgateway.Options{
 			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: credScrub.Tracer(otel.Tracer("koinon-gateway")),
