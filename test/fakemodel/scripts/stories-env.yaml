@@ -398,19 +398,24 @@ turns:
             min=without
             [ "${UV_EXCLUDE_NEWER:-}" = P3D ] && min=with
             echo "UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER:-unset}"
-            # --default-index, not --index-url: agentd sets UV_DEFAULT_INDEX (the pypi.org route), and uv ranks
-            # the default index above --index-url, so --index-url would ask pypi.org for the package.
-            for attempt in $(seq 15); do
-              rm -rf /tmp/koinon-e2e-uv
-              uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --default-index "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
-              rc=$?
-              [ "$rc" -eq 0 ] && break
-              sleep 3
+            # Both index flags (#1932): agentd sets UV_INDEX_URL (the pypi.org route), which each flag replaces.
+            # An install that asks the pypi.org route does not find the package.
+            ok=0
+            for flag in --index-url --default-index; do
+              for attempt in $(seq 15); do
+                rm -rf /tmp/koinon-e2e-uv
+                uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv "$flag" "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
+                rc=$?
+                [ "$rc" -eq 0 ] && break
+                sleep 3
+              done
+              # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
+              echo "uv $flag:"
+              sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-uv.log
+              [ "$rc" -eq 0 ] || { echo "uv-error: $flag exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-uv.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"; break; }
+              PYTHONPATH=/tmp/koinon-e2e-uv python3 -c 'import koinon_e2e_hello' 2>&1 && ok=$((ok + 1))
             done
-            # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
-            sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-uv.log
-            [ "$rc" -eq 0 ] || echo "uv-error: exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-uv.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"
-            PYTHONPATH=/tmp/koinon-e2e-uv python3 -c 'import sys, koinon_e2e_hello as m; print("uv-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
+            [ "$ok" -eq 2 ] && PYTHONPATH=/tmp/koinon-e2e-uv python3 -c 'import sys, koinon_e2e_hello as m; print("uv-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
           description: Install a package with uv through the egress gateway
     usage:
       inputTokens: 1300

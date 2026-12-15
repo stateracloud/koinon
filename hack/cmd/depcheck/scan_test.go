@@ -203,9 +203,9 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 	Describe("section 4b: hack/versions.env", func() {
 		It("dates each tool by the release its name maps to, with the tag prefix rules", func() {
 			r := change(nil, func(r *gitRepo) {
-				r.write("hack/versions.env", "KIND_VERSION=0.31.0\nHELM_VERSION=v4.3.1\nGVISOR_VERSION=20261201.0\nCARGO_ABOUT_VERSION=0.9.3\nATE_ENV_VERSION="+strings.Repeat("a", 40)+"\nKO_SHA256_AMD64="+strings.Repeat("b", 64)+"\n")
+				r.write("hack/versions.env", "KIND_VERSION=0.31.0\nHELM_VERSION=v4.3.1\nGVISOR_VERSION=20261201.0\nCARGO_ABOUT_VERSION=0.9.3\nUV_VERSION=0.13.14\nATE_ENV_VERSION="+strings.Repeat("a", 40)+"\nKO_SHA256_AMD64="+strings.Repeat("b", 64)+"\n")
 			})
-			for _, tg := range [][2]string{{"kubernetes-sigs/kind", "v0.31.0"}, {"helm/helm", "v4.3.1"}, {"google/gvisor", "release-20261201.0"}, {"EmbarkStudios/cargo-about", "0.9.3"}, {"agent-substrate/env", strings.Repeat("a", 40)}} {
+			for _, tg := range [][2]string{{"kubernetes-sigs/kind", "v0.31.0"}, {"helm/helm", "v4.3.1"}, {"google/gvisor", "release-20261201.0"}, {"EmbarkStudios/cargo-about", "0.9.3"}, {"astral-sh/uv", "0.13.14"}, {"agent-substrate/env", strings.Repeat("a", 40)}} {
 				ghRelease(f, tg[0], tg[1], 20)
 			}
 			s := scan(r, f, nil)
@@ -214,8 +214,9 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.out).To(ContainSubstring("github helm/helm v4.3.1"))
 			Expect(s.out).To(ContainSubstring("github google/gvisor release-20261201.0"))
 			Expect(s.out).To(ContainSubstring("github EmbarkStudios/cargo-about 0.9.3"))
+			Expect(s.out).To(ContainSubstring("github astral-sh/uv 0.13.14")) // uv tags its releases "0.13.14" (#1932)
 			Expect(s.out).To(ContainSubstring("github agent-substrate/env " + strings.Repeat("a", 40)))
-			Expect(s.out).To(ContainSubstring("5 versions checked"))
+			Expect(s.out).To(ContainSubstring("6 versions checked"))
 		})
 		It("fails closed for a tool with no entry in the table", func() {
 			r := change(nil, func(r *gitRepo) { r.write("hack/versions.env", "NEWTOOL_VERSION=1.0.0\n") })

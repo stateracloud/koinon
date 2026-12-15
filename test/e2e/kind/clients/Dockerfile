@@ -11,7 +11,7 @@
 # image in the local Docker daemon, which the caller names; it has no default. FETCH_BASE is the pinned
 # harness-base-fetch digest of harnesses/opencode/Dockerfile, which images.sh reads and passes, so the layer and
 # the harness share one pin. Each client is pinned:
-#   pip 26.3.1 and uv 0.13.14 by the sha256 of their PyPI wheels (the digests PyPI lists for the files), and
+#   pip and uv by the sha256 of their PyPI wheels (the digests PyPI lists for the files), and
 #   curl by the FETCH_BASE digest: harness-base-fetch is the harness apt base with curl, from the same Ubuntu
 #   snapshot as the base of the overlay. The layer copies curl and the libraries that it loads from there, so
 #   the build makes no apt call and never reaches snapshot.ubuntu.com (harnesses/base/Dockerfile).

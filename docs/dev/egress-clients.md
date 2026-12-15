@@ -17,7 +17,7 @@ age koinon-agentd sets for each client (issue #1748).
 | git | `http.<base>/egress/.extraHeader` | `Koinon-Actor-Token` | kind e2e (`egressCloneE2E`) |
 | curl | `-H "$KOINON_EGRESS_HEADER"` at `$KOINON_EGRESS_URL<host>/...` | `Koinon-Actor-Token` | kind e2e story E11 (nightly and on dispatch with `stories=true`; `test/e2e/environment_story_test.go`): curl 8.5.0 gets HTTP 200 |
 | npm | `//<host>/egress/registry.npmjs.org/:_authToken=koinon-actor-placeholder` | `Authorization: Bearer` | `internal/codehost` test with the real npm |
-| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | kind e2e stories E9 (uv 0.13.14) and E10 (pip 26.3.1), nightly and on dispatch with `stories=true`, in `test/e2e/environment_story_test.go`: an install from the fake index with only the placeholder of the index URL, and an allowed line with the agent and run in the gateway log; the URL form and the minimum age: `internal/agentd` specs; the PEP 691 JSON form of the fake index: `cmd/koinon-fakepublic` specs |
+| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | kind e2e stories E9 (uv 0.13.14) and E10 (pip 26.3.1), nightly and on dispatch with `stories=true`, in `test/e2e/environment_story_test.go`: an install from the fake index with only the placeholder of the index URL, and an allowed line with the agent and run in the gateway log; the URL form and the minimum age: `internal/agentd` specs; the rank of uv's index flags: `internal/agentd/uvindex_test.go` with the real uv; the PEP 691 JSON form of the fake index: `cmd/koinon-fakepublic` specs |
 | mise | none: it reads a host it names itself (GitHub releases) and has no base-URL setting | not served | not covered |
 
 The egress rule replaces two headers: `Koinon-Actor-Token` (no prefix) and `Authorization` (prefix
@@ -32,12 +32,58 @@ audience there, and a host with no gateway rule gets no replacement.
 npm and its `_authToken` need the guest's configuration: koinon-agentd writes `/sandbox/.npmrc` (never over a
 file that it did not write) for an agent with plugin installs, and the reconciler gives that agent the
 egress listener and the registry route. pip and uv need no file: koinon-agentd sets `PIP_INDEX_URL` and
-`UV_DEFAULT_INDEX` to the index URL with the placeholder as its password, for an agent whose environment
+`UV_INDEX_URL` to the index URL with the placeholder as its password, for an agent whose environment
 reaches `pypi.org` (the `pypi` registry preset). It also sets `PIP_TRUSTED_HOST` to the gateway host: pip ignores
 a plain-http index on a host that is not local unless the host is trusted, and the hop is plain http by design.
 A capture with pip 24.0 shows the `Basic` header with the placeholder once the host is trusted. The registry presets give the agent routes for the registry
 hosts, so a request with a route is served with the agent's identity. curl has no setting of its own: it
 sends `KOINON_EGRESS_HEADER` by hand. Without a route the gateway refuses the request (default deny).
+
+### Which uv setting koinon-agentd uses
+
+koinon-agentd sets `UV_INDEX_URL`, not `UV_DEFAULT_INDEX` (issue #1932). The aim: the gateway's pypi.org
+route is the index when the agent gives no index, and an index that the agent gives on the command line
+wins. This is what pip does with `PIP_INDEX_URL` and `--index-url`.
+
+| Command | Index with `UV_INDEX_URL` | Index with `UV_DEFAULT_INDEX` |
+| --- | --- | --- |
+| `uv pip install pkg` | the gateway route | the gateway route |
+| `uv pip install --index-url X pkg` | X | the gateway route |
+| `uv pip install --default-index X pkg` | X | X |
+
+The reasons, from the uv source at 0.13.14 (`crates/uv-cli/src/lib.rs`, `crates/uv-cli/src/options.rs`,
+`crates/uv-settings/src/settings.rs`, `crates/uv-distribution-types/src/index_url.rs`):
+
+- `--default-index` and `UV_DEFAULT_INDEX` fill one setting, and `--index-url` and `UV_INDEX_URL` fill
+  another. A flag replaces the variable of its own setting only.
+- uv puts the indexes in one list: the default index first, then the extra indexes, then the index URL. It
+  uses the first entry that is a default. So `UV_DEFAULT_INDEX` wins over `--index-url`, and
+  `--default-index` wins over `UV_INDEX_URL`.
+
+`UV_EXCLUDE_NEWER` is a separate setting, so the minimum age applies with each index. The spec
+`internal/agentd/uvindex_test.go` runs the real uv against two fake indexes and checks the three commands
+and the minimum age. The CI job `go-test` installs uv (the pin in `hack/versions.env`) and requires uv and
+`python3`, so CI runs the spec. On a machine without them, the spec skips.
+
+Other options, and why koinon-agentd does not use them:
+
+- A `uv.toml` with an `[[index]]` entry and `default = true` (in the home, or named by `UV_CONFIG_FILE`):
+  both flags win too, but ADR 0129 decision 7 writes nothing to the home. `UV_CONFIG_FILE` also makes uv
+  ignore the user's own `uv.toml`, and `UV_NO_CONFIG` turns the file off.
+- Keep `UV_DEFAULT_INDEX` and tell the agent to use `--default-index`: `--index-url` fails with no hint.
+
+The costs of `UV_INDEX_URL`:
+
+- uv calls `UV_INDEX_URL` and `--index-url` deprecated in its help text. uv 0.13.14 gives no warning and
+  documents both "for compatibility". If uv removes them, change this setting and the spec.
+- The variables of the agent environment come after the package manager settings, so they win. An
+  agent's own `UV_INDEX_URL` now takes effect, where agentd's `UV_DEFAULT_INDEX` used to override it. An
+  agent's own `UV_DEFAULT_INDEX` still wins over the gateway route.
+- A project index has a higher rank than `UV_INDEX_URL`. With `UV_DEFAULT_INDEX`, the gateway route
+  replaced the default index of a project (`[[tool.uv.index]]` with `default = true` in `pyproject.toml`).
+  Now `uv lock` and `uv sync` use the project's default index (checked with uv 0.13.14). uv connects to
+  that host directly, and the sandbox reaches no host directly, so the request fails. The agent can give
+  the gateway route with `--default-index`. Indexes of a project are not in the scope of issue #1932.
 
 The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
 Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or

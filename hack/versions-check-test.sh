@@ -80,6 +80,8 @@ fresh() { # a copy of the inputs, echoes its path
 	cp "$repo/CONTRIBUTING.md" "$repo/.goreleaser.yaml" "$w/"
 	mkdir -p "$w/hack/base-images"
 	cp "$repo/hack/base-images/Dockerfile" "$w/hack/base-images/"
+	mkdir -p "$w/test/e2e/kind/clients"
+	cp "$repo/test/e2e/kind/clients/Dockerfile" "$w/test/e2e/kind/clients/"
 	mkdir -p "$w/hack/sub"
 	printf '#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
 	echo "$w"
@@ -362,6 +364,33 @@ expect_fail ".goreleaser.yaml: no base_image" "$w" "no kos base_image"
 w=$(fresh)
 printf '#!/usr/bin/env bash\nko build --bare ./cmd/x\n' >"$w/hack/sub/build.sh"
 expect_fail "ko build without ko_base_setup" "$w" "runs 'ko build' without ko_base_setup"
+
+# uv (#1932): the e2e client layer's wheels and RUN step against UV_VERSION and UV_SHA256_*.
+uvsum=$(sed -n 's/^UV_SHA256_AMD64=//p' "$repo/hack/versions.env")
+uvver=$(sed -n 's/^UV_VERSION=//p' "$repo/hack/versions.env")
+w=$(fresh)
+subst "$w/hack/versions.env" "UV_SHA256_AMD64=$uvsum" "UV_SHA256_AMD64=${uvsum%?}$([[ ${uvsum: -1} == 0 ]] && echo 1 || echo 0)"
+expect_fail "uv: x86_64 wheel sha256 drift" "$w" "the x86_64 uv wheel is"
+w=$(fresh)
+subst "$w/hack/versions.env" "UV_VERSION=$uvver" "UV_VERSION=0.0.1"
+expect_fail "uv: version drift" "$w" "has UV_VERSION=0.0.1"
+w=$(fresh)
+subst "$w/test/e2e/kind/clients/Dockerfile" "\"uv $uvver \"" "\"uv 0.0.1 \""
+expect_fail "uv: RUN step version drift" "$w" "uv version '0.0.1' in its RUN step"
+w=$(fresh)
+subst "$w/test/e2e/kind/clients/Dockerfile" "'uv-$uvver.data/scripts/uv'" "'*/scripts/uv'"
+subst "$w/test/e2e/kind/clients/Dockerfile" "\"uv $uvver \"*" "\"uv \"*"
+expect_fail "uv: no version in the RUN step" "$w" "no uv version in its RUN step"
+uvsum_arm=$(sed -n 's/^UV_SHA256_ARM64=//p' "$repo/hack/versions.env")
+w=$(fresh)
+subst "$w/test/e2e/kind/clients/Dockerfile" "sha256:$uvsum_arm" "sha256:${uvsum_arm%?}$([[ ${uvsum_arm: -1} == 0 ]] && echo 1 || echo 0)"
+expect_fail "uv: aarch64 Dockerfile sha256 drift" "$w" "the aarch64 uv wheel is"
+w=$(fresh)
+subst "$w/test/e2e/kind/clients/Dockerfile" "ADD --checksum=sha256:$uvsum_arm \\" "ADD \\"
+expect_fail "uv: wheel line with no checksum line" "$w" "the aarch64 uv wheel is 'none'"
+w=$(fresh)
+rm "$w/test/e2e/kind/clients/Dockerfile"
+expect_fail "uv: client layer missing" "$w" "holds the uv pin"
 
 # dep-age-check fails (no network needed) for a *_VERSION with no tool_repo entry
 w=$(mktemp -d "$tmp/dep.XXXXXX") || exit 1

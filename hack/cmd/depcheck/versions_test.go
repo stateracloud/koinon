@@ -62,6 +62,15 @@ func newVTree() *vtree {
 		"FROM gcr.io/distroless/static:nonroot@sha256:"+hex64("3")+" AS goreleaser-kos\n")
 	t.write(".goreleaser.yaml", "kos:\n  - id: x\n    base_image: \"{{ .Env.KOINON_KOS_BASE_IMAGE }}\" # the pin is in hack/base-images\n")
 	t.write("hack/sub/build.sh", "#!/usr/bin/env bash\nko_base_setup\nko build --bare ./cmd/x\n")
+	t.append("hack/versions.env", "UV_VERSION=0.13.14\nUV_SHA256_AMD64="+hex64("e")+"\nUV_SHA256_ARM64="+hex64("f")+"\n")
+	t.write(uvClients, "FROM x AS clients-amd64\n"+
+		"ADD --checksum=sha256:"+hex64("e")+" \\\n"+
+		"    https://files.example.invalid/p/uv-0.13.14-py3-none-musllinux_1_1_x86_64.whl /tmp/uv.whl\n"+
+		"FROM x AS clients-arm64\n"+
+		"ADD --checksum=sha256:"+hex64("f")+" \\\n"+
+		"    https://files.example.invalid/p/uv-0.13.14-py3-none-manylinux2014_aarch64.whl /tmp/uv.whl\n"+
+		"RUN unzip -j -o /tmp/uv.whl 'uv-0.13.14.data/scripts/uv' -d /usr/local/bin \\\n"+
+		" && case \"$(uv --version)\" in \"uv 0.13.14 \"*) ;; *) exit 1 ;; esac\n")
 	return t
 }
 
@@ -136,7 +145,7 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 	It("passes a tree that agrees, and counts the names of the file", func() {
 		v := t.check()
 		Expect(v.rc).To(Equal(0), v.err)
-		Expect(v.out).To(Equal("versions-check: ok (23 names)\n"))
+		Expect(v.out).To(Equal("versions-check: ok (26 names)\n"))
 		Expect(v.err).To(BeEmpty())
 	})
 	It("runs the ko-config.sh of its own checkout, not the one of the tree it checks", func() {
@@ -411,6 +420,44 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 			t.write("hack/sub/build-test.sh", "ko build --bare ./cmd/x\n")
 			t.write("hack/sub/commented.sh", "# ko build --bare ./cmd/x\n")
 			Expect(t.check().rc).To(Equal(0))
+		})
+	})
+
+	Describe("the uv wheels of the e2e client layer (#1932)", func() {
+		const pre = "versions-check: FAIL " + uvClients
+		It("fails for an x86_64 checksum that differs, naming the wheel and both values", func() {
+			t.sub("hack/versions.env", "UV_SHA256_AMD64="+hex64("e"), "UV_SHA256_AMD64="+hex64("9"))
+			t.fails(pre + ": the x86_64 uv wheel is '" + hex64("e") + " uv-0.13.14-py3-none-musllinux_1_1_x86_64.whl', hack/versions.env has UV_VERSION=0.13.14 and UV_SHA256_AMD64=" + hex64("9") + "\n")
+		})
+		It("fails for an aarch64 checksum that differs in the Dockerfile", func() {
+			t.sub(uvClients, "sha256:"+hex64("f"), "sha256:"+hex64("8"))
+			t.fails(pre + ": the aarch64 uv wheel is '" + hex64("8") + " uv-0.13.14-py3-none-manylinux2014_aarch64.whl', hack/versions.env has UV_VERSION=0.13.14 and UV_SHA256_ARM64=" + hex64("f") + "\n")
+		})
+		It("fails for a wheel that is not there, as 'none'", func() {
+			t.sub(uvClients, "uv-0.13.14-py3-none-manylinux2014_aarch64.whl", "other.whl")
+			t.fails(pre + ": the aarch64 uv wheel is 'none', hack/versions.env has UV_VERSION=0.13.14 and UV_SHA256_ARM64=" + hex64("f") + "\n")
+		})
+		It("fails for a version that differs, in the wheels and in each place of the RUN step", func() {
+			t.sub("hack/versions.env", "UV_VERSION=0.13.14", "UV_VERSION=0.0.1")
+			v := t.check()
+			Expect(v.rc).To(Equal(1))
+			Expect(v.err).To(ContainSubstring(pre + ": the x86_64 uv wheel is '" + hex64("e") + " uv-0.13.14-py3-none-musllinux_1_1_x86_64.whl', hack/versions.env has UV_VERSION=0.0.1 and"))
+			Expect(v.err).To(ContainSubstring(pre + ": the aarch64 uv wheel is '" + hex64("f") + " uv-0.13.14-py3-none-manylinux2014_aarch64.whl', hack/versions.env has UV_VERSION=0.0.1 and"))
+			Expect(strings.Count(v.err, pre+": uv version '0.13.14' in its RUN step, hack/versions.env has UV_VERSION=0.0.1\n")).To(Equal(2))
+			Expect(v.err).To(HaveSuffix("versions-check: 4 mismatches. Fix the copy, or bump hack/versions.env with its checksums (CONTRIBUTING.md, 'Tool versions').\n"))
+		})
+		It("fails for a version in the RUN step that differs", func() {
+			t.sub(uvClients, `"uv 0.13.14 "`, `"uv 0.0.1 "`)
+			t.fails(pre + ": uv version '0.0.1' in its RUN step, hack/versions.env has UV_VERSION=0.13.14\n")
+		})
+		It("fails when the RUN step names no uv version", func() {
+			t.sub(uvClients, "'uv-0.13.14.data/scripts/uv'", "'*/scripts/uv'")
+			t.sub(uvClients, `"uv 0.13.14 "*`, `"uv "*`)
+			t.fails(pre + ": no uv version in its RUN step, hack/versions.env has UV_VERSION=0.13.14\n")
+		})
+		It("fails when the client layer is missing", func() {
+			Expect(os.Remove(filepath.Join(t.root, uvClients))).To(Succeed())
+			t.fails(pre + " is missing: it holds the uv pin that UV_VERSION and UV_SHA256_* in hack/versions.env describe\n")
 		})
 	})
 })

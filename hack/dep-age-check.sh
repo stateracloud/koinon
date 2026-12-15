@@ -519,6 +519,7 @@ tool_repo() {
 	ATE_ENV) echo "agent-substrate/env" ;; # a commit pin: dated by the commit's date
 	GVISOR) echo "google/gvisor" ;; # tag release-<version> (issue 1157)
 	CARGO_ABOUT) echo "EmbarkStudios/cargo-about" ;; # #63
+	UV) echo "astral-sh/uv" ;; # #1932: the wheels on PyPI come from this release
 	esac
 }
 while IFS=$'\t' read -r file line; do
@@ -531,6 +532,7 @@ while IFS=$'\t' read -r file line; do
 			[[ $ver == v* || $ver =~ ^[0-9a-f]{40}$ ]] && prefix=
 			[[ $tool == GVISOR ]] && prefix=release-
 			[[ $tool == CARGO_ABOUT ]] && prefix= # cargo-about tags its releases "0.9.3", not "v0.9.3" (#63)
+			[[ $tool == UV ]] && prefix= # uv tags its releases "0.13.14" (#1932)
 			once "pin $repo $prefix$ver" && check_github "$repo" "$prefix$ver"
 		else
 			# Fail closed: a tool whose release cannot be dated would skip the cooldown (ADR 0079).

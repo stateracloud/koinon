@@ -19,6 +19,7 @@ import (
 //   - every `version:` input of azure/setup-helm (HELM_VERSION) and golangci-lint-action
 //     (GOLANGCI_LINT_VERSION) in .github/workflows
 //   - the tool table in CONTRIBUTING.md
+//   - test/e2e/kind/clients/Dockerfile: the uv wheels (UV_VERSION, UV_SHA256_AMD64/ARM64; #1932)
 //   - mise.toml and mise.lock (ADR 0124): the five lint tools, their versions and linux-x64 checksums
 //   - hack/base-images/Dockerfile (#1224, #1579): the one source of the Go base images, each a digest pin; no
 //     .ko.yaml and no digest in .goreleaser.yaml (a copy would fail every Dependabot update); every `ko build`
@@ -34,6 +35,8 @@ import (
 const (
 	envFile = "hack/versions.env"
 	mirror  = "hack/base-images/Dockerfile"
+	// uvClients is the e2e client layer: it adds uv's PyPI wheels by URL and sha256 (#1932).
+	uvClients = "test/e2e/kind/clients/Dockerfile"
 )
 
 var (
@@ -64,6 +67,9 @@ var (
 	reBaseImage  = regexp.MustCompile(`^[[:space:]]*base_image:[[:space:]]*`)
 	reBaseTail   = regexp.MustCompile(`[[:space:]]#.*$`)
 	reTrailWS    = regexp.MustCompile(`[[:space:]]*$`)
+	reUVSum      = regexp.MustCompile(`--checksum=sha256:[0-9a-f]+`)
+	reUVWheel    = regexp.MustCompile(`/uv-[^/ ]+\.whl`)
+	reUVRun      = regexp.MustCompile(`(uv-|"uv )([0-9]+\.[0-9]+\.[0-9]+)(\.data| )`)
 )
 
 // miseTools are the five lint tools of the trial: the name of the *_VERSION of hack/versions.env and the
@@ -193,6 +199,7 @@ func runVersions(ctx context.Context, d deps) int {
 	v.contributing()
 	v.mise()
 	v.baseImages()
+	v.uvWheels()
 
 	if v.fails > 0 {
 		v.stderr("versions-check: %d mismatches. Fix the copy, or bump hack/versions.env with its checksums (CONTRIBUTING.md, 'Tool versions').\n", v.fails)
@@ -564,6 +571,62 @@ func (v *versionsCheck) baseImages() {
 		if l, _ := v.lines(f); !anyMatch(l, reKoSetup) {
 			v.fail("%s runs 'ko build' without ko_base_setup (hack/ko-base-lib.sh): ko would build on its unpinned default base", f)
 		}
+	}
+}
+
+// uvWheels: the e2e client layer (#1932) adds uv's PyPI wheels by URL and sha256 (an ADD --checksum line, then
+// the URL line), and checks the version in its RUN step. The go-test job reads the same pin from
+// hack/versions.env.
+func (v *versionsCheck) uvWheels() {
+	lines, ok := v.lines(uvClients)
+	if !ok {
+		v.fail("%s is missing: it holds the uv pin that UV_VERSION and UV_SHA256_* in %s describe", uvClients, envFile)
+		return
+	}
+	want := v.val("UV_VERSION")
+	// pins are "<sha256> <wheel>": the checksum of the last ADD line before the URL line, empty when there is none.
+	var pins []string
+	sum := ""
+	for _, l := range lines {
+		if m := reUVSum.FindString(l); m != "" {
+			sum = strings.TrimPrefix(m, "--checksum=sha256:")
+			continue
+		}
+		if m := reUVWheel.FindString(l); m != "" {
+			pins = append(pins, sum+" "+m[1:])
+			sum = ""
+		}
+	}
+	for _, a := range [][2]string{{"AMD64", "x86_64"}, {"ARM64", "aarch64"}} {
+		pin := ""
+		for _, p := range pins {
+			// The wheel is the second field; with no checksum it is the first, and there is no second.
+			if f := strings.Fields(p); len(f) > 1 && strings.Contains(f[1], a[1]) {
+				pin = p
+				break
+			}
+		}
+		sumWant := v.val("UV_SHA256_" + a[0])
+		if !strings.HasPrefix(pin, sumWant+" uv-"+want+"-") {
+			shown := pin
+			if shown == "" {
+				shown = "none"
+			}
+			v.fail("%s: the %s uv wheel is '%s', %s has UV_VERSION=%s and UV_SHA256_%s=%s", uvClients, a[1], shown, envFile, want, a[0], sumWant)
+		}
+	}
+	runs := 0
+	for _, l := range lines {
+		for _, m := range reUVRun.FindAllStringSubmatch(l, -1) {
+			runs++
+			if m[2] != want {
+				v.fail("%s: uv version '%s' in its RUN step, %s has UV_VERSION=%s", uvClients, m[2], envFile, want)
+			}
+		}
+	}
+	// No version at all would check nothing: the RUN step must name the version it unpacks and checks.
+	if runs == 0 {
+		v.fail("%s: no uv version in its RUN step, %s has UV_VERSION=%s", uvClients, envFile, want)
 	}
 }
 

@@ -241,6 +241,8 @@ gate audit ^internal/db/queries/.*\.sql$
 gate audit ^hack/audit-batch-lint
 gate versions ^(hack/versions|hack/e2e-toolchain/|CONTRIBUTING\.md$|\.github/workflows/[^/]*\.yml$|hack/chart-check\.sh$|hack/[^/]*\.sh$|test/e2e/.*\.sh$)
 gate versions ^hack/cmd/depcheck/
+# The e2e client layer holds the uv wheels that depcheck versions compares with hack/versions.env (#1932).
+gate versions ^test/e2e/kind/clients/Dockerfile$
 # --- script checks: what `preflight` runs of the `quick checks`, `lint-shell` and `scripts` jobs -------
 # Checks that take seconds (measured 2026-11-09 on a Mac: at most 15 s each). The gates adr,
 # migrate, mktemp, pinned, bash5, audit, versions, shell, actionlint and zizmor run their own.
