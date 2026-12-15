@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -214,14 +216,22 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 }
 
 // insufficientScope says the target answered 403 with the bearer error insufficient_scope (RFC 6750 section 3.1): the
-// token is good, but the sign-in does not grant what the call needs. Only a new sign-in with more scope helps.
+// token is good, but the sign-in does not grant what the call needs. Only a new sign-in with more scope helps. Each
+// field of WWW-Authenticate can hold a list of challenges (RFC 9110 section 11.6.1); one Bearer challenge whose
+// error parameter is insufficient_scope is enough. A field that does not parse counts as no such challenge.
 func insufficientScope(resp *http.Response) bool {
 	if resp.StatusCode != http.StatusForbidden {
 		return false
 	}
 	for _, h := range resp.Header.Values("WWW-Authenticate") {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(h)), "bearer") && strings.Contains(h, "insufficient_scope") {
-			return true
+		challenges, err := oauthex.ParseWWWAuthenticate([]string{h})
+		if err != nil {
+			continue
+		}
+		for _, c := range challenges {
+			if strings.EqualFold(c.Scheme, "bearer") && c.Params["error"] == "insufficient_scope" {
+				return true
+			}
 		}
 	}
 	return false
