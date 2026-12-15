@@ -11,7 +11,7 @@ relates: ["0119", "0120"]
 - Status: Accepted (procoduck, 2026-12-09; issue #1334; the maintainer decided on 2026-12-01 to remove the
   previous gateway driver in v0.1); amendment of 2026-12-14 accepted (procoduck, 2026-12-14, #1837, below: two
   koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
-  2026-12-14 proposed (#1918, below: a per-agent tool surface, `full` or `progressive`)
+  2026-12-14 accepted (procoduck, 2026-12-15, #1918, below: a per-agent tool surface, `full` or `progressive`)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -778,9 +778,8 @@ the DNS lookup included. The links and commits are in the pull request of #1837.
 
 ## Amendment (2026-12-14, issue #1918): a per-agent tool surface, full or progressive
 
-- Status: Proposed (issue #1918; parent #1917). It changes the item for ADR 0014, ADR 0040 decision 2 and ADR
-  0048 decision 8 in decision 7 ("It serves the one progressive endpoint of each agent."). The code comes after
-  this amendment is accepted.
+- Status: Accepted (procoduck, 2026-12-15; issue #1918; parent #1917). It changes the item for ADR 0014, ADR 0040
+  decision 2 and ADR 0048 decision 8 in decision 7 ("It serves the one progressive endpoint of each agent.").
 
 **Problem.** koinon-gateway gives each agent the full `tools/list` of all its granted targets. A target can have up
 to 256 tools. With many targets, the list fills the model's context, and the model chooses tools less well. Decision
