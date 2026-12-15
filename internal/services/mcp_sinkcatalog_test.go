@@ -5,6 +5,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -145,6 +146,15 @@ var _ = Describe("McpServerService sink catalog", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.GetLink().GetEntry()).To(Equal("prometheus-mcp-server"))
 		Expect(all(sources(id), mcpservers.SinkSourceCatalog)).To(BeTrue(), "%v", sources(id))
+		e, _ := sinkcatalog.Default().Entry("prometheus-mcp-server")
+		listed, err := s.ListTools(rctx, &mcpserverv1alpha1.ListToolsRequest{OrgId: orgID, ServerId: id})
+		Expect(err).NotTo(HaveOccurred())
+		for _, t := range listed.GetTools() {
+			i := slices.IndexFunc(e.Tools, func(ct sinkcatalog.Tool) bool { return ct.Name == t.GetName() })
+			Expect(i).To(BeNumerically(">=", 0), t.GetName())
+			Expect(t.GetTier()).To(Equal(mcpTierToProto[e.Tools[i].Tier]), "the entry's suggested tier: %s", t.GetName())
+			Expect(t.GetApprovedHash()).To(Equal(t.GetToolHash()), "the link approves the current text: %s", t.GetName())
+		}
 		ev := events(ctx, "mcp_server.sink_catalog.link")
 		Expect(ev).To(HaveLen(1))
 		Expect(ev[0].TargetID).To(Equal(id))
@@ -182,6 +192,24 @@ var _ = Describe("McpServerService sink catalog", func() {
 		id := promServer(ctx)
 		_, err := s.LinkServerSinkCatalog(rctx, &mcpserverv1alpha1.LinkServerSinkCatalogRequest{OrgId: orgID, ServerId: id, Entry: "no-such-entry"})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(events(ctx, "mcp_server.sink_catalog.link")).To(BeEmpty())
+		Expect(all(sources(id), "")).To(BeTrue())
+	})
+
+	It("refuses an entry that requires another server URL and writes nothing", func(ctx SpecContext) {
+		asOwner(ctx)
+		c := sinkcatalog.Default()
+		c.Servers = append([]sinkcatalog.Server{}, c.Servers...)
+		for i := range c.Servers {
+			if c.Servers[i].ID == "prometheus-mcp-server" {
+				c.Servers[i].Requires.URLs = []string{"https://other.example.com/mcp"}
+			}
+		}
+		s.mcp = s.mcp.WithSinkCatalog(c)
+		id := promServer(ctx)
+		_, err := s.LinkServerSinkCatalog(rctx, &mcpserverv1alpha1.LinkServerSinkCatalogRequest{OrgId: orgID, ServerId: id, Entry: "prometheus-mcp-server"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("applies only to a server at one of its URLs"))
 		Expect(events(ctx, "mcp_server.sink_catalog.link")).To(BeEmpty())
 		Expect(all(sources(id), "")).To(BeTrue())
 	})
