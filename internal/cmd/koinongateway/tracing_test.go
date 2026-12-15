@@ -113,12 +113,13 @@ func tracedGateway(specCtx context.Context, tracing tracingConfig, exp sdktrace.
 	Expect(os.WriteFile(tokenFile, []byte(fakeStreamToken+"\n"), 0o600)).To(Succeed())
 	cfg := config{
 		actorJWTIssuer: actorIssuer, actorJWTCAFile: suiteCA,
-		listenAddr: freeAddr(), healthAddr: freeAddr(), stateURL: api.URL, stateTokenFile: tokenFile,
+		listenAddr: anyPort, healthAddr: anyPort, stateURL: api.URL, stateTokenFile: tokenFile,
 		mcpPath: true, modelPath: true, modelCopies: 1,
 		podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		maxCallsPerOrg: 8, maxCalls: 32, replyWriteTimeout: 30 * time.Second,
 		tracing: tracing, traceExporter: exp,
 	}
+	holdListeners(&cfg)
 	ctx, term := context.WithCancel(context.Background())
 	DeferCleanup(term)
 	done := make(chan error, 1)

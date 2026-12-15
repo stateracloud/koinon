@@ -75,10 +75,11 @@ var _ = Describe("koinon-gateway's sign-in listener (issue #1798)", func() {
 	It("serves the sign-in calls on their own port behind the key, and answers 503 held while the install is held", func(specCtx SpecContext) {
 		start := func(held bool) (string, string, func()) {
 			cfg := config{
-				listenAddr: freeAddr(), healthAddr: freeAddr(), signInAddr: freeAddr(), signInKeyHashFile: hashFile,
-				mcpPath: true, stateURL: "http://" + freeAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
-				drain: time.Second, actorJWTIssuer: "https://" + freeAddr(), actorJWTCAFile: caFile, restoreHold: held,
+				listenAddr: anyPort, healthAddr: anyPort, signInAddr: anyPort, signInKeyHashFile: hashFile,
+				mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
+				drain: time.Second, actorJWTIssuer: "https://" + unservedAddr(), actorJWTCAFile: caFile, restoreHold: held,
 			}
+			holdListeners(&cfg)
 			ctx, term := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- run(ctx, cfg) }()

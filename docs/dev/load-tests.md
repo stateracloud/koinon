@@ -111,7 +111,9 @@ How it is built:
   the suite measures the gateway, not the cap. A real deployment cannot do this: the command refuses a
   cap below 1 (`--max-calls`, `--max-calls-per-org`), and the default caps (32 in all, 8 per org) refuse
   the calls of one org over 8 at the same time. So the MCP rows show the gateway without its cap, not a
-  deployment. The model replicas run the model path only; it has no such cap.
+  deployment. The model replicas run the model path only, with its caps (#1836: `--model-max-calls`,
+  `--model-max-mib`) set too high to reach. A deployment has 20 calls and 96 MiB for each copy by default, so
+  the levels above 20 callers show the gateway without its cap.
 
 Files: `internal/gateway/loadtest` (harness, the fake servers, the direct runs),
 `internal/cmd/koinongateway/load_test.go` (MCP path) and `internal/cmd/koinongateway/model_load_test.go`

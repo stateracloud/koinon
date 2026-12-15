@@ -489,6 +489,18 @@ gateway:
       # refuses a drain timeout below 600, and a rollout never cuts a call (#1835).
       shutdownDelaySeconds: 5
       drainTimeoutSeconds: 630
+      # The caps of each copy (issue 1836, ADR 0097 amendment of 2026-12-14). maxCalls is the most model calls that
+      # one pod serves at the same time, open streams included. maxInFlightMiB is the byte budget of the pod: the
+      # request bodies (at most 32 MiB each), the JSON answers that the gateway reads whole (at most 32 MiB) and the
+      # open stream events that it holds (at most 32 MiB), of all calls together. A buffer that grows reserves the
+      # old and the new size while it copies. A call over a cap gets 503 with Retry-After before the provider is
+      # called, and the agent tries again. An answer that does not fit passes through as it comes. The defaults fit
+      # the 256Mi limit below: the soft heap limit is 80% of it (204.8 MiB), and 96 MiB of budget, 20 calls at most
+      # 3 MiB each outside the budget (60 MiB) and the process (about 32 MiB) make 188 MiB. Raise these values only
+      # with the memory limit. maxInFlightMiB is from 81 to 1048576: one call alone must fit buffered, with its
+      # largest request body (32 MiB) and its largest answer while it grows (48 MiB), which is about 80.1 MiB.
+      maxCalls: 20
+      maxInFlightMiB: 96
       podDisruptionBudget:
         maxUnavailable: 1
       resources:

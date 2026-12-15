@@ -719,6 +719,9 @@ type MCPState struct {
 	MCP []MCPTarget
 	// Tools are per-agent MCP allowlists. An agent without grants sees no tools.
 	Tools map[AgentRef][]ToolGrant
+	// Progressive holds the agents whose tool surface is progressive (ADR 0132, amendment of 2026-12-14 for
+	// #1918): their tools/list has only search_tools and call_tool. Every other agent has the full surface.
+	Progressive map[AgentRef]bool
 }
 
 // WithoutInvalidLimits returns s without the keys and limits of agents whose Limit fails

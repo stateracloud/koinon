@@ -55,9 +55,9 @@ import (
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpsanitize"
-	"github.com/stateracloud/koinon/internal/mcptoolpin"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/secretstore"
+	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 	"github.com/stateracloud/koinon/internal/tracing/scrub"
 )
@@ -344,6 +344,9 @@ type Tool struct {
 	// Sink is the tool's declaration for the leak guard (ADR 0091): its sink class, its address
 	// arguments and what its results carry. A tool nobody declared has sinkclass.Default.
 	Sink sinkclass.Declaration `json:"sink"`
+	// SinkSource says who set Sink: SinkSourceAdmin, SinkSourceCatalog (a linked sink catalog entry),
+	// or empty for the default.
+	SinkSource string `json:"sinkSource,omitempty"`
 }
 
 // Service is the MCP server service layer.
@@ -356,6 +359,8 @@ type Service struct {
 	// recipient is the public key MCP credentials are sealed to (see WithRecipient). Without it no credential
 	// can be stored.
 	recipient RecipientSource
+	// sinkCatalog is the catalog the service applies; nil is the built-in one (WithSinkCatalog).
+	sinkCatalog *sinkcatalog.Catalog
 }
 
 // WithRestoreHold makes the preflight (the only outward call of this service) refuse with
@@ -457,7 +462,7 @@ func toTool(t store.McpTool) Tool {
 		ToolHash: t.ToolHash.String, ToolJSON: json.RawMessage(t.ToolJson), ApprovedHash: t.ApprovedHash.String,
 		DescriptionOriginalLength: int(t.DescriptionOriginalLength), DescriptionCapped: t.DescriptionCapped, DescriptionCleaned: t.DescriptionCleaned,
 		FirstSeenAt: t.FirstSeenAt.Time, LastSeenAt: t.LastSeenAt.Time, TierSetBy: t.TierSetBy.String, TierSetAt: timePtr(t.TierSetAt),
-		Sink: sinkOf(t),
+		Sink: sinkOf(t), SinkSource: t.DeclarationSource.String,
 	}
 }
 
@@ -1129,7 +1134,8 @@ func (s *Service) SetTwoApprovers(ctx context.Context, org pgtype.UUID, actor au
 	}
 	var out store.McpTool
 	err = s.tx(ctx, func(q *store.Queries, b audit.Batch) error {
-		srv, err := q.GetMCPServer(ctx, store.GetMCPServerParams{OrgID: org, ID: sid})
+		// The server lock, as in SyncTools: the sink catalog applies below.
+		srv, err := q.LockMCPServerForToolSync(ctx, store.LockMCPServerForToolSyncParams{OrgID: org, ID: sid})
 		if err != nil {
 			return err
 		}
@@ -1137,8 +1143,7 @@ func (s *Service) SetTwoApprovers(ctx context.Context, org pgtype.UUID, actor au
 		if err != nil {
 			return err
 		}
-		out, err = q.SetMCPToolTwoApprovers(ctx, store.SetMCPToolTwoApproversParams{OrgID: org, ServerID: sid, Name: tool, Required: required})
-		if err != nil {
+		if _, err = q.SetMCPToolTwoApprovers(ctx, store.SetMCPToolTwoApproversParams{OrgID: org, ServerID: sid, Name: tool, Required: required}); err != nil {
 			return err
 		}
 		b.Org(audit.Event{
@@ -1146,7 +1151,12 @@ func (s *Service) SetTwoApprovers(ctx context.Context, org pgtype.UUID, actor au
 			Before: map[string]any{"server": srv.Name, "tool": tool, "required": cur.RequiresTwoApprovers},
 			After:  map[string]any{"server": srv.Name, "tool": tool, "required": required},
 		})
-		return nil
+		// A tool that requires two approvers has no catalog tier (ADR 0092 amendment 2026-12-14).
+		if err := s.applyCatalogAfterSync(ctx, q, b, org, srv); err != nil {
+			return err
+		}
+		out, err = q.GetMCPTool(ctx, store.GetMCPToolParams{OrgID: org, ServerID: sid, Name: tool})
+		return err
 	})
 	if err != nil {
 		return Tool{}, mapErr(err)
@@ -1228,7 +1238,8 @@ func (s *Service) AcknowledgeReview(ctx context.Context, org pgtype.UUID, actor 
 		}
 		b.Org(audit.Event{
 			Org: org, Actor: actor, Action: "mcp_tool.review", TargetKind: "mcp_tool", TargetID: serverID + "/" + tool,
-			After: map[string]any{"server": srv.Name, "tool": tool, "tier": string(out.Tier), "approvedHash": out.ApprovedHash.String},
+			Before: map[string]any{"tierSetBy": cur.TierSetBy.String},
+			After:  map[string]any{"server": srv.Name, "tool": tool, "tier": string(out.Tier), "approvedHash": out.ApprovedHash.String, "tierSetBy": out.TierSetBy.String},
 		})
 		return nil
 	})
@@ -1315,7 +1326,8 @@ func (s *Service) ReviewAllTools(ctx context.Context, org pgtype.UUID, actor aud
 			}
 			b.Org(audit.Event{
 				Org: org, Actor: actor, Action: "mcp_tool.review", TargetKind: "mcp_tool", TargetID: serverID + "/" + st.Name,
-				After: map[string]any{"server": srv.Name, "tool": st.Name, "tier": string(out.Tier), "approvedHash": out.ApprovedHash.String, "reviewAll": true},
+				Before: map[string]any{"tierSetBy": cur.TierSetBy.String},
+				After:  map[string]any{"server": srv.Name, "tool": st.Name, "tier": string(out.Tier), "approvedHash": out.ApprovedHash.String, "tierSetBy": out.TierSetBy.String, "reviewAll": true},
 			})
 			res.Reviewed = append(res.Reviewed, toTool(out))
 		}
@@ -1497,10 +1509,7 @@ func (s *Service) SyncTools(ctx context.Context, org pgtype.UUID, serverID pgtyp
 			hash := ToolContentHash(lt.Description, published, desc, schema)
 			// The pin covers every member the model sees (#1132): the same function builds the text
 			// the gateway compares.
-			pin, _, perr := mcptoolpin.Normalise(mcptoolpin.Published{
-				Name: lt.Name, Title: lt.Title, Description: lt.Description, Annotations: lt.Annotations,
-				InputSchema: published, OutputSchema: lt.OutputSchema,
-			})
+			pin, perr := PinOf(lt)
 			if perr != nil {
 				continue // the name check above passed; Normalise has the same rule
 			}
@@ -1591,6 +1600,10 @@ func (s *Service) SyncTools(ctx context.Context, org pgtype.UUID, serverID pgtyp
 			}
 		}
 		if err := markCapped(ctx, q, b, org, srv, res.Capped, unreviewed); err != nil {
+			return err
+		}
+		// A linked sink catalog entry applies to the tools as they are now (ADR 0092 amendment 2026-12-14).
+		if err := s.applyCatalogAfterSync(ctx, q, b, org, srv); err != nil {
 			return err
 		}
 		if len(res.New) == 0 && len(res.Changed) == 0 && len(res.Absent) == 0 {

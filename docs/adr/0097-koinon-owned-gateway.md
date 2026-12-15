@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (eleven
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (twelve
   amendments, below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
@@ -619,6 +619,8 @@ Koinon's gateway. _(inferred: the maintainer named the fallback, not its scope)_
 - **Design notes for the step 2 design** (per-replica limits, with Envoy's timeout, stream-limit and
   drain defaults as the checklist):
   - a cap on open streams per replica that answers 503 with `Retry-After` before anything is reserved;
+    _(Changed: each copy caps the model calls in flight and the bytes that they hold; see the
+    [amendment of 2026-12-14 (#1836)](#amendment-2026-12-14-a-cap-on-the-model-calls-and-bytes-in-flight-1836) below.)_
   - scaling on an open-streams gauge (fixed labels), not on CPU, since idle streams use no CPU;
   - the upstream connection pool sized up from Go's default of 2 idle connections per host;
   - per-stage timeouts;
@@ -2399,6 +2401,99 @@ Envoy AI Gateway bounds a request at 60 s by default
 ([`ai_gateway_route.go`](https://github.com/envoyproxy/ai-gateway/blob/main/api/v1alpha1/ai_gateway_route.go)); that is
 too short for a long reasoning turn. The provider APIs end a stream with an error event in the same way
 ([Anthropic streaming errors](https://docs.anthropic.com/en/api/messages-streaming)).
+
+## Amendment 2026-12-14: a cap on the model calls and bytes in flight (#1836)
+
+- Status: **Accepted** (2026-12-14) by procoduck. Issue #1836 asks for the caps.
+- It changes the design notes of step 2 (the cap on open streams per replica), and the marker there points here.
+
+This amendment hardens the model path. Each copy of the model path holds a bounded number of calls and a bounded
+number of bytes, so a burst of long-context calls cannot use the memory of the pod.
+
+1. **A cap on the calls in flight.** Each copy serves at most `--model-max-calls` model calls at the same time
+   (default 20, `modelgateway.DefaultMaxCalls`; chart value `gateway.model.koinon.maxCalls`). An open stream is a
+   call. A call holds its slot from the read of its request body to the end of its answer. The read of the request
+   body has a deadline: 120 seconds from the arrival of the call (`modelgateway.BodyReadTimeout`), and never later
+   than the maximum stream length, which also counts from the arrival. A body that is not read whole by then gets
+   408 with no do-not-retry marker, and the call gives back its slot and its bytes. 120 seconds lets the largest
+   body, 32 MiB, arrive at 280 KB/s (about 2.2 Mbit/s). The read thus ends before the maximum stream length, and
+   so before the drain of a pod ends.
+2. **A byte budget.** Each copy has a budget of `--model-max-mib` MiB (default 96, `modelgateway.DefaultMaxBytes`;
+   chart value `gateway.model.koinon.maxInFlightMiB`, from 81 to 1048576). The budget counts each buffer that a call
+   holds and that can be large:
+   - the request body (at most 32 MiB), from its read to the end of the call;
+   - the JSON answer that the gateway reads whole before it sends the head (at most 32 MiB, amendment of
+     2026-12-14 for #1835);
+   - the open stream event that the gateway holds until it is whole (at most 32 MiB, `modelgateway.MaxEventSize`).
+
+   A buffer reserves its size in the budget before it grows. While it grows, it reserves the old and the new size,
+   as both are live during the copy, and then gives back the old size. The last growth of an open event goes from at
+   most 16 MiB to 32 MiB and one read, so an event holds at most 48 MiB and two reads. The budget gets the bytes back
+   when the call ends, and the bytes of a held event when the event is sent.
+
+   The largest call thus reserves 32 MiB and 1 byte for its request body and at most 48 MiB and 64 KiB for its
+   answer while the answer grows: about 80.1 MiB. The budget is at least 81 MiB (`modelgateway.MinMaxBytes`), so one
+   call alone fits buffered.
+3. **A call over a cap gets 503.** The answer is a 503 with the error type `gateway_busy` in the API's error shape
+   and `Retry-After: 1`, with no do-not-retry marker. It comes before the budget check and before the breaker, so
+   the provider is not called and nothing is charged. A request body that does not fit in the budget gets the same
+   answer: with a `Content-Length` before the read, and without one as soon as the next part does not fit.
+   koinon-agentd retries a 503 as a temporary fault.
+4. **An answer that does not fit passes through.** When the budget has no room for the next part of a JSON answer or
+   of an open event, the gateway does not fail the call. It stops the buffer and sends the answer as it comes, as it
+   already does for a JSON answer longer than 32 MiB. The call keeps its result and its usage record. For that answer
+   only, the maximum stream length can no longer end the call with a clean error: if the bound comes while a part of
+   an event or of the JSON document is sent, the gateway cuts the connection, so the client sees an error and never a
+   short clean answer.
+5. **Metrics, with fixed labels only (ADR 0023).** `koinon_gateway_model_calls_in_flight` (a gauge),
+   `koinon_gateway_model_bytes_in_flight` (a gauge), `koinon_gateway_model_calls_refused_busy_total{cap="calls"|"bytes"}`,
+   `koinon_gateway_model_answers_unbuffered_total{answer="json"|"event"}`, and the result `busy` of
+   `koinon_gateway_model_requests_total`.
+6. **The request body is read once.** The gateway checks the body as parts of the bytes it read, and it sends the body
+   upstream as those parts with the members that a rule changes. It does not decode and encode the whole body again.
+   One member is kept for each key (the last, as the checks read it), and a key with an escape or a byte outside
+   printable ASCII is written again as the checks read it. A body with more than 1024 top-level members gets 400
+   (`modelgateway.MaxTopMembers`). A body with a top-level key longer than 64 bytes as written gets 400
+   (`modelgateway.MaxKeyBytes`). The gateway checks the length before it decodes the key. A key of the model APIs
+   has at most about 25 bytes. A list that the request rules read has at most 65536 items
+   (`modelgateway.MaxListItems`); a longer one gets 403. The rules read the items of a list one at a time, and they
+   keep no list of them. Of a key that an item has more than once, they keep two members at most: a rule refuses
+   such a key. The `tools` filter of the Messages and Responses rows reads its list in the same way, with the same
+   cap and the same 403. It reads one tool at a time, with at most 1024 members and keys of at most 64 bytes (a tool
+   with more members or a longer key gets 400). It does not read the members of a tool's values, such as the
+   properties of an input schema. It writes the kept tools over the list in the request body, so it makes no copy of
+   them. A null `tools` value is an empty list: the upstream gets `[]`.
+7. **The defaults fit the pod.** The pod limit is 256 MiB, and the soft heap limit is 80% of it, 204.8 MiB
+   (`internal/memlimit`). The budget is 96 MiB, and it counts the peaks of the buffers while they grow (item 2). The
+   memory of a call outside the budget (the line of the usage tap, 1 MiB, and the copy made while it grows, the copy
+   that the JSON scan keeps, the members of the request and of the item or tool that a check reads, the copy buffer
+   of the proxy and the HTTP buffers) is at most 3 MiB (`modelgateway.MaxCallFixedBytes`). The key cap of item 6
+   bounds the members: with 1024 keys of 64 bytes, the members of one object hold at most about 0.6 MiB, as the
+   gateway decodes each key and writes a key with an escape again. So 20 calls use at most 60 MiB outside the budget. The walk also makes short-lived allocations for each item that it reads: a list of
+   65536 small items costs about 16 times its bytes, and the call cap and the list cap bound it. With about
+   32 MiB for the rest of the process, the sum is 188 MiB, which leaves 16.8 MiB below the soft limit. The 32 MiB for
+   the process is an estimate; the load tests (#280) measure the peak heap. Raise the caps only with the memory
+   limit.
+8. **What is not here.** No cap per org (one org can use every slot of a copy, also with slow request bodies until
+   their read deadline), no queue, and no autoscaling on the gauge. The caps are per copy: with 2 copies, the cluster serves twice the caps.
+
+**Prior art.** The Kubernetes API server refuses a request over `--max-requests-inflight` at once with 429 and
+`Retry-After: 1`, and does not queue it ([`maxinflight.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/staging/src/k8s.io/apiserver/pkg/server/filters/maxinflight.go)).
+Envoy's overload manager refuses new requests with 503 when memory is high, and it can reset the streams whose
+buffers use the most memory ([`overload_manager.rst`](https://github.com/envoyproxy/envoy/blob/7d84c186ac0c35abdee0c4fdd43277546d2e27cd/docs/root/configuration/operations/overload_manager/overload_manager.rst)).
+nginx stops reading the upstream and passes the response on as the client reads it when its buffers are full and no
+temporary file is allowed ([`ngx_event_pipe.c`](https://github.com/nginx/nginx/blob/5bf4e6c248d29a0bc523eb9e15b256c2c7f1ab17/src/event/ngx_event_pipe.c)).
+`golang.org/x/sync/semaphore.Weighted.TryAcquire` takes a weight only when all of it is free
+([`semaphore.go`](https://github.com/golang/sync/blob/1f920df1e8fcf601d1aaf0f2ea500e1d2ccce105/semaphore/semaphore.go)).
+The MCP path caps its calls in the same way (decision 14).
+For the read deadline: Go's `http.Server.ReadTimeout` bounds the read of the entire request, body included
+([`server.go`](https://github.com/golang/go/blob/f5502b774a978526436e7e00b1ddcdd37467d183/src/net/http/server.go)). Envoy's `request_timeout` is the
+time to receive the entire request, and it is off by default
+([`http_connection_manager.proto`](https://github.com/envoyproxy/envoy/blob/7d84c186ac0c35abdee0c4fdd43277546d2e27cd/api/envoy/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto)).
+nginx's `client_body_timeout` is 60 seconds by default, and it bounds the time between two reads of the body, not the
+whole read ([`ngx_http_core_module.c`](https://github.com/nginx/nginx/blob/5bf4e6c248d29a0bc523eb9e15b256c2c7f1ab17/src/http/ngx_http_core_module.c)).
+The gateway bounds the whole read, as Go and Envoy do, so the time that a call holds its slot for its body has a
+fixed bound.
 
 ## Links
 

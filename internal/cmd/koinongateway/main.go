@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -147,6 +148,9 @@ type config struct {
 	drain time.Duration
 	// maxStream is the maximum stream length of the model path (#1835).
 	maxStream time.Duration
+	// modelMaxCalls and modelMaxMiB cap the model calls in flight of this copy and the bytes that they hold (#1836).
+	modelMaxCalls int
+	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
 
@@ -154,6 +158,29 @@ type config struct {
 	tracing tracingConfig
 	// traceExporter replaces the OTLP exporter of tracing (tests only); nil in the binary.
 	traceExporter sdktrace.SpanExporter
+	// usageInterval is how often the model path sends a partial batch of usage records. No flag sets it, so
+	// it is zero (the exporter's default of 1 s) in every deployment. A spec sets it longer than the spec, so
+	// that only the last flush at shutdown can deliver a record (#1841).
+	usageInterval time.Duration
+
+	// held are listeners a spec bound before run starts. It has no flag and is empty in every deployment.
+	held heldListeners
+}
+
+// heldListeners are open listeners that run serves on instead of binding the address of the same listener. A
+// spec binds 127.0.0.1:0 and hands the listener over open, so no other process can take the port between the
+// spec's choice of a port and run's start. The address field (listenAddr and the others) still switches the
+// listener on and off. A nil field: run binds the address, as in a deployment.
+type heldListeners struct {
+	main, health, metrics, egress, signIn net.Listener
+}
+
+// listen returns held when it is set, and otherwise binds addr.
+func listen(ctx context.Context, held net.Listener, addr string) (net.Listener, error) {
+	if held != nil {
+		return held, nil
+	}
+	return (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 }
 
 func (c *config) flags(fs *pflag.FlagSet) {
@@ -215,6 +242,11 @@ func (c *config) flags(fs *pflag.FlagSet) {
 	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
 		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
 	c.tracing.flags(fs)
+	fs.IntVar(&c.modelMaxCalls, "model-max-calls", modelgateway.DefaultMaxCalls,
+		"the most model calls that this copy serves at the same time, open streams included; a call over it gets 503 with Retry-After, before the provider is called")
+	fs.IntVar(&c.modelMaxMiB, "model-max-mib", modelgateway.DefaultMaxBytes>>20,
+		"the byte budget of the model path of this copy, in MiB: request bodies, JSON answers that the gateway reads whole and open stream events, of all calls together; "+
+			"a request body that does not fit gets 503 with Retry-After, and an answer that does not fit passes through as it comes. From "+strconv.Itoa(modelgateway.MinMaxBytes>>20)+" to "+strconv.Itoa(1<<20))
 }
 
 // defaultDrain is the default --drain-timeout: the longer of the MCP drain minimum and the maximum stream length of
@@ -294,6 +326,14 @@ func (c *config) validate() error {
 	// A model call is bounded by the maximum stream length, and the drain lets every call in flight end (#1835).
 	if c.modelPath && c.drain < c.maxStream {
 		return fmt.Errorf("--drain-timeout (%s) must be at least --max-stream (%s), the maximum stream length: a model call in flight at SIGTERM would be cut", c.drain, c.maxStream)
+	}
+	// The caps of the model path (#1836). One call alone must fit with its largest request body and buffered answer.
+	if c.modelMaxCalls < 1 {
+		return errors.New("--model-max-calls must be at least 1: the gateway has no unbounded mode")
+	}
+	if c.modelMaxMiB < modelgateway.MinMaxBytes>>20 || c.modelMaxMiB > 1<<20 {
+		return fmt.Errorf("--model-max-mib (%d) must be from %d to %d: one call must fit with its largest request body and buffered answer",
+			c.modelMaxMiB, modelgateway.MinMaxBytes>>20, 1<<20)
 	}
 	return c.tracing.validate()
 }
@@ -548,6 +588,7 @@ func run(ctx context.Context, cfg config) error {
 	if cfg.modelPath {
 		exp = usagewire.NewExporter(usagewire.ExporterOptions{
 			URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, Logger: log,
+			Interval: cfg.usageInterval,
 		})
 		mopts := modelgateway.Options{
 			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: tr.tracer,
@@ -558,6 +599,8 @@ func run(ctx context.Context, cfg config) error {
 			Copies: cfg.modelCopies,
 			// Each call ends at the bound, so the drain (at least the bound) never cuts one (#1835).
 			MaxStream: cfg.maxStream,
+			// The caps of the copy: a call over one gets 503 with Retry-After (#1836).
+			MaxCalls: cfg.modelMaxCalls, MaxBytes: int64(cfg.modelMaxMiB) << 20,
 			// A copy whose share is spent asks the caller to wait for the next push of the ledger.
 			PushInterval: cfg.budgetPushInterval,
 		}
@@ -599,7 +642,9 @@ func run(ctx context.Context, cfg config) error {
 		return err
 	}
 	scRef.Store(sc)
-	if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
+	if cfg.held.metrics != nil && cfg.metricsAddr != "" {
+		metrics.ServeListener(ctx, cfg.held.metrics, reg, log)
+	} else if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
 		return err
 	}
 
@@ -612,7 +657,7 @@ func run(ctx context.Context, cfg config) error {
 	if keys != nil {
 		keyReady = keys
 	}
-	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, func() bool {
+	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, cfg.held.health, func() bool {
 		return podReady(guardLoad, keyReady, copyCurrent(cfg.restoreHold, sc.Current))
 	}, log); err != nil {
 		return err
@@ -630,7 +675,7 @@ func run(ctx context.Context, cfg config) error {
 			mux.Handle(p, heldRefuse(cfg.restoreHold, mg.Handler()))
 		}
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listenAddr)
+	ln, err := listen(ctx, cfg.held.main, cfg.listenAddr)
 	if err != nil {
 		return fmt.Errorf("MCP listener: %w", err)
 	}
@@ -894,7 +939,7 @@ func serveEgress(ctx context.Context, cfg config, eg *egress.Gateway, log *slog.
 	if eg == nil {
 		return nil, nil
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.egressAddr)
+	ln, err := listen(ctx, cfg.held.egress, cfg.egressAddr)
 	if err != nil {
 		return nil, fmt.Errorf("egress listener: %w", err)
 	}
@@ -930,7 +975,7 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 	if err != nil {
 		return nil, nil, err
 	}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.signInAddr)
+	ln, err := listen(ctx, cfg.held.signIn, cfg.signInAddr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("sign-in listener: %w", err)
 	}
@@ -1065,15 +1110,15 @@ func readyzHandler(term context.Context, ready func() bool) http.HandlerFunc {
 }
 
 // serveHealth serves /healthz (the process runs) and /readyz (the gateway is ready and is not draining) on
-// addr. An empty addr serves nothing.
-func serveHealth(life, term context.Context, addr string, ready func() bool, log *slog.Logger) error {
+// addr, or on held when it is set. An empty addr serves nothing.
+func serveHealth(life, term context.Context, addr string, held net.Listener, ready func() bool, log *slog.Logger) error {
 	if addr == "" {
 		return nil
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET /readyz", readyzHandler(term, ready))
-	ln, err := (&net.ListenConfig{}).Listen(life, "tcp", addr)
+	ln, err := listen(life, held, addr)
 	if err != nil {
 		return fmt.Errorf("health listener: %w", err)
 	}

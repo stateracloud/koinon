@@ -1293,6 +1293,9 @@ func (r *Reconciler) workspaceOf(org [16]byte) string {
 	return execution.WorkspaceName(org)
 }
 
+// toolSurfaceProgressive is the value of agents.tool_surface for a progressive tool surface (#1920).
+const toolSurfaceProgressive = "progressive"
+
 // planAgent is the plan's input for w, without its spend limit. It sets w.actor. A row this install may not run
 // (sandboxBlocked, issue #1548) keeps its key, so the gateway does not revoke it by omission, but gets no actor
 // and no forge binding: nothing of another install's sandbox can identify the agent in this install's gateway.
@@ -1305,7 +1308,7 @@ func (r *Reconciler) planAgent(w *work) gatewayplan.Agent {
 	return gatewayplan.Agent{
 		Org: gatewayplan.Org{ID: w.org.ID, Slug: w.org.Slug}, ID: w.agent.ID, Ref: agentRef(w.org, w.agent.ID),
 		Active: w.agent.Status == store.AgentStatusActive, Key: w.key, RunKeys: w.runKeys, Tools: w.tools, Egress: w.egress,
-		Forge: w.forge, Actor: w.actor,
+		Forge: w.forge, Actor: w.actor, Progressive: w.agent.ToolSurface == toolSurfaceProgressive,
 	}
 }
 

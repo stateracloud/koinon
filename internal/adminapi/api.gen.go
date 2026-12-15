@@ -319,6 +319,24 @@ func (e McpServerUpdateTransport) Valid() bool {
 	}
 }
 
+// Defines values for McpToolSinkSource.
+const (
+	McpToolSinkSourceAdmin   McpToolSinkSource = "admin"
+	McpToolSinkSourceCatalog McpToolSinkSource = "catalog"
+)
+
+// Valid indicates whether the value is a known member of the McpToolSinkSource enum.
+func (e McpToolSinkSource) Valid() bool {
+	switch e {
+	case McpToolSinkSourceAdmin:
+		return true
+	case McpToolSinkSourceCatalog:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpToolTier.
 const (
 	McpToolTierAsk   McpToolTier = "ask"
@@ -471,16 +489,34 @@ func (e ProviderServingState) Valid() bool {
 
 // Defines values for Role.
 const (
-	Admin Role = "admin"
-	Owner Role = "owner"
+	RoleAdmin Role = "admin"
+	RoleOwner Role = "owner"
 )
 
 // Valid indicates whether the value is a known member of the Role enum.
 func (e Role) Valid() bool {
 	switch e {
-	case Admin:
+	case RoleAdmin:
 		return true
-	case Owner:
+	case RoleOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SinkCatalogToolTier.
+const (
+	SinkCatalogToolTierAsk  SinkCatalogToolTier = "ask"
+	SinkCatalogToolTierAuto SinkCatalogToolTier = "auto"
+)
+
+// Valid indicates whether the value is a known member of the SinkCatalogToolTier enum.
+func (e SinkCatalogToolTier) Valid() bool {
+	switch e {
+	case SinkCatalogToolTierAsk:
+		return true
+	case SinkCatalogToolTierAuto:
 		return true
 	default:
 		return false
@@ -1094,6 +1130,24 @@ type McpServerList struct {
 	Servers []McpServer `json:"servers"`
 }
 
+// McpServerSinkCatalogLink defines model for McpServerSinkCatalogLink.
+type McpServerSinkCatalogLink struct {
+	// CatalogVersion The version of the sink catalog built into this release.
+	CatalogVersion string    `json:"catalogVersion"`
+	Entry          string    `json:"entry"`
+	LinkedAt       time.Time `json:"linkedAt"`
+
+	// LinkedBy Who linked the server, as the audit log names them.
+	LinkedBy string             `json:"linkedBy"`
+	ServerId openapi_types.UUID `json:"serverId"`
+}
+
+// McpServerSinkCatalogUpdate defines model for McpServerSinkCatalogUpdate.
+type McpServerSinkCatalogUpdate struct {
+	// Entry The id of a sink catalog entry (`GET /sink-catalog`).
+	Entry string `json:"entry"`
+}
+
 // McpServerUpdate defines model for McpServerUpdate.
 type McpServerUpdate struct {
 	// CaBundle Replaces the server's CA bundle; an empty string goes back to the public roots. Leave out to keep it.
@@ -1151,9 +1205,12 @@ type McpTool struct {
 	ReviewReason *string            `json:"reviewReason,omitempty"`
 	ServerId     openapi_types.UUID `json:"serverId"`
 	Sink         McpToolSink        `json:"sink"`
-	Tier         McpToolTier        `json:"tier"`
-	TierSetAt    *time.Time         `json:"tierSetAt,omitempty"`
-	TierSetBy    *string            `json:"tierSetBy,omitempty"`
+
+	// SinkSource Who set `sink`. `admin` is a declaration made with the API; `catalog` is a linked sink catalog entry. Absent for the default.
+	SinkSource *McpToolSinkSource `json:"sinkSource,omitempty"`
+	Tier       McpToolTier        `json:"tier"`
+	TierSetAt  *time.Time         `json:"tierSetAt,omitempty"`
+	TierSetBy  *string            `json:"tierSetBy,omitempty"`
 
 	// ToolHash Hash of the tool text the server published last, as the gateway pins it (every member the model sees, sanitised). An approval approves this text and takes this hash. Empty before the first sync that recorded it.
 	ToolHash *string `json:"toolHash,omitempty"`
@@ -1164,6 +1221,9 @@ type McpTool struct {
 	// Unavailable Why agents are not offered the tool, for example a name too long.
 	Unavailable *string `json:"unavailable,omitempty"`
 }
+
+// McpToolSinkSource Who set `sink`. `admin` is a declaration made with the API; `catalog` is a linked sink catalog entry. Absent for the default.
+type McpToolSinkSource string
 
 // McpToolTier defines model for McpTool.Tier.
 type McpToolTier string
@@ -1707,6 +1767,42 @@ type RunLimitsPatch struct {
 	TriggerRatePerMinute      *int `json:"triggerRatePerMinute,omitempty"`
 }
 
+// SinkCatalog defines model for SinkCatalog.
+type SinkCatalog struct {
+	Entries []SinkCatalogEntry `json:"entries"`
+	Version string             `json:"version"`
+}
+
+// SinkCatalogEntry defines model for SinkCatalogEntry.
+type SinkCatalogEntry struct {
+	Id string `json:"id"`
+
+	// Releases The server releases whose tool lists were recorded and reviewed.
+	Releases []string `json:"releases"`
+
+	// RequiredUrls When not empty, the entry applies only to a server at one of these URLs.
+	RequiredUrls []string `json:"requiredUrls"`
+
+	// Source Where the server's code is published.
+	Source string            `json:"source"`
+	Title  string            `json:"title"`
+	Tools  []SinkCatalogTool `json:"tools"`
+}
+
+// SinkCatalogTool defines model for SinkCatalogTool.
+type SinkCatalogTool struct {
+	// Hashes The reviewed tool hashes (`McpTool.toolHash`).
+	Hashes []string    `json:"hashes"`
+	Name   string      `json:"name"`
+	Sink   McpToolSink `json:"sink"`
+
+	// Tier The suggested tier.
+	Tier SinkCatalogToolTier `json:"tier"`
+}
+
+// SinkCatalogToolTier The suggested tier.
+type SinkCatalogToolTier string
+
 // Source `secret` entries are declared by a Kubernetes Secret and read-only here.
 type Source string
 
@@ -1965,6 +2061,9 @@ type UpdateMcpServerJSONRequestBody = McpServerUpdate
 // SetMcpServerDataClassJSONRequestBody defines body for SetMcpServerDataClass for application/json ContentType.
 type SetMcpServerDataClassJSONRequestBody = McpServerDataClass
 
+// LinkMcpServerSinkCatalogJSONRequestBody defines body for LinkMcpServerSinkCatalog for application/json ContentType.
+type LinkMcpServerSinkCatalogJSONRequestBody = McpServerSinkCatalogUpdate
+
 // AcknowledgeMcpToolReviewJSONRequestBody defines body for AcknowledgeMcpToolReview for application/json ContentType.
 type AcknowledgeMcpToolReviewJSONRequestBody = McpToolReview
 
@@ -2093,6 +2192,15 @@ type ServerInterface interface {
 	// SetMcpServerDataClass Set what a server exposes, its kind and the legs of the leak guard it carries. Audited.
 	// (PUT /mcp-servers/{serverId}/data-class)
 	SetMcpServerDataClass(w http.ResponseWriter, r *http.Request, serverId ServerId)
+	// UnlinkMcpServerSinkCatalog Remove the server's sink catalog link. Audited.
+	// (DELETE /mcp-servers/{serverId}/sink-catalog)
+	UnlinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId)
+	// GetMcpServerSinkCatalog The sink catalog entry the server is linked to. 404 when it is linked to none.
+	// (GET /mcp-servers/{serverId}/sink-catalog)
+	GetMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId)
+	// LinkMcpServerSinkCatalog Link the server to a sink catalog entry and apply it to the server's tools. Audited.
+	// (PUT /mcp-servers/{serverId}/sink-catalog)
+	LinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId)
 	// ListMcpTools The server's tools with their tiers and review flags.
 	// (GET /mcp-servers/{serverId}/tools)
 	ListMcpTools(w http.ResponseWriter, r *http.Request, serverId ServerId)
@@ -2179,6 +2287,9 @@ type ServerInterface interface {
 	// SetRunLimits Change some of the run limits. A limit that is left out stays as it is; 0 returns it to the default. Audited as org.run_limits.set. Runs that are queued but not started get the new limits when they start.
 	// (PATCH /run-limits)
 	SetRunLimits(w http.ResponseWriter, r *http.Request)
+	// GetSinkCatalog The sink catalog built into this release: reviewed declarations of known MCP servers' tools.
+	// (GET /sink-catalog)
+	GetSinkCatalog(w http.ResponseWriter, r *http.Request)
 	// GetSpendReport Spend per model, with estimated usage shown apart from reported usage.
 	// (GET /spend)
 	GetSpendReport(w http.ResponseWriter, r *http.Request, params GetSpendReportParams)
@@ -2919,6 +3030,84 @@ func (siw *ServerInterfaceWrapper) SetMcpServerDataClass(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// UnlinkMcpServerSinkCatalog operation middleware
+func (siw *ServerInterfaceWrapper) UnlinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "serverId" -------------
+	var serverId ServerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "serverId", r.PathValue("serverId"), &serverId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "serverId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UnlinkMcpServerSinkCatalog(w, r, serverId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMcpServerSinkCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "serverId" -------------
+	var serverId ServerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "serverId", r.PathValue("serverId"), &serverId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "serverId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMcpServerSinkCatalog(w, r, serverId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LinkMcpServerSinkCatalog operation middleware
+func (siw *ServerInterfaceWrapper) LinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "serverId" -------------
+	var serverId ServerId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "serverId", r.PathValue("serverId"), &serverId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "serverId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LinkMcpServerSinkCatalog(w, r, serverId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMcpTools operation middleware
 func (siw *ServerInterfaceWrapper) ListMcpTools(w http.ResponseWriter, r *http.Request) {
 
@@ -3575,6 +3764,20 @@ func (siw *ServerInterfaceWrapper) SetRunLimits(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// GetSinkCatalog operation middleware
+func (siw *ServerInterfaceWrapper) GetSinkCatalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSinkCatalog(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetSpendReport operation middleware
 func (siw *ServerInterfaceWrapper) GetSpendReport(w http.ResponseWriter, r *http.Request) {
 
@@ -3798,6 +4001,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mcp-servers/{serverId}/tools", wrapper.ListMcpTools)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/mcp-servers/{serverId}/tools/{toolName}/tier", wrapper.SetMcpToolTier)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/mcp-servers/{serverId}/tools/{toolName}/sink", wrapper.SetMcpToolSink)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sink-catalog", wrapper.GetSinkCatalog)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/mcp-servers/{serverId}/sink-catalog", wrapper.UnlinkMcpServerSinkCatalog)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/mcp-servers/{serverId}/sink-catalog", wrapper.GetMcpServerSinkCatalog)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/mcp-servers/{serverId}/sink-catalog", wrapper.LinkMcpServerSinkCatalog)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/mcp-servers/{serverId}/tools/{toolName}/two-approvers", wrapper.SetMcpToolTwoApprovers)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/mcp-servers/{serverId}/tools/{toolName}/review", wrapper.AcknowledgeMcpToolReview)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/{agentId}/mcp-servers", wrapper.GetAgentMcpServers)
@@ -4925,6 +5132,118 @@ func (response SetMcpServerDataClassdefaultJSONResponse) VisitSetMcpServerDataCl
 	return err
 }
 
+type UnlinkMcpServerSinkCatalogRequestObject struct {
+	ServerId ServerId `json:"serverId"`
+}
+
+type UnlinkMcpServerSinkCatalogResponseObject interface {
+	VisitUnlinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error
+}
+
+type UnlinkMcpServerSinkCatalog204Response struct {
+}
+
+func (response UnlinkMcpServerSinkCatalog204Response) VisitUnlinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UnlinkMcpServerSinkCatalogdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response UnlinkMcpServerSinkCatalogdefaultJSONResponse) VisitUnlinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMcpServerSinkCatalogRequestObject struct {
+	ServerId ServerId `json:"serverId"`
+}
+
+type GetMcpServerSinkCatalogResponseObject interface {
+	VisitGetMcpServerSinkCatalogResponse(w http.ResponseWriter) error
+}
+
+type GetMcpServerSinkCatalog200JSONResponse McpServerSinkCatalogLink
+
+func (response GetMcpServerSinkCatalog200JSONResponse) VisitGetMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMcpServerSinkCatalogdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetMcpServerSinkCatalogdefaultJSONResponse) VisitGetMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LinkMcpServerSinkCatalogRequestObject struct {
+	ServerId ServerId `json:"serverId"`
+	Body     *LinkMcpServerSinkCatalogJSONRequestBody
+}
+
+type LinkMcpServerSinkCatalogResponseObject interface {
+	VisitLinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error
+}
+
+type LinkMcpServerSinkCatalog200JSONResponse McpServerSinkCatalogLink
+
+func (response LinkMcpServerSinkCatalog200JSONResponse) VisitLinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LinkMcpServerSinkCatalogdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response LinkMcpServerSinkCatalogdefaultJSONResponse) VisitLinkMcpServerSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMcpToolsRequestObject struct {
 	ServerId ServerId `json:"serverId"`
 }
@@ -6005,6 +6324,44 @@ func (response SetRunLimitsdefaultJSONResponse) VisitSetRunLimitsResponse(w http
 	return err
 }
 
+type GetSinkCatalogRequestObject struct {
+}
+
+type GetSinkCatalogResponseObject interface {
+	VisitGetSinkCatalogResponse(w http.ResponseWriter) error
+}
+
+type GetSinkCatalog200JSONResponse SinkCatalog
+
+func (response GetSinkCatalog200JSONResponse) VisitGetSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSinkCatalogdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetSinkCatalogdefaultJSONResponse) VisitGetSinkCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetSpendReportRequestObject struct {
 	Params GetSpendReportParams
 }
@@ -6240,6 +6597,15 @@ type StrictServerInterface interface {
 	// SetMcpServerDataClass Set what a server exposes, its kind and the legs of the leak guard it carries. Audited.
 	// (PUT /mcp-servers/{serverId}/data-class)
 	SetMcpServerDataClass(ctx context.Context, request SetMcpServerDataClassRequestObject) (SetMcpServerDataClassResponseObject, error)
+	// UnlinkMcpServerSinkCatalog Remove the server's sink catalog link. Audited.
+	// (DELETE /mcp-servers/{serverId}/sink-catalog)
+	UnlinkMcpServerSinkCatalog(ctx context.Context, request UnlinkMcpServerSinkCatalogRequestObject) (UnlinkMcpServerSinkCatalogResponseObject, error)
+	// GetMcpServerSinkCatalog The sink catalog entry the server is linked to. 404 when it is linked to none.
+	// (GET /mcp-servers/{serverId}/sink-catalog)
+	GetMcpServerSinkCatalog(ctx context.Context, request GetMcpServerSinkCatalogRequestObject) (GetMcpServerSinkCatalogResponseObject, error)
+	// LinkMcpServerSinkCatalog Link the server to a sink catalog entry and apply it to the server's tools. Audited.
+	// (PUT /mcp-servers/{serverId}/sink-catalog)
+	LinkMcpServerSinkCatalog(ctx context.Context, request LinkMcpServerSinkCatalogRequestObject) (LinkMcpServerSinkCatalogResponseObject, error)
 	// ListMcpTools The server's tools with their tiers and review flags.
 	// (GET /mcp-servers/{serverId}/tools)
 	ListMcpTools(ctx context.Context, request ListMcpToolsRequestObject) (ListMcpToolsResponseObject, error)
@@ -6326,6 +6692,9 @@ type StrictServerInterface interface {
 	// SetRunLimits Change some of the run limits. A limit that is left out stays as it is; 0 returns it to the default. Audited as org.run_limits.set. Runs that are queued but not started get the new limits when they start.
 	// (PATCH /run-limits)
 	SetRunLimits(ctx context.Context, request SetRunLimitsRequestObject) (SetRunLimitsResponseObject, error)
+	// GetSinkCatalog The sink catalog built into this release: reviewed declarations of known MCP servers' tools.
+	// (GET /sink-catalog)
+	GetSinkCatalog(ctx context.Context, request GetSinkCatalogRequestObject) (GetSinkCatalogResponseObject, error)
 	// GetSpendReport Spend per model, with estimated usage shown apart from reported usage.
 	// (GET /spend)
 	GetSpendReport(ctx context.Context, request GetSpendReportRequestObject) (GetSpendReportResponseObject, error)
@@ -7144,6 +7513,91 @@ func (sh *strictHandler) SetMcpServerDataClass(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// UnlinkMcpServerSinkCatalog operation middleware
+func (sh *strictHandler) UnlinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId) {
+	var request UnlinkMcpServerSinkCatalogRequestObject
+
+	request.ServerId = serverId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UnlinkMcpServerSinkCatalog(ctx, request.(UnlinkMcpServerSinkCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UnlinkMcpServerSinkCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UnlinkMcpServerSinkCatalogResponseObject); ok {
+		if err := validResponse.VisitUnlinkMcpServerSinkCatalogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMcpServerSinkCatalog operation middleware
+func (sh *strictHandler) GetMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId) {
+	var request GetMcpServerSinkCatalogRequestObject
+
+	request.ServerId = serverId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMcpServerSinkCatalog(ctx, request.(GetMcpServerSinkCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMcpServerSinkCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMcpServerSinkCatalogResponseObject); ok {
+		if err := validResponse.VisitGetMcpServerSinkCatalogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LinkMcpServerSinkCatalog operation middleware
+func (sh *strictHandler) LinkMcpServerSinkCatalog(w http.ResponseWriter, r *http.Request, serverId ServerId) {
+	var request LinkMcpServerSinkCatalogRequestObject
+
+	request.ServerId = serverId
+
+	var body LinkMcpServerSinkCatalogJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LinkMcpServerSinkCatalog(ctx, request.(LinkMcpServerSinkCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LinkMcpServerSinkCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LinkMcpServerSinkCatalogResponseObject); ok {
+		if err := validResponse.VisitLinkMcpServerSinkCatalogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListMcpTools operation middleware
 func (sh *strictHandler) ListMcpTools(w http.ResponseWriter, r *http.Request, serverId ServerId) {
 	var request ListMcpToolsRequestObject
@@ -7940,6 +8394,30 @@ func (sh *strictHandler) SetRunLimits(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetRunLimitsResponseObject); ok {
 		if err := validResponse.VisitSetRunLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSinkCatalog operation middleware
+func (sh *strictHandler) GetSinkCatalog(w http.ResponseWriter, r *http.Request) {
+	var request GetSinkCatalogRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSinkCatalog(ctx, request.(GetSinkCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSinkCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSinkCatalogResponseObject); ok {
+		if err := validResponse.VisitGetSinkCatalogResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

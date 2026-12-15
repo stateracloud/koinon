@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# Weekly Ubuntu snapshot bump for the OpenCode harness image (issue 33). hack/ubuntu-snapshot-bump.sh
-# picks the snapshot (midnight UTC of today minus 3 days, so ADR 0079's cooldown holds by
-# construction), resolves the newest version of every apt pin on both architectures and, when a pin or a
+# Weekly Ubuntu snapshot bump for the OpenCode harness image (issue 33). `go tool snapshotbump`
+# (hack/cmd/snapshotbump, the Go form of hack/ubuntu-snapshot-bump.sh, #1697) picks the snapshot (midnight
+# UTC of today minus 3 days, so ADR 0079's cooldown holds by construction), resolves the newest version of every apt pin on both architectures and, when a pin or a
 # dependency of the pins changes, this workflow starts the harness-base workflow on main with the new snapshot ID
 # (#1578). The apt pins live in the signed base image (harnesses/base/Dockerfile), and its signature names
 # harness-base on refs/heads/main only: so the base is published first, from main, and harness-base then opens ONE
@@ -13,7 +13,7 @@
 # repository_dispatch, to "events caused by GITHUB_TOKEN create no runs").
 #
 # Two jobs, so the one that fetches and parses data from the network holds no write token:
-#   resolve   contents: read. Runs the script (--check, then --write), keeps the diff and the report for the record.
+#   resolve   contents: read. Runs the tool (--check, then --write), keeps the diff and the report for the record.
 #   dispatch  actions: write. Starts harness-base on the default branch with the input `snapshot`.
 name: ubuntu-snapshot
 
@@ -44,7 +44,11 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      # Best effort: the USN annotation. A failed clone is not hidden: the script is still given the
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # one small tool; a weekly run writes no cache
+      # Best effort: the USN annotation. A failed clone is not hidden: the tool is still given the
       # directory and reports "lookup FAILED" in the pull request body.
       - name: fetch the Ubuntu security notices
         id: usn
@@ -70,20 +74,20 @@ jobs:
           mkdir -p "$OUT_DIR"
           # The step runs under bash -e: exit 10 means "changed", so take the code with || instead of $?.
           rc=0
-          hack/ubuntu-snapshot-bump.sh --check --usn-dir "$USN_DIR" --usn-commit "$USN_COMMIT" || rc=$?
+          go tool snapshotbump --check --usn-dir "$USN_DIR" --usn-commit "$USN_COMMIT" || rc=$?
           if [ "$rc" -eq 0 ]; then
             echo "changed=false" >>"$GITHUB_OUTPUT"
             echo "No pinned package and no dependency of the pins has a newer version in the snapshot; nothing to do."
             exit 0
           fi
           if [ "$rc" -ne 10 ]; then
-            echo "::error::hack/ubuntu-snapshot-bump.sh --check failed (exit $rc)"
+            echo "::error::go tool snapshotbump --check failed (exit $rc)"
             exit 1
           fi
           rc=0
-          hack/ubuntu-snapshot-bump.sh --write --usn-dir "$USN_DIR" --usn-commit "$USN_COMMIT" --report "$OUT_DIR/report.md" || rc=$?
+          go tool snapshotbump --write --usn-dir "$USN_DIR" --usn-commit "$USN_COMMIT" --report "$OUT_DIR/report.md" || rc=$?
           if [ "$rc" -ne 10 ]; then
-            echo "::error::hack/ubuntu-snapshot-bump.sh --write failed (exit $rc)"
+            echo "::error::go tool snapshotbump --write failed (exit $rc)"
             exit 1
           fi
           git diff --binary >"$OUT_DIR/bump.patch"

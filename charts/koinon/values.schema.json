@@ -474,6 +474,8 @@
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535, "not": {"enum": [15020, 15021]}},
                 "shutdownDelaySeconds": {"type": "integer", "minimum": 0},
                 "drainTimeoutSeconds": {"type": "integer", "minimum": 600},
+                "maxCalls": {"type": "integer", "minimum": 1},
+                "maxInFlightMiB": {"type": "integer", "minimum": 81, "maximum": 1048576},
                 "podDisruptionBudget": {
                   "type": "object",
                   "additionalProperties": false,
