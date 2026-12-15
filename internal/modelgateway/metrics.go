@@ -13,7 +13,10 @@ import (
 // Metrics are the model path's counters. Labels come from fixed sets only (ADR 0023): never an org,
 // agent, key, model or run ID.
 type Metrics struct {
-	Requests *prometheus.CounterVec // by result
+	Requests *prometheus.CounterVec // by result and provider type
+	// Refusals counts the requests that the gateway refused itself, by reason (issue #1840). Each is also a
+	// request with the result refused.
+	Refusals *prometheus.CounterVec
 	Config   *prometheus.CounterVec // by reason
 	KeyEcho  *prometheus.CounterVec // by answer: a response that carried the provider key (#1332)
 	// ActorKeys counts the requests that an actor JWT identifies, by the key they are charged to
@@ -59,8 +62,10 @@ var TTFTBuckets = []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 
 
 // Results of a request, the label values of Requests.
 const (
-	resOK       = "ok"
-	resRefused  = "refused"
+	resOK      = "ok"
+	resRefused = "refused"
+	// resUpstream: the provider failed after the connection and before its answer's head: a reset, an EOF, or no
+	// head in time (issue #1840 split the other causes out).
 	resUpstream = "upstream_error"
 	resFailed   = "failed" // a stream cut or an error event
 	resCanceled = "canceled"
@@ -69,7 +74,68 @@ const (
 	resUnavailable = "provider_unavailable"
 	// resBusy: a cap of the gateway copy was full (#1836); the provider was not called.
 	resBusy = "busy"
+	// The provider answered with an error status: 429, another 4xx, or 5xx (also a status below 200).
+	resProvider429 = "provider_429"
+	resProvider4xx = "provider_4xx"
+	resProvider5xx = "provider_5xx"
+	// resRedirect: the provider answered with a redirect, which the gateway never follows.
+	resRedirect = "provider_redirect"
+	// resConnect: the gateway could not connect to the provider: a refused or timed-out dial, a DNS failure, a
+	// refusal of the URL policy or a failed TLS handshake. The log line names which (failkind).
+	resConnect = "connect_error"
+	// resGateway: a fault of the gateway itself, such as a provider key that it cannot read. The provider was
+	// not called.
+	resGateway = "gateway_error"
 )
+
+// results is every result, so each series exists from the start.
+var results = []string{
+	resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable, resBusy,
+	resProvider429, resProvider4xx, resProvider5xx, resRedirect, resConnect, resGateway,
+}
+
+// Provider types, the label values of Requests. The type of a provider entry is open text, so a type that is not
+// a known one is "other"; a request refused before its provider is known is "none".
+const (
+	ptypeNone  = "none"
+	ptypeOther = "other"
+)
+
+var providerTypes = []string{modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter, ptypeOther, ptypeNone}
+
+// providerType is the label value of a provider entry's type.
+func providerType(t string) string {
+	switch t {
+	case modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter:
+		return t
+	}
+	return ptypeOther
+}
+
+// Reasons of a refusal, the label values of Refusals. The set is fixed (ADR 0023).
+const (
+	refDraining      = "draining"
+	refKeyElsewhere  = "key_in_other_header"
+	refNoKey         = "no_key"
+	refActorToken    = "actor_token"
+	refNoAgentKey    = "no_agent_key"
+	refUnknownKey    = "unknown_key"
+	refNoRoute       = "no_route"
+	refMethod        = "method"
+	refTooLarge      = "body_too_large"
+	refNotJSON       = "not_json"
+	refModelNotFound = "model_not_found"
+	refField         = "field_not_allowed"
+	refRequestRule   = "request_rule"
+	refRewrite       = "rewrite"
+	// refBodyTimeout: the request body was not read whole before its deadline (#1836). It is not final.
+	refBodyTimeout = "body_timeout"
+)
+
+var refusalReasons = []string{
+	refDraining, refKeyElsewhere, refNoKey, refActorToken, refNoAgentKey, refUnknownKey, refNoRoute, refMethod,
+	refTooLarge, refNotJSON, refModelNotFound, refField, refRequestRule, refRewrite, refBodyTimeout,
+}
 
 // Why a breaker opened, the label values of BreakerOpens.
 const (
@@ -95,8 +161,12 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	m := &Metrics{
 		Requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_gateway_model_requests_total",
-			Help: "Model requests by result.",
-		}, []string{"result"}),
+			Help: "Model requests by result and provider type (none: refused before the provider was known).",
+		}, []string{"result", "provider_type"}),
+		Refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_model_refusals_total",
+			Help: "Model requests that koinon-gateway refused itself, by reason.",
+		}, []string{"reason"}),
 		Config: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "koinon_gateway_model_config_dropped_total",
 			Help: "Model config entries left out of the applied config, by reason.",
@@ -149,8 +219,13 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Buckets: TTFTBuckets,
 		}, []string{"provider_type", "format"}),
 	}
-	for _, r := range []string{resOK, resRefused, resUpstream, resFailed, resCanceled, resBudget, resUnavailable, resBusy} {
-		m.Requests.WithLabelValues(r)
+	for _, r := range results {
+		for _, t := range providerTypes {
+			m.Requests.WithLabelValues(r, t)
+		}
+	}
+	for _, r := range refusalReasons {
+		m.Refusals.WithLabelValues(r)
 	}
 	for _, r := range []string{"base_url", "format", "price"} {
 		m.Config.WithLabelValues(r)
@@ -171,16 +246,22 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		m.AnswersUnbuffered.WithLabelValues(a)
 	}
 	if reg != nil {
-		reg.MustRegister(m.Requests, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen, m.CallsInFlight,
-			m.BytesInFlight, m.CallsRefusedBusy, m.AnswersUnbuffered,
+		reg.MustRegister(m.Requests, m.Refusals, m.Config, m.KeyEcho, m.ActorKeys, m.BreakerOpens, m.BreakersOpen,
+			m.CallsInFlight, m.BytesInFlight, m.CallsRefusedBusy, m.AnswersUnbuffered,
 			m.RequestDuration, m.UpstreamDuration, m.TimeToFirstToken)
 	}
 	return m
 }
 
-func (m *Metrics) request(result string) {
+func (m *Metrics) request(result, ptype string) {
 	if m != nil {
-		m.Requests.WithLabelValues(result).Inc()
+		m.Requests.WithLabelValues(result, ptype).Inc()
+	}
+}
+
+func (m *Metrics) refusal(reason string) {
+	if m != nil {
+		m.Refusals.WithLabelValues(reason).Inc()
 	}
 }
 
@@ -202,18 +283,6 @@ func formatLabel(f modelformat.Format) string {
 	switch f {
 	case modelformat.OpenAI, modelformat.Anthropic, modelformat.Responses:
 		return string(f)
-	}
-	return ptypeOther
-}
-
-// Label values of a provider type that is none of the known ones.
-const ptypeOther = "other"
-
-// providerType is the label value of a provider entry's type: one of the known types, or "other".
-func providerType(t string) string {
-	switch t {
-	case modelformat.ProviderAnthropic, modelformat.ProviderOpenAI, modelformat.ProviderOpenRouter:
-		return t
 	}
 	return ptypeOther
 }

@@ -225,11 +225,10 @@ var _ = Describe("the latency of a model request", func() {
 		Expect(send(ctx, false)).To(Equal(http.StatusTooManyRequests))
 		// The arrival at 0 s, the send at 1 s, the head at 3 s: the call ends at the head of an error answer.
 		Expect(lastRecord().Duration).To(Equal(3*time.Second), "to the head of the error answer")
-		// Main counts an error head as upstream_error (#1840 splits it by status).
-		n, sum := observed(met.RequestDuration, "upstream_error", "openai")
+		n, sum := observed(met.RequestDuration, "provider_429", "openai")
 		Expect(n).To(Equal(uint64(1)))
 		Expect(sum).To(Equal(3.0))
-		n, sum = observed(met.UpstreamDuration, "upstream_error", "openai")
+		n, sum = observed(met.UpstreamDuration, "provider_429", "openai")
 		Expect(n).To(Equal(uint64(1)))
 		Expect(sum).To(Equal(2.0))
 	})

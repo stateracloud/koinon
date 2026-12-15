@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/tracing/semconv"
 )
 
@@ -258,7 +260,7 @@ func (g *Gateway) listTools(ctx context.Context, agent gateway.AgentRef) *mcp.Li
 			defer cancel()
 			got, err := g.targetTools(lctx, t, agent)
 			if err != nil {
-				g.o.Logger.WarnContext(scrubCtx(ctx, agent), "tools/list: target skipped", "target", name, "error", errKind(err))
+				g.o.Logger.WarnContext(scrubCtx(ctx, agent), "tools/list: target skipped", "target", name, "error_kind", errKind(err))
 				return
 			}
 			// The text of each tool is the approved text, or it is left out (#1132).
@@ -335,16 +337,46 @@ func scrubCtx(ctx context.Context, agent gateway.AgentRef) context.Context {
 	return WithScrubOrg(ctx, agent.Org)
 }
 
-// errKind is a loggable form of an error: its type, never its text, which can hold a URL with a token.
-func errKind(err error) string {
-	var je *jsonrpc.Error
-	if errors.As(err, &je) {
-		return "jsonrpc_error"
+// errKind is the loggable form of an upstream error: a kind from a fixed set (issue #1840), never its text,
+// which can hold a URL with a token. A reply over the size limit and a JSON-RPC error of the target are kinds of
+// the MCP path; package failkind gives the others. The kinds of the transport come first: the Go SDK wraps a
+// transport failure together with its own JSON-RPC error "rejected by transport", which is not the target's.
+func errKind(err error) failkind.Kind {
+	if k := failkind.Of(err); k != failkind.Other {
+		return k
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timeout"
+	if errors.Is(err, ErrResponseTooLarge) {
+		return failkind.TooLarge
 	}
-	return "error"
+	if targetRPCError(err) {
+		return failkind.JSONRPC
+	}
+	return failkind.Other
+}
+
+// sdkRejected is the code of the Go SDK's own error for a message that its transport did not deliver
+// (jsonrpc2.ErrRejected, an internal package of the SDK).
+const sdkRejected = -32005
+
+// targetRPCError reports whether the chain of err holds a JSON-RPC error that is not the SDK's own rejection. It
+// walks the whole tree itself: errors.As stops at the first *jsonrpc.Error, which can be the rejection.
+func targetRPCError(err error) bool {
+	if je, ok := err.(*jsonrpc.Error); ok && je.Code != sdkRejected { //nolint:errorlint // the walk below unwraps
+		return true
+	}
+	switch u := err.(type) { //nolint:errorlint // a walk of the tree, one link at a time
+	case interface{ Unwrap() error }:
+		if next := u.Unwrap(); next != nil {
+			return targetRPCError(next)
+		}
+	case interface{ Unwrap() []error }:
+		for _, next := range u.Unwrap() {
+			if targetRPCError(next) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // signInRefused is the clean error of a call whose sign-in cannot be used (ADR 0096 check 3). The text starts with
@@ -415,6 +447,9 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	spanTool := ""
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
+		if o == OutcomeUpstreamError && row.ErrorKind == "" {
+			row.ErrorKind = failkind.Other // every upstream failure has a kind
+		}
 		g.o.Metrics.called(o, row.Duration)
 		// A guard reason may quote the text it refused, and the tool name of an "all" grant is the
 		// agent's text. The audit row, its log line and the span never carry an opened credential. They
@@ -442,7 +477,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		}
 		if g.o.Audit != nil {
 			if err := g.o.Audit.Record(ctx, row); err != nil {
-				g.o.Logger.ErrorContext(ctx, "audit row not written", "error", errKind(err))
+				g.o.Logger.ErrorContext(ctx, "audit row not written", "error_kind", errKind(err))
 			}
 		}
 	}
@@ -471,10 +506,21 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	t := s.targets[target]
 	// A replica that has not checked this target's list lately checks it now: the list may have been
 	// served by another replica, and a changed tool must not pass because this one never saw it.
-	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) && !g.recheck(ctx, t, agent) {
-		row.Verdict = reasonToolListUnreadable
-		finish(OutcomeRefusedGuard)
-		return refusedResult(reasonToolListUnreadable)
+	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) {
+		ok, err := g.recheck(ctx, t, agent)
+		switch {
+		case err != nil && t.Builtin != "":
+			// A built-in target has no upstream: its list fails only when this process has no code for its
+			// kind. The built-in call below fails closed for that, with its own answer.
+		case err != nil:
+			// The target did not answer the list: an upstream failure, not a refusal of the guard. The call
+			// still fails closed.
+			return g.upstreamFailed(ctx, &row, finish, err)
+		case !ok:
+			row.Verdict = reasonToolListUnreadable
+			finish(OutcomeRefusedGuard)
+			return refusedResult(reasonToolListUnreadable)
+		}
 	}
 	// A tool that a list left out (it changed since an admin approved it, or no admin reviewed it yet):
 	// no call reaches the target.
@@ -543,6 +589,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The upstream call has its own full limit: a long wait for a person must not shorten it.
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
+	cctx, guarded := withGuardMark(cctx)
 	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
 	// check 3, not "the MCP server did not answer".
@@ -558,13 +605,25 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		return res
 	}
 	var je *jsonrpc.Error
-	if errors.As(err, &je) && je.Code == refusedCode {
+	if errors.As(err, &je) && je.Code == refusedCode && guarded.refused.Load() {
 		row.Verdict = je.Message
 		finish(OutcomeRefusedGuard)
 		return refusedResult(je.Message)
 	}
+	return g.upstreamFailed(ctx, &row, finish, err)
+}
+
+// reasonNoAnswer is the answer to a call whose target did not answer with a result.
+const reasonNoAnswer = "the MCP server did not answer"
+
+// upstreamFailed ends a call that failed upstream with the kind of err: in the audit row and in one log line
+// (issue #1840). Neither carries the error's text.
+func (g *Gateway) upstreamFailed(ctx context.Context, row *AuditRow, finish func(Outcome), err error) *mcp.CallToolResult {
+	row.ErrorKind = errKind(err)
+	g.o.Logger.WarnContext(ctx, "mcp tool call failed", "target", g.o.Scrub.TextFor(row.Agent.Org, row.Target),
+		"error_kind", string(row.ErrorKind))
 	finish(OutcomeUpstreamError)
-	return refusedResult("the MCP server did not answer")
+	return refusedResult(reasonNoAnswer)
 }
 
 // callUpstream sends one tools/call to t on the pooled session of (t, agent). ctx is the agent's
@@ -579,9 +638,18 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 // and it does not prove that this call ran nothing.
 func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
 	for attempt := 0; ; attempt++ {
-		u, err := g.session(cctx, t, agent)
+		// The size mark is for one try: a reply over the limit on a try that is sent again does not name the
+		// failure of the next try.
+		tctx, over := withOverMark(cctx)
+		sized := func(err error) error {
+			if over.over.Load() {
+				return fmt.Errorf("%w: %w", ErrResponseTooLarge, err)
+			}
+			return err
+		}
+		u, err := g.session(tctx, t, agent)
 		if err != nil {
-			return nil, err
+			return nil, sized(err)
 		}
 		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
 		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
@@ -592,7 +660,7 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 			token, remove = g.progress.add(u.gt.conn.Load(), sink, tool)
 			params.SetProgressToken(token)
 		}
-		actx, notHandled := withNotHandled(cctx)
+		actx, notHandled := withNotHandled(tctx)
 		res, err := u.session.CallTool(actx, params)
 		u.release()
 		remove()
@@ -600,14 +668,15 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 			// The result is scrubbed with the values of the org as it enters (#1174).
 			return g.o.Scrub.Result(agent.Org, res), nil
 		}
-		var je *jsonrpc.Error
+		// Only a JSON-RPC error of the target proves that the session still works. The SDK's own rejection of a
+		// message (a status error, a lost session) is no such proof (#1840).
 		var se *SignInError
-		if errors.As(err, &je) || errors.As(err, &se) || cctx.Err() != nil {
-			return nil, err
+		if targetRPCError(err) || errors.As(err, &se) || cctx.Err() != nil {
+			return nil, sized(err)
 		}
 		g.evict(u) // a lost connection: the next call connects again
 		if attempt > 0 || !notHandled.Load() {
-			return nil, err
+			return nil, sized(err)
 		}
 		g.o.Logger.InfoContext(ctx, "an upstream MCP server did not know the session; the call is sent once more on a new session",
 			"target", t.Name)

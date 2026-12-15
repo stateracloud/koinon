@@ -196,6 +196,38 @@ func errorResponse(id jsonrpc.ID, code int64, text string) *jsonrpc.Response {
 // implementation-defined server range.
 const refusedCode = -32001
 
+// guardMark records, for one call, a refusal that the gateway's own guard made. Only a marked call is a guard
+// refusal: the same code in an answer of the target, on any path, is an upstream error.
+type guardMark struct{ refused atomic.Bool }
+
+type guardMarkKey struct{}
+
+// withGuardMark returns ctx with a new mark, and the mark.
+func withGuardMark(ctx context.Context) (context.Context, *guardMark) {
+	m := &guardMark{}
+	return context.WithValue(ctx, guardMarkKey{}, m), m
+}
+
+// markRefused sets the mark of the call of ctx, if it has one.
+func markRefused(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if m, ok := ctx.Value(guardMarkKey{}).(*guardMark); ok {
+		m.refused.Store(true)
+	}
+}
+
+// refusedResponse is the guard's own refusal of a request of method. It marks the call of ctx when the request
+// is one whose refusal ends that call: its tools/call, or the initialize of the session it connects. Other
+// requests can share the call's context (a probe of the SDK, a list); they do not mark it.
+func refusedResponse(ctx context.Context, method string, id jsonrpc.ID, reason string) *jsonrpc.Response {
+	if method == "tools/call" || method == "initialize" {
+		markRefused(ctx)
+	}
+	return errorResponse(id, refusedCode, reason)
+}
+
 func (c *guardConn) message(dir Direction, kind Kind, method string, msg jsonrpc.Message) Message {
 	raw, _ := jsonrpc.EncodeMessage(msg)
 	return Message{Target: c.target, Org: c.org, Credential: c.cred, Agent: c.agent, Dir: dir, Kind: kind, Method: method, Raw: raw}
@@ -228,7 +260,7 @@ func (c *guardConn) Write(ctx context.Context, msg jsonrpc.Message) error {
 		}
 		if v.Refuse {
 			if kind == KindRequest {
-				c.deliver(readResult{msg: errorResponse(m.ID, refusedCode, v.Reason)})
+				c.deliver(readResult{msg: refusedResponse(ctx, m.Method, m.ID, v.Reason)})
 			}
 			return nil
 		}
@@ -507,10 +539,10 @@ func (c *guardConn) inbound(ctx context.Context, msg jsonrpc.Message, p pendingC
 		if kind == KindResult && isInputRequired(m.Result) {
 			c.violation(ctx, gm, ViolationInputRequired)
 			_ = c.guard.Inspect(ctx, gm)
-			return errorResponse(m.ID, refusedCode, "refused: the server asked for input, which the gateway does not offer"), true
+			return refusedResponse(p.ctx, p.method, m.ID, "refused: the server asked for input, which the gateway does not offer"), true
 		}
 		if v := c.guard.Inspect(ctx, gm); v.Refuse {
-			return errorResponse(m.ID, refusedCode, v.Reason), true
+			return refusedResponse(p.ctx, p.method, m.ID, v.Reason), true
 		}
 		var we *jsonrpc.Error
 		if errors.As(m.Error, &we) && we.Code == refusedCode {
