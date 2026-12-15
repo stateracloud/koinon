@@ -842,12 +842,14 @@ func (c *call) endAttributes(result string) []attribute.KeyValue {
 }
 
 // logFailure writes the one line of a failed call: the result, the provider entry and its type, the cause (the
-// status or the kind of the transport error) and the client's try. Never the error text, a header or a key.
+// status or the kind of the transport error, when the call has one) and the client's try. Never the error text, a
+// header or a key, and never a key with an empty value.
 func (c *call) logFailure(result string) {
 	args := []any{"result", result, "provider", c.provider, "provider_type", c.ptype}
-	if c.status != 0 {
+	switch {
+	case c.status != 0:
 		args = append(args, "status", c.status)
-	} else {
+	case c.kind != "":
 		args = append(args, "error_kind", string(c.kind))
 	}
 	if c.attempt > 0 {

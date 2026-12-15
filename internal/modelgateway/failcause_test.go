@@ -176,6 +176,21 @@ var _ = Describe("the cause of a failed or refused model request", func() {
 			Expect(modelgateway.TransportResult(failkind.Timeout)).To(Equal("upstream_error"))
 		})
 
+		// The line names a cause it has: a status, or a kind. It never holds a key with an empty value.
+		It("writes no empty error_kind in the line of a failure", func() {
+			var buf bytes.Buffer
+			gw := modelgateway.New(modelgateway.Options{Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+			modelgateway.LogFailure(gw, "provider_redirect", 0, "")
+			Expect(buf.String()).To(ContainSubstring("result=provider_redirect"))
+			Expect(buf.String()).NotTo(ContainSubstring("error_kind"))
+			buf.Reset()
+			modelgateway.LogFailure(gw, "provider_redirect", http.StatusFound, "")
+			Expect(buf.String()).To(ContainSubstring("status=302"))
+			buf.Reset()
+			modelgateway.LogFailure(gw, "connect_error", 0, failkind.Connect)
+			Expect(buf.String()).To(ContainSubstring("error_kind=connect"))
+		})
+
 		DescribeTable("writes no try for a retry count that is not a number from 0 to 1000",
 			func(ctx SpecContext, count string) {
 				faults(fakemodel.Faults{Unavailable: 1})
