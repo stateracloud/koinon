@@ -881,7 +881,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "tidy":
 		return p.gateTidy(ctx, log)
 	case "deps":
-		return p.exec(ctx, log, cmd("hack/dep-age-check.sh", p.base))
+		return p.exec(ctx, log, cmd("go", "tool", "depcheck", "age", p.base)) // the Go form of hack/dep-age-check.sh (#1696)
 	case "proto":
 		if rc := p.exec(ctx, log, cmd("hack/buf.sh", "lint")); rc != 0 {
 			return rc
@@ -927,9 +927,9 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "zizmor": // workflow security lint, offline and default persona as in CI (.github/zizmor.yml)
 		return p.exec(ctx, log, cmd("zizmor", "--offline", "--no-progress", ".github"))
 	case "runnerlint": // GitHub-hosted runners only (#58)
-		return pair("hack/runner-lint-test.sh", "hack/runner-lint.sh")
+		return p.seq(ctx, log, cmd("hack/runner-lint-test.sh"), cmd("go", "tool", "cirules", "runner-lint")) // the Go form of hack/runner-lint.sh (#1691)
 	case "dockerfile": // hadolint and the digest and secret rules; exit 3 when hadolint is missing (#175)
-		return pair("hack/dockerfile-lint-test.sh", "hack/dockerfile-lint.sh")
+		return p.seq(ctx, log, cmd("hack/dockerfile-lint-test.sh"), cmd("go", "tool", "cirules", "dockerfile-lint")) // the Go form of hack/dockerfile-lint.sh (#1691)
 	case "mktemp":
 		return pair("hack/mktemp-lint-test.sh", "hack/mktemp-lint.sh")
 	case "pinned": // pinned release downloads retry and check sha256 (#431)
@@ -939,7 +939,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "audit": // only internal/audit writes the audit tables (#371)
 		return pair("hack/audit-batch-lint-test.sh", "hack/audit-batch-lint.sh")
 	case "versions": // hack/versions.env against its literal copies
-		return pair("hack/versions-check-test.sh", "hack/versions-check.sh")
+		return p.seq(ctx, log, cmd("hack/versions-check-test.sh"), cmd("go", "tool", "depcheck", "versions")) // the Go form of hack/versions-check.sh (#1696)
 	case "scripts":
 		return p.gateScripts(ctx, log)
 	case "gitleaks":
@@ -1205,6 +1205,16 @@ func (p *preflight) scriptLineFP(ctx context.Context, inputs, command, mb, jobFP
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// scriptLabel names a script-check line in the output: its command, or `go tool <name> <subcommand>` for a
+// ported check (the first 4 words), so two lines that run one tool are told apart.
+func scriptLabel(c string) string {
+	if f := strings.Fields(c); len(f) >= 3 && f[0] == "go" && f[1] == "tool" {
+		return strings.Join(f[:min(len(f), 4)], " ")
+	}
+	first, _, _ := strings.Cut(c, " ")
+	return first
+}
+
 // gateScripts: the CI script checks of hack/paths.rules, selected by their `inputs=` and run
 // KOINON_SCRIPTS_JOBS (4) at a time. Each line's output goes to a file of its own, so parallel lines do
 // not interleave in the gate's log.
@@ -1249,7 +1259,7 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 		fp := p.scriptLineFP(ctx, sc.Inputs, c, mb, jobFP)
 		key := "scripts." + sha256Hex(c)[:16]
 		if reusable(p.getenv, p.logdir, key, fp) {
-			first, _, _ := strings.Cut(c, " ")
+			first := scriptLabel(c)
 			_, _ = fmt.Fprintf(log, "ok   %s (reused)\n", first)
 			reused++
 			continue
@@ -1305,7 +1315,7 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 			}
 			failed = 1
 		} else {
-			first, _, _ := strings.Cut(l.cmd, " ")
+			first := scriptLabel(l.cmd)
 			_, _ = fmt.Fprintf(log, "ok   %s\n", first)
 			record(p.getenv, p.logdir, l.key, l.fp)
 		}

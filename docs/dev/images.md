@@ -142,7 +142,7 @@ catches it; an image outside those paths is not covered by that test at all. Det
 ## 3. apt from a signed base image, not from the network
 
 **Why.** Every apt package comes from one Ubuntu snapshot at an exact version, so a build on any day gets the
-same packages and a security update is a deliberate bump (`hack/ubuntu-snapshot-bump.sh`, three days old by
+same packages and a security update is a deliberate bump (`go tool snapshotbump`, three days old by
 construction, [ADR 0079](../adr/0079-dependency-cooldown.md)). The snapshot service answers 5xx now and then,
 so a harness build that calls it fails at random (#149). Since #1578 no harness build calls
 `snapshot.ubuntu.com`. A separate build installs the apt layer once, into the base image
@@ -151,7 +151,7 @@ amendment 2026-11-30, [ADR 0052](../adr/0052-opencode-v2-flavor.md)).
 
 **The base image.** `harnesses/base/Dockerfile` holds what the harness `Dockerfile` held before: the
 `UBUNTU_SNAPSHOT` ARG, the `ca-bootstrap` stage, the deb822 source, the `name=version` pins and the retry options
-on every apt call. `hack/ubuntu-snapshot-bump.sh` edits this file. `hack/apt-retries-test.sh` checks it. The file
+on every apt call. `go tool snapshotbump` (`hack/cmd/snapshotbump`) edits this file. `hack/apt-retries-test.sh` checks it. The file
 has two published targets:
 
 | Target | Image | Holds |

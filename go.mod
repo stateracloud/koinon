@@ -11,11 +11,14 @@ tool (
 	github.com/stateracloud/koinon/hack/cmd/adr
 	github.com/stateracloud/koinon/hack/cmd/agentsmdlint
 	github.com/stateracloud/koinon/hack/cmd/bash5lint
+	github.com/stateracloud/koinon/hack/cmd/cirules
 	github.com/stateracloud/koinon/hack/cmd/dashboardmetrics
+	github.com/stateracloud/koinon/hack/cmd/depcheck
 	github.com/stateracloud/koinon/hack/cmd/drillwebrun
 	github.com/stateracloud/koinon/hack/cmd/e2edispatch
 	github.com/stateracloud/koinon/hack/cmd/gates
 	github.com/stateracloud/koinon/hack/cmd/releasegate
+	github.com/stateracloud/koinon/hack/cmd/snapshotbump
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc
 	google.golang.org/protobuf/cmd/protoc-gen-go
 	gotest.tools/gotestsum

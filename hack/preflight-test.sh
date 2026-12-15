@@ -60,6 +60,7 @@ stub go 'case "$1 $2" in
 # FAKE_CHANGES_BUILD_FAIL makes the build fail.
 "build -o") [[ -z ${FAKE_CHANGES_BUILD_FAIL:-} ]] || { echo "build failed"; exit 1; }
   printf '\''#!/usr/bin/env bash\necho "changes $*" >>"$FAKE_LOG"\nrc=${FAKE_NEEDS_RC:-1}\n[[ $rc -ne 0 ]] || echo "kind e2e needed"\nexit "$rc"\n'\'' >"$3"; chmod +x "$3" ;;
+"tool depcheck") [[ $3 != age ]] || exit "${FAKE_DEP_AGE_CHECK_RC:-0}"; exit "${FAKE_VERSIONS_CHECK_RC:-0}" ;; # the dependency checks (#1696): `age <base>` and `versions`
 "mod tidy") [[ -z ${FAKE_TIDY_CHANGE:-} ]] || echo "// changed" >>go.mod ;;
 "list ./...") echo example.com/m/a; echo example.com/m/test/harnesses ;;
 "list -f") echo "$PWD"; echo "$PWD/internal/foo"; echo "$PWD/test/harnesses" ;; # go list -f {{.Dir}} ./...: absolute directories
@@ -81,7 +82,7 @@ real_sc=$(command -v shellcheck || true) # the real one, for the #968 case, befo
 export PATH="$tmp/bin:$PATH"
 
 # The real path rules, but the `scripts` gate runs one stub (the real checks are the repository's own).
-{ grep -v '^script-check ' "$repo/hack/paths.rules"; echo 'script-check - hack/script-check-fake.sh @BASE@ HEAD'; } >"$tmp/paths.rules"
+{ grep -v '^script-check ' "$repo/hack/paths.rules"; echo 'script-check - hack/script-check-fake.sh @BASE@ HEAD'; echo 'script-check - inputs=guard go tool cirules ci-rules-check'; echo 'script-check - inputs=guard go tool cirules runner-lint'; } >"$tmp/paths.rules"
 export HACK_PATHS_RULES=$tmp/paths.rules
 
 git init -q --bare -b main "$tmp/origin.git"
@@ -90,7 +91,7 @@ git init -q -b main "$seed"
 git -C "$seed" config user.name seed
 git -C "$seed" config user.email seed@example.invalid
 mkdir -p "$seed/hack" "$seed/internal/foo" "$seed/charts/koinon" "$seed/web" "$seed/docs/adr" "$seed/internal/db/queries" "$seed/internal/db/migrations"
-for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test chart-check dep-age-check script-check-fake mktemp-lint mktemp-lint-test runner-lint runner-lint-test fetch-pinned-test pinned-download-lint bash5-lint bash5-lint-test audit-batch-lint audit-batch-lint-test versions-check versions-check-test dockerfile-lint dockerfile-lint-test govulncheck govulncheck-test go-fuzz; do
+for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test chart-check script-check-fake mktemp-lint mktemp-lint-test runner-lint runner-lint-test fetch-pinned-test pinned-download-lint bash5-lint bash5-lint-test audit-batch-lint audit-batch-lint-test versions-check-test dockerfile-lint dockerfile-lint-test govulncheck govulncheck-test go-fuzz; do
 	printf '#!/usr/bin/env bash\necho "%s $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\nexit "${FAKE_%s_RC:-0}"\n' "$s.sh" "$(tr a-z- A-Z_ <<<"$s")" >"$seed/hack/$s.sh"
 done
 # The Go gate runs hack/go-test.sh (and its verdict, old issue 507), not bare go test.
@@ -131,7 +132,7 @@ chmod +x "$tmp/failbin/mktemp"
 mktemp_fail_rc=0
 # shellcheck disable=SC2030 # local to the subshell, on purpose
 (cd "$guard" && PATH="$tmp/failbin:$PATH" && w=$(fresh)) >/dev/null 2>&1 || mktemp_fail_rc=$?
-reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_CHANGES_BUILD_FAIL FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
+reset_state() { : >"$FAKE_LOG"; unset FAKE_TIDY_CHANGE FAKE_GO_TEST_RC FAKE_LINT_RC FAKE_GITLEAKS_RC FAKE_GEN_CHANGE FAKE_NEEDS_RC FAKE_CHANGES_BUILD_FAIL FAKE_GOFUMPT_OUT FAKE_MIGRATE_LINT_RC FAKE_CHART_CHECK_RC FAKE_DEP_AGE_CHECK_RC FAKE_VERSIONS_CHECK_RC FAKE_BUF_RC FAKE_MKTEMP_LINT_RC FAKE_BASH5_LINT_RC FAKE_SCRIPT_CHECK_FAKE_RC FAKE_GOVULNCHECK_RC || true; rm -rf "$tmp/tmpdir"/*; }
 
 fail=0 pass=0
 check() { # <description> <command...>
@@ -435,7 +436,8 @@ check "shellcheck on the changed script" has '^shellcheck .*hack/new.sh' "$FAKE_
 check "shellcheck follows sources (-x), so a changed script that sources repo-lib.sh passes (#968)" has '^shellcheck -x ' "$FAKE_LOG"
 check "actionlint ran for the workflow change" has '^actionlint' "$FAKE_LOG"
 check "zizmor ran for the workflow change" has '^zizmor --offline' "$FAKE_LOG"
-check "runner-lint (with the trigger rule) ran" has '^runner-lint.sh' "$FAKE_LOG"
+check "runner-lint (with the trigger rule) ran, as the Go tool (#1691)" has '^go tool cirules runner-lint' "$FAKE_LOG"
+check "runner-lint-test ran" has '^runner-lint-test.sh' "$FAKE_LOG"
 check "mktemp-lint ran" has '^mktemp-lint.sh' "$FAKE_LOG"
 check "mktemp-lint-test ran" has '^mktemp-lint-test.sh' "$FAKE_LOG"
 check "pinned-download-lint ran" has '^pinned-download-lint.sh' "$FAKE_LOG"
@@ -449,7 +451,7 @@ check "bash5 FAIL line" has '^bash5 FAIL' "$tmp/c5"
 unset FAKE_BASH5_LINT_RC
 check "audit-batch-lint ran" has '^audit-batch-lint.sh' "$FAKE_LOG"
 check "audit-batch-lint-test ran" has '^audit-batch-lint-test.sh' "$FAKE_LOG"
-check "versions-check ran" has '^versions-check.sh' "$FAKE_LOG"
+check "depcheck versions ran" has '^go tool depcheck versions' "$FAKE_LOG"
 check "versions-check-test ran" has '^versions-check-test.sh' "$FAKE_LOG"
 check "no Go change: no go test" hasnt '^go-test.sh' "$FAKE_LOG"
 export FAKE_MKTEMP_LINT_RC=1
@@ -496,7 +498,7 @@ check "go.mod selects deps" has '^deps:' "$tmp/d1"
 check "proto change selects proto" has '^proto:' "$tmp/d1"
 rc=$(pf "$tmp/d2" --only deps,proto)
 check "deps and proto pass: exit 0" eq "$rc" 0
-check "dep-age-check gets the base" has '^dep-age-check.sh origin/main' "$FAKE_LOG"
+check "depcheck age gets the base" has '^go tool depcheck age origin/main' "$FAKE_LOG"
 check "buf lint ran" has '^buf lint' "$FAKE_LOG"
 check "buf breaking against the merge base" has '^buf breaking --against .git#ref=' "$FAKE_LOG"
 export FAKE_DEP_AGE_CHECK_RC=1
@@ -524,6 +526,9 @@ check "tooling change selects scripts" has '^scripts:' "$tmp/s0"
 rc=$(pf "$tmp/s1")
 check "scripts gate passes: exit 0" eq "$rc" 0
 check "scripts ok line" has '^scripts ok' "$tmp/s1"
+rc=$(pf "$tmp/s1v" -v)
+check "a ported check is told apart from its sibling by its first 4 words (#1691)" has '^  [|] ok   go tool cirules ci-rules-check$' "$tmp/s1v"
+check "its sibling has its own line" has '^  [|] ok   go tool cirules runner-lint$' "$tmp/s1v"
 check "scripts check got the merge base and HEAD" has '^script-check-fake.sh [0-9a-f]\{40\} HEAD' "$FAKE_LOG"
 export FAKE_SCRIPT_CHECK_FAKE_RC=1
 rc=$(pf "$tmp/s2")

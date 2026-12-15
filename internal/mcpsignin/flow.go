@@ -93,6 +93,7 @@ type KEK interface {
 type GatewayCalls interface {
 	Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error)
 	Register(ctx context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error)
+	Revoke(ctx context.Context, in signinroute.RevokeRequest) (signinroute.RevokeResponse, error)
 }
 
 // Authenticator finds the signed-in person of a browser request. *auth.Service is one.
@@ -534,6 +535,9 @@ type SignIn struct {
 	Scopes          []string
 	Status          string
 	HasRefreshToken bool
+	// SignerLeft says the person who signed in is no longer a member of the org (section 4): the sign-in is
+	// flagged, and an admin decides whether to revoke it.
+	SignerLeft bool
 }
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
@@ -547,6 +551,7 @@ func (f *Flows) List(ctx context.Context, org pgtype.UUID) ([]SignIn, error) {
 		s := SignIn{
 			ID: r.ID.String(), ServerID: r.McpServerID.String(), Issuer: r.Issuer, SignerName: r.SignerName,
 			SignedInAt: r.SignedInAt.Time, Scopes: r.Scopes, Status: r.Status, HasRefreshToken: r.HasRefreshToken.Bool,
+			SignerLeft: r.SignerLeft,
 		}
 		if s.SignerName == "" {
 			s.SignerName = r.SignerEmail

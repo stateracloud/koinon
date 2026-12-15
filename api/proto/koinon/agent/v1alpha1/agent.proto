@@ -70,6 +70,14 @@ service AgentService {
   // FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
   rpc SetAgentKeepWarm(SetAgentKeepWarmRequest) returns (SetAgentKeepWarmResponse);
 
+  // SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+  // amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+  // call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+  // the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+  // with the old and the new value. Fails with InvalidArgument on another value and with
+  // FailedPrecondition on an archived agent. Admins and owners only.
+  rpc SetAgentToolSurface(SetAgentToolSurfaceRequest) returns (SetAgentToolSurfaceResponse);
+
   // GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
   // the template's values, what the next sandbox gets, and the platform bounds an override must
   // stay inside (ADR 0083). Admins and owners only.
@@ -238,11 +246,15 @@ message Agent {
   // The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent
   // fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts).
   repeated string approved_fetch_hosts = 34;
+  // The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918):
+  // "full" (the default: tools/list gives every tool the agent may call) or "progressive" (tools/list
+  // gives only search_tools and call_tool).
+  string tool_surface = 35;
   // Whether Koinon's egress controls do not protect the agent (ADR 0113 decision 6, ADR 0129 decision 9):
   // its effective level is unrestricted (the level is "unrestricted" and the platform enabled it), or an active
   // "*" entry of its environment is in effect. The agent can then send data to any host. Output only: the
   // server computes it on each read.
-  bool unrestricted_network = 35;
+  bool unrestricted_network = 36;
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.
@@ -558,6 +570,19 @@ message SetAgentKeepWarmRequest {
 
 // SetAgentKeepWarmResponse holds the agent as GetAgent would return it.
 message SetAgentKeepWarmResponse {
+  Agent agent = 1;
+}
+
+// SetAgentToolSurfaceRequest sets the agent's MCP tool surface.
+message SetAgentToolSurfaceRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  // "full" or "progressive".
+  string tool_surface = 3;
+}
+
+// SetAgentToolSurfaceResponse holds the agent as GetAgent would return it.
+message SetAgentToolSurfaceResponse {
   Agent agent = 1;
 }
 

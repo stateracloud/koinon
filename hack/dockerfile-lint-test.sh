@@ -4,6 +4,10 @@
 # hack/dockerfile-lint.sh (#175), offline: the digest and secret rules on fixture Dockerfiles, the
 # allow comment, the exit code mapping with a stub hadolint (0 clean, 1 finding, 3 when it is missing,
 # 1 when KOINON_REQUIRE names it), and that today's tree passes the awk rules. It never runs the real hadolint.
+#
+# Parity (ADR 0118, group port; #1691): the cases run against the bash form (hack/dockerfile-lint.sh) and the Go
+# form (`cirules dockerfile-lint`, hack/cmd/cirules), one run of this script for each (hack/cirules-parity-lib.sh).
+# The two must print the same lines and exit with the same codes. CIRULES_FORMS="bash" or "go" runs one form.
 
 # The fixtures and the stub scripts hold a literal ${...} on purpose (a Dockerfile ARG reference, a stub's own
 # variables), so single quotes are right and SC2016 does not apply to this file.
@@ -14,9 +18,12 @@
 
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-lint=$root/hack/dockerfile-lint.sh
+# shellcheck source=hack/cirules-parity-lib.sh
+. "$root/hack/cirules-parity-lib.sh"
+cirules_parity_parent "$0"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dockerfile-lint-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+export CIRULES_TMP=$tmp
 fail() { echo "dockerfile-lint-test: $*" >&2; exit 1; }
 
 d64=$(printf 'a%.0s' $(seq 64))
@@ -35,9 +42,10 @@ df() { # <name> <content>: writes a fixture and prints its path
 run() { # <name> <expected rc> <expected text or ""> <files...>; env VARS passed through
 	local name=$1 want=$2 text=$3 rc=0
 	shift 3
-	HADOLINT=${HADOLINT:-$tmp/bin/hadolint} "$lint" "$@" >"$tmp/out" 2>&1 || rc=$?
-	[ "$rc" -eq "$want" ] || fail "$name: exit $rc, want $want ($(cat "$tmp/out"))"
-	if [ -n "$text" ]; then grep -qF -- "$text" "$tmp/out" || fail "$name: no '$text' in: $(cat "$tmp/out")"; fi
+	HADOLINT=${HADOLINT:-$tmp/bin/hadolint} cirules_run dockerfile-lint "$@"
+	rc=$CR_RC
+	[ "$rc" -eq "$want" ] || fail "$name: exit $rc, want $want ($(cat "$CR_ALL"))"
+	if [ -n "$text" ]; then grep -qF -- "$text" "$CR_ALL" || fail "$name: no '$text' in: $(cat "$CR_ALL")"; fi
 	echo "ok: $name"
 }
 
@@ -108,7 +116,8 @@ HADOLINT=$tmp/bin/old run "another hadolint version warns" 0 "CI pins hadolint $
 n=$(git -C "$root" ls-files -- '*Dockerfile' '*Dockerfile.*' '*.Dockerfile' ':!:hack/testdata/*' | wc -l)
 [ "$n" -gt 0 ] || fail "found no Dockerfiles in the tree"
 rc=0
-HADOLINT=$tmp/bin/nope "$lint" >"$tmp/out" 2>&1 || rc=$?
-[ "$rc" -eq 3 ] || fail "the tree fails the digest or secret rules (exit $rc): $(cat "$tmp/out")"
+HADOLINT=$tmp/bin/nope cirules_run dockerfile-lint
+rc=$CR_RC
+[ "$rc" -eq 3 ] || fail "the tree fails the digest or secret rules (exit $rc): $(cat "$CR_ALL")"
 echo "ok: the tree passes the digest and secret rules ($n Dockerfiles)"
 echo "dockerfile-lint-test: ok"

@@ -122,6 +122,13 @@ SET keep_warm = @keep_warm, keep_warm_granted = keep_warm_granted AND @keep_warm
 WHERE org_id = @org_id AND id = @id AND status <> 'archived'
 RETURNING *;
 
+-- name: SetAgentToolSurface :one
+-- The tool surface of the agent (#1920): 'full' or 'progressive'. A setting of the agent, not a new version.
+UPDATE agents
+SET tool_surface = @tool_surface
+WHERE org_id = @org_id AND id = @id AND status <> 'archived'
+RETURNING *;
+
 -- name: SetAgentsKeepWarmGranted :exec
 -- The reconciler's decision on keep-warm requests (#100): sets keep_warm_granted of the named agents of
 -- one org. Only rows that change are written.

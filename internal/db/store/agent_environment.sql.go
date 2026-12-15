@@ -436,7 +436,7 @@ func (q *Queries) SetAgentEnvironmentEntryApproval(ctx context.Context, arg SetA
 const setAgentEnvironmentLevel = `-- name: SetAgentEnvironmentLevel :one
 UPDATE agents SET environment_level = $1
 WHERE org_id = $2 AND id = $3 AND status <> 'archived'
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface
 `
 
 type SetAgentEnvironmentLevelParams struct {
@@ -480,6 +480,7 @@ func (q *Queries) SetAgentEnvironmentLevel(ctx context.Context, arg SetAgentEnvi
 		&i.ReportsToUserID,
 		&i.ArchiveForcedAt,
 		&i.EnvironmentLevel,
+		&i.ToolSurface,
 	)
 	return i, err
 }

@@ -340,6 +340,7 @@ type Querier interface {
 	// The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
 	// reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
 	CreateMCPSignInFlow(ctx context.Context, arg CreateMCPSignInFlowParams) error
+	CreateMCPSignInRevocationWarning(ctx context.Context, arg CreateMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error)
 	CreateModel(ctx context.Context, arg CreateModelParams) (Model, error)
 	CreateOIDCLoginFlow(ctx context.Context, arg CreateOIDCLoginFlowParams) error
 	CreateOrg(ctx context.Context, arg CreateOrgParams) (Org, error)
@@ -446,7 +447,10 @@ type Querier interface {
 	DeleteLeakGuardSession(ctx context.Context, arg DeleteLeakGuardSessionParams) error
 	DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthClientParams) (DeleteMCPOAuthClientRow, error)
 	DeleteMCPServer(ctx context.Context, arg DeleteMCPServerParams) (int64, error)
+	DeleteMCPServerSinkCatalog(ctx context.Context, arg DeleteMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
+	DeleteMCPSignIn(ctx context.Context, arg DeleteMCPSignInParams) (int64, error)
 	DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFlowParams) error
+	DeleteMCPSignInRevocationWarning(ctx context.Context, arg DeleteMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error)
 	DeleteModel(ctx context.Context, arg DeleteModelParams) (int64, error)
 	// The rows nobody reads any more: expired ones (the command gave up or died), whether answered or not.
 	DeleteOldHomeRepositoryProbes(ctx context.Context, arg DeleteOldHomeRepositoryProbesParams) (int64, error)
@@ -696,13 +700,19 @@ type Querier interface {
 	// The client that a replace changes, locked until the change commits (#1827).
 	GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
+	GetMCPServerNameForSignIn(ctx context.Context, arg GetMCPServerNameForSignInParams) (string, error)
+	GetMCPServerSinkCatalog(ctx context.Context, arg GetMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
 	// The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 	// of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
 	// through the store functions.
 	// The gateway reads a flow by the org and the ID that koinon-api names (A6.2); the store function checks the org,
 	// the server, the issuer and the resource again.
 	GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSignInFlowForGatewayParams) (GetMCPSignInFlowForGatewayRow, error)
+	// The gateway's side of a revocation: the tokens of a `revoked` sign-in, and the issuer and client that they were
+	// issued by and to.
+	GetMCPSignInForRevocation(ctx context.Context, arg GetMCPSignInForRevocationParams) (GetMCPSignInForRevocationRow, error)
 	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
+	GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error)
 	// Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
 	// sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
 	GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSignInStateForGatewayParams) (GetMCPSignInStateForGatewayRow, error)
@@ -886,6 +896,7 @@ type Querier interface {
 	// decision costs one round trip. No argument, payload or matched text is stored.
 	InsertLeakGuardDecision(ctx context.Context, arg InsertLeakGuardDecisionParams) error
 	// One row per tool call the gateway served. No arguments, results or token values (ADR 0097).
+	// matches is the number of tools of a search_tools call, NULL for every other call.
 	InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogParams) error
 	InsertMCPTool(ctx context.Context, arg InsertMCPToolParams) (McpTool, error)
 	// One notification per user, kind and window: a repeat does nothing.
@@ -1186,6 +1197,7 @@ type Querier interface {
 	// @half is 'mcp' or 'model': only the copies that serve that half. Any other value: every live copy.
 	ListLiveGatewayStateCopies(ctx context.Context, arg ListLiveGatewayStateCopiesParams) ([]string, error)
 	ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([]ListMCPOAuthClientsRow, error)
+	ListMCPServerSinkCatalogs(ctx context.Context, orgID pgtype.UUID) ([]McpServerSinkCatalog, error)
 	ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpServer, error)
 	// The servers whose code-host connection is the one being deleted, locked so the delete can audit the
 	// unlink the foreign key (ON DELETE SET NULL) is about to do.
@@ -1196,7 +1208,11 @@ type Querier interface {
 	// its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
 	// returned with empty lists and not expected to list anything.
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
-	// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
+	ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgtype.UUID) ([]McpSignInRevocationWarning, error)
+	// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
+	// the person is no longer a member of the org, or their user is gone (section 4, "Deleting a server or removing a
+	// user revokes at the provider": such a sign-in is flagged, not kept in silence).
 	ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInsRow, error)
 	ListMCPTools(ctx context.Context, orgID pgtype.UUID) ([]McpTool, error)
 	ListMCPToolsOfServer(ctx context.Context, arg ListMCPToolsOfServerParams) ([]McpTool, error)
@@ -1561,6 +1577,10 @@ type Querier interface {
 	// an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
 	// a sign-in again replaces them or koinon-api deletes the row.
 	MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error)
+	// Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
+	// to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
+	// every case.
+	MarkMCPSignInRevoked(ctx context.Context, arg MarkMCPSignInRevokedParams) (MarkMCPSignInRevokedRow, error)
 	// Tools the server did not list this time.
 	MarkMCPToolsAbsent(ctx context.Context, arg MarkMCPToolsAbsentParams) error
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
@@ -1786,6 +1806,15 @@ type Querier interface {
 	// row lock, so that no enqueue slips in between the check and the write) and passes the result as
 	// @superseded; the index is the backstop.
 	RequeueRun(ctx context.Context, arg RequeueRunParams) (Run, error)
+	// A tool whose declaration came from the catalog and that no longer matches the entry (or whose
+	// server was unlinked) goes back to the default. No row when the catalog did not set it.
+	ResetMCPToolCatalogDeclaration(ctx context.Context, arg ResetMCPToolCatalogDeclarationParams) (McpTool, error)
+	// A tool whose tier the catalog set goes to the ask tier. By default it goes back to what it was
+	// before the link: no tier mark and no approved text, so it is unreviewed again. With keep_changed,
+	// a changed tool (an approved text and a current text, and they differ) keeps the mark, the mark's
+	// time and the approved text: the rule "A text change" in docs/dev/sink-catalog.md. Any other tool
+	// goes back to unreviewed. A tier an admin set is not touched: no row.
+	ResetMCPToolCatalogTier(ctx context.Context, arg ResetMCPToolCatalogTierParams) (McpTool, error)
 	// The server's URL changed: every tool of it goes back to the default declaration. Returns the tools
 	// whose declaration was not the default already, with what they had, so the caller can audit each.
 	ResetMCPToolDeclarations(ctx context.Context, arg ResetMCPToolDeclarationsParams) ([]ResetMCPToolDeclarationsRow, error)
@@ -1877,6 +1906,8 @@ type Querier interface {
 	SetAgentSandboxResources(ctx context.Context, arg SetAgentSandboxResourcesParams) (Agent, error)
 	// An agent's thinking setting (NULL: use the version's value, then the default, on). Not a new version.
 	SetAgentThinking(ctx context.Context, arg SetAgentThinkingParams) (Agent, error)
+	// The tool surface of the agent (#1920): 'full' or 'progressive'. A setting of the agent, not a new version.
+	SetAgentToolSurface(ctx context.Context, arg SetAgentToolSurfaceParams) (Agent, error)
 	// The reconciler's decision on keep-warm requests (#100): sets keep_warm_granted of the named agents of
 	// one org. Only rows that change are written.
 	SetAgentsKeepWarmGranted(ctx context.Context, arg SetAgentsKeepWarmGrantedParams) error
@@ -1928,7 +1959,13 @@ type Querier interface {
 	// What the server exposes (ADR 0084 decision 8). Allowed for every source: a declared server's
 	// Secret does not carry it, and UpdateDeclaredMCPServer leaves it alone.
 	SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDataClassParams) (McpServer, error)
-	// What a tool's calls send and where (ADR 0091 decision 2). Allowed for every source.
+	// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
+	// admin declared the tool: the admin's declaration wins.
+	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)
+	// What a tool's calls send and where (ADR 0091 decision 2), as an admin declared it. Allowed for
+	// every source. The sink catalog does not write over it. The caller applies the catalog again in the
+	// same transaction (mcpservers.SetToolDeclaration): a tier the catalog set goes back to ask, with no
+	// approved text. A changed tool follows the text-change rule (docs/dev/sink-catalog.md).
 	SetMCPToolDeclaration(ctx context.Context, arg SetMCPToolDeclarationParams) (McpTool, error)
 	SetMCPToolTier(ctx context.Context, arg SetMCPToolTierParams) (McpTool, error)
 	SetMCPToolTwoApprovers(ctx context.Context, arg SetMCPToolTwoApproversParams) (McpTool, error)
@@ -2149,6 +2186,7 @@ type Querier interface {
 	// Grants the roles of every mapping that matches one of the user's groups,
 	// in orgs whose identity mode uses the IdP.
 	UpsertGroupMemberships(ctx context.Context, arg UpsertGroupMembershipsParams) error
+	UpsertMCPServerSinkCatalog(ctx context.Context, arg UpsertMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)
 	UpsertOpenRouterCatalog(ctx context.Context, arg UpsertOpenRouterCatalogParams) error
 	UpsertOpenRouterLimitValue(ctx context.Context, arg UpsertOpenRouterLimitValueParams) error
 	// Display fields apply at once. The fetched limits are stored but are not effective (see

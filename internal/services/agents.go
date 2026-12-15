@@ -74,6 +74,7 @@ func (s *Server) agentView(ctx context.Context, q *store.Queries, a store.Agent,
 		ModelSetting:     a.Model.String,
 		SandboxResources: sandboxResourcesProto(agentresources.OverrideOf(a)),
 		KeepWarm:         a.KeepWarm,
+		ToolSurface:      a.ToolSurface,
 		// The reconciler records its decision; it grants only active agents, so a stale true on an
 		// archived or draft agent is not shown.
 		KeepWarmGranted: a.KeepWarm && a.KeepWarmGranted && a.Status == store.AgentStatusActive,
@@ -812,3 +813,54 @@ func (s *Server) SetAgentKeepWarm(ctx context.Context, req *agentv1alpha1.SetAge
 	}
 	return &agentv1alpha1.SetAgentKeepWarmResponse{Agent: out}, nil
 }
+
+// SetAgentToolSurface implements AgentService. Admins and owners: the surface changes what the agent's model sees
+// of its tools (ADR 0132, amendment of 2026-12-14 for #1918; #1920).
+func (s *Server) SetAgentToolSurface(ctx context.Context, req *agentv1alpha1.SetAgentToolSurfaceRequest) (*agentv1alpha1.SetAgentToolSurfaceResponse, error) {
+	c, err := authorize(ctx, req.GetOrgId(), store.OrgRoleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	id, err := parseID("agent_id", req.GetAgentId())
+	if err != nil {
+		return nil, err
+	}
+	surface := req.GetToolSurface()
+	if surface != toolSurfaceFull && surface != toolSurfaceProgressive {
+		return nil, connect.NewError(connect.CodeInvalidArgument, `tool_surface must be "full" or "progressive"`)
+	}
+	var out *agentv1alpha1.Agent
+	err = s.inAuditTx(requestCtx(ctx), func(q *store.Queries, b audit.Batch) error {
+		cur, err := q.GetAgentForUpdate(ctx, store.GetAgentForUpdateParams{OrgID: c.org, ID: id})
+		if err != nil {
+			return err
+		}
+		if cur.Status == store.AgentStatusArchived {
+			return connect.NewError(connect.CodeFailedPrecondition, "the agent is archived")
+		}
+		a := cur
+		if cur.ToolSurface != surface {
+			a, err = q.SetAgentToolSurface(ctx, store.SetAgentToolSurfaceParams{OrgID: c.org, ID: id, ToolSurface: surface})
+			if err != nil {
+				return err
+			}
+			b.Org(audit.Event{
+				Org: c.org, Actor: c.auditActor(), Action: "agent.tool_surface.set", TargetKind: "agent", TargetID: id.String(),
+				Before: map[string]any{"toolSurface": cur.ToolSurface},
+				After:  map[string]any{"toolSurface": a.ToolSurface},
+			})
+		}
+		out, err = s.agentView(ctx, q, a, nil, nil)
+		return err
+	})
+	if err != nil {
+		return nil, s.dbError(err, "agent")
+	}
+	return &agentv1alpha1.SetAgentToolSurfaceResponse{Agent: out}, nil
+}
+
+// The values of agents.tool_surface (#1920).
+const (
+	toolSurfaceFull        = "full"
+	toolSurfaceProgressive = "progressive"
+)

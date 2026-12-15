@@ -1829,6 +1829,7 @@ type Agent struct {
 	ReportsToUserID      pgtype.UUID
 	ArchiveForcedAt      pgtype.Timestamptz
 	EnvironmentLevel     string
+	ToolSurface          string
 }
 
 type AgentBudget struct {
@@ -2476,6 +2477,7 @@ type McpCallLog struct {
 	CredentialKind string
 	DurationMs     int32
 	RecipientKeyID string
+	Matches        pgtype.Int4
 }
 
 type McpOauthClient struct {
@@ -2531,6 +2533,14 @@ type McpServer struct {
 	InsecureSkipVerify      bool
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
+}
+
+type McpServerSinkCatalog struct {
+	OrgID    pgtype.UUID
+	ServerID pgtype.UUID
+	Entry    string
+	LinkedBy string
+	LinkedAt pgtype.Timestamptz
 }
 
 type McpSignIn struct {
@@ -2591,6 +2601,17 @@ type McpSignInPendingAudit struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type McpSignInRevocationWarning struct {
+	OrgID       pgtype.UUID
+	ID          pgtype.UUID
+	McpServerID pgtype.UUID
+	ServerName  string
+	Issuer      string
+	Reason      string
+	RemovedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
+}
+
 type McpTool struct {
 	OrgID                     pgtype.UUID
 	ServerID                  pgtype.UUID
@@ -2620,6 +2641,7 @@ type McpTool struct {
 	ApprovedJson              []byte
 	ApprovedHash              pgtype.Text
 	ApprovedAt                pgtype.Timestamptz
+	DeclarationSource         pgtype.Text
 }
 
 type Model struct {

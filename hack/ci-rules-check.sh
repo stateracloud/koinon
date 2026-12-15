@@ -223,11 +223,12 @@ fi
 
 # --- T1 -------------------------------------------------------------------------------------------
 # One file list (tracked and untracked files that git does not ignore, else find), one grep over it, then a
-# classification of the matched lines only. Docs are excluded (they explain the rule), and so are this script and its test.
+# classification of the matched lines only. Docs are excluded (they explain the rule), and so are this script and its test,
+# and the source of its Go form (hack/cmd/cirules, #1691), which holds the patterns of the rules as text.
 if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 && [[ $(git -C "$root" rev-parse --show-toplevel) == "$(cd "$root" && pwd -P)" ]]; then
-	mapfile -t all_files < <(git -C "$root" ls-files -z --cached --others --exclude-standard | tr '\0' '\n' | grep -vE '(^|/)(node_modules|docs|testdata)/' || true)
+	mapfile -t all_files < <(git -C "$root" ls-files -z --cached --others --exclude-standard | tr '\0' '\n' | grep -vE '(^|/)(node_modules|docs|testdata)/|^hack/cmd/cirules/' || true)
 else
-	mapfile -t all_files < <(cd "$root" && find . \( -name .git -o -name node_modules -o -name docs -o -name testdata \) -prune -o -type f -print | sed 's|^\./||')
+	mapfile -t all_files < <(cd "$root" && find . \( -name .git -o -name node_modules -o -name docs -o -name testdata \) -prune -o -type f -print | sed 's|^\./||' | grep -v '^hack/cmd/cirules/' || true)
 fi
 cand=()
 for f in "${all_files[@]}"; do

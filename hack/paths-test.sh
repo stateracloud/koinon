@@ -65,7 +65,8 @@ while IFS= read -r st; do
 done <<<"$steps"
 while IFS= read -r c; do
 	[[ -n $c ]] || continue
-	if [[ -x ${c%% *} ]]; then ok; else bad "script-check/script-skip names ${c%% *}, which is not an executable file"; fi
+	# `go tool <name>` (a ported check, ADR 0118): `go` is the command, the tool is in go.mod and `go tool` checks it
+	if [[ -x ${c%% *} || $c == go ]]; then ok; else bad "script-check/script-skip names ${c%% *}, which is not an executable file"; fi
 done < <( { echo "$checks"; paths_raw script-skip -; } | awk '{print $1}' | sort -u)
 dups=$( { echo "$checks"; paths_raw script-skip -; } | awk '{print $1}' | sort | uniq -d | while read -r d; do
 	# the same script with different arguments is fine in script-check; in both lists it is not
@@ -84,6 +85,11 @@ while IFS=$'\t' read -r inp cmd; do
 	for i in ${inp//,/ }; do
 		if [[ -e $i ]]; then ok; else bad "script-check $sc: input $i does not exist"; fi
 	done
+	if [[ $cmd == "go tool "* ]]; then # no script of its own, none to read for names: the source of the tool is the input
+		read -r _ _ tool _ <<<"$cmd"
+		if paths_inputs_hit "$inp" "hack/cmd/$tool/x.go"; then ok; else bad "script-check go tool $tool: hack/cmd/$tool/ is not among its inputs"; fi
+		continue
+	fi
 	if paths_inputs_hit "$inp" "$sc"; then ok; else bad "script-check $sc: its own script is not among its inputs"; fi
 	# Tripwire: a repository path the script names (a file it sources or reads) must be an input, or a change
 	# to it would not select the check. Names built from variables are invisible here: add them by hand.
@@ -138,6 +144,8 @@ example "a workflow other than ci.yml" "scripts shell" 1 .github/workflows/secre
 example "the Go test wrapper" "go scripts shell" 1 hack/go-test.sh
 example "e2e driver script" "go scripts shell" 0 test/e2e/run.sh
 example "a chart template" "chart chartsmoke escape go scripts" 0 charts/koinon/templates/api.yaml
+example "the cached download runs the chart job, which fetches promtool with it (#1878)" "chart scripts shell" 1 .github/actions/fetch-pinned/action.yml
+example "the download helper runs the chart job, which fetches promtool with it (#1878)" "chart scripts shell" 0 hack/fetch-pinned.sh
 example "the probe values tool runs the chart check" "chart go scripts tidy" 1 hack/cmd/probevalues/main.go
 example "the gateway lease constants run the chart check" "chart chartsmoke go harnesses scripts tidy" 0 internal/gateway/staterev/probes.go
 example "the Playwright image pin alone runs web-e2e (#1399)" "go scripts web" 1 hack/playwright-image.env

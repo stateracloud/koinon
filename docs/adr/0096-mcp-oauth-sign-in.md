@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, twice)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -32,8 +32,8 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendment
-  2026-12-14: #1800
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
+  2026-12-14: #1800, #1803
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -626,6 +626,9 @@ decisions above stays as it was decided; a marker at each changed decision point
 4. Docker MCP Gateway keeps the local token after a failed revocation so the user can retry (A8). Koinon does
    not: a kept token is a live credential for a server that an admin removed. The access token expires soon,
    and the person who signed in can revoke the refresh token at the provider.
+
+_(Changed: the call, the result classes, the warning table and the "revoke all sign-ins" command are fixed in the
+[amendment of 2026-12-14 for #1803](#amendment-2026-12-14-revocation-and-delete-1803) below.)_
 
 ### A5. Corrections: what main and the specification have overtaken
 
@@ -1407,6 +1410,64 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
 What Koinon does differently: it refreshes 5 minutes before the expiry (section 3), the lease is in Postgres so
 every copy shares it, and new tokens that a copy cannot store are revoked (A1.6).
 
+## Amendment 2026-12-14: revocation and delete (#1803)
+
+Slice 7 (issue #1803) builds A4 and the flag of a signer who left the org (section 4). It settles these points that
+A4 left open. It changes no decision above. An OAuth MCP server is still refused when it is added, until slice 9.
+
+1. **The call.** koinon-api sets the row `revoked`, then sends `POST /sign-in/revoke` (the sign-in listener of slice
+   3a) with the org and the ID of the sign-in. The gateway revokes only a row in status `revoked`. It does not take
+   the lease. It opens the stored tokens and sends an RFC 7009 request for the refresh token, then for the access
+   token, each with `token_type_hint`, as the client that the sign-in stored (the amendment for #1800, item 2), to
+   the `revocation_endpoint` of the checked metadata of the stored issuer. The request goes through the client of
+   `mcpsignin.NewHTTPClient`. It sends both requests also after a failure, because Koinon does not try again. It
+   deletes nothing. It refuses a row that is not `revoked` (409), a sign-in that does not exist (404), and a call
+   that names no sign-in (400).
+2. **The result** is one of `revoked`, `no_endpoint`, `unreachable` or `error_response`, never a token or a text of
+   the AS. `revoked` means that the AS answered 200 to each request, or that the row held no token; else the
+   result is the class of the first failure. A token that does not open, or a client that cannot be found, is `unreachable`. When
+   koinon-api gets no answer of the gateway within 90 s, or it has no sign-in listener, the result is
+   `gateway_unavailable` (A4.3). The client of the revocation call has the same 90 s limit; the other sign-in calls
+   keep theirs.
+3. **The delete.** In one transaction, koinon-api deletes the row and writes the audit event
+   `mcp_sign_in.revoke`, with the summary of the sign-in before and the result after. When the result is not
+   `revoked`, the same transaction writes `mcp_sign_in.revocation_failed` (the server, the issuer and the reason
+   class) and a warning row. When another revocation deleted the row first, this one writes nothing.
+4. **The warning.** A table `mcp_sign_in_revocation_warnings` keeps the server ID and name, the issuer, the reason
+   class, who removed the sign-in and when; no token. `ListSignIns` returns the warnings with the text of A4.3, and
+   `RevokeSignIn` and `DeleteServer` return the warning of their own revocation. The Servers page shows each
+   warning until an admin dismisses it (`DismissRevocationWarning`, audit event
+   `mcp_sign_in.revocation_warning.dismiss`).
+5. **Who removes a sign-in.** An org admin with `RevokeSignIn`, from the sign-in section of the server page. A row
+   in status `revoked` that koinon-api did not delete (it stopped) shows there too, and a second revoke removes it.
+   `DeleteServer` first checks that the server can be deleted, then revokes its sign-in, because the delete of the
+   server removes the row with it. The command `koinon-api keys revoke-sign-ins` (all orgs, or `--org`) is the
+   "revoke all sign-ins" step of the compromise runbook. It needs the database and the sign-in listener of
+   koinon-gateway. Before it changes a sign-in, it sends one call that names no sign-in and stops unless the
+   listener refuses it with 400: so a wrong URL or key changes no sign-in. It prints the provider to revoke at by
+   hand after each failure.
+6. **A signer who left the org.** `ListSignIns` sets `signer_left` when the person who signed in is no longer a
+   member of the org, or their user is gone. The Servers page and the server page flag it. The sign-in is not
+   revoked: an admin decides.
+7. **The races** (A4.1). A refresh in flight cannot store its tokens after the row is `revoked`, and it revokes them
+   (A1.6). A sign-in that completes during the revocation is refused by the store function, and the gateway revokes
+   its new tokens (the amendment for #1799, item 7). In both cases no token is left stored once the row is deleted.
+
+**Prior art.** Read on 2026-12-14 in the source repositories.
+
+- Docker MCP Gateway (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go` at `4b5180c`): RFC 7009 for the refresh token,
+  then the access token, with `token_type_hint`; it stops at the first failure and keeps the local token so that the
+  user can try again.
+- LibreChat (`packages/api/src/mcp/oauth/cleanup.ts` at `e431522`): it revokes the access token, then the refresh
+  token, always clears the local state, and logs a failure. Its strict mode reports the grants that may still be
+  valid. A server delete cleans up the tokens of every user of that server.
+- Mattermost Agents plugin (`mcp/oauth_revoke.go` at `f30bb00`): it revokes the refresh token only (RFC 7009
+  section 2.1 lets that end the access tokens), always deletes the local grant, and logs a warning.
+
+What Koinon does differently: the local copy is always deleted, as LibreChat and Mattermost do; a failed revocation
+is a durable audit event and a warning that stays on the Servers page until an admin dismisses it, where the other
+products write only a log line.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1457,6 +1518,9 @@ every copy shares it, and new tokens that a copy cannot store are revoked (A1.6)
   `afbf9de` (`packages/client/src/client/auth.ts`, `streamableHttp.ts`); go-sdk v1.9.1 (`mcp/streamable.go`,
   `auth/authorization_code.go`); golang/oauth2 `0f01e82` (`token.go`, `oauth2.go`, `transport.go`); spring-security
   `2d74e6b` (`RefreshTokenOAuth2AuthorizedClientProvider.java`, `RemoveAuthorizedClientOAuth2AuthorizationFailureHandler.java`).
+- 2026-12-14 (amendment for #1803): Docker MCP Gateway `4b5180c` (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go`);
+  LibreChat `e431522` (`packages/api/src/mcp/oauth/cleanup.ts`); mattermost-plugin-agents `f30bb00`
+  (`mcp/oauth_revoke.go`).
 
 ## Links
 
@@ -1474,6 +1538,7 @@ every copy shares it, and new tokens that a copy cannot store are revoked (A1.6)
   [0131](0131-sealed-columns-declared-by-owner.md)
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-14 (delivery and refresh): issue #1800
+- Amendment 2026-12-14 (revocation and delete): issue #1803
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),

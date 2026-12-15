@@ -97,7 +97,7 @@ The file of the folder you edit adds to this one. How they are made: [docs/agent
   BeforeSuite or a spec, never before RunSpecs); CI sets `KOINON_REQUIRE` to turn those skips into failures, and
   `KOINON_TESTENV_UNAVAILABLE=docker` simulates a machine without Docker.
 - Dependencies are at least 3 days old before they enter the tree, security fixes excepted with checks (ADR 0079;
-  `hack/dep-age-check.sh origin/main`).
+  `go tool depcheck age origin/main`).
 - Metric labels never carry org, agent, user, ticket or run IDs; use fixed label sets (ADR 0023).
 - Every model with a `cache_read` price in the catalog runs with prompt caching on; there is no off switch (ADR 0068).
 

@@ -49,7 +49,7 @@ set -uo pipefail
 paths_load || exit 2 # the path rules (hack/paths.rules) are shared with CI; no private copy here
 ALL="go tidy vuln fuzz deps generate proto migrate adr chart web shell actionlint zizmor runnerlint dockerfile mktemp pinned bash5 audit versions scripts e2e gitleaks"
 # shellcheck source=/dev/null
-. "$(dirname "$0")/versions.env" # GOFUMPT_VERSION, dated by hack/dep-age-check.sh (ADR 0079)
+. "$(dirname "$0")/versions.env" # GOFUMPT_VERSION, dated by `depcheck age` (ADR 0079)
 base=origin/main only="" list=0 verbose=0 stop=0 noreuse=0
 while [[ $# -gt 0 ]]; do
 	case $1 in
@@ -283,7 +283,7 @@ g_tidy() {
 	return $rc
 }
 
-g_deps() { hack/dep-age-check.sh "$base"; }
+g_deps() { go tool depcheck age "$base"; } # the Go form of hack/dep-age-check.sh (#1696)
 
 g_proto() {
 	hack/buf.sh lint
@@ -333,11 +333,11 @@ g_zizmor() { # workflow security lint, offline and default persona as in CI (.gi
 }
 g_runnerlint() { # GitHub-hosted runners only (#58); needs no actionlint, so it runs where that is missing
 	hack/runner-lint-test.sh
-	hack/runner-lint.sh
+	go tool cirules runner-lint # the Go form of hack/runner-lint.sh (#1691); the test compares the two
 }
 g_dockerfile() { # hadolint (pinned in hack/versions.env) and the digest and secret rules; exit 3 when hadolint is missing (#175)
 	hack/dockerfile-lint-test.sh
-	hack/dockerfile-lint.sh
+	go tool cirules dockerfile-lint # the Go form of hack/dockerfile-lint.sh (#1691); the test compares the two
 }
 g_mktemp() { # independent of shellcheck, so it runs where shellcheck is missing (old issue 535)
 	hack/mktemp-lint-test.sh
@@ -357,7 +357,7 @@ g_audit() { # only internal/audit writes the audit tables (the audit batch, #371
 }
 g_versions() { # hack/versions.env against its literal copies (old issue 544)
 	hack/versions-check-test.sh
-	hack/versions-check.sh
+	go tool depcheck versions # the Go form of hack/versions-check.sh (#1696)
 }
 # scripts_one <index> <command>: one script-check line, run by xargs -P (see g_scripts). Output goes to the
 # results directory, never to the shared log, so parallel lines do not interleave.
@@ -390,6 +390,14 @@ script_line_fp() {
 	} | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1
 }
 
+# script_label CMD: the command of a script-check line, or `go tool <name> <subcommand>` (4 words) for a ported
+# check, so two lines that run one tool are told apart
+script_label() {
+	local -a w
+	read -ra w <<<"$1"
+	if [[ ${w[0]:-} == go && ${w[1]:-} == tool && -n ${w[2]:-} ]]; then echo "${w[*]:0:4}"; else echo "${1%% *}"; fi
+}
+
 g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inputs=` and run KOINON_SCRIPTS_JOBS (4) at a time
 	local inp line cmd mb failed=0 name i=0 n=0 skipped=0 reused=0 fp key hit f
 	local -a run=() run_fp=() run_key=()
@@ -416,7 +424,7 @@ g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inp
 		fp=$(script_line_fp "$inp" "$cmd")
 		key=scripts.$(printf '%s' "$cmd" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-16)
 		if gate_reusable "$key" "$fp"; then
-			echo "ok   ${cmd%% *} (reused)"
+			echo "ok   $(script_label "$cmd") (reused)"
 			reused=$((reused + 1))
 			continue
 		fi
@@ -430,7 +438,7 @@ g_scripts() { # the CI script checks of hack/paths.rules, selected by their `inp
 		done | xargs -0 -n2 -P "${KOINON_SCRIPTS_JOBS:-4}" bash -c 'scripts_one "$1" "$2"' _
 		for ((i = 0; i < ${#run[@]}; i++)); do
 			cmd=${run[$i]}
-			name=${cmd%% *}
+			name=$(script_label "$cmd")
 			if [[ $(cat "$SCRIPTS_RES/$i.rc" 2>/dev/null || echo 1) != 0 ]]; then
 				echo "FAIL $cmd"
 				tail -n 5 "$SCRIPTS_RES/$i.out" 2>/dev/null | sed 's/^/  | /'

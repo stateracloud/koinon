@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
+# CI and preflight run its Go form, `go tool depcheck age` (hack/cmd/depcheck, ADR 0118, #1696);
+# hack/dep-age-check-test.sh fails when the two forms differ. Change both, or only the Go form
+# once this file is deleted (#1698).
+#
 # Dependency cooldown check (ADR 0079): every version a pull request adds or changes must have
 # been published at least MIN_AGE_DAYS (3) days ago. Looks at the lines the PR adds, compared with
 # the merge base, in:
@@ -505,6 +509,7 @@ tool_repo() {
 	GORELEASER) echo "goreleaser/goreleaser" ;;
 	COSIGN) echo "sigstore/cosign" ;;
 	KUBECONFORM) echo "yannh/kubeconform" ;;
+	PROMETHEUS) echo "prometheus/prometheus" ;; # promtool (#1878)
 	GOLANGCI_LINT) echo "golangci/golangci-lint" ;;
 	BUF) echo "bufbuild/buf" ;;
 	GOVULNCHECK) echo "golang/vuln" ;;

@@ -2,7 +2,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { mcpServerHandlers, mockApi, type Handlers } from './mock-api.ts'
+import { mcpServerHandlers, mockApi, type Handlers, type Json } from './mock-api.ts'
 
 const org = 'org-1'
 
@@ -12,8 +12,8 @@ async function expectAccessible(page: Page) {
   expect(results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([])
 }
 
-function api(role = 'ORG_ROLE_OWNER') {
-  const mcp = mcpServerHandlers()
+function api(role = 'ORG_ROLE_OWNER', revocationWarnings: Json[] = []) {
+  const mcp = mcpServerHandlers({ revocationWarnings })
   const handlers: Handlers = {
     unary: {
       'koinon.auth.v1alpha1.AuthService/WhoAmI': () => ({
@@ -58,6 +58,22 @@ test('owner walks the MCP servers list: state, tools waiting and the outward swi
   await expect(row('issues').getByRole('note')).toContainText('Switched off by user u-1: leaks ticket text')
   await expect(row('issues').getByRole('button', { name: 'Enable outward calls of server issues' })).toBeVisible()
   await expectAccessible(page)
+})
+
+test('owner sees a failed revocation with the provider, and dismisses it (ADR 0096 A4.3)', async ({ page }) => {
+  const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
+  const { handlers, seen } = api('ORG_ROLE_OWNER', [
+    { id: 'w-1', serverId: 's-old', serverName: 'files', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com', reason: 'no_endpoint', text },
+  ])
+  await mockApi(page, handlers)
+  await page.goto('/mcp-servers')
+  const alert = page.getByRole('status').filter({ hasText: 'did not confirm the revocation' })
+  await expect(alert).toContainText('The sign-in of files was removed, but auth.example.com did not confirm the revocation')
+  await expect(alert).toContainText(text)
+  await expectAccessible(page)
+  await alert.getByRole('button', { name: /Dismiss the warning for files/ }).click()
+  await expect.poll(() => seen.dismiss).toMatchObject({ orgId: org, warningId: 'w-1' })
+  await expect(alert).toHaveCount(0)
 })
 
 test('owner reviews a new tool on the server page', async ({ page }) => {

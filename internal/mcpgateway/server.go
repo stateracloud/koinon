@@ -4,6 +4,7 @@ package mcpgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 )
 
 var (
@@ -30,6 +32,15 @@ type agentKey struct{}
 // reqKey carries the snapshot that authenticated a request, so the grants of one request come from
 // the same configuration as its key.
 type reqKey struct{}
+
+// runKey carries the run ID of a request's key or actor, "" for none. Only the span of a tool call reads it.
+type runKey struct{}
+
+// runOf is the run ID of the request in ctx, "" for none.
+func runOf(ctx context.Context) string {
+	run, _ := ctx.Value(runKey{}).(string)
+	return run
+}
 
 func (g *Gateway) snapOf(ctx context.Context) *snapshot {
 	if s, ok := ctx.Value(reqKey{}).(*snapshot); ok && s != nil {
@@ -92,27 +103,33 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		token = strings.TrimSpace(token)
 		snap := g.snap.Load()
-		var agent gateway.AgentRef
+		var (
+			agent gateway.AgentRef
+			run   string
+		)
 		if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 			// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key.
-			a, refusal := gateway.IdentifyActor(g.o.Actors, token)
+			a, actorRun, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 			if refusal != nil {
 				g.o.Logger.Info("refused an MCP request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 				refuseActor(w, refusal)
 				return
 			}
-			agent = a
+			agent, run = a, actorRun
 		} else {
 			key, ok := snap.authenticate(token)
 			if !ok {
 				refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 				return
 			}
-			agent = key.Agent
+			agent, run = key.Agent, key.Run
 		}
 		// The agent's request headers stop here: the upstream requests are built by the SDK client, so the
-		// actor JWT never goes upstream.
+		// actor JWT never goes upstream. The run ID is only for the span of each tool call.
 		rctx := context.WithValue(context.WithValue(r.Context(), agentKey{}, agent), reqKey{}, snap)
+		if run != "" {
+			rctx = context.WithValue(rctx, runKey{}, run)
+		}
 		// The logs, spans and audit rows of the request belong to the agent's org: they are scrubbed with the
 		// credential values of that org only (#1174).
 		rctx = WithScrubOrg(rctx, agent.Org)
@@ -182,11 +199,25 @@ func (g *Gateway) serverFor(agent gateway.AgentRef) *mcp.Server {
 			}
 			switch method {
 			case "tools/list":
+				if g.snapOf(ctx).progressive[agent] {
+					return &mcp.ListToolsResult{Tools: fixedTools()}, nil
+				}
 				return g.o.Scrub.ToolList(agent.Org, g.listTools(ctx, agent)), nil
 			case "tools/call":
 				r, ok := req.(*mcp.CallToolRequest)
 				if !ok {
 					return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "bad tools/call"}
+				}
+				// On a progressive surface the two fixed names win over a real tool of that name (ADR 0132,
+				// amendment of 2026-12-14 for #1918, decision 6). call_tool is the whole call: it writes no row
+				// and takes no slot of its own, only the call of the tool it names does.
+				if r.Params != nil && g.snapOf(ctx).progressive[agent] {
+					switch r.Params.Name {
+					case SearchToolsName:
+						return g.serveSearch(ctx, agent, r.Params.Arguments), nil
+					case CallToolName:
+						return g.serveCallTool(ctx, agent, r), nil
+					}
 				}
 				return g.serveCall(ctx, agent, r, func(ctx context.Context, slot *func()) *mcp.CallToolResult {
 					return g.callTool(ctx, agent, r.Params, slot)
@@ -362,11 +393,26 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	start := time.Now()
 	row := AuditRow{Agent: agent}
 	ctx = scrubCtx(ctx, agent)
+	// The span is the MCP server span of the conventions (semconv.Commit): "tools/call {gen_ai.tool.name}", of
+	// kind SERVER. It names the agent and the run by ID only: never the org slug and never the target's name.
 	var span trace.Span
 	if g.o.Tracer != nil {
-		ctx, span = g.o.Tracer.Start(ctx, "mcp.tools/call")
+		attrs := []attribute.KeyValue{
+			attribute.String(semconv.MCPMethodName, semconv.MethodToolsCall),
+			attribute.String(semconv.GenAIOperationName, semconv.OperationExecuteTool),
+			attribute.String(semconv.GenAIAgentID, agent.Name),
+		}
+		if run := runOf(ctx); run != "" {
+			attrs = append(attrs, attribute.String(semconv.KoinonRun, run))
+		}
+		ctx, span = g.o.Tracer.Start(ctx, semconv.MethodToolsCall, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attrs...))
 		defer span.End()
 	}
+	// spanTool is the tool's name for the span, set only once the gateway knows the tool: a named grant's tool
+	// after the tool-list checks, an "all" grant's tool when it is in the target's fresh vetted tool list. Until
+	// then the span is the plain "tools/call": an agent's text never names a span (no caller text, bounded
+	// cardinality).
+	spanTool := ""
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
 		// A guard reason may quote the text it refused, and the tool name of an "all" grant is the
@@ -377,9 +423,19 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Tool = g.o.Scrub.TextFor(agent.Org, row.Tool)
 		row.Verdict = g.o.Scrub.TextFor(agent.Org, row.Verdict)
 		if span != nil {
-			span.SetAttributes(attribute.String("mcp.target", row.Target), attribute.String("mcp.tool", row.Tool),
-				attribute.String("mcp.outcome", string(o)), attribute.String("mcp.credential", row.CredKind))
+			if spanTool != "" {
+				spanTool = g.o.Scrub.TextFor(agent.Org, spanTool)
+				span.SetName(semconv.SpanName(semconv.MethodToolsCall, spanTool))
+				span.SetAttributes(attribute.String(semconv.GenAIToolName, spanTool))
+			}
+			span.SetAttributes(attribute.String(semconv.KoinonOutcome, string(o)), attribute.String(semconv.KoinonMCPCredential, row.CredKind))
 			if o != OutcomeOK {
+				// A tool result marked isError is _OTHER in the conventions; a gateway refusal or fault is its outcome.
+				errType := string(o)
+				if o == OutcomeToolError {
+					errType = semconv.ErrorTypeOther
+				}
+				span.SetAttributes(attribute.String(semconv.ErrorType, errType))
 				span.SetStatus(codes.Error, string(o))
 			}
 		}
@@ -425,6 +481,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 		row.Verdict = reason
 		finish(OutcomeRefusedGuard)
 		return refusedResult(reason)
+	}
+	if !all || g.left.serves(poolKey{target: target, agent: agent}, tool, toolPinTTL) {
+		// The grant names the tool, and the tool-list checks passed; or the tool is in the target's list that the
+		// gateway vetted for this agent within toolPinTTL. The target's own answer to the call never names a span:
+		// a lenient target, or a proxy, accepts any name.
+		spanTool = tool
 	}
 	if c, err := g.creds.Credential(ctx, t, agent); err == nil {
 		row.CredKind, row.RecipientKeyID = c.Kind.String(), c.RecipientKeyID
@@ -480,32 +542,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The upstream call has its own full limit: a long wait for a person must not shorten it.
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
-	// One attempt. A call is never sent again: a lost session error can reach every call on a shared
-	// session, so it does not prove that this call ran nothing, and a write could run twice. The
-	// session is evicted, and the next call connects again.
-	u, err := g.session(cctx, t, agent)
-	var res *mcp.CallToolResult
-	if err == nil {
-		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
-		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
-		params := &mcp.CallToolParams{Name: tool, Arguments: p.Arguments}
-		if sink := progressSinkOf(ctx); sink != nil {
-			token, remove := g.progress.add(u.gt.conn.Load(), sink, tool)
-			params.SetProgressToken(token)
-			defer remove()
-		}
-		res, err = u.session.CallTool(cctx, params)
-		u.release()
-		if err == nil {
-			// The result is scrubbed with the values of the org as it enters (#1174).
-			res = g.o.Scrub.Result(agent.Org, res)
-		}
-		var je *jsonrpc.Error
-		var se *SignInError
-		if err != nil && !errors.As(err, &je) && !errors.As(err, &se) && cctx.Err() == nil {
-			g.evict(u) // a lost connection: the next call connects again
-		}
-	}
+	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
 	// check 3, not "the MCP server did not answer".
 	if se := signInErrorOf(err); se != nil {
@@ -527,4 +564,51 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	}
 	finish(OutcomeUpstreamError)
 	return refusedResult("the MCP server did not answer")
+}
+
+// callUpstream sends one tools/call to t on the pooled session of (t, agent). ctx is the agent's
+// request; cctx bounds the upstream call.
+//
+// A failed session is evicted, and the next call connects again. The call is sent once more, on a
+// new session, only when the target refused this request because it does not know the session (an
+// HTTP 404 for the session ID; MCP Streamable HTTP, "Session Management": the client must start a
+// new session). That answer says the target did not handle the request, so a write cannot run
+// twice. It happens when the Service sends the request to another replica of a stateful target
+// (#1951). Every other failure is final: a lost connection can end every call on a shared session,
+// and it does not prove that this call ran nothing.
+func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+	for attempt := 0; ; attempt++ {
+		u, err := g.session(cctx, t, agent)
+		if err != nil {
+			return nil, err
+		}
+		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
+		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
+		params := &mcp.CallToolParams{Name: tool, Arguments: args}
+		remove := func() {}
+		if sink := progressSinkOf(ctx); sink != nil {
+			var token string
+			token, remove = g.progress.add(u.gt.conn.Load(), sink, tool)
+			params.SetProgressToken(token)
+		}
+		actx, notHandled := withNotHandled(cctx)
+		res, err := u.session.CallTool(actx, params)
+		u.release()
+		remove()
+		if err == nil {
+			// The result is scrubbed with the values of the org as it enters (#1174).
+			return g.o.Scrub.Result(agent.Org, res), nil
+		}
+		var je *jsonrpc.Error
+		var se *SignInError
+		if errors.As(err, &je) || errors.As(err, &se) || cctx.Err() != nil {
+			return nil, err
+		}
+		g.evict(u) // a lost connection: the next call connects again
+		if attempt > 0 || !notHandled.Load() {
+			return nil, err
+		}
+		g.o.Logger.InfoContext(ctx, "an upstream MCP server did not know the session; the call is sent once more on a new session",
+			"target", t.Name)
+	}
 }

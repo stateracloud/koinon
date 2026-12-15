@@ -204,6 +204,15 @@
               "deprecated": false
             },
             {
+              "name": "SetAgentToolSurface",
+              "description": "SetAgentToolSurface sets the agent's MCP tool surface: \"full\" or \"progressive\" (ADR 0132,\namendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and\ncall_tool; it can still call a granted tool by its real name. Like the model it is a setting of\nthe agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,\nwith the old and the new value. Fails with InvalidArgument on another value and with\nFailedPrecondition on an archived agent. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.SetAgentToolSurfaceRequest",
+              "responseType": "koinon.agent.v1alpha1.SetAgentToolSurfaceResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "SetAgentTriggers",
               "description": "SetAgentTriggers proposes a new version with the given triggers (everything else carried over\nfrom the latest version). The triggers fire nothing until ActivateAgent activates that\nversion; an active agent keeps running its active version meanwhile. Audited. Admins and\nowners only.",
               "requestType": "koinon.agent.v1alpha1.SetAgentTriggersRequest",
@@ -611,8 +620,17 @@
               "description": "The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent\nfetch hosts (OrgSettingsService.GetForbidAgentFetchHosts)."
             },
             {
-              "name": "unrestricted_network",
+              "name": "tool_surface",
               "number": 35,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918):\n\"full\" (the default: tools/list gives every tool the agent may call) or \"progressive\" (tools/list\ngives only search_tools and call_tool)."
+            },
+            {
+              "name": "unrestricted_network",
+              "number": 36,
               "type": "bool",
               "label": "singular",
               "oneof": "",
@@ -2603,6 +2621,60 @@
               "name": "model",
               "number": 1,
               "type": "koinon.agent.v1alpha1.GetAgentModelResponse",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentToolSurfaceRequest",
+          "fullName": "koinon.agent.v1alpha1.SetAgentToolSurfaceRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "SetAgentToolSurfaceRequest sets the agent's MCP tool surface.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "tool_surface",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "\"full\" or \"progressive\"."
+            }
+          ]
+        },
+        {
+          "name": "SetAgentToolSurfaceResponse",
+          "fullName": "koinon.agent.v1alpha1.SetAgentToolSurfaceResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "SetAgentToolSurfaceResponse holds the agent as GetAgent would return it.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "agent",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.Agent",
               "label": "singular",
               "oneof": "",
               "deprecated": false,
@@ -12003,6 +12075,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "progressive",
+              "number": 3,
+              "type": "koinon.gateway.v1alpha1.AgentRef",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "progressive are the agents whose tool surface is progressive (#1920): their tools/list has only\nsearch_tools and call_tool. Every other agent has the full surface. A gateway that does not know the\nfield serves the full surface to every agent."
             }
           ]
         },
@@ -13599,10 +13680,46 @@
               "deprecated": false
             },
             {
+              "name": "DismissRevocationWarning",
+              "description": "DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at\nthe provider by hand. NOT_FOUND when the org has no such warning.",
+              "requestType": "koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "GetAgentServers",
               "description": "GetAgentServers returns the servers an agent may use.",
               "requestType": "koinon.mcpserver.v1alpha1.GetAgentServersRequest",
               "responseType": "koinon.mcpserver.v1alpha1.GetAgentServersResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "GetServerSinkCatalog",
+              "description": "GetServerSinkCatalog returns the sink catalog entry a server is linked to. NOT_FOUND when it is linked to\nnone.",
+              "requestType": "koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "GetSinkCatalog",
+              "description": "GetSinkCatalog returns the sink catalog built into this release (ADR 0092 amendment 2026-12-14): the\nreviewed declarations of the tools of known MCP servers. Each entry names a server, the tools a person\nreviewed with their reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to\nan entry with LinkServerSinkCatalog.",
+              "requestType": "koinon.mcpserver.v1alpha1.GetSinkCatalogRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.GetSinkCatalogResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "LinkServerSinkCatalog",
+              "description": "LinkServerSinkCatalog links a server to a sink catalog entry and applies the entry to the server's tools.\nEach tool that the entry names, with a tool hash (Tool.tool_hash) the entry reviewed, gets the entry's\ndeclaration, unless an admin declared the tool with SetToolSink: the admin's declaration wins. Such a tool\nalso gets the entry's suggested tier when no admin set its tier; that approves its current text. Every other\ntool keeps the default: external-high with the server's legs, and the ask tier. The entry applies again after\neach sync of the server's tools. A change of the server's URL removes the link. A link to another entry\nfirst puts back what the old entry set. An unknown entry, or an entry that requires a server URL for a\nserver at another URL, is INVALID_ARGUMENT. Audited as mcp_server.sink_catalog.link; a link to the entry the\nserver is linked to already applies it again and writes no event.",
+              "requestType": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -13639,6 +13756,15 @@
               "description": "ReviewAllTools reviews the waiting tools of one server in one step (#1216, ADR 0125). It approves the\ntext of each tool in the request at the hash the admin saw, without changing its tier, as\nAcknowledgeToolReview does. A tool whose text changed since (another hash) or that the server no\nlonger lists fails the call with ABORTED (HTTP 409), and nothing changes. It also deletes the rows of\ntools that no admin ever reviewed and that the server no longer lists: they are not served, and they\ncount toward the limit of unreviewed tools. Audited as mcp_tool.review for each tool and\nmcp_server.unreviewed_tools_removed once.",
               "requestType": "koinon.mcpserver.v1alpha1.ReviewAllToolsRequest",
               "responseType": "koinon.mcpserver.v1alpha1.ReviewAllToolsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "RevokeSignIn",
+              "description": "RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its\ntokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the\nauthorization server did not confirm the revocation, the answer holds a warning that names the provider, and\nListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in\nis deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of\nAIP-135 without allow_missing): a client that retries reads NOT_FOUND as \"the sign-in is gone\".",
+              "requestType": "koinon.mcpserver.v1alpha1.RevokeSignInRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.RevokeSignInResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -13693,6 +13819,15 @@
               "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server\nis refused when it is added.",
               "requestType": "koinon.mcpserver.v1alpha1.StartSignInRequest",
               "responseType": "koinon.mcpserver.v1alpha1.StartSignInResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "UnlinkServerSinkCatalog",
+              "description": "UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the\ndefault, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND\nwhen the server has no link. Audited as mcp_server.sink_catalog.unlink.",
+              "requestType": "koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -14066,7 +14201,17 @@
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
           "description": "",
           "deprecated": false,
-          "fields": []
+          "fields": [
+            {
+              "name": "revocation_warning",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warning is set when the server had a sign-in and its authorization server did not confirm the\nrevocation of its tokens (ADR 0096 A4.3). Koinon deleted its copy."
+            }
+          ]
         },
         {
           "name": "DiscoverOAuthClientRequest",
@@ -14141,6 +14286,41 @@
           ]
         },
         {
+          "name": "DismissRevocationWarningRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "warning_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DismissRevocationWarningResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
+        },
+        {
           "name": "GetAgentServersRequest",
           "fullName": "koinon.mcpserver.v1alpha1.GetAgentServersRequest",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -14179,6 +14359,141 @@
               "number": 1,
               "type": "koinon.mcpserver.v1alpha1.Allowance",
               "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetServerSinkCatalogRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.GetServerSinkCatalogRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetServerSinkCatalogResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.GetServerSinkCatalogResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "link",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.SinkCatalogLink",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetSinkCatalogRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.GetSinkCatalogRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetSinkCatalogResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.GetSinkCatalogResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "catalog",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.SinkCatalog",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "LinkServerSinkCatalogRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "entry",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "entry is the id of a sink catalog entry (GetSinkCatalog)."
+            }
+          ]
+        },
+        {
+          "name": "LinkServerSinkCatalogResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "link",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.SinkCatalogLink",
+              "label": "singular",
               "oneof": "",
               "deprecated": false,
               "description": ""
@@ -14290,6 +14605,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "revocation_warnings",
+              "number": 2,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warnings are the failed revocations that no admin dismissed yet, newest first."
             }
           ]
         },
@@ -14551,6 +14875,132 @@
               "oneof": "",
               "deprecated": false,
               "description": "removed is how many absent rows that no admin reviewed the call deleted."
+            }
+          ]
+        },
+        {
+          "name": "RevocationWarning",
+          "fullName": "koinon.mcpserver.v1alpha1.RevocationWarning",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "RevocationWarning is a sign-in that Koinon deleted while its authorization server did not confirm the revocation\nof its tokens (ADR 0096 A4.3). It names no token.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_name",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "server_name is the name of the server when the sign-in was removed; the server can be deleted since."
+            },
+            {
+              "name": "issuer",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "issuer_host",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "reason",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "reason is \"no_endpoint\", \"unreachable\", \"error_response\" or \"gateway_unavailable\"."
+            },
+            {
+              "name": "created_at",
+              "number": 7,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "text",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "text is the warning for the operator: Koinon deleted its copy, and the operator revokes Koinon's access at the\nprovider by hand."
+            }
+          ]
+        },
+        {
+          "name": "RevokeSignInRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.RevokeSignInRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "sign_in_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RevokeSignInResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.RevokeSignInResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "revocation_warning",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.RevocationWarning",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "revocation_warning is set when the authorization server did not confirm the revocation. Koinon deleted its\ncopy in every case."
             }
           ]
         },
@@ -15262,6 +15712,204 @@
               "oneof": "",
               "deprecated": false,
               "description": "renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access\ntoken ends."
+            },
+            {
+              "name": "signer_left",
+              "number": 11,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
+            }
+          ]
+        },
+        {
+          "name": "SinkCatalog",
+          "fullName": "koinon.mcpserver.v1alpha1.SinkCatalog",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SinkCatalog is the sink catalog built into this release.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "version",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "version identifies the catalog; it changes whenever an entry does."
+            },
+            {
+              "name": "entries",
+              "number": 2,
+              "type": "koinon.mcpserver.v1alpha1.SinkCatalogEntry",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SinkCatalogEntry",
+          "fullName": "koinon.mcpserver.v1alpha1.SinkCatalogEntry",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SinkCatalogEntry is one reviewed server of the sink catalog.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "id is what LinkServerSinkCatalog takes."
+            },
+            {
+              "name": "title",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "source",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "source is where the server's code is published."
+            },
+            {
+              "name": "releases",
+              "number": 4,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "releases are the server releases whose tool lists were recorded and reviewed."
+            },
+            {
+              "name": "required_urls",
+              "number": 5,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "required_urls, when not empty, are the only server URLs the entry applies to (exact match)."
+            },
+            {
+              "name": "tools",
+              "number": 6,
+              "type": "koinon.mcpserver.v1alpha1.SinkCatalogTool",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SinkCatalogLink",
+          "fullName": "koinon.mcpserver.v1alpha1.SinkCatalogLink",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SinkCatalogLink is a server's link to a sink catalog entry.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "entry",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "linked_by",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "linked_by is who linked the server, as the audit log names them."
+            },
+            {
+              "name": "linked_at",
+              "number": 4,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "catalog_version",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "catalog_version is the version of the sink catalog built into this release."
+            }
+          ]
+        },
+        {
+          "name": "SinkCatalogTool",
+          "fullName": "koinon.mcpserver.v1alpha1.SinkCatalogTool",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SinkCatalogTool is one reviewed tool of a sink catalog entry.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "name",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "hashes",
+              "number": 2,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "hashes are the reviewed tool hashes (Tool.tool_hash)."
+            },
+            {
+              "name": "sink",
+              "number": 3,
+              "type": "koinon.mcpserver.v1alpha1.ToolSink",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "tier",
+              "number": 4,
+              "type": "koinon.mcpserver.v1alpha1.Tier",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "tier is the suggested tier: TIER_ASK or TIER_AUTO."
             }
           ]
         },
@@ -15523,6 +16171,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "approved_hash is the hash of the text an admin approved. Empty while no admin approved one. When\ntool_hash differs, the text is pending: the gateway does not serve it until an admin approves it."
+            },
+            {
+              "name": "sink_source",
+              "number": 22,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "sink_source says who set sink: \"admin\" for a declaration made with SetToolSink, \"catalog\" for a linked sink\ncatalog entry. Empty for the default."
             }
           ]
         },
@@ -15606,6 +16263,41 @@
               "description": ""
             }
           ]
+        },
+        {
+          "name": "UnlinkServerSinkCatalogRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "UnlinkServerSinkCatalogResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
         },
         {
           "name": "UpdateServerRequest",

@@ -491,3 +491,8 @@ export function buildAllowlist(servers: readonly Server[], state: Record<string,
     return [{ serverId: s.id, tools: st.limited ? [...st.tools].sort() : [] }]
   })
 }
+
+/** entryFits says whether a sink catalog entry can be linked to a server at url: an entry with required URLs applies only at one of them (#1930). */
+export function entryFits(e: { requiredUrls: string[] }, url: string): boolean {
+  return e.requiredUrls.length === 0 || e.requiredUrls.includes(url)
+}
