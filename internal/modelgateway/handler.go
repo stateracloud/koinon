@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
 	"github.com/stateracloud/koinon/internal/tracing/semconv"
@@ -46,20 +47,29 @@ func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
 
-func (g *Gateway) refuse(w http.ResponseWriter, status int, text string) {
-	g.o.Metrics.request(resRefused)
+// refuse answers a request that the gateway refuses itself, before a provider is chosen: it counts the reason
+// and writes the rate-limited Info line with the agent ("" before the key is known).
+func (g *Gateway) refuse(w http.ResponseWriter, status int, text, reason, agent string) {
+	g.refused(reason, agent)
 	w.Header().Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
 	http.Error(w, text, status)
 }
 
-// refuseActor answers an actor JWT that is not accepted. A 503 (no issuer keys) is not final.
+func (g *Gateway) refused(reason, agent string, attrs ...any) {
+	g.o.Metrics.request(resRefused, ptypeNone)
+	g.o.Metrics.refusal(reason)
+	g.refl.write(reason, agent, attrs...)
+}
+
+// refuseActor answers an actor JWT that is not accepted. A 503 (no issuer keys) is not final. The line names the
+// check that refused it (gateway.ActorRefusal.Reason, a fixed set).
 func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 	if r.Final {
-		g.refuse(w, r.Status, r.Text)
-		return
+		w.Header().Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+	} else {
+		w.Header().Set("Retry-After", "5")
 	}
-	g.o.Metrics.request(resRefused)
-	w.Header().Set("Retry-After", "5")
+	g.refused(refActorToken, "", "actor_reason", r.Reason, "status", r.Status)
 	http.Error(w, r.Text, r.Status)
 }
 
@@ -68,8 +78,8 @@ func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 // until the window ends, which a consumer with a cap reads as final; a limit without a window sends
 // none (only a new limit resets it). A refusal that is not final (only this copy's share is spent,
 // #1778) has no marker and waits the ledger's push interval, so the caller retries after the next push.
-func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, wait time.Duration, final bool) {
-	g.o.Metrics.request(resBudget)
+func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, ptype string, wait time.Duration, final bool) {
+	g.o.Metrics.request(resBudget, ptype)
 	// The type and code are the same for both refusals; the marker and the wait tell them apart, and the
 	// message says which one it is (a harness that reports no status still reads "rate limit" as a retryable
 	// throttle).
@@ -85,8 +95,8 @@ func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format,
 // refuseUnavailable answers a call to a provider entry whose breaker is open: 503 provider_unavailable, with
 // Retry-After the time until the breaker lets a probe through. It carries no do-not-retry marker: a retry after
 // the wait is useful (ADR 0097, amendment of 2026-12-13). The provider is not called.
-func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, wait time.Duration) {
-	g.o.Metrics.request(resUnavailable)
+func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, ptype string, wait time.Duration) {
+	g.o.Metrics.request(resUnavailable, ptype)
 	writeError(w, format, http.StatusServiceUnavailable, max(wait, time.Second), gateway.ProviderUnavailableType,
 		gateway.ProviderUnavailableText)
 }
@@ -94,7 +104,7 @@ func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Fo
 // refuseBusy answers a call over a cap of the copy (#1836): 503 gateway_busy with Retry-After, in the error shape of
 // the format. It carries no do-not-retry marker: a retry after the wait is useful. The provider is not called.
 func (g *Gateway) refuseBusy(w http.ResponseWriter, format modelformat.Format, full string) {
-	g.o.Metrics.request(resBusy)
+	g.o.Metrics.request(resBusy, ptypeNone)
 	g.o.Metrics.refusedBusy(full)
 	text := busyCallsText
 	if full == capBytes {
@@ -141,6 +151,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	arrival := time.Now()
 	arrived := g.o.Now()
 	if g.draining() {
+		g.refused(refDraining, "")
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "draining", http.StatusServiceUnavailable)
 		return
@@ -148,12 +159,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
 	if strings.Contains(r.URL.String(), gateway.KeyPrefix) || strings.Contains(query, gateway.KeyPrefix) ||
 		strings.Contains(r.URL.Path, gateway.KeyPrefix) || keyInOtherHeader(r.Header) {
-		g.refuse(w, http.StatusForbidden, "refused: a gateway key belongs in the Authorization header only")
+		g.refuse(w, http.StatusForbidden, "refused: a gateway key belongs in the Authorization header only", refKeyElsewhere, "")
 		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		g.refuse(w, http.StatusUnauthorized, "refused: no gateway key")
+		g.refuse(w, http.StatusUnauthorized, "refused: no gateway key", refNoKey, "")
 		return
 	}
 	token = strings.TrimSpace(token)
@@ -164,7 +175,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		// JWT never goes upstream: upstreamHeaders forwards no Authorization of the client.
 		agent, run, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 		if refusal != nil {
-			g.o.Logger.Info("refused a model request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 			g.refuseActor(w, refusal)
 			return
 		}
@@ -172,7 +182,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		// when its run ends is charged to that run (ADR 0073 decision 7).
 		var which string
 		if key, which, ok = snap.actorKey(agent, run); !ok {
-			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key")
+			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key", refNoAgentKey, agent.String())
 			return
 		}
 		g.o.Metrics.actorKey(which)
@@ -185,17 +195,18 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 				"agent", agent.String(), "run", run)
 		}
 	} else if key, ok = snap.authenticate(token); !ok {
-		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
+		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key", refUnknownKey, "")
 		return
 	}
+	who := key.Agent.String()
 	format, ok := gateway.FormatOfPath(r.URL.Path)
 	if !ok {
-		g.refuse(w, http.StatusNotFound, "refused: no such route")
+		g.refuse(w, http.StatusNotFound, "refused: no such route", refNoRoute, who)
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		g.refuse(w, http.StatusMethodNotAllowed, "refused: POST only")
+		g.refuse(w, http.StatusMethodNotAllowed, "refused: POST only", refMethod, who)
 		return
 	}
 	// The caps of the copy (#1836): a slot for the call, then its request body in the byte budget. A call over a cap
@@ -208,7 +219,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	defer m.close()
 	if r.ContentLength > maxRequestBody {
-		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable")
+		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable", refTooLarge, who)
 		return
 	}
 	// The whole body read has a deadline (#1836): a body that is not read whole in time gives back its slot and its
@@ -223,31 +234,31 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, os.ErrDeadlineExceeded) {
 		// Not final: the same call with a body that arrives in time is served. So no do-not-retry marker.
-		g.o.Metrics.request(resRefused)
+		g.refused(refBodyTimeout, who)
 		w.Header().Set("Connection", "close")
 		http.Error(w, "refused: the request body was not read whole in time", http.StatusRequestTimeout)
 		return
 	}
 	if err != nil {
-		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable")
+		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable", refTooLarge, who)
 		return
 	}
 	// The body is read once: the members below and the upstream body are parts of it, not copies (#1836).
 	if !json.Valid(body) {
-		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object")
+		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object", refNotJSON, who)
 		return
 	}
 	members, ok, over := topMembers(body)
 	switch over {
 	case overMembers:
-		g.refuse(w, http.StatusBadRequest, "refused: the body has more than "+strconv.Itoa(MaxTopMembers)+" top-level members")
+		g.refuse(w, http.StatusBadRequest, "refused: the body has more than "+strconv.Itoa(MaxTopMembers)+" top-level members", refTooLarge, who)
 		return
 	case overKeyBytes:
-		g.refuse(w, http.StatusBadRequest, "refused: the body has a member key longer than "+strconv.Itoa(MaxKeyBytes)+" bytes")
+		g.refuse(w, http.StatusBadRequest, "refused: the body has a member key longer than "+strconv.Itoa(MaxKeyBytes)+" bytes", refTooLarge, who)
 		return
 	}
 	if !ok {
-		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object")
+		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object", refNotJSON, who)
 		return
 	}
 	fields := make(map[string]json.RawMessage, len(members))
@@ -259,13 +270,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	rt, ok := snap.resolve(key.Agent, model)
 	// No translation (ADR 0069): a model is served on the route of its own format only.
 	if !ok || rt.m.Format != format {
-		g.refuse(w, http.StatusNotFound, "refused: model_not_found")
+		g.refuse(w, http.StatusNotFound, "refused: model_not_found", refModelNotFound, who)
 		return
 	}
 	// The budget stop. It runs after the key and the model are known, so a key that is not loaded
 	// yet is an unknown key (401), never a budget refusal.
+	ptype := providerType(rt.p.Type)
 	if refused, wait, final := g.overBudget(key.Agent); refused {
-		g.refuseBudget(w, format, wait, final)
+		g.refuseBudget(w, format, ptype, wait, final)
 		return
 	}
 	rendering, _ := gateway.RenderingOf(rt.m)
@@ -274,13 +286,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	for k := range fields {
 		for _, f := range rendering.Reject {
 			if strings.EqualFold(k, f) {
-				g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed")
+				g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed", refField, who)
 				return
 			}
 		}
 	}
 	if text := requestRuleRefusal(fields, rendering); text != "" {
-		g.refuse(w, http.StatusForbidden, text)
+		g.refuse(w, http.StatusForbidden, text, refRequestRule, who)
 		return
 	}
 	var stream bool
@@ -290,20 +302,20 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	out, err := rewriteBody(members, rendering, rt, stream)
 	switch {
 	case errors.Is(err, errTooManyTools):
-		g.refuse(w, http.StatusForbidden, refusedTooManyItems)
+		g.refuse(w, http.StatusForbidden, refusedTooManyItems, refRequestRule, who)
 		return
 	case errors.Is(err, errToolTooManyMembers), errors.Is(err, errToolLongKey):
-		g.refuse(w, http.StatusBadRequest, err.Error())
+		g.refuse(w, http.StatusBadRequest, err.Error(), refField, who)
 		return
 	case err != nil:
-		g.refuse(w, http.StatusBadRequest, "refused: the body cannot be rewritten")
+		g.refuse(w, http.StatusBadRequest, "refused: the body cannot be rewritten", refRewrite, who)
 		return
 	}
 	secret, err := g.providerKey(rt.p)
 	if err != nil {
 		// Fail closed: the request is not sent without the provider's key. A gateway fault, not a refusal.
-		g.o.Logger.Error("provider key unreadable", "provider", rt.p.Name)
-		g.o.Metrics.request(resUpstream)
+		g.o.Logger.Error("provider key unreadable", "result", resGateway, "provider", rt.p.Name, "provider_type", ptype)
+		g.o.Metrics.request(resGateway, ptype)
 		http.Error(w, "provider key unavailable", http.StatusBadGateway)
 		return
 	}
@@ -318,14 +330,14 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// the half-open probe.
 	tk, wait := g.brk.admit(rt.p)
 	if wait > 0 {
-		g.refuseUnavailable(w, format, wait)
+		g.refuseUnavailable(w, format, ptype, wait)
 		return
 	}
 	// A path that reached no outcome below (a redirect, a call the proxy never sent) counts nothing.
 	defer tk.done(outcomeNone)
 	c := &call{
 		g: g, arrived: arrived, sent: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk, meter: m,
-		ptype: providerType(rt.p.Type),
+		provider: rt.p.Name, ptype: ptype, attempt: attemptOf(r.Header),
 		rec: gateway.UsageRecord{
 			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
@@ -346,7 +358,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	rp := &httputil.ReverseProxy{
 		Transport:     g.o.HTTPClient.Transport,
 		FlushInterval: -1,
-		ErrorLog:      slog.NewLogLogger(g.o.Logger.Handler(), slog.LevelDebug),
+		// The proxy's own lines carry the error text, which can name a host or a path: they stay at Debug.
+		// transportError writes the line of the failure with its kind (issue #1840).
+		ErrorLog: slog.NewLogLogger(g.o.Logger.Handler(), slog.LevelDebug),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			c.sent = g.o.Now()
 			pr.Out.URL, pr.Out.Host = target, target.Host
@@ -622,8 +636,60 @@ type call struct {
 	breaker *ticket
 	// meter holds the call's slot and its bytes in the caps of the copy (#1836). The answer reserves its buffer here.
 	meter *meter
-	// ptype is the label value of the provider entry's type, for the latency histograms (#1839).
-	ptype string
+	// provider, ptype and attempt name the call in the line of a failure: the provider entry, its type label
+	// and the client's try (attemptOf; 0 when the client did not say).
+	provider string
+	ptype    string
+	attempt  int
+	// status and kind are the cause of a failure for its line: the provider's status, or the kind of the
+	// transport error.
+	status int
+	kind   failkind.Kind
+}
+
+// retryCountHeader is the retry count that the OpenAI and Anthropic SDKs send: 0 on the first try.
+const retryCountHeader = "X-Stainless-Retry-Count"
+
+// attemptOf is the client's try of this request, from 1, or 0 when the client did not send a count. The header
+// is only read here: it is not on the forward list.
+func attemptOf(h http.Header) int {
+	n, err := strconv.Atoi(h.Get(retryCountHeader))
+	if err != nil || n < 0 || n > 1000 {
+		return 0
+	}
+	return n + 1
+}
+
+// failed reports whether a result is a failure of the provider or of the connection to it.
+func failed(result string) bool {
+	switch result {
+	case resProvider429, resProvider4xx, resProvider5xx, resRedirect, resConnect, resUpstream:
+		return true
+	}
+	return false
+}
+
+// statusResult is the result of an answer with an error status.
+func statusResult(status int) string {
+	switch {
+	case status == http.StatusTooManyRequests:
+		return resProvider429
+	case status >= 400 && status < 500:
+		return resProvider4xx
+	case status >= 300 && status < 400:
+		return resRedirect
+	}
+	return resProvider5xx // 5xx, and a status below 200 that a provider should never send
+}
+
+// transportResult is the result of a call that got no answer head: connect_error when the gateway could not
+// reach the provider, else upstream_error.
+func transportResult(k failkind.Kind) string {
+	switch k {
+	case failkind.Connect, failkind.DNS, failkind.TLS, failkind.Policy:
+		return resConnect
+	}
+	return resUpstream
 }
 
 // overBudget reports whether the agent has reached the limit in force (or this copy's share of it),
@@ -691,7 +757,10 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 		if edit != nil {
 			edit(&c.rec)
 		}
-		c.g.o.Metrics.request(result)
+		c.g.o.Metrics.request(result, c.ptype)
+		if failed(result) {
+			c.logFailure(result)
+		}
 		end := c.g.o.Now()
 		c.rec.Duration = end.Sub(c.arrived)
 		if !c.firstByte.IsZero() {
@@ -772,6 +841,21 @@ func (c *call) endAttributes(result string) []attribute.KeyValue {
 	return a
 }
 
+// logFailure writes the one line of a failed call: the result, the provider entry and its type, the cause (the
+// status or the kind of the transport error) and the client's try. Never the error text, a header or a key.
+func (c *call) logFailure(result string) {
+	args := []any{"result", result, "provider", c.provider, "provider_type", c.ptype}
+	if c.status != 0 {
+		args = append(args, "status", c.status)
+	} else {
+		args = append(args, "error_kind", string(c.kind))
+	}
+	if c.attempt > 0 {
+		args = append(args, "attempt", c.attempt)
+	}
+	c.g.o.Logger.Warn("model request failed", args...)
+}
+
 // response runs on the upstream's answer, before its headers go to the client.
 func (c *call) response(resp *http.Response, rt route, format modelformat.Format, secret string) error {
 	switch {
@@ -786,6 +870,7 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// A redirect is never followed: it could lead the provider key to another host.
+		c.status = resp.StatusCode
 		_ = resp.Body.Close()
 		return errRedirect
 	}
@@ -798,7 +883,8 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 	resp.Header.Del("Set-Cookie")
 	if resp.StatusCode >= 400 || resp.StatusCode < 200 {
 		// An error body carries no usage. It still passes through, and the record keeps the status.
-		c.emit(resUpstream, nil)
+		c.status = resp.StatusCode
+		c.emit(statusResult(resp.StatusCode), nil)
 		return nil
 	}
 	// The upstream's content type decides the framing of the answer, and so the shape of the error at the bound:
@@ -926,13 +1012,21 @@ func (c *call) transportError(w http.ResponseWriter, req *http.Request, err erro
 	canceled := req.Context().Err() != nil
 	var op *net.OpError
 	dial := errors.As(err, &op) && op.Op == "dial"
+	result := resCanceled
+	switch {
+	case errors.Is(err, errRedirect):
+		result = resRedirect // c.status holds the redirect's status
+	case !canceled:
+		c.kind = failkind.Of(err)
+		result = transportResult(c.kind)
+	}
 	// The proxy calls this only before it writes a response head. Without a cancel of the client or a redirect,
 	// the provider gave no head: the connect, the TLS handshake or the wait for the head failed (a reset, an
 	// EOF, an HTTP/2 stream reset). That is a failure of the provider for its breaker.
 	if !canceled && !errors.Is(err, errRedirect) {
 		c.breaker.done(outcomeFailure)
 	}
-	c.emit(map[bool]string{true: resCanceled, false: resUpstream}[canceled], func(r *gateway.UsageRecord) {
+	c.emit(result, func(r *gateway.UsageRecord) {
 		r.Status = http.StatusBadGateway
 		r.Upstream = !dial && !errors.Is(err, errRedirect)
 		r.Error = failUpstream

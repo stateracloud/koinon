@@ -39,6 +39,7 @@ func (w *Writer) Record(ctx context.Context, r mcpgateway.AuditRow) error {
 		Outcome: string(r.Outcome), Verdict: truncate(r.Verdict, 1024), CredentialKind: r.CredKind, RecipientKeyID: r.RecipientKeyID,
 		DurationMs: int32(min(r.Duration.Milliseconds(), 1<<31-1)), //nolint:gosec // bounded above
 		Matches:    matches(r.Matches),
+		ErrorKind:  string(r.ErrorKind),
 	})
 }
 

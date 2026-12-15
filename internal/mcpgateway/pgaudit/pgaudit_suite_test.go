@@ -17,6 +17,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway/pgaudit"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -77,7 +78,7 @@ var _ = Describe("the Postgres audit writer", func() {
 			Expect(rows.Scan(&c)).To(Succeed())
 			cols = append(cols, c)
 		}
-		Expect(cols).To(ConsistOf("id", "created_at", "org_slug", "agent", "target", "tool", "outcome", "verdict", "credential_kind", "duration_ms", "recipient_key_id", "matches"),
+		Expect(cols).To(ConsistOf("id", "created_at", "org_slug", "agent", "target", "tool", "outcome", "verdict", "credential_kind", "duration_ms", "recipient_key_id", "matches", "error_kind"),
 			"the log has no column for an argument, a result or a token")
 	})
 
@@ -100,6 +101,34 @@ var _ = Describe("the Postgres audit writer", func() {
 		var got string
 		Expect(admin.QueryRow(ctx, `SELECT outcome FROM mcp_call_log WHERE tool = 'send_task'`).Scan(&got)).To(Succeed())
 		Expect(got).To(Equal("card_changed"))
+	})
+
+	// issue #1840: an upstream failure records its kind, from a fixed set; every other row has none.
+	It("records the kind of an upstream failure and refuses a kind outside the set", func(ctx SpecContext) {
+		w := pgaudit.New(restricted)
+		row := mcpgateway.AuditRow{
+			Agent: gateway.AgentRef{Org: "acme", Name: "reader"}, Target: "docs", Tool: "failing_search",
+			Outcome: mcpgateway.OutcomeUpstreamError, ErrorKind: failkind.HTTP5xx, CredKind: "none",
+		}
+		Expect(w.Record(ctx, row)).To(Succeed())
+		ok := mcpgateway.AuditRow{Agent: row.Agent, Target: "docs", Tool: "good_search", Outcome: mcpgateway.OutcomeOK, CredKind: "none"}
+		Expect(w.Record(ctx, ok)).To(Succeed())
+		got := map[string]string{}
+		rows, err := admin.Query(ctx, `SELECT tool, error_kind FROM mcp_call_log WHERE tool IN ('failing_search', 'good_search')`)
+		Expect(err).NotTo(HaveOccurred())
+		defer rows.Close()
+		for rows.Next() {
+			var tool, kind string
+			Expect(rows.Scan(&tool, &kind)).To(Succeed())
+			got[tool] = kind
+		}
+		Expect(got).To(Equal(map[string]string{"failing_search": "http_5xx", "good_search": ""}))
+		for _, k := range failkind.Kinds() {
+			row.ErrorKind = k
+			Expect(w.Record(ctx, row)).To(Succeed(), "kind %s", k)
+		}
+		row.ErrorKind = "connection refused by 10.0.0.1"
+		Expect(w.Record(ctx, row)).NotTo(Succeed(), "the column holds a kind, never the text of an error")
 	})
 
 	It("records a call that a full cap on calls in flight refused", func(ctx SpecContext) {

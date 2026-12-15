@@ -3,11 +3,13 @@
 package mcpgateway
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"sync/atomic"
 )
 
 // DefaultMaxResponseBytes is the most one upstream MCP reply may carry when Options.MaxResponseBytes is
@@ -30,10 +32,34 @@ type limitTransport struct {
 	onLimit func()
 }
 
+// overMark records, for one call, that a reply went over the limit. The SDK reads the body of a reply and
+// formats a read error as text, so the call finds the cause here (issue #1840), through the context of the
+// call, which the SDK gives to the request of its message.
+type overMark struct{ over atomic.Bool }
+
+type overMarkKey struct{}
+
+// withOverMark returns ctx with a new mark, and the mark.
+func withOverMark(ctx context.Context) (context.Context, *overMark) {
+	m := &overMark{}
+	return context.WithValue(ctx, overMarkKey{}, m), m
+}
+
+// markOver sets the mark of the call of req, if it has one.
+func markOver(req *http.Request) {
+	if m, ok := req.Context().Value(overMarkKey{}).(*overMark); ok {
+		m.over.Store(true)
+	}
+}
+
 func (t *limitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || resp.Body == nil || t.max <= 0 {
 		return resp, err
+	}
+	over := func() {
+		markOver(req)
+		t.over()
 	}
 	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if mt == "text/event-stream" {
@@ -41,10 +67,10 @@ func (t *limitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if resp.ContentLength > t.max {
 		_ = resp.Body.Close()
-		t.over()
+		over()
 		return nil, fmt.Errorf("%w (%d bytes, limit %d)", ErrResponseTooLarge, resp.ContentLength, t.max)
 	}
-	resp.Body = &limitedBody{rc: resp.Body, left: t.max, over: t.over, max: t.max}
+	resp.Body = &limitedBody{rc: resp.Body, left: t.max, over: over, max: t.max}
 	return resp, nil
 }
 
