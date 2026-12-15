@@ -205,6 +205,11 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.SetAgentKeepWarm(ctx, &agentv1alpha1.SetAgentKeepWarmRequest{OrgId: org, AgentId: f.agent.GetId(), KeepWarm: false})
 		},
 	},
+	agentv1alpha1connect.AgentServiceSetAgentToolSurfaceProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.SetAgentToolSurface(ctx, &agentv1alpha1.SetAgentToolSurfaceRequest{OrgId: org, AgentId: f.agent.GetId(), ToolSurface: "progressive"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceGetAgentEnvironmentProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.GetAgentEnvironment(ctx, &agentv1alpha1.GetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId()})
@@ -1448,6 +1453,7 @@ func snapshot(ctx context.Context, e *env, f orgFixture) []int {
 		count(ctx, e, `SELECT count(*) FROM github_user_links WHERE org_id = $1`, org),
 		count(ctx, e, `SELECT count(*) FROM github_link_flows WHERE org_id = $1`, org),
 		count(ctx, e, `SELECT count(*) FROM github_app_setups WHERE org_id = $1 AND app_id IS NOT NULL`, org),
+		count(ctx, e, `SELECT count(*) FROM agents WHERE org_id = $1 AND tool_surface = 'full'`, org),
 	}
 }
 

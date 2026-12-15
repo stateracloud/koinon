@@ -1829,6 +1829,7 @@ type Agent struct {
 	ReportsToUserID      pgtype.UUID
 	ArchiveForcedAt      pgtype.Timestamptz
 	EnvironmentLevel     string
+	ToolSurface          string
 }
 
 type AgentBudget struct {
@@ -2476,6 +2477,7 @@ type McpCallLog struct {
 	CredentialKind string
 	DurationMs     int32
 	RecipientKeyID string
+	Matches        pgtype.Int4
 }
 
 type McpOauthClient struct {

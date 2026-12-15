@@ -322,6 +322,8 @@ var _ = Describe("secret material", func() {
 		"Providers[].Models[].Thinking.On", "Providers[].Models[].Thinking.Thinks", "Providers[].Models[].Thinking.UsageSplit",
 		"Providers[].Name", "Providers[].Org", "Providers[].Type",
 		"Tools{}[].All", "Tools{}[].Target", "Tools{}[].Tools[]", "Tools{}~Name", "Tools{}~Org",
+		// The agents with a progressive tool surface (#1920), reviewed 2026-12-14: an org and an agent name.
+		"Progressive{}", "Progressive{}~Name", "Progressive{}~Org",
 		// The org egress routes (#1086 part B), reviewed 2026-11-24. Credential is the name of the
 		// credential the gateway attaches (#1086 part C resolves it), never its value.
 		"EgressRoutes[].Agent", "EgressRoutes[].AnyQuery", "EgressRoutes[].Block", "EgressRoutes[].Class", "EgressRoutes[].Credential",

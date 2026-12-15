@@ -909,7 +909,10 @@ The OpenCode harness image gets its apt packages at exact versions from one `sna
 its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base/Dockerfile`, #1578; see
 [docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
-it starts the `harness-base` workflow, see below) keeps them current with `hack/ubuntu-snapshot-bump.sh`:
+it starts the `harness-base` workflow, see below) keeps them current with `go tool snapshotbump`
+(`hack/cmd/snapshotbump`, the Go form of `hack/ubuntu-snapshot-bump.sh`, #1697; the bash form stays until #1698, and
+`hack/ubuntu-snapshot-bump_test.sh` runs every case against both forms and fails when they differ; the Go form needs
+`gpgv` and `xz` on the PATH, no `dpkg`, `jq` or `sha256sum`):
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
   ID, so ADR 0079's 3 days hold by construction; the script refuses an explicit younger ID, and
@@ -942,7 +945,7 @@ it starts the `harness-base` workflow, see below) keeps them current with `hack/
   of the old snapshot-only pull request. Until it lands, the weekly run cannot propose a bump (its `resolve` job reads
   the snapshot from `harnesses/opencode/Dockerfile`, which no longer has it), and the only path to a new signed base
   is a manual dispatch: `gh workflow run harness-base.yml --ref main -f snapshot=<ID>`. `harness-base` has three jobs:
-  `prepare` (read-only token) runs `hack/ubuntu-snapshot-bump.sh --write --snapshot ID` on its runner and keeps the
+  `prepare` (read-only token) runs `go tool snapshotbump --write --snapshot ID` on its runner and keeps the
   patch and the report; `publish` (`packages: write`, `id-token: write`) applies the patch, builds both targets from
   `main`, signs each digest and verifies the signature; `pin` (`contents: write`, `pull-requests: write`) applies the
   same patch, runs `hack/harness-apt-base.sh pin` and `check --strict`, commits as `github-actions[bot]` with a
