@@ -173,8 +173,7 @@ spec:
           imagePullPolicy: Always
           args: ["-addr", ":8080", "-owner", "koinon-demo", "-repos", "hello",
                  "-read-token", "koinon_test_not-a-real-gitea-read-token",
-                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key",
-                 "-oauth-base", "https://fakemcp.koinon-e2e-fakes.svc:8080"]
+                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key"]
           # The fake keeps its repositories as bare git repositories under TMPDIR.
           env:
             - {name: TMPDIR, value: /tmp}
@@ -236,8 +235,7 @@ spec:
           image: localhost:5001/koinon-fakepublic:e2e
           imagePullPolicy: Always
           args: ["-addr", ":8443", "-host", "public.koinon-e2e.example",
-                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key",
-                 "-oauth-base", "https://fakemcp.koinon-e2e-fakes.svc:8080"]
+                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key"]
           volumeMounts:
             - {name: tls, mountPath: /tls, readOnly: true}
           ports:

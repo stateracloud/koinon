@@ -4,15 +4,18 @@ package services
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/store"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 )
 
@@ -201,24 +204,16 @@ func (s *Server) DeleteServer(ctx context.Context, req *mcpserverv1alpha1.Delete
 	}
 	res := &mcpserverv1alpha1.DeleteServerResponse{}
 	// One request ID for the audit events of the revocation and of the delete.
-	rctx := requestCtx(ctx)
-	// A deleted server revokes its sign-in at the provider first (ADR 0096 A4.1): the delete of the server would
-	// remove the sign-in row with it, and its tokens with no revocation.
-	if s.signIns != nil {
-		// A refused delete must not cost the server its sign-in: check first.
-		if err := s.mcp.CheckDelete(rctx, c.org, req.GetServerId()); err != nil {
-			return nil, s.mcpError(err)
-		}
-		r, ok, err := s.signIns.RevokeServer(rctx, c.org, c.auditActor(), req.GetServerId())
-		if err != nil {
-			return nil, s.signInError(err)
-		}
-		if ok && r.Warning != nil {
-			res.RevocationWarning = revocationWarningProto(*r.Warning)
-		}
-	}
-	if err := s.mcp.Delete(rctx, c.org, c.auditActor(), req.GetServerId()); err != nil {
+	w, err := s.DeleteMCPServer(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId())
+	var se signInStepError
+	switch {
+	case errors.As(err, &se):
+		return nil, s.signInError(se.err)
+	case err != nil:
 		return nil, s.mcpError(err)
+	}
+	if w != nil {
+		res.RevocationWarning = revocationWarningProto(*w)
 	}
 	return res, nil
 }
@@ -372,4 +367,34 @@ func (s *Server) SetAgentServers(ctx context.Context, req *mcpserverv1alpha1.Set
 		return nil, s.mcpError(err)
 	}
 	return &mcpserverv1alpha1.SetAgentServersResponse{Servers: allowanceProto(list)}, nil
+}
+
+// signInStepError is a failed revocation step of DeleteMCPServer, for the error mapping of the caller.
+type signInStepError struct{ err error }
+
+func (e signInStepError) Error() string { return e.err.Error() }
+func (e signInStepError) Unwrap() error { return e.err }
+
+// DeleteMCPServer deletes an org's MCP server, and revokes its sign-in at the provider first (ADR 0096 A4.1): the
+// delete of the server would remove the sign-in row with it, and its tokens with no revocation. A refused delete
+// does not cost the server its sign-in: the delete is checked first. It returns the warning of a revocation that the
+// provider did not confirm. McpServerService and the REST API (adminapi.ServerDeleter) both call it (issue #1805).
+func (s *Server) DeleteMCPServer(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) (*mcpsignin.RevocationWarning, error) {
+	var warning *mcpsignin.RevocationWarning
+	if s.signIns != nil {
+		if err := s.mcp.CheckDelete(ctx, org, id); err != nil {
+			return nil, err
+		}
+		r, ok, err := s.signIns.RevokeServer(ctx, org, actor, id)
+		if err != nil {
+			return nil, signInStepError{err}
+		}
+		if ok {
+			warning = r.Warning
+		}
+	}
+	if err := s.mcp.Delete(ctx, org, actor, id); err != nil {
+		return nil, err
+	}
+	return warning, nil
 }

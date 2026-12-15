@@ -135,7 +135,7 @@ const sinkCatalog = create(SinkCatalogSchema, {
   ],
 })
 
-function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean; failStart?: string } = {}) {
+function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean; failStart?: string; holdSignIns?: boolean } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -274,6 +274,8 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
       },
       getAgentServers: () => ({ servers: opts.allowed ?? [] }),
       listSignIns: () => {
+        // holdSignIns: a list that does not load, as a slow or failed read.
+        if (opts.holdSignIns) return new Promise<never>(() => {})
         // A refetch that does not end: the page keeps the list it had before the revoke.
         if (opts.holdListAfterRevoke && calls.revokes.length > 0) return new Promise<never>(() => {})
         return { signIns, revocationWarnings: warnings }
@@ -421,6 +423,14 @@ describe('Servers page', () => {
     expect(row('docs').queryByText('Needs sign-in')).not.toBeInTheDocument()
   })
 
+  it('shows no server as needing a sign-in while the sign-ins are not loaded', async () => {
+    const files = create(ServerSchema, { id: 's-files', name: 'files', url: 'https://files.example.com/mcp', source: 'ui', health: Health.HEALTHY, signInRequired: true })
+    setup({ path: '/mcp-servers', extraServers: [files], holdSignIns: true })
+    const table = await screen.findByRole('table', { name: 'MCP servers' })
+    expect(within(table).getByRole('link', { name: 'files' })).toBeInTheDocument()
+    expect(within(table).queryByText('Needs sign-in')).not.toBeInTheDocument()
+  })
+
   it('starts a sign-in and names the authorization server before the browser leaves (ADR 0096 A2, issue #1805)', async () => {
     const files = create(ServerSchema, { id: 's-files', name: 'files', url: 'https://files.example.com/mcp', source: 'ui', health: Health.UNKNOWN, signInRequired: true })
     const calls = setup({ path: '/mcp-servers/s-files', extraServers: [files] })
@@ -429,10 +439,9 @@ describe('Servers page', () => {
     await userEvent.click(within(section).getByRole('button', { name: 'Sign in to files' }))
     await waitFor(() => expect(calls.starts).toEqual([expect.objectContaining({ orgId: 'org-1', serverId: 's-files' })]))
     expect(await within(section).findByText('You are signing in at auth.example.com.')).toBeInTheDocument()
-    expect(within(section).getByRole('link', { name: 'Continue to auth.example.com' })).toHaveAttribute(
-      'href',
-      'https://auth.example.com/authorize?state=koinon_test_not-a-real-state',
-    )
+    const link = within(section).getByRole('link', { name: 'Continue to auth.example.com' })
+    expect(link).toHaveAttribute('href', 'https://auth.example.com/authorize?state=koinon_test_not-a-real-state')
+    expect(link).toHaveFocus()
   })
 
   it('offers to sign in again when the sign-in of a server cannot be used, and says why a start was refused', async () => {

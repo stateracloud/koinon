@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 )
@@ -208,7 +210,16 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req DeleteMcpServerRequest
 		return DeleteMcpServerdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
 	p, actor := s.actor(ctx)
-	if err := s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId)); err != nil {
+	// The shared delete revokes the sign-in of the server first (ADR 0096 A4.1). A warning of a revocation that
+	// the provider did not confirm is kept, and ListSignIns gives it.
+	del := func() error { return s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId)) }
+	if s.deleter != nil {
+		del = func() error {
+			_, err := s.deleter.DeleteMCPServer(ctx, p.Org, actor, uid(req.ServerId))
+			return err
+		}
+	}
+	if err := del(); err != nil {
 		st, e := s.problem(err)
 		return DeleteMcpServerdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
@@ -449,4 +460,16 @@ func (s *Server) SetMcpServerDataClass(ctx context.Context, req SetMcpServerData
 		return SetMcpServerDataClassdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
 	return SetMcpServerDataClass200JSONResponse(toMcpServer(got)), nil
+}
+
+// ServerDeleter deletes an org's MCP server, and revokes its sign-in at the provider first (ADR 0096 A4.1):
+// services.Server.DeleteMCPServer, the same step as the delete of McpServerService.
+type ServerDeleter interface {
+	DeleteMCPServer(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) (*mcpsignin.RevocationWarning, error)
+}
+
+// WithServerDeleter sets d. Without it, a delete does not revoke the sign-in of the server.
+func (s *Server) WithServerDeleter(d ServerDeleter) *Server {
+	s.deleter = d
+	return s
 }

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -174,10 +175,11 @@ func (o *Owner) parkOnSignInIn(ctx context.Context, q *store.Queries, b audit.Ba
 	if err != nil {
 		return err
 	}
-	// Once for each failure of a sign-in; a server that nobody signed in to yet, once for the server.
+	// Once for each failure of a sign-in. A server with no sign-in row (nobody signed in yet, or a revoke deleted it)
+	// has no version: once a day for the server, so a wait after a revoke is told again.
 	dedupe := fmt.Sprintf("%s:%s:%d", NotificationSignInRequired, w.SignInID.String(), w.Version)
 	if !w.SignInID.Valid {
-		dedupe = fmt.Sprintf("%s:server:%s", NotificationSignInRequired, w.ServerID.String())
+		dedupe = fmt.Sprintf("%s:server:%s:%s", NotificationSignInRequired, w.ServerID.String(), o.cfg.Now().UTC().Format(time.DateOnly))
 	}
 	for _, u := range users {
 		if _, err := q.InsertNotification(ctx, store.InsertNotificationParams{

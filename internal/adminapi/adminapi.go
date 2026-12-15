@@ -74,8 +74,10 @@ type Server struct {
 	// modelCheck runs the provider echo check.
 	agentModels *agentmodel.Service
 	// leakGuard changes the org's leak-guard threshold and fetch-trusted host list (old issue 350).
-	leakGuard  *orgsettings.Service
-	triggers   TriggerRunner
+	leakGuard *orgsettings.Service
+	triggers  TriggerRunner
+	// deleter deletes an MCP server and revokes its sign-in first (ADR 0096 A4.1). Nil: the delete of mcp alone.
+	deleter    ServerDeleter
 	modelCheck *modelcheck.Service
 	// outward is the one switch for outward targets (ADR 0110 decision 5).
 	outward *outward.Service

@@ -15,20 +15,26 @@ import { needsSignIn } from '@/lib/mcp-sign-in'
  */
 export function SignInStart({ orgId, server, again }: { orgId: string; server: Server; again: boolean }) {
   const start = useMutation(McpServerService.method.startSignIn)
+  // The visible text is the whole name of the button (WCAG 2.5.3).
   const label = again ? `Sign in to ${server.name} again` : `Sign in to ${server.name}`
   return (
     <div className="grid gap-2">
-      {start.data ? (
-        <p className="text-sm">
-          You are signing in at {start.data.issuerHost}.{' '}
-          <a href={start.data.authorizationUrl} className="font-medium underline">
-            Continue to {start.data.issuerHost}
-          </a>
-        </p>
-      ) : (
+      {/* A live region: the name of the authorization server is read out when the start answers. The focus goes to
+          the link, as the button it replaces is gone. */}
+      <p className="text-sm" aria-live="polite">
+        {start.data && (
+          <>
+            You are signing in at {start.data.issuerHost}.{' '}
+            <a ref={(a) => a?.focus()} href={start.data.authorizationUrl} className="font-medium underline">
+              Continue to {start.data.issuerHost}
+            </a>
+          </>
+        )}
+      </p>
+      {!start.data && (
         <div>
-          <Button size="sm" aria-label={label} disabled={start.isPending} onClick={() => start.mutate({ orgId, serverId: server.id })}>
-            {again ? 'Sign in again' : 'Sign in'}
+          <Button size="sm" disabled={start.isPending} onClick={() => start.mutate({ orgId, serverId: server.id })}>
+            {label}
           </Button>
         </div>
       )}
