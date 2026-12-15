@@ -94,7 +94,7 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // mcpServerE2E registers the fake remote MCP server through the admin API and follows it through the
-// whole path: refused OAuth server, probe through the real gateway (which injects the credential),
+// whole path: probe through the real gateway (which injects the credential),
 // tool sync into the ask tier, tiers, the agent's allowlist, and a tool call by the agent's own
 // gateway key.
 func mcpServerE2E(ctx context.Context, admin func(context.Context, string, string, ...string) (int, []byte), org, agentID string) string {
@@ -104,12 +104,11 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 	Expect(fake).NotTo(BeEmpty(), "KOINON_E2E_FAKEMCP_URL")
 	Expect(kubectl).NotTo(BeEmpty(), "KOINON_E2E_KUBECTL (a kubectl bound to the e2e cluster's context)")
 
-	By("a server that asks each user to sign in is refused")
-	code, body := admin(ctx, http.MethodPost, "/mcp-servers", `{"name":"oauthy","url":"http://fakemcp.koinon-e2e-fakes.svc:8081/oauth-mcp"}`)
-	Expect(code).To(Equal(http.StatusBadRequest), string(body))
-	Expect(string(body)).To(ContainSubstring("OAuth"))
-
+	// A server that asks each user to sign in is the stage A e2e of MCP sign-in (mcpSignInE2E): the kind values turn
+	// MCP sign-in on, so it is added with the mark, not refused (issue #1805).
 	By("a server with a credential is added")
+	var code int
+	var body []byte
 	// koinon-api stores a credential only in v2 (ADR 0097 decision 12 slice 5): until the gateway recipient key Job has
 	// activated a key it answers 503 and stores nothing.
 	Eventually(func(g Gomega) {

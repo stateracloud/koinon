@@ -54,6 +54,9 @@ type Control struct {
 	Scope string `json:"scope,omitempty"`
 	// Reset clears the stats.
 	Reset bool `json:"reset,omitempty"`
+	// ExpireAccess ends every access token that the server gave: the next call with one gets a 401, and the
+	// client refreshes. The refresh tokens stay.
+	ExpireAccess bool `json:"expireAccess,omitempty"`
 }
 
 // Stats is what the fake saw.
@@ -303,6 +306,11 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		s.ctl.Scope = setOrClear(s.ctl.Scope, c.Scope)
 		if c.Reset {
 			s.stats = Stats{}
+		}
+		if c.ExpireAccess {
+			for _, t := range s.tokens {
+				t.expires = s.now()
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, s.stats)

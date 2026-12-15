@@ -135,6 +135,14 @@ var _ = Describe("the fake OAuth server", func() {
 		Expect(call(access, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`).StatusCode).To(Equal(http.StatusOK))
 		Expect(call("koinon_test_not-a-real-access-unknown", `{}`).StatusCode).To(Equal(http.StatusUnauthorized))
 
+		By("the control ends every access token: the next call gets a 401")
+		resp0, err := client.Post(srv.URL+fakeoauth.ControlPath, "application/json", strings.NewReader(`{"expireAccess":true}`))
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp0.Body.Close()
+		Expect(call(access, `{}`).StatusCode).To(Equal(http.StatusUnauthorized))
+		clientID, tok = signIn(res)
+		access = tok["access_token"].(string)
+
 		By("a call of the write tool with a read token gets insufficient_scope")
 		resp := call(access, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write_item"}}`)
 		Expect(resp.StatusCode).To(Equal(http.StatusForbidden))
