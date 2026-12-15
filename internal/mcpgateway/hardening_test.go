@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/pem"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 var _ = Describe("a hostile or odd target", func() {
@@ -273,7 +277,7 @@ var _ = Describe("a hostile or odd target", func() {
 		Expect(gw.OpenSessions()).To(Equal(1))
 	})
 
-	It("never sends a call again when the target lost the session, and treats a pointer pass-all guard as no guard", func(ctx SpecContext) {
+	It("sends a call once more on a new session when the target no longer knows the session, and treats a pointer pass-all guard as no guard", func(ctx SpecContext) {
 		newHandler := func() http.Handler {
 			return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 				s := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "0"}, nil)
@@ -306,12 +310,13 @@ var _ = Describe("a hostile or odd target", func() {
 		Expect(res.IsError).To(BeFalse())
 		h2 := newHandler() // the target restarts: its sessions are gone
 		cur.Store(&h2)
+		// The target answers 404 for the old session: it did not run the call, so the gateway sends it
+		// once more on a new session (#1951).
 		res, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "t_read"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(res.IsError).To(BeTrue()) // not sent again: it may have run
-		res, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "t_read"})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.IsError).To(BeFalse()) // the session was replaced
+		Expect(res.IsError).To(BeFalse(), text(res))
+		Expect(text(res)).To(Equal("again"))
+		Expect(gw.OpenSessions()).To(Equal(1)) // the new session replaced the old one
 
 		ptr := mcpgateway.New(mcpgateway.Options{Guard: &mcpgateway.AllowGuard{}})
 		rev, err := ptr.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{key.Key}, MCPState: gateway.MCPState{
@@ -322,6 +327,159 @@ var _ = Describe("a hostile or odd target", func() {
 		bare, err := ptr.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{key.Key}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(rev).To(Equal(bare))
+	})
+
+	It("never sends a call again that was in flight when another call found the session gone", func(ctx SpecContext) {
+		var writes atomic.Int32
+		started := make(chan struct{}, 1)
+		unblock := make(chan struct{})
+		release := sync.OnceFunc(func() { close(unblock) })
+		DeferCleanup(release)
+		newHandler := func() http.Handler {
+			return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+				s := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "0"}, nil)
+				mcp.AddTool(s, &mcp.Tool{Name: "write"}, func(ctx context.Context, _ *mcp.CallToolRequest, _ echoArgs) (*mcp.CallToolResult, any, error) {
+					writes.Add(1)
+					select {
+					case started <- struct{}{}:
+					default:
+					}
+					select {
+					case <-unblock:
+					case <-ctx.Done():
+					}
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "written"}}}, nil, nil
+				})
+				mcp.AddTool(s, &mcp.Tool{Name: "read"}, func(context.Context, *mcp.CallToolRequest, echoArgs) (*mcp.CallToolResult, any, error) {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "read"}}}, nil, nil
+				})
+				return s
+			}, nil)
+		}
+		var cur atomic.Pointer[http.Handler]
+		h := newHandler()
+		cur.Store(&h)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*cur.Load()).ServeHTTP(w, r) }))
+		DeferCleanup(func() { srv.CloseClientConnections(); srv.Close() })
+		gw := mcpgateway.New(mcpgateway.Options{Guard: &recordingGuard{}})
+		DeferCleanup(gw.Drain)
+		mux := http.NewServeMux()
+		mux.Handle("/mcp", gw.Handler())
+		front := httptest.NewServer(mux)
+		DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+		key := mustKey(agent)
+		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{key.Key}, MCPState: gateway.MCPState{
+			MCP:   []gateway.MCPTarget{{Name: "t", Org: "acme", URL: srv.URL}},
+			Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "t", All: true}}},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		s := connect(ctx, front.URL, key.Material)
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "t_read"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeFalse())
+
+		// A write runs on the pooled session and waits.
+		written := make(chan *mcp.CallToolResult, 1)
+		go func() {
+			defer GinkgoRecover()
+			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "t_write"})
+			Expect(err).NotTo(HaveOccurred())
+			written <- res
+		}()
+		Eventually(started).Should(Receive())
+		h2 := newHandler() // the target restarts: its sessions are gone
+		cur.Store(&h2)
+		// The next call gets the 404 for the session: it is sent once more on a new session.
+		res, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "t_read"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeFalse(), text(res))
+		Expect(text(res)).To(Equal("read"))
+		// The write in flight lost its session too, and gets the same error, but the target runs it: it
+		// fails and is not sent again.
+		release()
+		var w *mcp.CallToolResult
+		Eventually(written).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(&w))
+		Expect(w.IsError).To(BeTrue())
+		Expect(text(w)).To(Equal("the MCP server did not answer"))
+		Expect(writes.Load()).To(BeEquivalentTo(1))
+	})
+
+	// statefulTarget is an MCP server with sessions and the tool write, which counts its runs. front
+	// sees each request first and may answer it in the server's place.
+	statefulTarget := func(writes *atomic.Int32, front func(w http.ResponseWriter, r *http.Request, h http.Handler)) *httptest.Server {
+		GinkgoHelper()
+		h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+			s := mcp.NewServer(&mcp.Implementation{Name: "x", Version: "0"}, nil)
+			mcp.AddTool(s, &mcp.Tool{Name: "write"}, func(context.Context, *mcp.CallToolRequest, echoArgs) (*mcp.CallToolResult, any, error) {
+				writes.Add(1)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "written"}}}, nil, nil
+			})
+			return s
+		}, nil)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { front(w, r, h) }))
+		DeferCleanup(func() { srv.CloseClientConnections(); srv.Close() })
+		return srv
+	}
+
+	// isToolCall reports a POST of a tools/call request, and leaves its body for the next reader.
+	isToolCall := func(r *http.Request) bool {
+		if r.Method != http.MethodPost {
+			return false
+		}
+		b, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		return bytes.Contains(b, []byte(`"method":"tools/call"`))
+	}
+
+	// The SDK reads a 500 as a transient failure of the call alone, and a 400 with no JSON-RPC body as
+	// a lost connection. Neither says that the target did not run the call.
+	DescribeTable("never sends a call again when the target ran it and then failed the request",
+		func(ctx SpecContext, status int) {
+			var writes, calls atomic.Int32
+			srv := statefulTarget(&writes, func(w http.ResponseWriter, r *http.Request, h http.Handler) {
+				if !isToolCall(r) {
+					h.ServeHTTP(w, r)
+					return
+				}
+				// The target runs the call, then the reply is lost: a proxy answers with status.
+				calls.Add(1)
+				h.ServeHTTP(httptest.NewRecorder(), r)
+				http.Error(w, "upstream failed", status)
+			})
+			front, key, _ := setup(ctx, srv.URL, "")
+			s := connect(ctx, front.URL, key.Material)
+			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "t_write"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.IsError).To(BeTrue())
+			Expect(text(res)).To(Equal("the MCP server did not answer"))
+			Expect(writes.Load()).To(BeEquivalentTo(1))
+			Expect(calls.Load()).To(BeEquivalentTo(1))
+		},
+		Entry("500", http.StatusInternalServerError),
+		Entry("400", http.StatusBadRequest),
+	)
+
+	It("sends a call once more at most when the target never knows the session", func(ctx SpecContext) {
+		var writes, calls atomic.Int32
+		srv := statefulTarget(&writes, func(w http.ResponseWriter, r *http.Request, h http.Handler) {
+			if isToolCall(r) && r.Header.Get("Mcp-Session-Id") != "" {
+				// Every session is unknown by the time a call comes.
+				calls.Add(1)
+				http.Error(w, "session not found", http.StatusNotFound)
+				return
+			}
+			h.ServeHTTP(w, r)
+		})
+		front, key, _ := setup(ctx, srv.URL, "")
+		s := connect(ctx, front.URL, key.Material)
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second) // the agent's own bound; a send loop would run until the gateway's call timeout
+		defer cancel()
+		res, err := s.CallTool(cctx, &mcp.CallToolParams{Name: "t_write"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeTrue())
+		Expect(text(res)).To(Equal("the MCP server did not answer"))
+		Expect(calls.Load()).To(BeEquivalentTo(2)) // the call and one send on a new session
+		Expect(writes.Load()).To(BeZero())
 	})
 
 	It("accepts a credential on a loopback IPv6 URL and refuses it on a plain http host", func(ctx SpecContext) {

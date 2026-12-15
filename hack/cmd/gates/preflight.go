@@ -881,7 +881,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "tidy":
 		return p.gateTidy(ctx, log)
 	case "deps":
-		return p.exec(ctx, log, cmd("hack/dep-age-check.sh", p.base))
+		return p.exec(ctx, log, cmd("go", "tool", "depcheck", "age", p.base)) // the Go form of hack/dep-age-check.sh (#1696)
 	case "proto":
 		if rc := p.exec(ctx, log, cmd("hack/buf.sh", "lint")); rc != 0 {
 			return rc
@@ -939,7 +939,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "audit": // only internal/audit writes the audit tables (#371)
 		return pair("hack/audit-batch-lint-test.sh", "hack/audit-batch-lint.sh")
 	case "versions": // hack/versions.env against its literal copies
-		return pair("hack/versions-check-test.sh", "hack/versions-check.sh")
+		return p.seq(ctx, log, cmd("hack/versions-check-test.sh"), cmd("go", "tool", "depcheck", "versions")) // the Go form of hack/versions-check.sh (#1696)
 	case "scripts":
 		return p.gateScripts(ctx, log)
 	case "gitleaks":

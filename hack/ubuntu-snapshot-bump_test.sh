@@ -4,6 +4,11 @@
 # Offline tests for hack/ubuntu-snapshot-bump.sh (issue 33). No network: the script reads a snapshot
 # tree built here from the stanzas under hack/testdata/ubuntu-snapshot (Packages.xz plus an InRelease
 # that lists their SHA256), and a USN checkout made of three small records of the OSV shape.
+# Parity (ADR 0118, group port; #1697): the cases run against the bash form (hack/ubuntu-snapshot-bump.sh) and the
+# Go form (hack/cmd/snapshotbump), one run of this script for each, side by side. Each call logs its exit code, its
+# output (paths and key ids masked; the usage text and the text of a parser error are the two known differences)
+# and the files it may have edited; the two logs must agree. SNAPSHOT_BUMP_FORMS="bash" or "go" runs one form only
+# (no parity check then); SNAPSHOT_BUMP_GO_BIN names a built snapshotbump binary (for a machine with no Go).
 # Covers: the 3-day snapshot picker (month and year rollover, leap day), an explicit too-young
 # snapshot, the newest version across pockets (epochs, `~`), amd64 and arm64 disagreeing, a Packages
 # hash that does not match InRelease, no change, --write touching exactly the expected lines, the
@@ -17,6 +22,46 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 script=$here/ubuntu-snapshot-bump.sh
 data=$here/testdata/ubuntu-snapshot
+
+# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
+if [[ -z ${SNAPSHOT_BUMP_FORM:-} ]]; then
+	read -ra forms <<<"${SNAPSHOT_BUMP_FORMS:-bash go}"
+	need=(xz sha256sum jq)
+	for f in "${forms[@]}"; do [[ $f == bash ]] && need+=(dpkg gzip); done
+	for t in "${need[@]}"; do
+		command -v "$t" >/dev/null || { echo "SKIP: $t is not installed (the script needs dpkg and xz)"; exit 0; }
+	done
+	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/ubuntu-snapshot-bump-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$ptmp"' EXIT
+	if [[ -n ${SNAPSHOT_BUMP_GO_BIN:-} ]]; then
+		cp "$SNAPSHOT_BUMP_GO_BIN" "$ptmp/snapshotbump"
+	elif [[ " ${forms[*]} " == *" go "* ]]; then
+		go build -C "$here/.." -o "$ptmp/snapshotbump" ./hack/cmd/snapshotbump || exit 1
+	fi
+	declare -A pid
+	for f in "${forms[@]}"; do
+		SNAPSHOT_BUMP_FORM=$f SNAPSHOT_BUMP_BIN=$ptmp/snapshotbump SNAPSHOT_BUMP_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
+		pid[$f]=$!
+	done
+	rc=0
+	for f in "${forms[@]}"; do
+		frc=0
+		wait "${pid[$f]}" || frc=$?
+		sed "s/^/[$f] /" "$ptmp/log.$f"
+		((frc == 0)) || rc=1
+	done
+	if ((${#forms[@]} == 2)); then
+		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
+			echo "ubuntu-snapshot-bump-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") calls agree (exit code, output, edited files)"
+		else
+			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
+			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
+			rc=1
+		fi
+	fi
+	exit "$rc"
+fi
+
 fail=0
 ok() { echo "ok:   $1"; }
 bad() { echo "FAIL: $1"; fail=1; }
@@ -24,22 +69,46 @@ eq() { if [[ $2 == "$3" ]]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; f
 has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1 (missing '$3' in: $2)"; fi; }
 lacks() { if grep -qF -- "$3" <<<"$2"; then bad "$1 (unexpected '$3' in: $2)"; else ok "$1"; fi; }
 
-for t in dpkg xz gzip sha256sum jq; do
-	command -v "$t" >/dev/null || { echo "SKIP: $t is not installed (the script needs dpkg and xz)"; exit 0; }
-done
-
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ubuntu-snapshot-bump-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
 TODAY=2026-11-11
 SNAP=20261108T000000Z
 
-# run <args...>: the script against the fixture tree, output in $out, exit status in $rc.
+# run <args...>: the form under test against the fixture tree, output in $out, exit status in $rc. Every call is
+# logged for the parity check: its exit code, its masked output and the files it may have edited.
 out='' rc=0
-run() { out=$("$script" "$@" 2>&1) && rc=0 || rc=$?; }
+mask() {
+	sed -E -e "s|$tmp|TMP|g" -e 's|[^ ]*/ubuntu-snapshot-bump\.[A-Za-z0-9]+|WORK|g' \
+		-e '/^cp: /d' -e 's|(FAILED: jq over [^:]*): .*|\1|' \
+		-e 's|Signature made .*|Signature made DATE|' -e 's|[0-9A-F]{16,40}|HEX|g'
+}
+run() {
+	case $SNAPSHOT_BUMP_FORM in
+	bash) out=$("$script" "$@" 2>&1) && rc=0 || rc=$? ;;
+	go) out=$(cd "$here/.." && "$SNAPSHOT_BUMP_BIN" "$@" 2>&1) && rc=0 || rc=$? ;;
+	*)
+		echo "SNAPSHOT_BUMP_FORM '$SNAPSHOT_BUMP_FORM' is not bash or go" >&2
+		exit 2
+		;;
+	esac
+	local a prev=''
+	[[ -z ${KNOWN_DIFF:-} ]] || return 0 # a case whose answer differs on purpose is not compared
+	{
+		echo "== rc=$rc args=$*" | mask
+		# The usage text of the bash form stops at line 60 of the script; the Go form prints all of it.
+		if ((rc == 2)) && [[ $out == Usage* ]]; then echo "(usage text)"; else mask <<<"$out"; fi
+		for a in "$@"; do
+			case $prev in
+			--dockerfile | --readme | --report) [[ -f $a ]] && { echo "-- $prev"; mask <"$a"; } ;;
+			esac
+			prev=$a
+		done
+	} >>"$SNAPSHOT_BUMP_PARITY"
+}
 
 # --- the picker ------------------------------------------------------------------------------------
-pick() { "$script" --print-snapshot --today "$1"; }
+pick() { run --print-snapshot --today "$1"; printf %s "$out"; }
 eq "picks today-3d" "$(pick 2026-11-11)" 20261108T000000Z
 eq "month rollover" "$(pick 2026-03-02)" 20260227T000000Z
 eq "year rollover" "$(pick 2026-01-02)" 20251230T000000Z
@@ -264,6 +333,33 @@ sed -i.bak "s/^ARG UBUNTU_SNAPSHOT=.*/ARG UBUNTU_SNAPSHOT=$SAME/" "$tmp/o/Docker
 run --check "${base[@]}" --dockerfile "$tmp/o/Dockerfile" --readme "$tmp/o/README.md"
 eq "same indexes: --check exits 0" "$rc" 0
 has "and says nothing is newer" "$out" "no pin changes and no newer dependency"
+
+# A provider with no Depends line (libprov provides virt-x, which git depends on) that is newer in the new
+# snapshot. The Go form resolves it (the dependency list gets libprov: exit 10). The bash form does not: its
+# `IFS=$'\t' read` collapses the empty deps field of such a record, so the Provides land in the deps column and
+# the provider is never found (exit 0). That is a bash bug; the Go form keeps the intent (#1697). The case is
+# not compared between the forms; each form must give its own answer, and the log says so.
+PROV=20261022T000000Z
+mkdir -p "$tmp/src-prov"
+cp "$data"/repo/*.Packages "$tmp/src-prov/"
+sed -i.bak '/^Package: libprov$/{n;s/^Version: .*/Version: 1.0-1/;}' "$tmp/src-prov/noble.main.Packages"
+mkrepo "$repo" "$PROV" "$tmp/src-prov"
+mkdir -p "$tmp/p"
+cp "$data/expected/Dockerfile" "$data/expected/README.md" "$tmp/p/"
+sed -i.bak "s/20261108T000000Z/$PROV/" "$tmp/p/Dockerfile" "$tmp/p/README.md"
+KNOWN_DIFF=1 run --check "${base[@]}" --dockerfile "$tmp/p/Dockerfile" --readme "$tmp/p/README.md"
+echo "== known difference: a provider with no Depends line, newer in the new snapshot (bash misses it, Go lists it)" >>"$SNAPSHOT_BUMP_PARITY"
+case $SNAPSHOT_BUMP_FORM in
+bash)
+	eq "bash form: a provider with no Depends line is not resolved (known bug): exit 0" "$rc" 0
+	lacks "bash form: and libprov is not listed" "$out" "libprov "
+	;;
+go)
+	eq "Go form: a newer provider with no Depends line is a dependency change: exit 10" "$rc" 10
+	has "Go form: and libprov is listed with both versions" "$out" "libprov"
+	has "Go form: 1.0-1 -> 2.0-1" "$out" "2.0-1"
+	;;
+esac
 
 # A current snapshot that cannot be fetched fails the run (the comparison needs it).
 cp "$tmp/o/Dockerfile.orig" "$tmp/o/Dockerfile"

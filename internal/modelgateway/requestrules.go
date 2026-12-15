@@ -5,6 +5,7 @@ package modelgateway
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -55,11 +56,7 @@ func inputRefusal(input json.RawMessage, keep gateway.ToolKeep, fullReasoning bo
 		}
 		return ""
 	}
-	var items []json.RawMessage
-	if len(input) == 0 || input[0] != '[' || json.Unmarshal(input, &items) != nil {
-		return refusedInputItem
-	}
-	for _, it := range items {
+	return eachItem(input, refusedInputItem, func(it json.RawMessage) string {
 		m, isObject := membersNamed(it, "type", "role", "content", "call_id", "encrypted_content")
 		if !isObject {
 			return refusedInputItem
@@ -72,7 +69,7 @@ func inputRefusal(input json.RawMessage, keep gateway.ToolKeep, fullReasoning bo
 			if !keep.Untyped || !isMessage(m) {
 				return refusedInputItem
 			}
-			continue
+			return ""
 		}
 		if !keep.Keeps(typ) {
 			return refusedInputItem
@@ -92,8 +89,8 @@ func inputRefusal(input json.RawMessage, keep gateway.ToolKeep, fullReasoning bo
 				return refusedReasoning
 			}
 		}
-	}
-	return ""
+		return ""
+	})
 }
 
 // isMessage reports whether an item's members make a message the API reads in full: a string role
@@ -152,32 +149,55 @@ type member struct {
 	value json.RawMessage
 }
 
-// membersNamed returns, for each name, every top-level member of the JSON object raw whose key is that
+// membersNamed returns, for each name, the top-level members of the JSON object raw whose key is that
 // name in any casing, in order, a key that is in the object more than once included. The map is keyed
 // by the names as given. isObject is false when raw is not a well-formed object.
+//
+// It keeps at most two members for each name (#1836): a rule reads one member, and refuses a name that
+// is there more than once, however many times. Two members kept mean "more than once": a third and later
+// member never removes one, so a name there three or more times is refused as a name there twice. A later
+// member that is not null takes the place of a second one that is null, so nullOnly still finds a value
+// that is not null.
 func membersNamed(raw json.RawMessage, names ...string) (members map[string][]member, isObject bool) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return nil, false
+	// A key matches a name only with as many characters, and a character is written in at most 12 bytes
+	// (an escaped surrogate pair): a longer key is not decoded.
+	longest := 0
+	for _, n := range names {
+		longest = max(longest, len(n))
 	}
 	members = map[string][]member{}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		k, _ := tok.(string)
-		var v json.RawMessage
-		if err := dec.Decode(&v); err != nil {
-			return nil, false
+	// An escaped key is decoded into one buffer, used again for each key: the walk of an object with many
+	// escaped keys allocates no memory for each key (#1836).
+	var buf []byte
+	isObject = eachMember(raw, func(rawKey, value []byte) bool {
+		// A plain key is compared as written, with no copy; only a member that is kept needs its key.
+		k := rawKey[1 : len(rawKey)-1]
+		if !plainKey(rawKey) {
+			if len(rawKey) > 2+12*longest {
+				return true
+			}
+			buf = appendKey(buf[:0], rawKey)
+			k = buf
 		}
 		for _, n := range names {
-			if strings.EqualFold(k, n) {
-				members[n] = append(members[n], member{key: k, value: v})
+			if bytes.EqualFold(k, []byte(n)) {
+				ms := members[n]
+				i := len(ms)
+				switch {
+				case i < 2:
+					ms = append(ms, member{})
+				case isNull(ms[1].value) && !isNull(value):
+					i = 1
+				default:
+					continue
+				}
+				ms[i] = member{key: string(k), value: value}
+				members[n] = ms
 			}
 		}
-	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return true
+	})
+	if !isObject {
 		return nil, false
 	}
 	return members, true
@@ -201,14 +221,10 @@ func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLay
 	for k, v := range fields {
 		switch {
 		case (layout == gateway.ContentChat || layout == gateway.ContentMessages) && strings.EqualFold(k, "messages"):
-			var msgs []json.RawMessage
-			if !isList(v) || json.Unmarshal(v, &msgs) != nil {
-				return refusedContentPart
-			}
-			for _, msg := range msgs {
-				if text := memberContentRefusal(msg, "content", layout, 0); text != "" {
-					return text
-				}
+			if text := eachItem(v, refusedContentPart, func(msg json.RawMessage) string {
+				return memberContentRefusal(msg, "content", layout, 0)
+			}); text != "" {
+				return text
 			}
 		case layout == gateway.ContentMessages && strings.EqualFold(k, "system"):
 			// A system prompt holds text only.
@@ -226,11 +242,7 @@ func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLay
 			if v = bytes.TrimSpace(v); len(v) > 0 && v[0] == '"' {
 				continue
 			}
-			var items []json.RawMessage
-			if !isList(v) || json.Unmarshal(v, &items) != nil {
-				return refusedContentPart
-			}
-			for _, it := range items {
+			if text := eachItem(v, refusedContentPart, func(it json.RawMessage) string {
 				m, isObject := membersNamed(it, "type")
 				if !isObject {
 					return refusedContentPart
@@ -242,11 +254,11 @@ func contentRefusal(fields map[string]json.RawMessage, layout gateway.ContentLay
 				case *typ == "function_call_output" || *typ == "custom_tool_call_output":
 					field = "output"
 				default:
-					continue
+					return ""
 				}
-				if text := memberContentRefusal(it, field, layout, 0); text != "" {
-					return text
-				}
+				return memberContentRefusal(it, field, layout, 0)
+			}); text != "" {
+				return text
 			}
 		}
 	}
@@ -280,11 +292,7 @@ func partsRefusal(v json.RawMessage, layout gateway.ContentLayout, depth int) st
 	case !isList(v) || depth >= maxContentDepth:
 		return refusedContentPart
 	}
-	var parts []json.RawMessage
-	if json.Unmarshal(v, &parts) != nil {
-		return refusedContentPart
-	}
-	for _, p := range parts {
+	return eachItem(v, refusedContentPart, func(p json.RawMessage) string {
 		m, isObject := membersNamed(p, "type")
 		if !isObject {
 			return refusedContentPart
@@ -302,11 +310,8 @@ func partsRefusal(v json.RawMessage, layout gateway.ContentLayout, depth int) st
 		default:
 			text = messagesBlockRefusal(p, *typ, depth)
 		}
-		if text != "" {
-			return text
-		}
-	}
-	return ""
+		return text
+	})
 }
 
 // chatPartRefusal checks a chat completions content part of type typ.
@@ -480,11 +485,7 @@ func textOnly(v json.RawMessage) string {
 	if bytes.Equal(v, []byte("null")) || len(v) > 0 && v[0] == '"' {
 		return ""
 	}
-	var blocks []json.RawMessage
-	if !isList(v) || json.Unmarshal(v, &blocks) != nil {
-		return refusedContentPart
-	}
-	for _, b := range blocks {
+	return eachItem(v, refusedContentPart, func(b json.RawMessage) string {
 		m, isObject := membersNamed(b, "type")
 		if !isObject {
 			return refusedContentPart
@@ -492,8 +493,8 @@ func textOnly(v json.RawMessage) string {
 		if typ, ok := exactString(m["type"], "type", false); !ok || typ == nil || *typ != "text" {
 			return refusedContentPart
 		}
-	}
-	return ""
+		return ""
+	})
 }
 
 // inlineURL checks a URL given as a JSON string.
@@ -529,7 +530,53 @@ func oneMember(p json.RawMessage, name string) (json.RawMessage, bool) {
 	return m[name][0].value, true
 }
 
+// isNull reports whether the JSON value v is null.
+func isNull(v json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(v), []byte("null"))
+}
+
 func isList(v json.RawMessage) bool {
 	v = bytes.TrimSpace(v)
 	return len(v) > 0 && v[0] == '['
+}
+
+// MaxListItems is the most items of one list that the request rules walk (#1836): the messages, the input items, the
+// content parts. A 32 MiB body with this many items has 512 bytes an item on average; a conversation that long passes
+// the context window of a model first. The cap bounds the work of the walk, and a body over it is refused.
+const MaxListItems = 1 << 16
+
+// refusedTooManyItems is the refusal of a list with more than MaxListItems items.
+var refusedTooManyItems = "refused: a list in the body has more than " + strconv.Itoa(MaxListItems) + " items"
+
+// eachItem calls check for each item of the JSON list v, in order, and returns the first refusal text that check
+// returns, or "". It keeps no list of the items. A value that is not a list gives notList; a list with more than
+// MaxListItems items gives refusedTooManyItems.
+func eachItem(v json.RawMessage, notList string, check func(it json.RawMessage) string) string {
+	var text string
+	isList, tooMany := walkItems(v, func(it json.RawMessage) bool {
+		text = check(it)
+		return text == ""
+	})
+	switch {
+	case !isList:
+		return notList
+	case tooMany:
+		return refusedTooManyItems
+	}
+	return text
+}
+
+// walkItems calls f with each item of the JSON list v, in order, until f returns false. It keeps no list of the items.
+// isList is false when v is not a list. tooMany is set when v has more than MaxListItems items: f is not called for
+// the items past the cap. The request rules and the tools filter walk a list with it.
+func walkItems(v json.RawMessage, f func(it json.RawMessage) bool) (isList, tooMany bool) {
+	n := 0
+	isList = eachElement(v, func(it []byte) bool {
+		if n++; n > MaxListItems {
+			tooMany = true
+			return false
+		}
+		return f(it)
+	})
+	return isList, isList && tooMany
 }

@@ -44,6 +44,9 @@ type AuditRow struct {
 	// RecipientKeyID is the ID of the gateway key that opened the call's sealed credential, "" for none.
 	RecipientKeyID string
 	Duration       time.Duration
+	// Matches is the number of tools that a search_tools call gave, nil for every other call. The row of a
+	// search has no target and never holds the query.
+	Matches *int
 }
 
 // Audit stores one row per tool call. A failing Audit must not fail the call: the gateway logs it.

@@ -91,6 +91,7 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 			Name: t.GetName(), URL: t.GetUrl(), SSE: t.GetSse(), Org: t.GetOrg(),
 			CredentialHeader: t.GetCredentialHeader(), CredentialPrefix: t.GetCredentialPrefix(), CredentialFile: t.GetCredentialFile(), CAFile: t.GetCaFile(), InsecureSkipVerify: t.GetInsecureSkipVerify(),
 			Builtin: t.GetBuiltin(), HandleKeyFile: t.GetHandleKeyFile(), RemoteAgents: remoteAgentsFromProto(t.GetRemoteAgents()), Ask: t.GetAsk(),
+			OrgID: t.GetOrgId(), ServerID: t.GetServerId(),
 		})
 	}
 	for _, at := range u.GetMcp().GetTools() {
@@ -101,6 +102,12 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 		for _, g := range at.GetGrants() {
 			s.Tools[a] = append(s.Tools[a], gateway.ToolGrant{Target: g.GetTarget(), Tools: slices.Clone(g.GetTools()), All: g.GetAll()})
 		}
+	}
+	for _, a := range u.GetMcp().GetProgressive() {
+		if s.Progressive == nil {
+			s.Progressive = map[gateway.AgentRef]bool{}
+		}
+		s.Progressive[agentFromProto(a)] = true
 	}
 	bundles := caBundlesFromProto(u.GetEgress().GetCaBundles())
 	for _, r := range u.GetEgress().GetRoutes() {
@@ -358,6 +365,8 @@ func mcpToProto(m gateway.MCPState) *gwv1.MCPState {
 			CaFile: t.CAFile, InsecureSkipVerify: t.InsecureSkipVerify,
 			// The built-in target: the paths of its key and credentials, and the pin of each card.
 			Builtin: t.Builtin, HandleKeyFile: t.HandleKeyFile, RemoteAgents: remoteAgentsToProto(t.RemoteAgents), Ask: t.Ask,
+			// The IDs of the org's server, which name its sign-in (ADR 0096 A1.5).
+			OrgId: t.OrgID, ServerId: t.ServerID,
 		})
 	}
 	slices.SortFunc(out.Targets, func(a, b *gwv1.MCPTarget) int {
@@ -372,6 +381,11 @@ func mcpToProto(m gateway.MCPState) *gwv1.MCPState {
 			return cmp.Or(cmp.Compare(x.GetTarget(), y.GetTarget()), slices.Compare(x.GetTools(), y.GetTools()), cmp.Compare(boolInt(x.GetAll()), boolInt(y.GetAll())))
 		})
 		out.Tools = append(out.Tools, at)
+	}
+	for _, a := range sortedAgents(m.Progressive) {
+		if m.Progressive[a] {
+			out.Progressive = append(out.Progressive, agentToProto(a))
+		}
 	}
 	return out
 }

@@ -43,8 +43,14 @@ of a copy is the time since it started, so the alert can fire for a short time a
 gateway copy starts before koinon-api is ready. A copy that never gets a confirmation then keeps the alert on. It reads the age now (koinon_gateway_state_lease_age_seconds) and
 the age at each renewal in the last 10 minutes (koinon_gateway_state_lease_renewal_age_seconds), so a short gap that a
 scrape does not see still fires. The bucket matches le="6" and le="6.0": Prometheus v3 writes le as a float, v2 as the
-exposition gives it. It is silent in restore hold, where KoinonRestoreHoldOn speaks. Every series has a fixed
-label set (ADR 0023).
+exposition gives it. It is silent in restore hold, where KoinonRestoreHoldOn speaks.
+
+Usage export (issue #1878): the koinon-gateway group holds KoinonUsageRecordsDropped (any increase of
+koinon_gateway_usage_records_dropped_total, which also counts the records still queued when the last flush at shutdown
+ends), KoinonUsageExportBacklog (koinon_gateway_usage_records_queued over 2000 for 10 minutes, a fifth of the default
+queue) and KoinonLedgerIngestLagging (the 95th percentile of koinon_api_ledger_ingest_lag_seconds over 30 seconds, the
+IngestLag of internal/ledger, for 15 minutes). hack/chart-check.d/alert-rules/ holds the promtool tests of these rules.
+Every series has a fixed label set (ADR 0023).
 */ -}}
 {{- $pr := .Values.metrics.prometheusRule }}
 {{- if $pr.enabled }}
@@ -184,6 +190,45 @@ spec:
               A component keeps the keys it loaded last when a reload fails, so it works until the key store or a
               rotated key becomes the problem. The last good reload is more than 10 minutes old. Read the
               koinon-api and reconciler logs for the failed key load, and check the key store and its access.
+        - alert: KoinonUsageRecordsDropped
+          expr: sum(increase(koinon_gateway_usage_records_dropped_total[15m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: koinon-gateway dropped usage records, so the spend ledger misses charges
+            description: >-
+              koinon-gateway dropped usage records in the last 15 minutes: the export queue was full, koinon-api refused
+              a batch, or records were still queued when the last flush at shutdown ended. Each dropped record is a charge
+              that the spend ledger does not have, so budgets and the cost view are too low. Check the koinon-gateway log
+              for usage export errors and for "records lost at shutdown", that koinon-gateway can reach koinon-api, and
+              the koinon-api ingest errors. Then check the reconciliation view (GET /admin/v1/cost-reconciliations) for the
+              days that miss spend.
+        - alert: KoinonUsageExportBacklog
+          expr: max(koinon_gateway_usage_records_queued) > 2000
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: A koinon-gateway holds more than 2000 usage records that it did not send
+            description: >-
+              The usage export queue of a koinon-gateway replica held more than 2000 records for 10 minutes. The records
+              are not in the spend ledger yet, so budgets see the spend late. When the queue is full, or the replica stops,
+              the records are dropped (KoinonUsageRecordsDropped). Check that koinon-gateway can reach koinon-api, the
+              koinon-gateway log for usage export errors, and the load and ingest latency of koinon-api.
+        - alert: KoinonLedgerIngestLagging
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(koinon_api_ledger_ingest_lag_seconds_bucket[10m]))) > 30
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Usage records reach the spend ledger more than 30 seconds after the model call
+            description: >-
+              The 95th percentile of the time from a model call to its usage record in the spend ledger was over 30 seconds
+              for 15 minutes. 30 seconds is the ingest lag that the ledger expects: a later record can arrive after the cost
+              of its run settled, so the run shows less spend than it used. Check the queue of the usage export
+              (koinon_gateway_usage_records_queued), the koinon-gateway log for usage export errors and retries, and the
+              load of koinon-api and its database.
     - name: koinon-restore
       rules:
         - alert: KoinonRestoreHoldOn

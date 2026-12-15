@@ -49,7 +49,7 @@ set -uo pipefail
 paths_load || exit 2 # the path rules (hack/paths.rules) are shared with CI; no private copy here
 ALL="go tidy vuln fuzz deps generate proto migrate adr chart web shell actionlint zizmor runnerlint dockerfile mktemp pinned bash5 audit versions scripts e2e gitleaks"
 # shellcheck source=/dev/null
-. "$(dirname "$0")/versions.env" # GOFUMPT_VERSION, dated by hack/dep-age-check.sh (ADR 0079)
+. "$(dirname "$0")/versions.env" # GOFUMPT_VERSION, dated by `depcheck age` (ADR 0079)
 base=origin/main only="" list=0 verbose=0 stop=0 noreuse=0
 while [[ $# -gt 0 ]]; do
 	case $1 in
@@ -283,7 +283,7 @@ g_tidy() {
 	return $rc
 }
 
-g_deps() { hack/dep-age-check.sh "$base"; }
+g_deps() { go tool depcheck age "$base"; } # the Go form of hack/dep-age-check.sh (#1696)
 
 g_proto() {
 	hack/buf.sh lint
@@ -357,7 +357,7 @@ g_audit() { # only internal/audit writes the audit tables (the audit batch, #371
 }
 g_versions() { # hack/versions.env against its literal copies (old issue 544)
 	hack/versions-check-test.sh
-	hack/versions-check.sh
+	go tool depcheck versions # the Go form of hack/versions-check.sh (#1696)
 }
 # scripts_one <index> <command>: one script-check line, run by xargs -P (see g_scripts). Output goes to the
 # results directory, never to the shared log, so parallel lines do not interleave.

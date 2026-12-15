@@ -358,6 +358,79 @@ paths:
                 $ref: "#/components/schemas/McpTool"
         default:
           $ref: "#/components/responses/Error"
+  /sink-catalog:
+    get:
+      tags: [mcp]
+      operationId: getSinkCatalog
+      summary: "The sink catalog built into this release: reviewed declarations of known MCP servers' tools."
+      description: |
+        ADR 0092 amendment 2026-12-14. Each entry names a server, the tools a person reviewed with their
+        reviewed tool hashes, the declaration each gets and its suggested tier. Link a server to an entry
+        with `PUT /mcp-servers/{serverId}/sink-catalog`.
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SinkCatalog"
+        default:
+          $ref: "#/components/responses/Error"
+  /mcp-servers/{serverId}/sink-catalog:
+    parameters:
+      - $ref: "#/components/parameters/serverId"
+    get:
+      tags: [mcp]
+      operationId: getMcpServerSinkCatalog
+      summary: The sink catalog entry the server is linked to. 404 when it is linked to none.
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServerSinkCatalogLink"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      tags: [mcp]
+      operationId: linkMcpServerSinkCatalog
+      summary: "Link the server to a sink catalog entry and apply it to the server's tools. Audited."
+      description: |
+        ADR 0092 amendment 2026-12-14. Each tool of the server that the entry names, with a tool hash
+        (`toolHash`) the entry reviewed, gets the entry's declaration, unless an admin declared the tool
+        with `PUT .../sink`: the admin's declaration wins. Such a tool also gets the entry's suggested
+        tier when no admin set its tier; that approves its current text. Every other tool keeps the
+        default: `external-high` with the server's legs, and the `ask` tier. The entry applies again
+        after each sync of the server's tools. A change of the server's URL removes the link. An entry
+        that requires a server URL cannot be linked to a server at another URL (400).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/McpServerSinkCatalogUpdate"
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServerSinkCatalogLink"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [mcp]
+      operationId: unlinkMcpServerSinkCatalog
+      summary: "Remove the server's sink catalog link. Audited."
+      description: |
+        Each tool declaration the catalog set goes back to the default, and each tier it set goes back
+        to `ask`. Declarations and tiers an admin set do not change. 404 when the server has no link.
+      responses:
+        "204":
+          description: Unlinked.
+        default:
+          $ref: "#/components/responses/Error"
   /mcp-servers/{serverId}/tools/{toolName}/two-approvers:
     parameters:
       - $ref: "#/components/parameters/serverId"
@@ -1966,6 +2039,10 @@ components:
         tierSetBy: {type: string}
         tierSetAt: {type: string, format: date-time}
         sink: {$ref: "#/components/schemas/McpToolSink"}
+        sinkSource:
+          type: string
+          enum: [admin, catalog]
+          description: Who set `sink`. `admin` is a declaration made with the API; `catalog` is a linked sink catalog entry. Absent for the default.
         toolHash:
           type: string
           description: >-
@@ -1981,6 +2058,63 @@ components:
           description: >-
             Hash of the text an admin approved; empty while none did. When `toolHash` differs, the text is
             pending: the gateway does not serve it until an admin approves it.
+    McpServerSinkCatalogUpdate:
+      type: object
+      additionalProperties: false
+      required: [entry]
+      properties:
+        entry:
+          type: string
+          description: The id of a sink catalog entry (`GET /sink-catalog`).
+    McpServerSinkCatalogLink:
+      type: object
+      required: [serverId, entry, linkedBy, linkedAt, catalogVersion]
+      properties:
+        serverId: {type: string, format: uuid}
+        entry: {type: string}
+        linkedBy: {type: string, description: "Who linked the server, as the audit log names them."}
+        linkedAt: {type: string, format: date-time}
+        catalogVersion: {type: string, description: The version of the sink catalog built into this release.}
+    SinkCatalog:
+      type: object
+      required: [version, entries]
+      properties:
+        version: {type: string}
+        entries:
+          type: array
+          items: {$ref: "#/components/schemas/SinkCatalogEntry"}
+    SinkCatalogEntry:
+      type: object
+      required: [id, title, source, releases, requiredUrls, tools]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        source: {type: string, description: Where the server's code is published.}
+        releases:
+          type: array
+          description: The server releases whose tool lists were recorded and reviewed.
+          items: {type: string}
+        requiredUrls:
+          type: array
+          description: When not empty, the entry applies only to a server at one of these URLs.
+          items: {type: string}
+        tools:
+          type: array
+          items: {$ref: "#/components/schemas/SinkCatalogTool"}
+    SinkCatalogTool:
+      type: object
+      required: [name, hashes, sink, tier]
+      properties:
+        name: {type: string}
+        hashes:
+          type: array
+          description: The reviewed tool hashes (`McpTool.toolHash`).
+          items: {type: string}
+        sink: {$ref: "#/components/schemas/McpToolSink"}
+        tier:
+          type: string
+          enum: [ask, auto]
+          description: The suggested tier.
     McpToolList:
       type: object
       required: [tools]

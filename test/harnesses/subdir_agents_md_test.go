@@ -119,7 +119,7 @@ var _ = Describe("koinon-opencode subdirectory AGENTS.md", func() {
 		// read tool stops below the session directory.
 		Expect(gw.modelBodies()).To(HaveEach(Not(ContainSubstring(sessionMarker))))
 
-		msgs := chatMessages(lastBody(gw))
+		msgs := chatMessages(agentBody(gw))
 		// Koinon's file, with the precedence rule, is the system prompt, under its own path.
 		Expect(msgs).NotTo(BeEmpty())
 		Expect(msgs[0].Role).To(Equal("system"))

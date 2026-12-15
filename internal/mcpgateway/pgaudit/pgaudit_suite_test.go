@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gstruct"
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/gateway"
@@ -76,7 +77,7 @@ var _ = Describe("the Postgres audit writer", func() {
 			Expect(rows.Scan(&c)).To(Succeed())
 			cols = append(cols, c)
 		}
-		Expect(cols).To(ConsistOf("id", "created_at", "org_slug", "agent", "target", "tool", "outcome", "verdict", "credential_kind", "duration_ms", "recipient_key_id"),
+		Expect(cols).To(ConsistOf("id", "created_at", "org_slug", "agent", "target", "tool", "outcome", "verdict", "credential_kind", "duration_ms", "recipient_key_id", "matches"),
 			"the log has no column for an argument, a result or a token")
 	})
 
@@ -120,6 +121,22 @@ var _ = Describe("the Postgres audit writer", func() {
 		var n int
 		Expect(admin.QueryRow(ctx, `SELECT max(length(tool)) FROM mcp_call_log`).Scan(&n)).To(Succeed())
 		Expect(n).To(BeNumerically("<=", 256))
+	})
+
+	It("records the number of matches of a search, and no number for another call", func(ctx SpecContext) {
+		w := pgaudit.New(restricted)
+		n := 3
+		Expect(w.Record(ctx, mcpgateway.AuditRow{Agent: gateway.AgentRef{Org: "acme", Name: "finder"}, Tool: mcpgateway.SearchToolsName, Outcome: mcpgateway.OutcomeOK, CredKind: "none", Matches: &n})).To(Succeed())
+		Expect(w.Record(ctx, mcpgateway.AuditRow{Agent: gateway.AgentRef{Org: "acme", Name: "finder"}, Target: "docs", Tool: "read", Outcome: mcpgateway.OutcomeOK, CredKind: "none"})).To(Succeed())
+		var search, other *int32
+		var target string
+		Expect(admin.QueryRow(ctx, `SELECT matches, target FROM mcp_call_log WHERE tool = 'search_tools'`).Scan(&search, &target)).To(Succeed())
+		Expect(admin.QueryRow(ctx, `SELECT matches FROM mcp_call_log WHERE tool = 'read'`).Scan(&other)).To(Succeed())
+		Expect(search).To(gstruct.PointTo(BeEquivalentTo(3)))
+		Expect(target).To(BeEmpty())
+		Expect(other).To(BeNil())
+		_, err := admin.Exec(ctx, `INSERT INTO mcp_call_log (org_slug, agent, target, tool, outcome, credential_kind, duration_ms, matches) VALUES ('a', 'b', '', 'search_tools', 'ok', 'none', 0, -1)`)
+		Expect(err).To(HaveOccurred(), "a negative number is refused")
 	})
 
 	It("cannot read, change or delete the log as the restricted role", func(ctx SpecContext) {

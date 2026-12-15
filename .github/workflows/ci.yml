@@ -586,7 +586,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEP_AGE_WAIVER: ${{ steps.waiver.outputs.by }}
           BASE: origin/${{ github.base_ref }}
-        run: hack/dep-age-check.sh "$BASE"
+        # The Go form of hack/dep-age-check.sh (ADR 0118, #1696). `go tool`, not `go run`: the exit code reaches the step.
+        run: go tool depcheck age "$BASE"
 
   # The web checks run as parallel jobs (old issue 218), each its own check; `web` below aggregates them and
   # keeps the required check name stable.
@@ -754,6 +755,22 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
+      - name: tool versions (hack/versions.env)
+        run: hack/versions-env.sh >> "$GITHUB_ENV"
+      # promtool for the alert rule tests (hack/chart-check.d/99-alert-rules.sh, #1878), from the cache: the release
+      # tarball is about 130 MB. Outside CI the chart check fetches it with hack/fetch-pinned.sh.
+      - uses: ./.github/actions/fetch-pinned
+        with:
+          name: prometheus
+          url: https://github.com/prometheus/prometheus/releases/download/v${{ env.PROMETHEUS_VERSION }}/prometheus-${{ env.PROMETHEUS_VERSION }}.linux-amd64.tar.gz
+          sha256: ${{ env.PROMETHEUS_SHA256_AMD64 }}
+          dest: ${{ runner.temp }}/pinned/prometheus.tar.gz
+      - name: install promtool
+        run: |
+          bin="$RUNNER_TEMP/promtool"
+          mkdir -p "$bin"
+          tar xzf "$RUNNER_TEMP/pinned/prometheus.tar.gz" --strip-components=1 -C "$bin" "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          echo "PROMTOOL=$bin/promtool" >>"$GITHUB_ENV"
       # helm lint, helm template for each mode and kubeconform; render only, no cluster.
       - run: make chart-check
 
@@ -938,7 +955,8 @@ jobs:
       - run: hack/apt-retries-test.sh
       - run: hack/e2e-docker-test.sh
       - run: hack/versions-check-test.sh
-      - run: hack/versions-check.sh
+      # The Go form of hack/versions-check.sh (ADR 0118, #1696); the test above runs both forms and compares them.
+      - run: go tool depcheck versions
       - run: hack/pr-wait-test.sh
       - run: hack/pr-merge-test.sh
       - run: hack/ci-fail-test.sh

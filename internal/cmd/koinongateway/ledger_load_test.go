@@ -135,7 +135,8 @@ var _ = Describe("koinon-gateway under load, the usage export to the ledger", La
 		for range 2 {
 			cfg := loadConfig(apiURL, tokenFile)
 			cfg.modelPath, cfg.mcpPath, cfg.modelCopies, cfg.drain, cfg.shutdownDelay = true, false, 1, 20*time.Second, 50*time.Millisecond
-			cfg.metricsAddr = freeAddr()
+			cfg.metricsAddr = anyPort
+			holdListeners(&cfg)
 			term, done := startReplica(cfg)
 			reps = append(reps, replica{base: "http://" + cfg.listenAddr + "/v1", metrics: cfg.metricsAddr, term: term, done: done})
 		}

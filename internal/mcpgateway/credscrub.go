@@ -638,6 +638,19 @@ func (s ScrubbedSource) Credential(ctx context.Context, t gateway.MCPTarget, age
 	return s.r.Credential(ctx, t, agent)
 }
 
+// unauthorized implements [unauthorizedSource]: the new credential is recorded before the caller gets it, as in
+// Credential.
+func (s ScrubbedSource) unauthorized(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, used Credential) (Credential, error) {
+	if s.r == nil {
+		return Credential{}, ErrNoCredentialSource
+	}
+	src, ok := s.r.src.(unauthorizedSource)
+	if !ok {
+		return Credential{}, errNoRetry
+	}
+	return s.r.record(t, agent, func() (Credential, error) { return src.unauthorized(ctx, t, agent, used) })
+}
+
 // IsZero reports whether s holds no source: it is the zero value, not made by [CredentialScrub.Source].
 func (s ScrubbedSource) IsZero() bool { return s.r == nil }
 
@@ -668,12 +681,17 @@ type recordingSource struct {
 }
 
 func (r *recordingSource) Credential(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef) (Credential, error) {
-	c, err := r.src.Credential(ctx, t, agent)
+	return r.record(t, agent, func() (Credential, error) { return r.src.Credential(ctx, t, agent) })
+}
+
+// record runs read and records the values of the credential it gives before it returns them.
+func (r *recordingSource) record(t gateway.MCPTarget, agent gateway.AgentRef, read func() (Credential, error)) (Credential, error) {
+	c, err := read()
 	if c.Value != "" {
 		token := strings.TrimSpace(strings.TrimPrefix(c.Value, t.CredentialPrefix))
 		// The kind picks the rule from the one list; a source that sets no kind, or a kind that is not in the
 		// list, is scrubbed by value (#1221).
-		r.s.Record(c.Kind, agent.Org, c.Value, token)
+		r.s.Record(c.Kind, agent.Org, append([]string{c.Value, token}, c.scrubAlso...)...)
 		if len(token) < scrub.MinSecretLen {
 			r.s.short(agent.Org, t.Name)
 		}

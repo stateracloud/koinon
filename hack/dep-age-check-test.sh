@@ -12,15 +12,72 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+
+# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
+if [[ -z ${DEP_AGE_FORM:-} ]]; then
+	read -ra forms <<<"${DEP_AGE_FORMS:-bash go}"
+	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/dep-age-parity.XXXXXX") || exit 1
+	trap 'rm -rf "$ptmp"' EXIT
+	go build -C "$repo" -o "$ptmp/depcheck" ./hack/cmd/depcheck || { echo "FAIL: cannot build hack/cmd/depcheck"; exit 1; }
+	declare -A pid
+	for f in "${forms[@]}"; do
+		LC_ALL=C DEP_AGE_FORM=$f DEP_AGE_BIN=$ptmp DEP_AGE_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
+		pid[$f]=$!
+	done
+	rc=0
+	for f in "${forms[@]}"; do
+		frc=0
+		wait "${pid[$f]}" || frc=$?
+		sed "s/^/[$f] /" "$ptmp/log.$f"
+		((frc == 0)) || rc=1
+	done
+	if ((${#forms[@]} == 2)); then
+		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
+			echo "dep-age-check-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") calls agree (exit code, output)"
+		else
+			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
+			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
+			rc=1
+		fi
+	fi
+	exit "$rc"
+fi
+: "${DEP_AGE_BIN:?run without DEP_AGE_FORM}"
+: "${DEP_AGE_PARITY:?run without DEP_AGE_FORM}"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/dep-age-check-test.XXXXXX") || exit 1
 trap 'rm -rf "$tmp"' EXIT
+fail=0
+
+# dep_age <args>: the form under test, in the working directory (a fixture repository that holds the script).
+dep_age() {
+	case $DEP_AGE_FORM in
+	bash) hack/dep-age-check.sh "$@" ;;
+	go) "$DEP_AGE_BIN/depcheck" age "$@" ;;
+	*)
+		echo "DEP_AGE_FORM '$DEP_AGE_FORM' is not bash or go" >&2
+		exit 2
+		;;
+	esac
+}
+calls=0
+log_call() { # log_call <rc> <stdout file> <stderr file>: one entry of the parity log, the streams apart; dates, ages and commit ids are neutral
+	calls=$((calls + 1))
+	{
+		echo "== rc=$1 call=$calls"
+		sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/age=-?[0-9.]+d/age=Nd/g' -e 's/changes since [0-9a-f]+/changes since HASH/' -e 's/age [0-9.-]+, minimum/age N, minimum/' "$2"
+		echo "-- stderr"
+		sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z/TIME/g' -e 's/changes since [0-9a-f]+/changes since HASH/' "$3"
+	} >>"$DEP_AGE_PARITY"
+	cat "$3" >>"$2" # the cases below look for their text in both streams
+}
+
+if [[ $DEP_AGE_FORM == bash ]]; then
 
 # Only the pure helpers: the script itself needs git and the network for a full check.
 eval "$(sed -n \
 	'/^image_location() {/,/^}/p; /^expand_vars() {/,/^}/p; /^pm_pin() {/,/^}/p; /^snapshot_pin() {/,/^}/p; /^check_snapshot() {/,/^}/p; /^age_days() {/,/^}/p; /^report() {/,/^}/p; /^dockerfile_specs=/p; /^mise_pin() {/,/^}/p; /^oci_annotation_created() {/,/^}/p; /^lock_pkg() {/,/^}/p' \
 	"$repo/hack/dep-age-check.sh")"
 
-fail=0
 # The URLs are assembled from parts so that no release-asset URL literal appears in this file:
 # dep-age-check scans every changed file, this one included, and would try to date a fixture.
 scheme="https:/" host="github.com" path="o/r/releases/download"
@@ -215,6 +272,10 @@ loc index.docker.io/alpine "registry-1.docker.io library/alpine"
 loc alpine "registry-1.docker.io library/alpine"
 loc docker.io/myorg/app "registry-1.docker.io myorg/app"
 
+else
+	echo "skip the helper-function tests (the bash form's functions; hack/cmd/depcheck has them as Ginkgo specs)"
+fi
+
 # A mise.toml tool that is not an aqua: or github: pin fails closed (no network needed).
 w=$(mktemp -d "$tmp/mise.XXXXXX") || exit 1
 mkdir -p "$w/hack"
@@ -226,13 +287,15 @@ cp "$repo/hack/dep-age-check.sh" "$w/hack/"
 	printf '[tools]\nshellcheck = "0.11.0"\n' >mise.toml && git add -A && git commit -q -m add
 )
 rc=0
-(cd "$w" && hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1) || rc=$?
+(cd "$w" && dep_age HEAD~1 >"$w/out" 2>"$w/err") || rc=$?
+log_call "$rc" "$w/out" "$w/err"
 if [[ $rc -eq 1 ]] && grep -q 'mise.toml shellcheck' "$w/out"; then
 	echo "ok   dep-age-check: a mise.toml tool without aqua: or github: fails"
 else
 	echo "FAIL dep-age-check mise.toml (rc $rc)"; cat "$w/out"; fail=1
 fi
 
+if [[ $DEP_AGE_FORM == bash ]]; then
 # pnpm lockfiles (ADR 0079): the package keys of a lockfile and the per-project exact-version exemptions.
 lockpkg() { # lockpkg <name> <line> <expected "package version" or empty>
 	local got
@@ -247,6 +310,7 @@ lockpkg "lock importer entry is not a key" "      '@a/b':" ""
 lockpkg "lock dependency line is not a key" "    foo: 1.0.0" ""
 lockpkg "lock git or tarball key is not dated" "  foo@https://example.invalid/foo.tgz:" ""
 lockpkg "lock section header" "packages:" ""
+fi
 
 # A lockfile in a nested project is checked,  (no network: a stub curl).
 w=$(mktemp -d "$tmp/lock.XXXXXX") || exit 1
@@ -274,8 +338,10 @@ run_lock() { # run_lock <name> <lock lines to add> <workspace yaml or empty> <ex
 		printf '%b' "$2" >>plugins/sub/pnpm-lock.yaml
 		if [[ -n $3 ]]; then printf '%b' "$3" >plugins/sub/pnpm-workspace.yaml; fi
 		git add -A && git commit -q --allow-empty -m "case"
-		DEP_AGE_WAIVER="${6:-}" PATH="$w/stub:$PATH" hack/dep-age-check.sh HEAD~1 >"$w/out" 2>&1
+		# the stub answers for the bash form as curl on the PATH, and for the Go form as its fetch hook
+		DEP_AGE_WAIVER="${6:-}" PATH="$w/stub:$PATH" DEPCHECK_FETCH_STUB="$w/stub/curl" dep_age HEAD~1 >"$w/out" 2>"$w/err"
 	) || rc=$?
+	log_call "$rc" "$w/out" "$w/err"
 	if [[ $rc -eq $4 ]] && grep -q -- "$5" "$w/out"; then echo "ok   dep-age-check lockfile: $1"; else echo "FAIL dep-age-check lockfile: $1 (rc $rc, want $4)"; cat "$w/out"; fail=1; fi
 }
 run_lock "an old version in a nested lockfile passes" "\n  older@2.0.0:\n" "" 0 "npm older 2.0.0"
@@ -283,6 +349,52 @@ run_lock "a young version in a nested lockfile fails" "\n  young@1.0.0:\n" "" 1 
 run_lock "an exclude entry in the project's workspace file does not exempt" "\n  young@1.0.0:\n" "minimumReleaseAgeExclude:\n  - young@1.0.0\n" 1 "FAIL.*npm young 1.0.0"
 run_lock "the waiver label exempts a young version" "\n  young@1.0.0:\n" "" 0 "WAIVED.*npm young 1.0.0" someone
 run_lock "an exemption of another version does not pass" "\n  young@1.0.0:\n" "minimumReleaseAgeExclude:\n  - young@1.0.1\n" 1 "FAIL.*npm young 1.0.0"
+
+# Offline cases (no network): the same fixture for both forms, so they must agree on every line, the banner,
+# the WARN lines, the fail-closed lines and the summary included.
+# The only request an offline case may make: the release of the mise version (an old one). Any other request fails.
+mkdir -p "$tmp/offline-stub"
+cat >"$tmp/offline-stub/curl" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == *"repos/jdx/mise/releases/tags/v2026.12.13"* ]] || exit 22
+printf '{"published_at":"2020-01-01T00:00:00Z"}'
+STUB
+chmod +x "$tmp/offline-stub/curl"
+offline() { # offline <name> <expected rc> <expected patterns, one per line, all must match> <waiver> <path=content>...: files added on top of a base commit
+	local name=$1 want=$2 pat=$3 waiver=$4 d rc=0 kv p ok=1
+	shift 4
+	d=$(mktemp -d "$tmp/off.XXXXXX") || exit 1
+	mkdir -p "$d/hack"
+	cp "$repo/hack/dep-age-check.sh" "$d/hack/"
+	(
+		cd "$d" || exit 1
+		git init -q -b main . && git config user.name t && git config user.email t@example.invalid
+		echo base >README.txt && git add -A && git commit -q -m base
+		for kv in "$@"; do
+			mkdir -p "$(dirname "${kv%%=*}")"
+			printf '%b' "${kv#*=}" >"${kv%%=*}"
+		done
+		git add -A && git commit -q --allow-empty -m change
+	)
+	(cd "$d" && DEP_AGE_WAIVER=$waiver PATH="$tmp/offline-stub:$PATH" DEPCHECK_FETCH_STUB="$tmp/offline-stub/curl" dep_age HEAD~1 >"$d/out" 2>"$d/err") || rc=$?
+	log_call "$rc" "$d/out" "$d/err"
+	while IFS= read -r p; do [[ -z $p ]] || grep -qF -- "$p" "$d/out" || ok=0; done <<<"$pat"
+	if [[ $rc -eq $want && $ok -eq 1 ]]; then echo "ok   dep-age-check: $name"; else echo "FAIL dep-age-check: $name (rc $rc, want $want)"; cat "$d/out"; fail=1; fi
+}
+marker="dep-age"": github="
+offline "a change with nothing to date passes" 0 "0 versions checked; none younger than 3 days" "" "README.txt=more\n"
+offline "a versions.env tool without an entry fails closed" 1 "FAIL    NEWTOOL 1.0.0 (no entry in tool_repo of hack/dep-age-check.sh)" "" "hack/versions.env=NEWTOOL_VERSION=1.0.0\n"
+offline "the waiver turns the unknown tool into WAIVED" 0 "WAIVED  NEWTOOL 1.0.0" someone "hack/versions.env=NEWTOOL_VERSION=1.0.0\n"
+offline "a snapshot from the future fails, an old one passes" 1 "OK      ubuntu snapshot 20200101T000000Z" "" "hack/x/Dockerfile=ARG UBUNTU_SNAPSHOT=20200101T000000Z\nARG UBUNTU_SNAPSHOT=20991231T000000Z\n"
+# The Verify case of #1696 without the network: a pin one day old fails with the same line in both forms.
+yesterday=$(date -u -d '1 day ago' +%Y%m%dT000000Z 2>/dev/null || date -u -v-1d +%Y%m%dT000000Z)
+offline "a tab-indented pin and mise version are read as bash does" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry
+OK      github jdx/mise v2026.12.13" "" "test/e2e/kind/up.sh=\tOTHER_VERSION=1.0.0\n" "mise.toml=\tmin_version = \"2026.12.13\"\t\n"
+offline "a snapshot pinned one day ago is too young" 1 "FAIL    ubuntu snapshot $yesterday" "" "hack/y/Dockerfile=ARG UBUNTU_SNAPSHOT=$yesterday\\n"
+offline "a platform pin without an entry warns" 0 "WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry in pin_repo" "" "test/e2e/kind/up.sh=OTHER_VERSION=1.0.0\n"
+offline "a marker without a version warns" 0 "WARN    release/v.yaml: dep-age marker without a version on the line: foo: none # ${marker}o/foo" "" "release/v.yaml=foo: none # ${marker}o/foo\n"
+offline "mise.toml: an inline table cannot be dated" 1 "FAIL    mise.toml aqua:koalaman/shellcheck (not an aqua: or github: pin)" "" "mise.toml=[tools]\n\"aqua:koalaman/shellcheck\" = { version = \"0.11.0\" }\n"
+offline "docs and markdown are not scanned for markers or images" 0 "0 versions checked" "" "docs/a.txt=1.0.0 # ${marker}o/docs\n" "n.md=1.0.0 # ${marker}o/md\n"
 
 [[ $fail -eq 0 ]] && echo "dep-age-check tests passed"
 exit "$fail"
