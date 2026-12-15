@@ -20,6 +20,7 @@ import (
 
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/testing/fakeoauth"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/test/e2e/e2eclient"
 )
 
@@ -145,7 +146,7 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		g.Expect(json.Unmarshal(body, &s)).To(Succeed())
 		g.Expect(s.Health).To(Equal("healthy"), s.HealthReason)
 		g.Expect(s.ToolsSyncedAt).NotTo(BeNil())
-	}).WithContext(ctx).WithTimeout(8 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	}).WithContext(ctx).WithTimeout(racescale.D(8 * time.Minute)).WithPolling(5 * time.Second).Should(Succeed())
 	setToolTierE2E(ctx, admin, srv.ID, "read_item", "auto")
 	setToolTierE2E(ctx, admin, srv.ID, "write_item", "auto")
 	servers := func(ids ...string) string {
@@ -193,7 +194,7 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		g.Expect(read).NotTo(BeEmpty())
 		g.Expect(write).NotTo(BeEmpty())
 		session = s
-	}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	}).WithContext(ctx).WithTimeout(racescale.D(3 * time.Minute)).WithPolling(5 * time.Second).Should(Succeed())
 	DeferCleanup(func() { _ = session.Close() })
 	callRead := func(title string) *mcp.CallToolResult {
 		GinkgoHelper()
@@ -243,7 +244,7 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: write, Arguments: map[string]any{"title": "with scope"}})
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(res.IsError).To(BeFalse(), toolText(res))
-	}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+	}).WithContext(ctx).WithTimeout(racescale.D(time.Minute)).WithPolling(2 * time.Second).Should(Succeed())
 
 	By("a token for another resource is refused by the server: after one refresh the agent gets the clean error")
 	control(`{"reset":true,"scope":"-","tokenResource":"` + fakeInCluster + `/other-mcp","expireAccess":true}`)
