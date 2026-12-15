@@ -6,6 +6,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/testing/racescale"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	. "github.com/onsi/ginkgo/v2"
@@ -64,7 +66,7 @@ var _ = Describe("The share lock of the sign-ins that a park reads", func() {
 		}()
 		Consistently(stored).WithTimeout(500*time.Millisecond).ShouldNot(Receive(), "the store waits for the park")
 		Expect(park.Commit(ctx)).To(Succeed())
-		Eventually(stored).WithTimeout(10 * time.Second).Should(Receive(BeNil()))
+		Eventually(stored).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
 	})
 
 	It("makes a park wait for a stored sign-in that is not committed, and then not see it as unusable", func(ctx SpecContext) {
@@ -84,6 +86,6 @@ var _ = Describe("The share lock of the sign-ins that a park reads", func() {
 		}()
 		Consistently(read).WithTimeout(500*time.Millisecond).ShouldNot(Receive(), "the park waits for the store")
 		Expect(sign.Commit(ctx)).To(Succeed())
-		Eventually(read).WithTimeout(10*time.Second).Should(Receive(BeEmpty()), "the sign-in is active: nothing to park on")
+		Eventually(read).WithTimeout(racescale.D(10*time.Second)).Should(Receive(BeEmpty()), "the sign-in is active: nothing to park on")
 	})
 })
