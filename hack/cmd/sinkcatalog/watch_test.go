@@ -317,6 +317,34 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			Expect(r.Digest).To(Equal("-"))
 		})
 
+		DescribeTable("takes a version that starts with two to four numbers, with a pre-release and a build part, and nothing else",
+			func(v string, ok bool) { Expect(releaseVersionRE.MatchString(v)).To(Equal(ok)) },
+			Entry(nil, "2.13", true),
+			Entry(nil, "1.2.3.4", true),
+			Entry(nil, "2024.1.2.3", true),
+			Entry(nil, "1.0rc1", true),
+			Entry(nil, "1.0.post1", true),
+			Entry(nil, "2.0.0.dev3", true),
+			Entry(nil, "1.0.0-rc.1", true),
+			Entry(nil, "1.0.0+build.2", true),
+			Entry(nil, "1.0.0-rc.1+build.2", true),
+			Entry(nil, "1.0.0-alpha.beta.1.2+sha.5114f85", true),
+			Entry(nil, "1", false),
+			Entry(nil, "v1.0.0", false),
+			Entry(nil, "1.0.0 --yes", false),
+			Entry(nil, "1.0.0;id", false),
+			Entry(nil, "1.0.0-rc.1+build+x", false),
+			Entry(nil, "1.0.0-"+strings.Repeat("a", 33), false),
+		)
+
+		It("refuses a version longer than an entry line of the report holds", func() {
+			long := "1.0.0-" + strings.Repeat("a", 32) + "." + strings.Repeat("b", 32) + "+" + strings.Repeat("c", 10)
+			Expect(releaseVersionRE.MatchString(long)).To(BeTrue())
+			npmAnswer = `{"version":"` + long + `","dist":{}}`
+			_, err := Latest(context.Background(), http.DefaultClient, reg(), entry("mcp-searxng"))
+			Expect(err).To(MatchError(ContainSubstring("does not look like a release version")))
+		})
+
 		It("runs exactly the version it was given, in a container as an unprivileged user with no capability", func() {
 			npmArgv, err := ContainerCommand("box", entry("mcp-searxng"), "2.13.0")
 			Expect(err).NotTo(HaveOccurred())

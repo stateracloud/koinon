@@ -30,8 +30,13 @@ type Registries struct {
 
 var defaultRegistries = Registries{NPM: "https://registry.npmjs.org", PyPI: "https://pypi.org"}
 
+// maxVersionBytes is the longest version that an entry line of the report holds.
+const maxVersionBytes = 80
+
+// releaseVersionRE is a release version: two to four numbers, then at most a pre-release part and a build part
+// of letters and digits (as in semver and PEP 440).
 var (
-	releaseVersionRE = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,9}){1,3}([.+-]?[A-Za-z0-9]{1,32}(\.[A-Za-z0-9]{1,32}){0,3})?$`)
+	releaseVersionRE = regexp.MustCompile(`^[0-9]{1,9}(\.[0-9]{1,9}){1,3}([.+-]?[A-Za-z0-9]{1,32}(\.[A-Za-z0-9]{1,32}){0,3})?(\+[A-Za-z0-9]{1,32}(\.[A-Za-z0-9]{1,32}){0,3})?$`)
 	digestRE         = regexp.MustCompile(`^(sha512-[A-Za-z0-9+/]{86}==|sha256:[0-9a-f]{64}|-)$`)
 )
 
@@ -79,7 +84,7 @@ func Latest(ctx context.Context, client *http.Client, reg Registries, u sinkcata
 	default:
 		return r, fmt.Errorf("registry %q", u.Registry)
 	}
-	if !releaseVersionRE.MatchString(r.Version) {
+	if len(r.Version) > maxVersionBytes || !releaseVersionRE.MatchString(r.Version) {
 		return Release{}, fmt.Errorf("%s %s: the newest version %q does not look like a release version", u.Registry, u.Package, r.Version)
 	}
 	if r.Digest == "" || !digestRE.MatchString(r.Digest) {
