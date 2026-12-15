@@ -2520,6 +2520,10 @@ fixed bound.
    change. Each failure writes one Warn line `model request failed` with the result, the provider entry, its type,
    the status or the error kind, and the client's try (from `X-Stainless-Retry-Count`, when the client sends it).
    The line never has an error text, a header or a key.
+
+   Two cases follow from these rules. A TLS handshake that times out has the kind `timeout`, not `tls`: the
+   connection was open, so the model path counts it as `upstream_error`, not `connect_error`. A redirect answer
+   counts `provider_redirect` also when the caller cancelled the request after the answer came.
 2. **The reason of a refused model request.** `koinon_gateway_model_refusals_total{reason}` counts each request
    that the gateway refused itself. Each one is also a request with the result `refused`. The reasons are
    `draining`, `no_key`, `key_in_other_header`, `actor_token`, `no_agent_key`, `unknown_key`, `no_route`, `method`,

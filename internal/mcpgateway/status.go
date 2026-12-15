@@ -13,6 +13,7 @@ import (
 )
 
 // maxStatusBody is the most of an HTTP error answer that statusTransport reads to look for a JSON-RPC error.
+// It reads less when the size limit of a reply is lower, so the check never trips that limit.
 const maxStatusBody = 64 << 10
 
 // statusTransport turns an HTTP error answer (status 400 or more) to a POST into a *failkind.StatusError, so the
@@ -20,14 +21,26 @@ const maxStatusBody = 64 << 10
 // whose body is a JSON-RPC error passes on unchanged: the SDK reads that error, and the call records it as
 // jsonrpc. Only POST is changed: the SDK reads the status of its other requests itself (a 405 to a GET of
 // the standalone stream). The SDK wraps the error of its HTTP client with %w, so errors.As finds it.
-type statusTransport struct{ base http.RoundTripper }
+//
+// A status error is an error of the HTTP client, so the SDK does not close the session for it. Each caller of a
+// pooled session drops the session after an error that is not a JSON-RPC error of the target (callTool,
+// targetTools, onTarget), so the next call connects again.
+type statusTransport struct {
+	base http.RoundTripper
+	// max is the size limit of a reply (MaxResponseBytes), 0 or less for none.
+	max int64
+}
 
 func (t *statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || req.Method != http.MethodPost || resp.StatusCode < 400 {
 		return resp, err
 	}
-	head, readErr := io.ReadAll(io.LimitReader(resp.Body, maxStatusBody))
+	n := int64(maxStatusBody)
+	if t.max > 0 {
+		n = min(n, t.max)
+	}
+	head, readErr := io.ReadAll(io.LimitReader(resp.Body, n))
 	if readErr == nil {
 		if msg, derr := jsonrpc.DecodeMessage(head); derr == nil {
 			if r, ok := msg.(*jsonrpc.Response); ok && r.Error != nil {

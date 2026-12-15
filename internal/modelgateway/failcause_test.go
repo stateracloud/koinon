@@ -149,9 +149,8 @@ var _ = Describe("the cause of a failed or refused model request", func() {
 				Expect(send(ctx, r)).To(BeNumerically(">=", 400))
 				Expect(testutil.ToFloat64(met.Requests.WithLabelValues(result, wantType))).To(Equal(1.0))
 				Expect(testutil.ToFloat64(met.Requests.WithLabelValues("upstream_error", wantType))).To(BeZero())
-				Eventually(func() []string {
-					return logs.lines(`msg="model request failed"`, "result="+result, "provider=p", "provider_type="+wantType, cause, "attempt=3")
-				}).Should(HaveLen(1))
+				// The line is written before the reply.
+				Expect(logs.lines(`msg="model request failed"`, "result="+result, "provider=p", "provider_type="+wantType, cause, "attempt=3")).To(HaveLen(1))
 			},
 			Entry("a 429", "openai", "openai", func() string { faults(fakemodel.Faults{RateLimit: 1}); return upURL }, "provider_429", "status=429"),
 			Entry("a 401", "openrouter", "openrouter", func() string {
@@ -166,6 +165,32 @@ var _ = Describe("the cause of a failed or refused model request", func() {
 				return s.URL
 			}, "connect_error", "error_kind=tls"),
 		)
+
+		DescribeTable("writes no try for a retry count that is not a number from 0 to 1000",
+			func(ctx SpecContext, count string) {
+				faults(fakemodel.Faults{Unavailable: 1})
+				start(ctx, "openai", upURL, "")
+				r := okRequest()
+				r.header = http.Header{"X-Stainless-Retry-Count": {count}}
+				Expect(send(ctx, r)).To(Equal(http.StatusServiceUnavailable))
+				line := logs.lines(`msg="model request failed"`, "result=provider_5xx")
+				Expect(line).To(HaveLen(1))
+				Expect(line[0]).NotTo(ContainSubstring("attempt="))
+			},
+			Entry("a negative count", "-1"),
+			Entry("a count over 1000", "1001"),
+			Entry("text", "two"),
+		)
+
+		It("does not send the retry count to the provider", func(ctx SpecContext) {
+			start(ctx, "openai", upURL, "")
+			r := okRequest()
+			r.header = http.Header{"X-Stainless-Retry-Count": {"2"}}
+			Expect(send(ctx, r)).To(Equal(http.StatusOK))
+			reqs := up.Requests()
+			Expect(reqs).To(HaveLen(1))
+			Expect(reqs[0].Header.Values("X-Stainless-Retry-Count")).To(BeEmpty())
+		})
 
 		It("names a provider key that the gateway cannot read gateway_error", func(ctx SpecContext) {
 			start(ctx, "openai", upURL, filepath.Join(GinkgoT().TempDir(), "missing"))
