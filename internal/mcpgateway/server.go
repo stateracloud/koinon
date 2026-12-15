@@ -415,6 +415,7 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	spanTool := ""
 	finish := func(o Outcome) {
 		row.Outcome, row.Duration = o, time.Since(start)
+		g.o.Metrics.called(o, row.Duration)
 		// A guard reason may quote the text it refused, and the tool name of an "all" grant is the
 		// agent's text. The audit row, its log line and the span never carry an opened credential. They
 		// belong to the agent's org, so only that org's values are removed: another org cannot change

@@ -48,6 +48,9 @@ const LogsPath = "/v1/logs"
 // maxBody bounds an export request: an export holds a batch of records of a few KiB each.
 const maxBody = 16 << 20
 
+// maxTimeMillis is the longest call time a record may carry: a day. A larger value is not a time of a call.
+const maxTimeMillis = 24 * 60 * 60 * 1000
+
 // Decode maps the charged LLM requests of an OTLP logs export to usage records. Records
 // that are not charged requests (MCP calls, rejected requests, requests
 // without usage) are skipped. Records that look charged but cannot be
@@ -163,6 +166,13 @@ func decode(req *collogspb.ExportLogsServiceRequest, onReject func(kind string))
 					e.Format = modelformat.Format(f)
 				}
 				e.Stream = boolValue(attrs[LogFieldStream])
+				// A time that is not a positive count of milliseconds, or one over a day, is not recorded.
+				if ms, ok := intValue(attrs[LogFieldDuration]); ok && ms > 0 && ms <= maxTimeMillis {
+					e.Duration = time.Duration(ms) * time.Millisecond
+				}
+				if ms, ok := intValue(attrs[LogFieldTTFT]); ok && ms > 0 && ms <= maxTimeMillis {
+					e.TTFT = time.Duration(ms) * time.Millisecond
+				}
 				e.Error = stringValue(attrs[LogFieldError])
 				org, name, ok := strings.Cut(agent, "/")
 				e.Agent = gateway.AgentRef{Org: org, Name: name}

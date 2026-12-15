@@ -139,6 +139,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// are deadlines of the connection and of the context, which read the real clock, so the arrival is read from the
 	// real clock too, not from Options.Now.
 	arrival := time.Now()
+	arrived := g.o.Now()
 	if g.draining() {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "draining", http.StatusServiceUnavailable)
@@ -323,7 +324,8 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// A path that reached no outcome below (a redirect, a call the proxy never sent) counts nothing.
 	defer tk.done(outcomeNone)
 	c := &call{
-		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk, meter: m,
+		g: g, arrived: arrived, sent: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk, meter: m,
+		ptype: providerType(rt.p.Type),
 		rec: gateway.UsageRecord{
 			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
@@ -346,6 +348,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		FlushInterval: -1,
 		ErrorLog:      slog.NewLogLogger(g.o.Logger.Handler(), slog.LevelDebug),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			c.sent = g.o.Now()
 			pr.Out.URL, pr.Out.Host = target, target.Host
 			pr.Out.URL.RawQuery = ""
 			parts := slices.Clone(out) // a net.Buffers read consumes its slice
@@ -602,11 +605,14 @@ func writeMembers(raw []byte, w int, ms []jsonMember) (end int, ok bool) {
 
 // call is the state of one proxied request.
 type call struct {
-	g     *Gateway
-	start time.Time
-	span  trace.Span
-	rec   gateway.UsageRecord
-	once  sync.Once
+	g *Gateway
+	// arrived is when the request reached the gateway, sent when the gateway sent it to the provider, and
+	// firstByte when the first bytes of a streamed answer's body came (zero before, and for an answer that is
+	// not a stream). They give the times of the call (#1839).
+	arrived, sent, firstByte time.Time
+	span                     trace.Span
+	rec                      gateway.UsageRecord
+	once                     sync.Once
 	// agent and price are the agent and the model's price. The call is charged against the agent's
 	// limit in force when it ends.
 	agent gateway.AgentRef
@@ -616,6 +622,8 @@ type call struct {
 	breaker *ticket
 	// meter holds the call's slot and its bytes in the caps of the copy (#1836). The answer reserves its buffer here.
 	meter *meter
+	// ptype is the label value of the provider entry's type, for the latency histograms (#1839).
+	ptype string
 }
 
 // overBudget reports whether the agent has reached the limit in force (or this copy's share of it),
@@ -684,6 +692,12 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 			edit(&c.rec)
 		}
 		c.g.o.Metrics.request(result)
+		end := c.g.o.Now()
+		c.rec.Duration = end.Sub(c.arrived)
+		if !c.firstByte.IsZero() {
+			c.rec.TTFT = c.firstByte.Sub(c.arrived)
+		}
+		c.g.o.Metrics.latency(result, c.ptype, c.rec.Format, c.rec.Duration, end.Sub(c.sent), c.rec.TTFT)
 		c.charge() // before the record leaves, so the agent's next call already sees the spend
 		if c.span != nil {
 			c.span.SetAttributes(c.endAttributes(result)...)
@@ -811,6 +825,7 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		c.finishBody(resp.Request.Context(), cn, complete, readErr, n)
 	}}
 	if sse {
+		tb.first = func() { c.firstByte = c.g.o.Now() }
 		tb.bound = &sseBound{
 			ctx: resp.Request.Context(), format: format, max: c.g.o.MaxStream, meter: c.meter,
 			unbuffered: func() { c.g.o.Metrics.answerUnbuffered(unbufferedEvent) },
