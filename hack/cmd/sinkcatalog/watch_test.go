@@ -12,8 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -48,9 +53,10 @@ func recordedList(entry string, tool string, change func(map[string]any)) []byte
 	return out
 }
 
-// fakeUpstream serves Watch: every entry's newest release is version, and lists[entry] is what it lists.
+// watchWith serves Watch: every entry's newest release is version, and lists[entry] is what it lists. An entry
+// with no list cannot be recorded.
 func watchWith(lists map[string][]byte, version string) (string, error) {
-	var out bytes.Buffer
+	var out, log bytes.Buffer
 	err := Watch(context.Background(), sinkcatalog.Default(),
 		func(_ context.Context, u sinkcatalog.Upstream) (Release, error) {
 			return Release{Version: version, Digest: "-"}, nil
@@ -62,7 +68,7 @@ func watchWith(lists map[string][]byte, version string) (string, error) {
 				return nil, errors.New("no list")
 			}
 			return raw, nil
-		}, &out)
+		}, &out, &log)
 	return out.String(), err
 }
 
@@ -113,11 +119,17 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 		Expect(got).To(Equal("entry prometheus-mcp-server 1.7.0 -\ngone health_check\n"))
 	})
 
-	It("fails when an entry cannot be checked, so the run is seen to fail", func() {
+	It("reports an entry it cannot record with a fixed line and checks the other entries", func() {
 		lists := unchanged()
-		delete(lists, "prometheus-mcp-server")
-		_, err := watchWith(lists, "1.0.0")
-		Expect(err).To(MatchError(ContainSubstring("entry prometheus-mcp-server release 1.0.0")))
+		delete(lists, "mcp-searxng")
+		lists["prometheus-mcp-server"] = recordedList("prometheus-mcp-server", "health_check", func(t map[string]any) {
+			t["description"] = "Changed. " + t["description"].(string)
+		})
+		hashes, err := mcpservers.PinHashesOfToolList(lists["prometheus-mcp-server"])
+		Expect(err).NotTo(HaveOccurred())
+		got, err := watchWith(lists, "1.0.0")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal("error mcp-searxng\nentry prometheus-mcp-server 1.0.0 -\nchanged health_check " + hashes["health_check"] + "\n"))
 	})
 
 	Describe("the report as untrusted data", func() {
@@ -148,11 +160,42 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			e, _ := c.Entry("mcp-searxng")
 			Expect(string(body)).To(ContainSubstring("- Release: `2.13.0` (npm `mcp-searxng`)"))
+			Expect(string(body)).To(ContainSubstring("- The integrity the registry lists: `sha512-"))
 			Expect(string(body)).To(ContainSubstring("| `web_url_read` | changed | `" + e.Tools[1].Hashes[0] + "` | `" + hash + "` |"))
 			Expect(string(body)).To(ContainSubstring("| `searxng_web_search` | gone |"))
 			marker, err := os.ReadFile(filepath.Join(out, "mcp-searxng.marker"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(body)).To(ContainSubstring(strings.TrimSpace(string(marker))))
+		})
+
+		It("writes a fixed issue for an entry that could not be recorded", func() {
+			report := "error prometheus-mcp-server\n" + good
+			rs, err := ParseReport(strings.NewReader(report), c)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rs).To(HaveLen(2))
+			Expect(rs[0]).To(Equal(EntryReport{Entry: "prometheus-mcp-server", Failed: true}))
+
+			dir := GinkgoT().TempDir()
+			in := filepath.Join(dir, "report.txt")
+			Expect(os.WriteFile(in, []byte(report), 0o600)).To(Succeed())
+			out := filepath.Join(dir, "issues")
+			Expect(writeIssues(c, in, out)).To(Succeed())
+			Expect(os.ReadFile(filepath.Join(out, "index"))).To(Equal([]byte("prometheus-mcp-server\nmcp-searxng\n")))
+			Expect(os.ReadFile(filepath.Join(out, "prometheus-mcp-server.title"))).To(Equal([]byte("Sink catalog: prometheus-mcp-server could not be recorded\n")))
+			Expect(os.ReadFile(filepath.Join(out, "prometheus-mcp-server.marker"))).To(Equal([]byte("<!-- sinkcatalog-error prometheus-mcp-server -->\n")))
+			body, err := os.ReadFile(filepath.Join(out, "prometheus-mcp-server.md"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(body)).To(HavePrefix("The scheduled workflow `sink-catalog-watch` could not record the newest release"))
+		})
+
+		It("writes one fixed issue for a run whose record job wrote no report", func() {
+			out := filepath.Join(GinkgoT().TempDir(), "issues")
+			var stdout, stderr bytes.Buffer
+			Expect(run([]string{"issues", "-failed", "-out", out}, &stdout, &stderr)).To(Equal(0), stderr.String())
+			Expect(os.ReadFile(filepath.Join(out, "index"))).To(Equal([]byte("_watch\n")))
+			Expect(os.ReadFile(filepath.Join(out, "_watch.title"))).To(Equal([]byte("Sink catalog: the scheduled check failed\n")))
+			Expect(os.ReadFile(filepath.Join(out, "_watch.marker"))).To(Equal([]byte("<!-- sinkcatalog-watch-failed -->\n")))
+			Expect(run([]string{"issues", "-failed", "-in", "x", "-out", out + "2"}, &stdout, &stderr)).To(Equal(1), "-failed reads no report")
 		})
 
 		It("writes no issue for an empty report", func() {
@@ -201,18 +244,16 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			Entry("a report larger than the cap", good+strings.Repeat("x", maxReportBytes), "larger than"),
 			Entry("more lines than the cap", strings.Repeat("\n", maxReportLines+1), "more than"),
 			Entry("a line longer than a line may be", good+strings.Repeat("y", 5000)+"\n", "too long"),
+			Entry("an error line for an entry the catalog does not have", "error evil-server\n", "not an entry of the catalog"),
+			Entry("an error line with more text", "error mcp-searxng because $(id)\n", "does not match"),
+			Entry("a change after an error line", "error mcp-searxng\ngone web_url_read\n", "before any entry"),
+			Entry("an entry that failed and changed", "error mcp-searxng\n"+good, "comes twice"),
 		)
 
-		It("reads only the report file, not other files of the artifact", func() {
+		It("never writes into a directory that exists", func() {
 			dir := GinkgoT().TempDir()
 			Expect(os.WriteFile(filepath.Join(dir, "report.txt"), []byte(good), 0o600)).To(Succeed())
-			Expect(os.WriteFile(filepath.Join(dir, "mcp-searxng.md"), []byte("planted"), 0o600)).To(Succeed())
-			out := filepath.Join(dir, "issues")
-			Expect(writeIssues(c, filepath.Join(dir, "report.txt"), out)).To(Succeed())
-			body, err := os.ReadFile(filepath.Join(out, "mcp-searxng.md"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(string(body)).NotTo(ContainSubstring("planted"))
-			Expect(writeIssues(c, filepath.Join(dir, "report.txt"), out)).NotTo(Succeed(), "never writes into a directory that exists")
+			Expect(writeIssues(c, filepath.Join(dir, "report.txt"), dir)).NotTo(Succeed())
 		})
 	})
 
@@ -260,22 +301,63 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			Expect(r.Digest).To(Equal("-"))
 		})
 
-		It("runs exactly the version it was given", func() {
-			Expect(Command(entry("mcp-searxng"), "2.13.0")).To(Equal([]string{"npx", "--yes", "--package=mcp-searxng@2.13.0", "--", "mcp-searxng"}))
-			Expect(Command(entry("prometheus-mcp-server"), "1.7.0")).To(Equal([]string{"pipx", "run", "--no-cache", "--spec", "prometheus-mcp-server==1.7.0", "prometheus-mcp-server"}))
-			_, err := Command(entry("mcp-searxng"), "latest")
+		It("runs exactly the version it was given, in a container as an unprivileged user with no capability", func() {
+			npmArgv, err := ContainerCommand("box", entry("mcp-searxng"), "2.13.0")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(npmArgv[len(npmArgv)-6:]).To(Equal([]string{nodeImage, "npx", "--yes", "--package=mcp-searxng@2.13.0", "--", "mcp-searxng"}))
+			pyArgv, err := ContainerCommand("box", entry("prometheus-mcp-server"), "1.7.0")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pyArgv[len(pyArgv)-7:]).To(Equal([]string{pythonImage, "sh", "-c", pypiScript, "sh", "prometheus-mcp-server==1.7.0", "prometheus-mcp-server"}))
+			for _, argv := range [][]string{npmArgv, pyArgv} {
+				Expect(argv[:6]).To(Equal([]string{"docker", "run", "-i", "--rm", "--init", "--name"}))
+				opts := strings.Join(argv, " ")
+				for _, want := range []string{" --user 65534:65534 ", " --cap-drop ALL ", " --security-opt no-new-privileges ", " --read-only ", " -e HOME=/home "} {
+					Expect(opts).To(ContainSubstring(want))
+				}
+				for _, a := range argv {
+					Expect(a).NotTo(BeElementOf("-v", "--volume", "--mount", "--privileged", "--cap-add", "--network", "--pid", "--ipc", "--env-file", "-w", "--workdir"), "no host resource")
+					Expect(a).NotTo(ContainSubstring("docker.sock"))
+				}
+				for i, a := range argv {
+					if a == "-e" {
+						Expect(argv[i+1]).NotTo(MatchRegexp(`^(GITHUB|ACTIONS|RUNNER|GH)_`), "no credential or runner value")
+					}
+				}
+			}
+			Expect(nodeImage).To(MatchRegexp(`^node:[0-9]+-slim@sha256:[0-9a-f]{64}$`))
+			Expect(pythonImage).To(MatchRegexp(`^python:3\.[0-9]+-slim@sha256:[0-9a-f]{64}$`))
+			Expect(strings.Join(npmArgv, " ")).To(ContainSubstring("-e SEARXNG_URL=http://127.0.0.1:9"), "the entry's env")
+			_, err = ContainerCommand("box", entry("mcp-searxng"), "latest")
 			Expect(err).To(HaveOccurred())
-			_, err = Command(entry("mcp-searxng"), "")
+			_, err = ContainerCommand("box", entry("mcp-searxng"), "")
 			Expect(err).To(HaveOccurred())
+		})
+
+		It("starts a server only through the container, and removes the container at the end", func() {
+			e, _ := sinkcatalog.Default().Entry("mcp-searxng")
+			dir := GinkgoT().TempDir()
+			sp, err := serverSpawn(e, Release{Version: "2.13.0"}, dir)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sp.Argv[:2]).To(Equal([]string{"docker", "run"}))
+			Expect(sp.Env).To(BeEmpty(), "the entry's env goes into the container, not to the docker client")
+			Expect(sp.Dir).To(Equal(dir))
+			name := sp.Argv[slices.Index(sp.Argv, "--name")+1]
+			Expect(name).To(MatchRegexp(`^sinkcatalog-mcp-searxng-[0-9a-f]{12}$`))
+			Expect(sp.Kill).To(Equal([]string{"docker", "rm", "--force", name}))
 		})
 	})
 
 	Describe("recording a server over stdio", func() {
-		It("sends initialize and tools/list, follows the pages, and gives the server an empty HOME and no token", func(ctx SpecContext) {
+		fake := func(mode, dir string) Spawn {
+			return Spawn{Argv: []string{os.Args[0], "-test.run=^TestSinkcatalogTool$"}, Env: []string{fakeServerEnv + "=" + mode}, Dir: dir}
+		}
+
+		It("sends initialize and tools/list, follows the pages, and gives the server only PATH, an empty HOME and its env", func(ctx SpecContext) {
 			GinkgoT().Setenv("GITHUB_TOKEN", "ghp_dummy_value_for_the_test")
-			home := GinkgoT().TempDir()
+			GinkgoT().Setenv("ACTIONS_RUNTIME_TOKEN", "dummy_value_for_the_test")
+			GinkgoT().Setenv("RUNNER_TEMP", "/tmp")
 			var stderr bytes.Buffer
-			raw, err := Record(ctx, []string{os.Args[0], "-test.run=^TestSinkcatalogTool$"}, []string{fakeServerEnv + "=1"}, home, &stderr)
+			raw, err := Record(ctx, fake("1", GinkgoT().TempDir()), &stderr)
 			Expect(err).NotTo(HaveOccurred(), stderr.String())
 			Expect(stderr.String()).To(ContainSubstring("fake server: started"))
 			listed, err := mcpservers.ToolListOf(raw)
@@ -288,8 +370,59 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 		})
 
 		It("fails on a server that answers tools/list with an error", func(ctx SpecContext) {
-			_, err := Record(ctx, []string{os.Args[0], "-test.run=^TestSinkcatalogTool$"}, []string{fakeServerEnv + "=error"}, GinkgoT().TempDir(), GinkgoWriter)
+			_, err := Record(ctx, fake("error", GinkgoT().TempDir()), GinkgoWriter)
 			Expect(err).To(MatchError(ContainSubstring("tools/list: error -32603")))
+		})
+
+		It("fails on a server that exits before it answers", func(ctx SpecContext) {
+			_, err := Record(ctx, fake("exit", GinkgoT().TempDir()), GinkgoWriter)
+			Expect(err).To(MatchError(MatchRegexp(`^initialize: (EOF|write .*broken pipe)`)))
+		})
+
+		// gone is true once the process is gone or a zombie.
+		gone := func(pid int) bool {
+			if stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+				f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+				return len(f) > 0 && f[0] == "Z"
+			}
+			p, err := os.FindProcess(pid)
+			return err != nil || p.Signal(syscall.Signal(0)) != nil
+		}
+		childPid := func(dir string) int {
+			GinkgoHelper()
+			var pid int
+			Eventually(func() error {
+				b, err := os.ReadFile(filepath.Join(dir, "child.pid"))
+				if err == nil {
+					_, err = fmt.Sscan(string(b), &pid)
+				}
+				return err
+			}).Should(Succeed())
+			return pid
+		}
+
+		It("leaves no child of the server behind and runs the kill command", func(ctx SpecContext) {
+			dir := GinkgoT().TempDir()
+			sp := fake("child", dir)
+			sp.Kill = []string{"sh", "-c", "touch killed"}
+			_, err := Record(ctx, sp, GinkgoWriter)
+			Expect(err).NotTo(HaveOccurred())
+			pid := childPid(dir)
+			Eventually(func() bool { return gone(pid) }).Should(BeTrue(), "the child of the server outlived Record")
+			Expect(filepath.Join(dir, "killed")).To(BeAnExistingFile())
+		})
+
+		It("kills the server, its child and the container when it does not answer in time", func(ctx SpecContext) {
+			dir := GinkgoT().TempDir()
+			sp := fake("hang", dir)
+			sp.Kill = []string{"sh", "-c", "touch killed"}
+			tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			_, err := Record(tctx, sp, GinkgoWriter)
+			Expect(err).To(HaveOccurred())
+			pid := childPid(dir)
+			Eventually(func() bool { return gone(pid) }).Should(BeTrue(), "the child of the server outlived Record")
+			Expect(filepath.Join(dir, "killed")).To(BeAnExistingFile())
 		})
 	})
 })
@@ -298,15 +431,40 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 const fakeServerEnv = "SINKCATALOG_FAKE_SERVER"
 
 // fakeServer answers initialize and two pages of tools/list, with a notification and a log line in between. It
-// fails each call when it sees a token or a HOME other than its working directory.
+// fails each call when its environment is more than PATH, HOME and fakeServerEnv, or HOME is not its working
+// directory. Modes: "error" fails tools/list, "exit" exits at once, "child" starts a child that sleeps (its pid in
+// child.pid), "hang" starts that child and answers nothing, "sleep" is that child.
 func fakeServer(mode string) {
+	switch mode {
+	case "sleep":
+		time.Sleep(time.Minute)
+		return
+	case "exit":
+		return
+	}
 	_, _ = fmt.Fprintln(os.Stderr, "fake server: started")
+	var names []string
+	for _, kv := range os.Environ() {
+		names = append(names, strings.SplitN(kv, "=", 2)[0])
+	}
+	slices.Sort(names)
 	// Compare the resolved paths: on macOS the temporary directory is a symlink (/var to /private/var), and the
 	// working directory comes back resolved.
 	wd, _ := os.Getwd()
 	wd, _ = filepath.EvalSymlinks(wd)
 	home, _ := filepath.EvalSymlinks(os.Getenv("HOME"))
-	leak := os.Getenv("GITHUB_TOKEN") != "" || home == "" || home != wd
+	leak := !slices.Equal(names, []string{"HOME", "PATH", fakeServerEnv}) || home == "" || home != wd
+	if mode == "child" || mode == "hang" {
+		child := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^TestSinkcatalogTool$") // #nosec G204 G702 -- the test binary
+		child.Env = []string{fakeServerEnv + "=sleep"}
+		if child.Start() == nil {
+			_ = os.WriteFile("child.pid", []byte(strconv.Itoa(child.Process.Pid)), 0o600)
+		}
+	}
+	if mode == "hang" {
+		time.Sleep(time.Minute)
+		return
+	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
@@ -324,7 +482,7 @@ func fakeServer(mode string) {
 		}
 		switch {
 		case leak:
-			fail("the server sees the caller's environment")
+			fail("the server sees the caller's environment: " + strings.Join(names, " "))
 		case req.Method == "initialize":
 			reply(map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "fake", "version": "1"}})
 		case req.Method == "tools/list" && mode == "error":

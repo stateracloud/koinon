@@ -17,7 +17,7 @@ import (
 // Release is the newest release of an entry's package, as its registry gives it.
 type Release struct {
 	Version string
-	// Digest is the npm integrity (sha512-...) or the sha256 of the PyPI wheel (sha256:...), "-" when the
+	// Digest is the npm integrity (sha512-...) or a wheel sha256 digest that PyPI lists for the release (sha256:...), "-" when the
 	// registry gives none.
 	Digest string
 }
@@ -105,19 +105,49 @@ func getJSON(ctx context.Context, client *http.Client, u string, v any) error {
 	return json.NewDecoder(io.LimitReader(resp.Body, maxRegistryAnswer)).Decode(v)
 }
 
-// Command is the command line that runs exactly version of an entry's package over stdio: npx for npm, pipx for
-// PyPI (both on the GitHub runner images).
-func Command(u sinkcatalog.Upstream, version string) ([]string, error) {
+// The images the servers run in, pinned by digest. Re-pin with: docker buildx imagetools inspect <name:tag>.
+const (
+	nodeImage   = "node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070"
+	pythonImage = "python:3.12-slim@sha256:12316debbfb86890f6b2d825820612741ba527ad5a44e3902759141d572bfe8f"
+)
+
+// pypiScript installs the release in a new virtual environment in /tmp and starts its command; the package and the
+// command come as arguments ($1, $2), not as script text. pip writes to stderr only: stdout is the MCP stream.
+const pypiScript = `python -m venv /tmp/venv >&2 && /tmp/venv/bin/pip install --quiet --no-cache-dir --disable-pip-version-check "$1" >&2 && exec /tmp/venv/bin/"$2"`
+
+// ContainerCommand is the docker command line that runs exactly version of an entry's package over stdio in a
+// container named name: as an unprivileged user, with no capabilities, a read-only root, no volume and no
+// environment of the host. Only the entry's env and fixed settings reach it.
+func ContainerCommand(name string, u sinkcatalog.Upstream, version string) ([]string, error) {
 	if !releaseVersionRE.MatchString(version) {
 		return nil, fmt.Errorf("version %q does not look like a release version", version)
 	}
+	argv := []string{
+		"docker", "run", "-i", "--rm", "--init", "--name", name,
+		"--user", "65534:65534",
+		"--cap-drop", "ALL",
+		"--security-opt", "no-new-privileges",
+		"--read-only",
+		"--tmpfs", "/home:rw,noexec,nosuid,nodev,size=64m",
+		"--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=512m",
+		"--pids-limit", "256",
+		"--memory", "1g",
+	}
+	for _, kv := range Env(u) {
+		argv = append(argv, "-e", kv)
+	}
+	argv = append(argv, "-e", "HOME=/home")
 	switch u.Registry {
 	case sinkcatalog.RegistryNPM:
-		return []string{"npx", "--yes", "--package=" + u.Package + "@" + version, "--", u.Command}, nil
+		argv = append(argv, "-e", "npm_config_cache=/tmp/npm", "-e", "npm_config_update_notifier=false",
+			nodeImage, "npx", "--yes", "--package="+u.Package+"@"+version, "--", u.Command)
 	case sinkcatalog.RegistryPyPI:
-		return []string{"pipx", "run", "--no-cache", "--spec", u.Package + "==" + version, u.Command}, nil
+		argv = append(argv, "-e", "PIP_NO_INPUT=1",
+			pythonImage, "sh", "-c", pypiScript, "sh", u.Package+"=="+version, u.Command)
+	default:
+		return nil, fmt.Errorf("registry %q", u.Registry)
 	}
-	return nil, fmt.Errorf("registry %q", u.Registry)
+	return argv, nil
 }
 
 // Env is the environment of an entry's server, in a fixed order.

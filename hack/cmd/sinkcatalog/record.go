@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 )
 
@@ -21,22 +22,57 @@ const recordTimeout = 2 * time.Minute
 // maxMessage is the largest JSON-RPC message the recorder reads from a server.
 const maxMessage = 8 << 20
 
-// Record starts an MCP server over stdio (argv, with env added to a minimal environment), sends initialize and
-// tools/list, follows nextCursor to the last page, and returns the tools/list response in the form of the recorded
-// lists: {"jsonrpc":"2.0","id":N,"result":{"tools":[...]}}. Each tool is kept as the server sent it. The server
-// runs in home, its HOME and working directory, and gets no environment of the caller besides PATH: no token of
-// the job reaches it.
-func Record(ctx context.Context, argv []string, env []string, home string, stderr io.Writer) ([]byte, error) {
-	if len(argv) == 0 {
+// Spawn is how Record starts one server.
+type Spawn struct {
+	// Argv starts the server over stdio. In the scheduled check it is a docker run of ContainerCommand.
+	Argv []string
+	// Env is added to the minimal environment: PATH, and HOME set to Dir.
+	Env []string
+	// Dir is the working directory and HOME of Argv, a new empty directory.
+	Dir string
+	// Kill, when set, runs (with the same environment) after the process group of Argv is killed: for a
+	// container, it removes the container, which the kill of the docker client alone does not stop.
+	Kill []string
+}
+
+// killTimeout bounds the Kill command.
+const killTimeout = 30 * time.Second
+
+// Record starts an MCP server over stdio, sends initialize and tools/list, follows nextCursor to the last page, and
+// returns the tools/list response in the form of the recorded lists: {"jsonrpc":"2.0","id":N,"result":{"tools":[...]}}.
+// Each tool is kept as the server sent it. The server gets no environment of the caller besides PATH. It runs in its
+// own process group: on a timeout and at the end the whole group is killed, and then sp.Kill runs.
+func Record(ctx context.Context, sp Spawn, stderr io.Writer) ([]byte, error) {
+	if len(sp.Argv) == 0 {
 		return nil, errors.New("no server command")
 	}
 	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) // #nosec G204 G702 -- the maintainer's or the workflow's own command
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}, env...)
-	cmd.Dir = home
+	env := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + sp.Dir}, sp.Env...)
+	cmd := exec.CommandContext(ctx, sp.Argv[0], sp.Argv[1:]...) // #nosec G204 G702 -- the maintainer's or the workflow's own command
+	cmd.Env = env
+	cmd.Dir = sp.Dir
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stderr = stderr
+	ownProcessGroup(cmd)
+	stop := func() {
+		killProcessGroup(cmd)
+		if len(sp.Kill) == 0 {
+			return
+		}
+		kctx, kcancel := context.WithTimeout(context.WithoutCancel(ctx), killTimeout)
+		defer kcancel()
+		k := exec.CommandContext(kctx, sp.Kill[0], sp.Kill[1:]...) // #nosec G204 G702 -- the workflow's own command
+		k.Env = env
+		k.Dir = sp.Dir
+		k.Stdout, k.Stderr = io.Discard, io.Discard
+		_ = k.Run()
+	}
+	var stopOnce sync.Once
+	cmd.Cancel = func() error {
+		stopOnce.Do(stop)
+		return nil
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -50,7 +86,7 @@ func Record(ctx context.Context, argv []string, env []string, home string, stder
 	}
 	defer func() {
 		_ = in.Close()
-		_ = cmd.Process.Kill()
+		stopOnce.Do(stop)
 		_ = cmd.Wait()
 	}()
 	out := bufio.NewReaderSize(outPipe, 64<<10)

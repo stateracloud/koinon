@@ -19,19 +19,23 @@
 //	go run ./hack/cmd/sinkcatalog latest -entry ID
 //	    Prints the newest version of the entry's package and its registry digest.
 //	go run ./hack/cmd/sinkcatalog record -entry ID -version V -out FILE
-//	    Runs exactly that version of the entry's package over stdio (npx or pipx, in an empty HOME) and
-//	    writes its tools/list response. It runs upstream code: never in a job with a token.
+//	    Runs exactly that version of the entry's package over stdio in a container (docker run of a
+//	    pinned Node or Python image, ContainerCommand) and writes its tools/list response.
 //	go run ./hack/cmd/sinkcatalog watch -out FILE
-//	    Records the newest release of every entry and writes the report of the entries that changed a
-//	    reviewed tool (report.go). An unchanged catalog gives an empty file. The record job of the
-//	    sink-catalog-watch workflow runs it (#1929).
+//	    Records the newest release of every entry, each in its own container, and writes the report of
+//	    the entries that changed a reviewed tool or could not be recorded (report.go). An unchanged
+//	    catalog gives an empty file. The record job of the sink-catalog-watch workflow runs it (#1929).
 //	go run ./hack/cmd/sinkcatalog issues -in FILE -out DIR
+//	go run ./hack/cmd/sinkcatalog issues -failed -out DIR
 //	    Reads a report as untrusted data and writes, for each entry, the title, the text and the
-//	    marker of its issue, and DIR/index with the entry ids. The issue job of the workflow runs it.
+//	    marker of its issue, and DIR/index with the entry ids. With -failed it writes the one fixed
+//	    issue of a run whose record job failed. The issue job of the workflow runs it.
 package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -41,6 +45,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/mcpservers"
@@ -53,7 +58,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: sinkcatalog hash FILE | check | diff -entry ID FILE | latest -entry ID | record -entry ID -version V -out FILE | watch -out FILE | issues -in FILE -out DIR")
+		_, _ = fmt.Fprintln(stderr, "usage: sinkcatalog hash FILE | check | diff -entry ID FILE | latest -entry ID | record -entry ID -version V -out FILE | watch -out FILE | issues -in FILE -out DIR | issues -failed -out DIR")
 		return 2
 	}
 	switch args[0] {
@@ -200,6 +205,7 @@ func runUpstream(args []string, stdout, stderr io.Writer) int {
 	version := fs.String("version", "", "the exact release version")
 	in := fs.String("in", "", "the report to read")
 	out := fs.String("out", "", "the file or directory to write")
+	failed := fs.Bool("failed", false, "issues: write the issue of a run whose record job failed, in place of -in")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
 		return 2
 	}
@@ -244,7 +250,7 @@ func runUpstream(args []string, stdout, stderr io.Writer) int {
 			return Latest(ctx, httpClient, defaultRegistries, u)
 		}, func(ctx context.Context, s sinkcatalog.Server, rel Release) ([]byte, error) {
 			return recordRelease(ctx, s, rel, stderr)
-		}, f)
+		}, f, stderr)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -252,8 +258,8 @@ func runUpstream(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 	case "issues":
-		if *in == "" || *out == "" {
-			return fail(errors.New("-in FILE -out DIR are required"))
+		if (*in == "") == !*failed || *out == "" {
+			return fail(errors.New("-in FILE -out DIR, or -failed -out DIR, are required"))
 		}
 		if err := writeIssues(c, *in, *out); err != nil {
 			return fail(err)
@@ -262,50 +268,75 @@ func runUpstream(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// recordRelease records one release in a new empty directory, its HOME and working directory, removed after.
+// recordRelease records one release in a container (serverSpawn). The docker client runs in a new empty directory,
+// its HOME and working directory, removed after.
 func recordRelease(ctx context.Context, s sinkcatalog.Server, rel Release, stderr io.Writer) ([]byte, error) {
-	argv, err := Command(s.Upstream, rel.Version)
-	if err != nil {
-		return nil, err
-	}
 	home, err := os.MkdirTemp("", "sinkcatalog-"+s.ID+"-")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(home) }()
-	return Record(ctx, argv, Env(s.Upstream), home, stderr)
+	sp, err := serverSpawn(s, rel, home)
+	if err != nil {
+		return nil, err
+	}
+	return Record(ctx, sp, stderr)
+}
+
+// serverSpawn is the only way the command starts an upstream server: in a container of its own name, removed by
+// Kill when Record ends or times out.
+func serverSpawn(s sinkcatalog.Server, rel Release, dir string) (Spawn, error) {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return Spawn{}, err
+	}
+	name := "sinkcatalog-" + s.ID + "-" + hex.EncodeToString(b[:])
+	argv, err := ContainerCommand(name, s.Upstream, rel.Version)
+	if err != nil {
+		return Spawn{}, err
+	}
+	return Spawn{Argv: argv, Dir: dir, Kill: []string{"docker", "rm", "--force", name}}, nil
 }
 
 // writeIssues reads the report at in and writes the issues into out, a directory it creates: index lists the
 // entry ids, one a line, and <id>.title, <id>.md and <id>.marker hold each issue. Every name comes from the
 // catalog, never from the report.
 func writeIssues(c sinkcatalog.Catalog, in, out string) error {
-	f, err := os.Open(in) // #nosec G304 G703 -- the workflow's own path
-	if err != nil {
-		return err
-	}
-	defer func() { _ = f.Close() }()
-	reports, err := ParseReport(f, c)
-	if err != nil {
-		return err
+	type issue struct{ name, title, body, marker string }
+	var issues []issue
+	if in == "" {
+		issues = append(issues, issue{watchFailedName, watchFailedTitle, watchFailedBody, watchFailedMarker})
+	} else {
+		f, err := os.Open(in) // #nosec G304 G703 -- the workflow's own path
+		if err != nil {
+			return err
+		}
+		reports, err := ParseReport(f, c)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+		for _, r := range reports {
+			e, _ := c.Entry(r.Entry)
+			body, err := IssueBody(c, r)
+			if err != nil {
+				return err
+			}
+			issues = append(issues, issue{e.ID, IssueTitle(r), body, Marker(r)})
+		}
 	}
 	if err := os.Mkdir(out, 0o700); err != nil { // #nosec G703 -- the workflow's own path; it must not exist
 		return err
 	}
 	var index []byte
-	for _, r := range reports {
-		e, _ := c.Entry(r.Entry)
-		body, err := IssueBody(c, r)
-		if err != nil {
-			return err
-		}
-		for name, text := range map[string]string{e.ID + ".title": IssueTitle(e.ID), e.ID + ".md": body, e.ID + ".marker": Marker(r)} {
-			// #nosec G703 -- out is the directory made above; name is a catalog id
-			if err := os.WriteFile(filepath.Join(out, name), []byte(text+"\n"), 0o600); err != nil {
+	for _, is := range issues {
+		for name, text := range map[string]string{is.name + ".title": is.title, is.name + ".md": is.body, is.name + ".marker": is.marker} {
+			// #nosec G703 -- out is the directory made above; name is a catalog id or a fixed name
+			if err := os.WriteFile(filepath.Join(out, name), []byte(strings.TrimSuffix(text, "\n")+"\n"), 0o600); err != nil {
 				return err
 			}
 		}
-		index = append(index, e.ID+"\n"...)
+		index = append(index, is.name+"\n"...)
 	}
 	return os.WriteFile(filepath.Join(out, "index"), index, 0o600) // #nosec G703 -- the directory made above
 }

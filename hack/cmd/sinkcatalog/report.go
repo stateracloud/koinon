@@ -19,11 +19,12 @@ import (
 )
 
 // The report of the scheduled check (#1929) has one block for each entry whose newest release changed a reviewed
-// tool, and nothing for an unchanged entry:
+// tool, one line for each entry it could not check, and nothing for an unchanged entry:
 //
 //	entry <id> <version> <digest>
 //	changed <tool> <new pin hash>
 //	gone <tool>
+//	error <id>
 //
 // The job that writes it runs upstream code, so the job that reads it takes it as untrusted data (ParseReport).
 
@@ -33,12 +34,13 @@ type Change struct {
 	Hash string // empty: gone
 }
 
-// EntryReport is the block of one entry.
+// EntryReport is the block of one entry, or (Failed) the line of an entry the check could not record.
 type EntryReport struct {
 	Entry   string
 	Version string
 	Digest  string
 	Changes []Change
+	Failed  bool
 }
 
 // Changes compares a release's pin hashes with an entry: each catalogued tool whose hash is not reviewed, or that
@@ -58,36 +60,50 @@ func Changes(s sinkcatalog.Server, hashes map[string]string) []Change {
 }
 
 // Watch checks the newest release of each entry: it asks the registry for it, records its tools/list response and
-// writes a block for each entry with a change. It stops at the first entry it cannot check, so a broken recipe
-// fails the job and is seen.
+// writes a block for each entry with a change. An entry it cannot check gets an error line, and the check goes on
+// with the next entry; the reason goes to log only, not into the report.
 func Watch(ctx context.Context, c sinkcatalog.Catalog, latest func(context.Context, sinkcatalog.Upstream) (Release, error),
-	record func(context.Context, sinkcatalog.Server, Release) ([]byte, error), w io.Writer,
+	record func(context.Context, sinkcatalog.Server, Release) ([]byte, error), w, log io.Writer,
 ) error {
 	for _, s := range c.Servers {
-		rel, err := latest(ctx, s.Upstream)
+		r, err := checkEntry(ctx, s, latest, record)
 		if err != nil {
-			return fmt.Errorf("entry %s: %w", s.ID, err)
+			_, _ = fmt.Fprintf(log, "entry %s: %v\n", s.ID, err)
+			r = EntryReport{Entry: s.ID, Failed: true}
 		}
-		raw, err := record(ctx, s, rel)
-		if err != nil {
-			return fmt.Errorf("entry %s release %s: %w", s.ID, rel.Version, err)
-		}
-		hashes, err := mcpservers.PinHashesOfToolList(raw)
-		if err != nil {
-			return fmt.Errorf("entry %s release %s: %w", s.ID, rel.Version, err)
-		}
-		changes := Changes(s, hashes)
-		if len(changes) == 0 {
+		if !r.Failed && len(r.Changes) == 0 {
 			continue
 		}
-		if err := writeBlock(w, EntryReport{Entry: s.ID, Version: rel.Version, Digest: rel.Digest, Changes: changes}); err != nil {
+		if err := writeBlock(w, r); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func checkEntry(ctx context.Context, s sinkcatalog.Server, latest func(context.Context, sinkcatalog.Upstream) (Release, error),
+	record func(context.Context, sinkcatalog.Server, Release) ([]byte, error),
+) (EntryReport, error) {
+	rel, err := latest(ctx, s.Upstream)
+	if err != nil {
+		return EntryReport{}, err
+	}
+	raw, err := record(ctx, s, rel)
+	if err != nil {
+		return EntryReport{}, fmt.Errorf("release %s: %w", rel.Version, err)
+	}
+	hashes, err := mcpservers.PinHashesOfToolList(raw)
+	if err != nil {
+		return EntryReport{}, fmt.Errorf("release %s: %w", rel.Version, err)
+	}
+	return EntryReport{Entry: s.ID, Version: rel.Version, Digest: rel.Digest, Changes: Changes(s, hashes)}, nil
+}
+
 func writeBlock(w io.Writer, r EntryReport) error {
+	if r.Failed {
+		_, err := fmt.Fprintf(w, "error %s\n", r.Entry)
+		return err
+	}
 	if _, err := fmt.Fprintf(w, "entry %s %s %s\n", r.Entry, r.Version, r.Digest); err != nil {
 		return err
 	}
@@ -115,6 +131,7 @@ var (
 	entryLineRE   = regexp.MustCompile(`^entry ([a-z0-9][a-z0-9-]{0,62}) (\S{1,80}) (\S{1,100})$`)
 	changedLineRE = regexp.MustCompile(`^changed ([A-Za-z0-9_.-]{1,128}) ([0-9a-f]{64})$`)
 	goneLineRE    = regexp.MustCompile(`^gone ([A-Za-z0-9_.-]{1,128})$`)
+	errorLineRE   = regexp.MustCompile(`^error ([a-z0-9][a-z0-9-]{0,62})$`)
 )
 
 // ParseReport reads a report as untrusted data. Each line must match its pattern exactly, each entry must be an
@@ -142,6 +159,21 @@ func ParseReport(r io.Reader, c sinkcatalog.Catalog) ([]EntryReport, error) {
 	for sc.Scan() {
 		n++
 		line := sc.Text()
+		if m := errorLineRE.FindStringSubmatch(line); m != nil {
+			if _, ok := c.Entry(m[1]); !ok {
+				return nil, fmt.Errorf("line %d: %q is not an entry of the catalog", n, m[1])
+			}
+			if seen[m[1]] {
+				return nil, fmt.Errorf("line %d: the entry %s comes twice", n, m[1])
+			}
+			if cur != nil && len(cur.Changes) == 0 {
+				return nil, fmt.Errorf("line %d: the entry %s has no change", n, cur.Entry)
+			}
+			seen[m[1]] = true
+			out = append(out, EntryReport{Entry: m[1], Failed: true})
+			cur = nil
+			continue
+		}
 		if m := entryLineRE.FindStringSubmatch(line); m != nil {
 			e, ok := c.Entry(m[1])
 			if !ok {
@@ -190,12 +222,20 @@ func ParseReport(r io.Reader, c sinkcatalog.Catalog) ([]EntryReport, error) {
 	return out, nil
 }
 
-// IssueTitle is the title of the open issue of an entry; the workflow finds the open issue by it.
-func IssueTitle(entry string) string { return "Sink catalog: " + entry + " changed upstream" }
+// IssueTitle is the title of the open issue of an entry's report; the workflow finds the open issue by it.
+func IssueTitle(r EntryReport) string {
+	if r.Failed {
+		return "Sink catalog: " + r.Entry + " could not be recorded"
+	}
+	return "Sink catalog: " + r.Entry + " changed upstream"
+}
 
 // Marker is a line of the issue text that names one report of an entry: the workflow adds no comment when the
 // issue already has it, so a weekly run does not repeat itself.
 func Marker(r EntryReport) string {
+	if r.Failed {
+		return "<!-- sinkcatalog-error " + r.Entry + " -->"
+	}
 	h := sha256.New()
 	_ = writeBlock(h, r)
 	return "<!-- sinkcatalog-report " + r.Entry + " " + hex.EncodeToString(h.Sum(nil))[:16] + " -->"
@@ -209,10 +249,22 @@ func IssueBody(c sinkcatalog.Catalog, r EntryReport) (string, error) {
 		return "", errors.New("no such entry")
 	}
 	var b strings.Builder
+	if r.Failed {
+		fmt.Fprintf(&b, "The scheduled workflow `sink-catalog-watch` could not record the newest release of the server of the sink catalog entry `%s` (%s `%s`).\n\n", r.Entry, e.Upstream.Registry, e.Upstream.Package)
+		b.WriteString("Until it can, a change of that release is not seen. The log of the `record` job of the run gives the reason. ")
+		b.WriteString("Fix the `upstream` block of the entry, or close this issue when a later run records the entry again. ")
+		b.WriteString("This issue gets no further comment while it is open.\n\n")
+		b.WriteString(Marker(r) + "\n")
+		return b.String(), nil
+	}
 	fmt.Fprintf(&b, "The newest release of the server of the sink catalog entry `%s` changes reviewed tools.\n\n", r.Entry)
 	fmt.Fprintf(&b, "- Release: `%s` (%s `%s`)\n", r.Version, e.Upstream.Registry, e.Upstream.Package)
 	if r.Digest != "-" {
-		fmt.Fprintf(&b, "- Registry digest: `%s`\n", r.Digest)
+		kind := "The integrity the registry lists"
+		if e.Upstream.Registry == sinkcatalog.RegistryPyPI {
+			kind = "A wheel digest the registry lists"
+		}
+		fmt.Fprintf(&b, "- %s: `%s`\n", kind, r.Digest)
 	}
 	fmt.Fprintf(&b, "- Catalog version: `%s`\n\n", c.Version)
 	b.WriteString("| Tool | Change | Reviewed hashes | New hash |\n| --- | --- | --- | --- |\n")
@@ -235,3 +287,13 @@ func IssueBody(c sinkcatalog.Catalog, r EntryReport) (string, error) {
 	b.WriteString(Marker(r) + "\n")
 	return b.String(), nil
 }
+
+// Fixed texts of the issue that the workflow opens when the record job fails before it writes a report.
+const (
+	watchFailedName   = "_watch"
+	watchFailedTitle  = "Sink catalog: the scheduled check failed"
+	watchFailedMarker = "<!-- sinkcatalog-watch-failed -->"
+	watchFailedBody   = "The `record` job of the scheduled workflow `sink-catalog-watch` failed before it wrote a report, so no " +
+		"entry of the sink catalog was checked. The log of the run gives the reason. Close this issue when a later run " +
+		"passes. This issue gets no further comment while it is open.\n\n" + watchFailedMarker + "\n"
+)

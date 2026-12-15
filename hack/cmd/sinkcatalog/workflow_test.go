@@ -16,6 +16,7 @@ import (
 const workflowFile = "../../../.github/workflows/sink-catalog-watch.yml"
 
 type wfStep struct {
+	If   string            `yaml:"if"`
 	Uses string            `yaml:"uses"`
 	Run  string            `yaml:"run"`
 	With map[string]any    `yaml:"with"`
@@ -24,6 +25,7 @@ type wfStep struct {
 
 type wfJob struct {
 	Needs       any               `yaml:"needs"`
+	If          string            `yaml:"if"`
 	Permissions map[string]string `yaml:"permissions"`
 	Timeout     int               `yaml:"timeout-minutes"`
 	Concurrency map[string]any    `yaml:"concurrency"`
@@ -42,10 +44,12 @@ var shaPinRE = regexp.MustCompile(`^[a-z0-9-]+/[a-z0-9-]+@[0-9a-f]{40}$`)
 
 var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 	var wf workflow
+	var doc map[string]any
 	BeforeEach(func() {
 		raw, err := os.ReadFile(workflowFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(yaml.Unmarshal(raw, &wf)).To(Succeed())
+		Expect(yaml.Unmarshal(raw, &doc)).To(Succeed())
 	})
 
 	It("runs on a schedule and by hand only, with no token permission at the top", func() {
@@ -75,15 +79,38 @@ var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 		}
 	})
 
+	It("passes no secret and no token to any part of the job that runs upstream code", func() {
+		job, err := yaml.Marshal(doc["jobs"].(map[string]any)["record"])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(job)).NotTo(MatchRegexp(`secrets\.|secrets\[|github\.token|GITHUB_TOKEN|ACTIONS_RUNTIME`))
+	})
+
+	It("starts upstream code only through the Go command, which runs each server in a container", func() {
+		var runs []string
+		for _, s := range wf.Jobs["record"].Steps {
+			runs = append(runs, s.Run)
+		}
+		all := strings.Join(runs, "\n")
+		Expect(all).NotTo(MatchRegexp(`\b(npx|npm|pipx|pip3?|uvx?|node|python3?|docker|podman|sudo|eval|source)\b|\b(sh|bash) -c`), "no other way to run upstream code")
+		Expect(all).To(ContainSubstring(`"$RUNNER_TEMP/sinkcatalog" watch -out "$RUNNER_TEMP/report/report.txt"`))
+	})
+
 	It("writes issues only from a job that runs no upstream code and reads the report with the Go command", func() {
 		j := wf.Jobs["issue"]
 		Expect(j.Needs).To(Equal("record"))
+		Expect(j.If).To(Equal("always() && needs.record.result != 'cancelled'"), "a failed record job gets an issue too")
 		Expect(j.Permissions).To(Equal(map[string]string{"contents": "read", "issues": "write"}))
 		Expect(j.Timeout).To(BeNumerically(">", 0))
 		Expect(j.Concurrency).To(HaveKeyWithValue("group", "sink-catalog-watch-issue"))
 		var runs []string
-		for _, s := range j.Steps {
+		build, download := -1, -1
+		for i, s := range j.Steps {
+			if strings.Contains(s.Run, `go build -o "$RUNNER_TEMP/sinkcatalog" ./hack/cmd/sinkcatalog`) && build < 0 {
+				build = i
+			}
 			if strings.HasPrefix(s.Uses, "actions/download-artifact@") {
+				download = i
+				Expect(s.If).To(Equal("needs.record.result == 'success'"))
 				Expect(s.With).To(HaveKeyWithValue("path", "${{ runner.temp }}/artifact"), "a fresh directory outside the checkout")
 			}
 			if strings.HasPrefix(s.Uses, "actions/setup-go@") {
@@ -94,7 +121,29 @@ var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 		all := strings.Join(runs, "\n")
 		Expect(strings.Count(all, "artifact")).To(Equal(1), "the artifact is read once")
 		Expect(all).To(ContainSubstring(`"$RUNNER_TEMP/sinkcatalog" issues -in "$RUNNER_TEMP/artifact/report.txt"`))
-		Expect(all).NotTo(MatchRegexp(`(npx|pipx|uvx|sinkcatalog" (watch|record))`), "no upstream code runs here")
+		Expect(all).NotTo(MatchRegexp(`(npx|pipx|uvx|docker|sinkcatalog" (watch|record))`), "no upstream code runs here")
+		Expect(all).To(ContainSubstring(`"$RUNNER_TEMP/sinkcatalog" issues -failed -out "$RUNNER_TEMP/issues"`))
+		Expect(build).To(BeNumerically(">=", 0))
+		Expect(download).To(BeNumerically(">", build), "the reader is built before the artifact is in the job")
+	})
+
+	It("finds the open issue by its title with the title as a jq argument, not as jq text", func() {
+		var open string
+		for _, s := range wf.Jobs["issue"].Steps {
+			if strings.Contains(s.Run, "gh issue create") {
+				open = s.Run
+			}
+		}
+		Expect(open).To(ContainSubstring(`jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty'`))
+		Expect(open).NotTo(ContainSubstring("--jq \""), "no jq program in double quotes, where the shell splices values")
+		for _, line := range strings.Split(open, "\n") {
+			if strings.Contains(line, "jq") {
+				prog := regexp.MustCompile(`'[^']*'`).FindAllString(line, -1)
+				for _, p := range prog {
+					Expect(p).NotTo(ContainSubstring("$title"), line)
+				}
+			}
+		}
 	})
 
 	It("pins every action by commit SHA, keeps no credential in a checkout and has no expression in a run script", func() {

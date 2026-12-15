@@ -113,27 +113,41 @@ variable (`PATH`, `HOME`, `NODE_*`, `GITHUB_*` and the like).
 The workflow has two jobs:
 
 1. `record` has no token permissions, no secrets and no cache. For each entry it reads the latest
-   release from the registry, runs it at that exact version (`npx --yes --package=<pkg>@<version>`
-   or `pipx run --no-cache --spec <pkg>==<version>`) with a minimal environment and an empty home
-   directory, and records `tools/list`. It writes a report and uploads it as an artifact. An entry
-   that it cannot record fails the job.
-2. `issue` has `contents: read` and `issues: write`. It does not run upstream code. It downloads the
-   artifact into a new directory and reads it with `sinkcatalog issues`, which accepts at most
-   64 KiB and 500 lines in a strict format, and only entries and reviewed tools of the catalog. For
-   each entry with a change it opens an issue titled `Sink catalog: <id> changed upstream`, or
-   comments on the open issue with that title. The text is fixed; a marker of the report stops a
-   second comment for the same change.
+   release from the registry and records `tools/list` of exactly that version. The upstream server
+   runs in a container as an unprivileged user, with no capabilities, no access to the runner and no
+   credential: `docker run` of a Node or Python image pinned by digest, as user `65534`, with
+   `--cap-drop ALL`, `no-new-privileges`, a read-only root, small `tmpfs` mounts for `/home` and
+   `/tmp`, no volume and only the entry's environment. npm packages run with
+   `npx --yes --package=<pkg>@<version>`; PyPI packages are installed with `pip` into a new virtual
+   environment in `/tmp`. The server runs in its own process group; on a timeout and at the end the
+   group is killed and the container is removed. It writes a report and uploads it as an artifact.
+   An entry that it cannot record gets an `error` line, and the other entries are still checked.
+2. `issue` has `contents: read` and `issues: write`. It does not run upstream code. It builds
+   `sinkcatalog` before it downloads the artifact into a new directory, and reads the report with
+   `sinkcatalog issues`, which accepts at most 64 KiB and 500 lines in a strict format, and only
+   entries and reviewed tools of the catalog. It runs when `record` fails too (not when the run is
+   cancelled): then `sinkcatalog issues -failed` writes one fixed issue,
+   `Sink catalog: the scheduled check failed`.
 
-The report has one block per changed entry:
+For each entry in the report, `issue` opens an issue or comments on the open issue with the same
+title: `Sink catalog: <id> changed upstream` for a change, `Sink catalog: <id> could not be recorded`
+for an `error` line. The text is fixed. A marker in the text names the report; the job adds no comment
+when the body or a comment of the open issue has the marker. It reads the comments that `gh issue view`
+returns (the first 100). An `error` issue and the failed-run issue have a fixed marker, so they get no
+second comment while they are open. A closed issue is not reopened: the next change opens a new one.
+
+The report has one block per changed entry and one line per entry that could not be recorded:
 
 ```text
 entry <id> <version> <digest>
 changed <tool> <hash>
 gone <tool>
+error <id>
 ```
 
-The digest is the npm integrity or the PyPI wheel `sha256`. Review the change as above; the
-issue lists the reviewed hashes and the new ones. The same steps run by hand:
+The digest is the npm integrity, or a wheel `sha256` digest that the registry lists for the release.
+Review the change as above; the issue lists the reviewed hashes and the new ones. The same steps run
+by hand (Docker is necessary for `record` and `watch`):
 
 ```sh
 go run ./hack/cmd/sinkcatalog latest -entry <id>
@@ -142,4 +156,5 @@ go run ./hack/cmd/sinkcatalog watch -out report.txt
 go run ./hack/cmd/sinkcatalog issues -in report.txt -out <new dir>
 ```
 
-`record` and `watch` run the upstream package on your machine.
+To change an image, re-pin it with `docker buildx imagetools inspect <name:tag>` and change
+`nodeImage` or `pythonImage` in `hack/cmd/sinkcatalog/upstream.go`.
