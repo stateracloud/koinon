@@ -168,6 +168,9 @@ type Options struct {
 	// ClientJWKSURL is the jwks_uri of the install's private_key_jwt clients (mcpsignin.ClientJWKSURL), or "" when
 	// the install has no https public URL.
 	ClientJWKSURL string
+	// RSAKeys gives the published RSA client-assertion keys that an admin uploads (#1931). Nil: ListOAuthClients
+	// lists none.
+	RSAKeys RSAKeySource
 	// Notifier delivers the notifications that follow a commit (ADR 0066, practice B2). Nil means
 	// an inline one: best effort, no retry. koinon-api passes a DBOS-backed one with --durable.
 	Notifier *durable.Notifier
@@ -235,6 +238,7 @@ type Server struct {
 	signInDiscovery SignInDiscoverer
 	cimdClientID    string
 	clientJWKSURL   string
+	rsaKeys         RSAKeySource
 	typing          typingGate
 	notifier        *durable.Notifier
 	dm              *DirectMessageQueue
@@ -296,7 +300,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
 		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
-		clientJWKSURL: opts.ClientJWKSURL,
+		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys,
 	}
 	if s.resolveHost == nil {
 		s.resolveHost = opts.URLPolicy.Resolver

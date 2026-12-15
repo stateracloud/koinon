@@ -14,6 +14,7 @@ import (
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1/mcpserverv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 )
 
 // The McpOAuthClientService keeps the OAuth clients that an org admin enters for MCP sign-in (#1827; ADR 0096,
@@ -54,6 +55,39 @@ var audienceFromProto = map[mcpserverv1alpha1.AssertionAudience]string{
 	mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT: mcpsignin.AudienceTokenEndpoint,
 }
 
+var keyToProto = map[string]mcpserverv1alpha1.AssertionKey{
+	mcpsignin.AssertionKeyEC:  mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_EC,
+	mcpsignin.AssertionKeyRSA: mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_RSA,
+}
+
+var keyFromProto = map[mcpserverv1alpha1.AssertionKey]string{
+	mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_UNSPECIFIED: "",
+	mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_EC:          mcpsignin.AssertionKeyEC,
+	mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_RSA:         mcpsignin.AssertionKeyRSA,
+}
+
+// assertionKey maps the key type of a request. An unknown value is refused; UNSPECIFIED is EC.
+func assertionKey(k mcpserverv1alpha1.AssertionKey) (string, error) {
+	s, ok := keyFromProto[k]
+	if !ok {
+		return "", connect.NewError(connect.CodeInvalidArgument, "assertion_key must be EC or RSA")
+	}
+	return s, nil
+}
+
+// RSAKeySource gives the published RSA client-assertion keys in the forms that an admin uploads (#1931).
+// passportkeys.Table is one.
+type RSAKeySource interface {
+	UploadKeys(ctx context.Context) ([]passportkeys.UploadKey, error)
+}
+
+func rsaKeyProto(k passportkeys.UploadKey) *mcpserverv1alpha1.RSAKey {
+	return &mcpserverv1alpha1.RSAKey{
+		Kid: k.Kid, Alg: k.Alg, State: k.State, PublicKeyPem: k.PublicKeyPEM, CertificatePem: k.CertificatePEM,
+		X5TS256: k.X5tS256, NotAfter: timestamppb.New(k.NotAfter),
+	}
+}
+
 // assertionAudience maps the audience of a request. An unknown value is refused; UNSPECIFIED is the issuer.
 func assertionAudience(a mcpserverv1alpha1.AssertionAudience) (string, error) {
 	s, ok := audienceFromProto[a]
@@ -67,6 +101,7 @@ func oauthClientProto(c mcpsignin.Client) *mcpserverv1alpha1.OAuthClient {
 	return &mcpserverv1alpha1.OAuthClient{
 		Id: c.ID, Issuer: c.Issuer, Source: c.Source, ClientId: c.ClientID, Auth: clientAuthToProto[c.AuthMethod], SecretSet: c.SecretSet,
 		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt), AssertionAudience: audienceToProto[c.AssertionAudience],
+		AssertionKey: keyToProto[c.AssertionKey],
 	}
 }
 
@@ -126,7 +161,17 @@ func (s *Server) ListOAuthClients(ctx context.Context, req *mcpserverv1alpha1.Li
 	for _, cl := range list {
 		out = append(out, oauthClientProto(cl))
 	}
-	return &mcpserverv1alpha1.ListOAuthClientsResponse{Clients: out, ClientJwksUrl: s.clientJWKSURL}, nil
+	resp := &mcpserverv1alpha1.ListOAuthClientsResponse{Clients: out, ClientJwksUrl: s.clientJWKSURL}
+	if s.rsaKeys != nil {
+		keys, err := s.rsaKeys.UploadKeys(ctx)
+		if err != nil {
+			return nil, s.dbError(err, "RSA client-assertion keys")
+		}
+		for _, k := range keys {
+			resp.RsaKeys = append(resp.RsaKeys, rsaKeyProto(k))
+		}
+	}
+	return resp, nil
 }
 
 // CreateOAuthClient implements McpOAuthClientService. Admins and owners.
@@ -143,9 +188,13 @@ func (s *Server) CreateOAuthClient(ctx context.Context, req *mcpserverv1alpha1.C
 	if err != nil {
 		return nil, err
 	}
+	key, err := assertionKey(req.GetAssertionKey())
+	if err != nil {
+		return nil, err
+	}
 	cl, err := s.oauthClients.Enter(requestCtx(ctx), c.org, c.auditActor(), c.p.UserID, mcpsignin.ClientInput{
 		Issuer: req.GetIssuer(), ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(),
-		AssertionAudience: audience,
+		AssertionAudience: audience, AssertionKey: key,
 	})
 	if err != nil {
 		return nil, s.oauthClientError(err)
@@ -170,8 +219,13 @@ func (s *Server) ReplaceOAuthClient(ctx context.Context, req *mcpserverv1alpha1.
 	if err != nil {
 		return nil, err
 	}
+	key, err := assertionKey(req.GetAssertionKey())
+	if err != nil {
+		return nil, err
+	}
 	cl, err := s.oauthClients.Replace(requestCtx(ctx), c.org, c.auditActor(), req.GetId(), mcpsignin.Replacement{
 		ClientID: req.GetClientId(), AuthMethod: method, ClientSecret: req.GetClientSecret(), AssertionAudience: audience,
+		AssertionKey: key,
 	})
 	if err != nil {
 		return nil, s.oauthClientError(err)

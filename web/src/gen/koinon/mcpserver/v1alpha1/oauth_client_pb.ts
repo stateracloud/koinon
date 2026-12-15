@@ -15,7 +15,73 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/mcpserver/v1alpha1/oauth_client.proto.
  */
 export const file_koinon_mcpserver_v1alpha1_oauth_client: GenFile = /*@__PURE__*/
-  fileDesc("Cixrb2lub24vbWNwc2VydmVyL3YxYWxwaGExL29hdXRoX2NsaWVudC5wcm90bxIZa29pbm9uLm1jcHNlcnZlci52MWFscGhhMSLFAgoLT0F1dGhDbGllbnQSCgoCaWQYASABKAkSDgoGaXNzdWVyGAIgASgJEg4KBnNvdXJjZRgDIAEoCRIRCgljbGllbnRfaWQYBCABKAkSOQoEYXV0aBgFIAEoDjIrLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQ2xpZW50QXV0aE1ldGhvZBISCgpzZWNyZXRfc2V0GAYgASgIEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnVwZGF0ZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEkgKEmFzc2VydGlvbl9hdWRpZW5jZRgJIAEoDjIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uQXVkaWVuY2UiKQoXTGlzdE9BdXRoQ2xpZW50c1JlcXVlc3QSDgoGb3JnX2lkGAEgASgJImwKGExpc3RPQXV0aENsaWVudHNSZXNwb25zZRI3CgdjbGllbnRzGAEgAygLMiYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5PQXV0aENsaWVudBIXCg9jbGllbnRfandrc191cmwYAiABKAki7gEKGENyZWF0ZU9BdXRoQ2xpZW50UmVxdWVzdBIOCgZvcmdfaWQYASABKAkSDgoGaXNzdWVyGAIgASgJEhEKCWNsaWVudF9pZBgDIAEoCRI5CgRhdXRoGAQgASgOMisua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5DbGllbnRBdXRoTWV0aG9kEhoKDWNsaWVudF9zZWNyZXQYBSABKAlCA4ABARJIChJhc3NlcnRpb25fYXVkaWVuY2UYBiABKA4yLC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkFzc2VydGlvbkF1ZGllbmNlIlMKGUNyZWF0ZU9BdXRoQ2xpZW50UmVzcG9uc2USNgoGY2xpZW50GAEgASgLMiYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5PQXV0aENsaWVudCLrAQoZUmVwbGFjZU9BdXRoQ2xpZW50UmVxdWVzdBIOCgZvcmdfaWQYASABKAkSCgoCaWQYAiABKAkSEQoJY2xpZW50X2lkGAMgASgJEjkKBGF1dGgYBCABKA4yKy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNsaWVudEF1dGhNZXRob2QSGgoNY2xpZW50X3NlY3JldBgFIAEoCUIDgAEBEkgKEmFzc2VydGlvbl9hdWRpZW5jZRgGIAEoDjIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uQXVkaWVuY2UiVAoaUmVwbGFjZU9BdXRoQ2xpZW50UmVzcG9uc2USNgoGY2xpZW50GAEgASgLMiYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5PQXV0aENsaWVudCI2ChhEZWxldGVPQXV0aENsaWVudFJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEgoKAmlkGAIgASgJIhsKGURlbGV0ZU9BdXRoQ2xpZW50UmVzcG9uc2UiQAoaRGlzY292ZXJPQXV0aENsaWVudFJlcXVlc3QSDgoGb3JnX2lkGAEgASgJEhIKCnNlcnZlcl91cmwYAiABKAkiuAEKG0Rpc2NvdmVyT0F1dGhDbGllbnRSZXNwb25zZRIOCgZpc3N1ZXIYASABKAkSQQoIaWRlbnRpdHkYAiABKA4yLy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlNpZ25JbkNsaWVudElkZW50aXR5EjYKBmNsaWVudBgDIAEoCzImLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuT0F1dGhDbGllbnQSDgoGcmVhc29uGAQgASgJKtIBChBDbGllbnRBdXRoTWV0aG9kEiIKHkNMSUVOVF9BVVRIX01FVEhPRF9VTlNQRUNJRklFRBAAEhsKF0NMSUVOVF9BVVRIX01FVEhPRF9OT05FEAESKgomQ0xJRU5UX0FVVEhfTUVUSE9EX0NMSUVOVF9TRUNSRVRfQkFTSUMQAhIpCiVDTElFTlRfQVVUSF9NRVRIT0RfQ0xJRU5UX1NFQ1JFVF9QT1NUEAMSJgoiQ0xJRU5UX0FVVEhfTUVUSE9EX1BSSVZBVEVfS0VZX0pXVBAEKn0KEUFzc2VydGlvbkF1ZGllbmNlEiIKHkFTU0VSVElPTl9BVURJRU5DRV9VTlNQRUNJRklFRBAAEh0KGUFTU0VSVElPTl9BVURJRU5DRV9JU1NVRVIQARIlCiFBU1NFUlRJT05fQVVESUVOQ0VfVE9LRU5fRU5EUE9JTlQQAiqiAgoUU2lnbkluQ2xpZW50SWRlbnRpdHkSJwojU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfVU5TUEVDSUZJRUQQABIjCh9TSUdOX0lOX0NMSUVOVF9JREVOVElUWV9FTlRFUkVEEAESIAocU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfQ0lNRBACEh8KG1NJR05fSU5fQ0xJRU5UX0lERU5USVRZX0RDUhADEigKJFNJR05fSU5fQ0xJRU5UX0lERU5USVRZX05FRURTX0NMSUVOVBAEEioKJlNJR05fSU5fQ0xJRU5UX0lERU5USVRZX05PX0NMSUVOVF9BVVRIEAUSIwofU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfVU5LTk9XThAGMqUFChVNY3BPQXV0aENsaWVudFNlcnZpY2USgAEKEExpc3RPQXV0aENsaWVudHMSMi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RPQXV0aENsaWVudHNSZXF1ZXN0GjMua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0T0F1dGhDbGllbnRzUmVzcG9uc2UiA5ACARJ+ChFDcmVhdGVPQXV0aENsaWVudBIzLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQ3JlYXRlT0F1dGhDbGllbnRSZXF1ZXN0GjQua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5DcmVhdGVPQXV0aENsaWVudFJlc3BvbnNlEoEBChJSZXBsYWNlT0F1dGhDbGllbnQSNC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJlcGxhY2VPQXV0aENsaWVudFJlcXVlc3QaNS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJlcGxhY2VPQXV0aENsaWVudFJlc3BvbnNlEn4KEURlbGV0ZU9BdXRoQ2xpZW50EjMua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5EZWxldGVPQXV0aENsaWVudFJlcXVlc3QaNC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRlbGV0ZU9BdXRoQ2xpZW50UmVzcG9uc2UShAEKE0Rpc2NvdmVyT0F1dGhDbGllbnQSNS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRpc2NvdmVyT0F1dGhDbGllbnRSZXF1ZXN0GjYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5EaXNjb3Zlck9BdXRoQ2xpZW50UmVzcG9uc2VCWVpXZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vbWNwc2VydmVyL3YxYWxwaGExO21jcHNlcnZlcnYxYWxwaGExYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("Cixrb2lub24vbWNwc2VydmVyL3YxYWxwaGExL29hdXRoX2NsaWVudC5wcm90bxIZa29pbm9uLm1jcHNlcnZlci52MWFscGhhMSKjAQoGUlNBS2V5EgsKA2tpZBgBIAEoCRILCgNhbGcYAiABKAkSDQoFc3RhdGUYAyABKAkSFgoOcHVibGljX2tleV9wZW0YBCABKAkSFwoPY2VydGlmaWNhdGVfcGVtGAUgASgJEhAKCHg1dF9zMjU2GAYgASgJEi0KCW5vdF9hZnRlchgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAihQMKC09BdXRoQ2xpZW50EgoKAmlkGAEgASgJEg4KBmlzc3VlchgCIAEoCRIOCgZzb3VyY2UYAyABKAkSEQoJY2xpZW50X2lkGAQgASgJEjkKBGF1dGgYBSABKA4yKy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNsaWVudEF1dGhNZXRob2QSEgoKc2VjcmV0X3NldBgGIAEoCBIuCgpjcmVhdGVkX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBJIChJhc3NlcnRpb25fYXVkaWVuY2UYCSABKA4yLC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkFzc2VydGlvbkF1ZGllbmNlEj4KDWFzc2VydGlvbl9rZXkYCiABKA4yJy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkFzc2VydGlvbktleSIpChdMaXN0T0F1dGhDbGllbnRzUmVxdWVzdBIOCgZvcmdfaWQYASABKAkioQEKGExpc3RPQXV0aENsaWVudHNSZXNwb25zZRI3CgdjbGllbnRzGAEgAygLMiYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5PQXV0aENsaWVudBIXCg9jbGllbnRfandrc191cmwYAiABKAkSMwoIcnNhX2tleXMYAyADKAsyIS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJTQUtleSKuAgoYQ3JlYXRlT0F1dGhDbGllbnRSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIOCgZpc3N1ZXIYAiABKAkSEQoJY2xpZW50X2lkGAMgASgJEjkKBGF1dGgYBCABKA4yKy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNsaWVudEF1dGhNZXRob2QSGgoNY2xpZW50X3NlY3JldBgFIAEoCUIDgAEBEkgKEmFzc2VydGlvbl9hdWRpZW5jZRgGIAEoDjIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uQXVkaWVuY2USPgoNYXNzZXJ0aW9uX2tleRgHIAEoDjInLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uS2V5IlMKGUNyZWF0ZU9BdXRoQ2xpZW50UmVzcG9uc2USNgoGY2xpZW50GAEgASgLMiYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5PQXV0aENsaWVudCKrAgoZUmVwbGFjZU9BdXRoQ2xpZW50UmVxdWVzdBIOCgZvcmdfaWQYASABKAkSCgoCaWQYAiABKAkSEQoJY2xpZW50X2lkGAMgASgJEjkKBGF1dGgYBCABKA4yKy5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkNsaWVudEF1dGhNZXRob2QSGgoNY2xpZW50X3NlY3JldBgFIAEoCUIDgAEBEkgKEmFzc2VydGlvbl9hdWRpZW5jZRgGIAEoDjIsLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uQXVkaWVuY2USPgoNYXNzZXJ0aW9uX2tleRgHIAEoDjInLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQXNzZXJ0aW9uS2V5IlQKGlJlcGxhY2VPQXV0aENsaWVudFJlc3BvbnNlEjYKBmNsaWVudBgBIAEoCzImLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuT0F1dGhDbGllbnQiNgoYRGVsZXRlT0F1dGhDbGllbnRSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRIKCgJpZBgCIAEoCSIbChlEZWxldGVPQXV0aENsaWVudFJlc3BvbnNlIkAKGkRpc2NvdmVyT0F1dGhDbGllbnRSZXF1ZXN0Eg4KBm9yZ19pZBgBIAEoCRISCgpzZXJ2ZXJfdXJsGAIgASgJIrgBChtEaXNjb3Zlck9BdXRoQ2xpZW50UmVzcG9uc2USDgoGaXNzdWVyGAEgASgJEkEKCGlkZW50aXR5GAIgASgOMi8ua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5TaWduSW5DbGllbnRJZGVudGl0eRI2CgZjbGllbnQYAyABKAsyJi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLk9BdXRoQ2xpZW50Eg4KBnJlYXNvbhgEIAEoCSrSAQoQQ2xpZW50QXV0aE1ldGhvZBIiCh5DTElFTlRfQVVUSF9NRVRIT0RfVU5TUEVDSUZJRUQQABIbChdDTElFTlRfQVVUSF9NRVRIT0RfTk9ORRABEioKJkNMSUVOVF9BVVRIX01FVEhPRF9DTElFTlRfU0VDUkVUX0JBU0lDEAISKQolQ0xJRU5UX0FVVEhfTUVUSE9EX0NMSUVOVF9TRUNSRVRfUE9TVBADEiYKIkNMSUVOVF9BVVRIX01FVEhPRF9QUklWQVRFX0tFWV9KV1QQBCp9ChFBc3NlcnRpb25BdWRpZW5jZRIiCh5BU1NFUlRJT05fQVVESUVOQ0VfVU5TUEVDSUZJRUQQABIdChlBU1NFUlRJT05fQVVESUVOQ0VfSVNTVUVSEAESJQohQVNTRVJUSU9OX0FVRElFTkNFX1RPS0VOX0VORFBPSU5UEAIqWgoMQXNzZXJ0aW9uS2V5Eh0KGUFTU0VSVElPTl9LRVlfVU5TUEVDSUZJRUQQABIUChBBU1NFUlRJT05fS0VZX0VDEAESFQoRQVNTRVJUSU9OX0tFWV9SU0EQAiqiAgoUU2lnbkluQ2xpZW50SWRlbnRpdHkSJwojU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfVU5TUEVDSUZJRUQQABIjCh9TSUdOX0lOX0NMSUVOVF9JREVOVElUWV9FTlRFUkVEEAESIAocU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfQ0lNRBACEh8KG1NJR05fSU5fQ0xJRU5UX0lERU5USVRZX0RDUhADEigKJFNJR05fSU5fQ0xJRU5UX0lERU5USVRZX05FRURTX0NMSUVOVBAEEioKJlNJR05fSU5fQ0xJRU5UX0lERU5USVRZX05PX0NMSUVOVF9BVVRIEAUSIwofU0lHTl9JTl9DTElFTlRfSURFTlRJVFlfVU5LTk9XThAGMqUFChVNY3BPQXV0aENsaWVudFNlcnZpY2USgAEKEExpc3RPQXV0aENsaWVudHMSMi5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkxpc3RPQXV0aENsaWVudHNSZXF1ZXN0GjMua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5MaXN0T0F1dGhDbGllbnRzUmVzcG9uc2UiA5ACARJ+ChFDcmVhdGVPQXV0aENsaWVudBIzLmtvaW5vbi5tY3BzZXJ2ZXIudjFhbHBoYTEuQ3JlYXRlT0F1dGhDbGllbnRSZXF1ZXN0GjQua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5DcmVhdGVPQXV0aENsaWVudFJlc3BvbnNlEoEBChJSZXBsYWNlT0F1dGhDbGllbnQSNC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJlcGxhY2VPQXV0aENsaWVudFJlcXVlc3QaNS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLlJlcGxhY2VPQXV0aENsaWVudFJlc3BvbnNlEn4KEURlbGV0ZU9BdXRoQ2xpZW50EjMua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5EZWxldGVPQXV0aENsaWVudFJlcXVlc3QaNC5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRlbGV0ZU9BdXRoQ2xpZW50UmVzcG9uc2UShAEKE0Rpc2NvdmVyT0F1dGhDbGllbnQSNS5rb2lub24ubWNwc2VydmVyLnYxYWxwaGExLkRpc2NvdmVyT0F1dGhDbGllbnRSZXF1ZXN0GjYua29pbm9uLm1jcHNlcnZlci52MWFscGhhMS5EaXNjb3Zlck9BdXRoQ2xpZW50UmVzcG9uc2VCWVpXZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vbWNwc2VydmVyL3YxYWxwaGExO21jcHNlcnZlcnYxYWxwaGExYgZwcm90bzM", [file_google_protobuf_timestamp]);
+
+/**
+ * RSAKey is a published RSA client-assertion key of the install, in the forms that an admin uploads to an
+ * authorization server. It holds no private key: the private key never leaves koinon-gateway.
+ *
+ * @generated from message koinon.mcpserver.v1alpha1.RSAKey
+ */
+export type RSAKey = Message<"koinon.mcpserver.v1alpha1.RSAKey"> & {
+  /**
+   * kid is the RFC 7638 thumbprint of the public key.
+   *
+   * @generated from field: string kid = 1;
+   */
+  kid: string;
+
+  /**
+   * alg is the one algorithm of the key: "PS256" or "RS256".
+   *
+   * @generated from field: string alg = 2;
+   */
+  alg: string;
+
+  /**
+   * state is "next" (it signs after the next rotation: upload it before then), "current" (it signs now) or
+   * "previous" (it signed before the last rotation).
+   *
+   * @generated from field: string state = 3;
+   */
+  state: string;
+
+  /**
+   * public_key_pem is the public key, a PEM "PUBLIC KEY" block: for Auth0.
+   *
+   * @generated from field: string public_key_pem = 4;
+   */
+  publicKeyPem: string;
+
+  /**
+   * certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID.
+   *
+   * @generated from field: string certificate_pem = 5;
+   */
+  certificatePem: string;
+
+  /**
+   * x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its
+   * x5t#S256 header.
+   *
+   * @generated from field: string x5t_s256 = 6;
+   */
+  x5tS256: string;
+
+  /**
+   * not_after is the end of the validity of the certificate.
+   *
+   * @generated from field: google.protobuf.Timestamp not_after = 7;
+   */
+  notAfter?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message koinon.mcpserver.v1alpha1.RSAKey.
+ * Use `create(RSAKeySchema)` to create a new message.
+ */
+export const RSAKeySchema: GenMessage<RSAKey> = /*@__PURE__*/
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 0);
 
 /**
  * OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
@@ -76,6 +142,13 @@ export type OAuthClient = Message<"koinon.mcpserver.v1alpha1.OAuthClient"> & {
    * @generated from field: koinon.mcpserver.v1alpha1.AssertionAudience assertion_audience = 9;
    */
   assertionAudience: AssertionAudience;
+
+  /**
+   * assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others.
+   *
+   * @generated from field: koinon.mcpserver.v1alpha1.AssertionKey assertion_key = 10;
+   */
+  assertionKey: AssertionKey;
 };
 
 /**
@@ -83,7 +156,7 @@ export type OAuthClient = Message<"koinon.mcpserver.v1alpha1.OAuthClient"> & {
  * Use `create(OAuthClientSchema)` to create a new message.
  */
 export const OAuthClientSchema: GenMessage<OAuthClient> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 0);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 1);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
@@ -100,7 +173,7 @@ export type ListOAuthClientsRequest = Message<"koinon.mcpserver.v1alpha1.ListOAu
  * Use `create(ListOAuthClientsRequestSchema)` to create a new message.
  */
 export const ListOAuthClientsRequestSchema: GenMessage<ListOAuthClientsRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 1);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 2);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
@@ -118,6 +191,14 @@ export type ListOAuthClientsResponse = Message<"koinon.mcpserver.v1alpha1.ListOA
    * @generated from field: string client_jwks_url = 2;
    */
   clientJwksUrl: string;
+
+  /**
+   * rsa_keys are the published RSA client-assertion keys, for the clients whose assertion_key is RSA: the admin
+   * uploads the current and the next key of the algorithm that the authorization server takes.
+   *
+   * @generated from field: repeated koinon.mcpserver.v1alpha1.RSAKey rsa_keys = 3;
+   */
+  rsaKeys: RSAKey[];
 };
 
 /**
@@ -125,7 +206,7 @@ export type ListOAuthClientsResponse = Message<"koinon.mcpserver.v1alpha1.ListOA
  * Use `create(ListOAuthClientsResponseSchema)` to create a new message.
  */
 export const ListOAuthClientsResponseSchema: GenMessage<ListOAuthClientsResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 2);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 3);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
@@ -170,6 +251,13 @@ export type CreateOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Create
    * @generated from field: koinon.mcpserver.v1alpha1.AssertionAudience assertion_audience = 6;
    */
   assertionAudience: AssertionAudience;
+
+  /**
+   * assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC.
+   *
+   * @generated from field: koinon.mcpserver.v1alpha1.AssertionKey assertion_key = 7;
+   */
+  assertionKey: AssertionKey;
 };
 
 /**
@@ -177,7 +265,7 @@ export type CreateOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Create
  * Use `create(CreateOAuthClientRequestSchema)` to create a new message.
  */
 export const CreateOAuthClientRequestSchema: GenMessage<CreateOAuthClientRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 3);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 4);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
@@ -194,7 +282,7 @@ export type CreateOAuthClientResponse = Message<"koinon.mcpserver.v1alpha1.Creat
  * Use `create(CreateOAuthClientResponseSchema)` to create a new message.
  */
 export const CreateOAuthClientResponseSchema: GenMessage<CreateOAuthClientResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 4);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 5);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
@@ -238,6 +326,14 @@ export type ReplaceOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Repla
    * @generated from field: koinon.mcpserver.v1alpha1.AssertionAudience assertion_audience = 6;
    */
   assertionAudience: AssertionAudience;
+
+  /**
+   * assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC. A replace is a full replacement, as for
+   * assertion_audience: an unspecified value sets EC, also for a client that signs with RSA, so send RSA to keep it.
+   *
+   * @generated from field: koinon.mcpserver.v1alpha1.AssertionKey assertion_key = 7;
+   */
+  assertionKey: AssertionKey;
 };
 
 /**
@@ -245,7 +341,7 @@ export type ReplaceOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Repla
  * Use `create(ReplaceOAuthClientRequestSchema)` to create a new message.
  */
 export const ReplaceOAuthClientRequestSchema: GenMessage<ReplaceOAuthClientRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 5);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 6);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
@@ -262,7 +358,7 @@ export type ReplaceOAuthClientResponse = Message<"koinon.mcpserver.v1alpha1.Repl
  * Use `create(ReplaceOAuthClientResponseSchema)` to create a new message.
  */
 export const ReplaceOAuthClientResponseSchema: GenMessage<ReplaceOAuthClientResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 6);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 7);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
@@ -284,7 +380,7 @@ export type DeleteOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Delete
  * Use `create(DeleteOAuthClientRequestSchema)` to create a new message.
  */
 export const DeleteOAuthClientRequestSchema: GenMessage<DeleteOAuthClientRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 7);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 8);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
@@ -297,7 +393,7 @@ export type DeleteOAuthClientResponse = Message<"koinon.mcpserver.v1alpha1.Delet
  * Use `create(DeleteOAuthClientResponseSchema)` to create a new message.
  */
 export const DeleteOAuthClientResponseSchema: GenMessage<DeleteOAuthClientResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 8);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 9);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
@@ -321,7 +417,7 @@ export type DiscoverOAuthClientRequest = Message<"koinon.mcpserver.v1alpha1.Disc
  * Use `create(DiscoverOAuthClientRequestSchema)` to create a new message.
  */
 export const DiscoverOAuthClientRequestSchema: GenMessage<DiscoverOAuthClientRequest> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 9);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 10);
 
 /**
  * @generated from message koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
@@ -359,7 +455,7 @@ export type DiscoverOAuthClientResponse = Message<"koinon.mcpserver.v1alpha1.Dis
  * Use `create(DiscoverOAuthClientResponseSchema)` to create a new message.
  */
 export const DiscoverOAuthClientResponseSchema: GenMessage<DiscoverOAuthClientResponse> = /*@__PURE__*/
-  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 10);
+  messageDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 11);
 
 /**
  * ClientAuthMethod is the client authentication of a client at the token endpoint (ADR 0096 A6.5).
@@ -443,6 +539,41 @@ export const AssertionAudienceSchema: GenEnum<AssertionAudience> = /*@__PURE__*/
   enumDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 1);
 
 /**
+ * AssertionKey is the key type of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of
+ * 2026-12-15 for #1931).
+ *
+ * @generated from enum koinon.mcpserver.v1alpha1.AssertionKey
+ */
+export enum AssertionKey {
+  /**
+   * @generated from enum value: ASSERTION_KEY_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * EC: an ES256 key. The default. The authorization server reads its public keys at client_jwks_url.
+   *
+   * @generated from enum value: ASSERTION_KEY_EC = 1;
+   */
+  EC = 1,
+
+  /**
+   * RSA: a PS256 key, or an RS256 key when the authorization server lists RS256 and not PS256. For servers that
+   * take a public key or a certificate that the admin uploads (Auth0, Microsoft Entra ID): see
+   * ListOAuthClientsResponse.rsa_keys.
+   *
+   * @generated from enum value: ASSERTION_KEY_RSA = 2;
+   */
+  RSA = 2,
+}
+
+/**
+ * Describes the enum koinon.mcpserver.v1alpha1.AssertionKey.
+ */
+export const AssertionKeySchema: GenEnum<AssertionKey> = /*@__PURE__*/
+  enumDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 2);
+
+/**
  * SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the
  * MCP specification ("Client Registration").
  *
@@ -503,7 +634,7 @@ export enum SignInClientIdentity {
  * Describes the enum koinon.mcpserver.v1alpha1.SignInClientIdentity.
  */
 export const SignInClientIdentitySchema: GenEnum<SignInClientIdentity> = /*@__PURE__*/
-  enumDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 2);
+  enumDesc(file_koinon_mcpserver_v1alpha1_oauth_client, 3);
 
 /**
  * McpOAuthClientService manages the OAuth clients that an org admin enters for the authorization servers of

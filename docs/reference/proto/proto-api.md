@@ -3443,6 +3443,7 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 | auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth defaults to CLIENT_SECRET_BASIC with a client_secret and to NONE without one. |
 | client_secret | 5 | `string` | singular |  | client_secret is the secret of a CLIENT_SECRET_BASIC or CLIENT_SECRET_POST client. Empty for NONE and PRIVATE_KEY_JWT. |
 | assertion_audience | 6 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER. |
+| assertion_key | 7 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC. |
 
 ### Message CreateOAuthClientResponse
 
@@ -3598,6 +3599,7 @@ HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MC
 | --- | --- | --- | --- | --- | --- |
 | clients | 1 | `koinon.mcpserver.v1alpha1.OAuthClient` | repeated |  |  |
 | client_jwks_url | 2 | `string` | singular |  | client_jwks_url is the URL of the public keys of the PRIVATE_KEY_JWT clients, to register at the authorization server as the jwks_uri. Empty when the install has no https public URL. |
+| rsa_keys | 3 | `koinon.mcpserver.v1alpha1.RSAKey` | repeated |  | rsa_keys are the published RSA client-assertion keys, for the clients whose assertion_key is RSA: the admin uploads the current and the next key of the algorithm that the authorization server takes. |
 
 ### Message ListServersRequest
 
@@ -3653,6 +3655,22 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | created_at | 7 | `google.protobuf.Timestamp` | singular |  |  |
 | updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
 | assertion_audience | 9 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others. |
+| assertion_key | 10 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others. |
+
+### Message RSAKey
+
+RSAKey is a published RSA client-assertion key of the install, in the forms that an admin uploads to an
+authorization server. It holds no private key: the private key never leaves koinon-gateway.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| kid | 1 | `string` | singular |  | kid is the RFC 7638 thumbprint of the public key. |
+| alg | 2 | `string` | singular |  | alg is the one algorithm of the key: "PS256" or "RS256". |
+| state | 3 | `string` | singular |  | state is "next" (it signs after the next rotation: upload it before then), "current" (it signs now) or "previous" (it signed before the last rotation). |
+| public_key_pem | 4 | `string` | singular |  | public_key_pem is the public key, a PEM "PUBLIC KEY" block: for Auth0. |
+| certificate_pem | 5 | `string` | singular |  | certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID. |
+| x5t_s256 | 6 | `string` | singular |  | x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its x5t#S256 header. |
+| not_after | 7 | `google.protobuf.Timestamp` | singular |  | not_after is the end of the validity of the certificate. |
 
 ### Message ReplaceOAuthClientRequest
 
@@ -3664,6 +3682,7 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | auth | 4 | `koinon.mcpserver.v1alpha1.ClientAuthMethod` | singular |  | auth is required. |
 | client_secret | 5 | `string` | singular |  | client_secret is a new secret. Empty keeps the stored secret of a client that has one and keeps a client secret method; NONE and PRIVATE_KEY_JWT drop the secret. |
 | assertion_audience | 6 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER. |
+| assertion_key | 7 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC. A replace is a full replacement, as for assertion_audience: an unspecified value sets EC, also for a client that signs with RSA, so send RSA to keep it. |
 
 ### Message ReplaceOAuthClientResponse
 
@@ -4017,6 +4036,17 @@ AssertionAudience is the aud of the client assertions of a PRIVATE_KEY_JWT clien
 | ASSERTION_AUDIENCE_UNSPECIFIED | 0 |  |
 | ASSERTION_AUDIENCE_ISSUER | 1 | ISSUER: the issuer of the authorization server, with the typ client-authentication+jwt. The default. |
 | ASSERTION_AUDIENCE_TOKEN_ENDPOINT | 2 | TOKEN_ENDPOINT: the token endpoint URL, with no typ, for servers that want it (Okta, Entra ID, Ory Hydra). The token endpoint must have the origin of the issuer. |
+
+### Enum AssertionKey
+
+AssertionKey is the key type of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of
+2026-12-15 for #1931).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| ASSERTION_KEY_UNSPECIFIED | 0 |  |
+| ASSERTION_KEY_EC | 1 | EC: an ES256 key. The default. The authorization server reads its public keys at client_jwks_url. |
+| ASSERTION_KEY_RSA | 2 | RSA: a PS256 key, or an RS256 key when the authorization server lists RS256 and not PS256. For servers that take a public key or a certificate that the admin uploads (Auth0, Microsoft Entra ID): see ListOAuthClientsResponse.rsa_keys. |
 
 ### Enum ClientAuthMethod
 

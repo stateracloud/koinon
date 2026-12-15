@@ -3,7 +3,11 @@
 package api_test
 
 import (
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
@@ -16,7 +20,9 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -216,6 +222,61 @@ var _ = Describe("McpOAuthClientService", func() {
 			OrgId: org, Id: c.GetId(), ClientId: "koinon", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC,
 		})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "a client of a secret method needs its secret")
+	})
+
+	It("keeps the RSA key setting of a private_key_jwt client and lists the RSA keys to download (#1931)", func(ctx SpecContext) {
+		pkjwt := mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT
+		rsaKey := mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_RSA
+		_, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", ClientSecret: secret, AssertionKey: rsaKey,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "the RSA key is for private_key_jwt only")
+		created, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", Auth: pkjwt, AssertionKey: rsaKey,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.GetClient().GetAssertionKey()).To(Equal(rsaKey))
+
+		By("the gateway makes a PS256 key; koinon-api lists its public key and certificate")
+		k := passportkeys.NewAssertionKeeper(passportkeys.Gateway{
+			DB: e.pool, Keyring: secretstore.NewRecipientKeyring(gk), Version: "v0.0.0-test",
+			Purpose: passportkeys.PurposeClientAssertion, Alg: jws.AlgPS256,
+		}, nil)
+		Expect(k.Refresh(ctx)).To(Succeed())
+		listed, err := admin.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetClients()).To(HaveLen(1))
+		Expect(listed.GetClients()[0].GetAssertionKey()).To(Equal(rsaKey))
+		Expect(listed.GetRsaKeys()).NotTo(BeEmpty())
+		for _, key := range listed.GetRsaKeys() {
+			Expect(key.GetAlg()).To(Equal(jws.AlgPS256))
+			blk, _ := pem.Decode([]byte(key.GetCertificatePem()))
+			Expect(blk).NotTo(BeNil())
+			Expect(blk.Type).To(Equal("CERTIFICATE"))
+			cert, err := x509.ParseCertificate(blk.Bytes)
+			Expect(err).NotTo(HaveOccurred())
+			sum := sha256.Sum256(cert.Raw)
+			Expect(key.GetX5TS256()).To(Equal(base64.RawURLEncoding.EncodeToString(sum[:])))
+			pub, _ := pem.Decode([]byte(key.GetPublicKeyPem()))
+			Expect(pub).NotTo(BeNil())
+			Expect(pub.Type).To(Equal("PUBLIC KEY"))
+			Expect(pub.Bytes).To(Equal(cert.RawSubjectPublicKeyInfo), "the PEM key is the key of the certificate")
+			Expect(key.GetPublicKeyPem() + key.GetCertificatePem()).NotTo(ContainSubstring("PRIVATE"))
+		}
+
+		By("a replace is a full replacement: RSA stays only when it is sent again")
+		id := created.GetClient().GetId()
+		kept, err := admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: id, ClientId: "koinon", Auth: pkjwt, AssertionKey: rsaKey,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kept.GetClient().GetAssertionKey()).To(Equal(rsaKey))
+		reset, err := admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: id, ClientId: "koinon", Auth: pkjwt,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reset.GetClient().GetAssertionKey()).To(Equal(mcpserverv1alpha1.AssertionKey_ASSERTION_KEY_EC),
+			"an unspecified key is EC, as an unspecified audience is the issuer")
 	})
 
 	It("refuses a second client for the same issuer", func(ctx SpecContext) {

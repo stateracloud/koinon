@@ -197,12 +197,15 @@ type gatewayClient struct {
 	keys   AssertionKeys
 	// audience is the audience mode of the client assertions (AudienceIssuer or AudienceTokenEndpoint).
 	audience string
+	// keyType is the key type of the client assertions (AssertionKeyEC or AssertionKeyRSA).
+	keyType string
 }
 
-// AssertionKeys holds the current client-assertion key: a *passportkeys.Keeper of the purpose client_assertion.
+// AssertionKeys holds the current client-assertion key of each algorithm: in koinon-gateway, one
+// *passportkeys.AssertionKeeper for each of ES256, PS256 and RS256 (ADR 0096, amendments for #1806 and #1931).
 type AssertionKeys interface {
-	// Current is the current key, or nil.
-	Current() *jws.PassportSigner
+	// Signer is the current key of the algorithm alg, or nil.
+	Signer(alg string) jws.AssertionSigner
 }
 
 // authenticate adds the client authentication of cl to the form of a request to an endpoint of the authorization
@@ -217,14 +220,7 @@ func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMe
 		form.Set("client_id", cl.ClientID)
 		form.Set("client_secret", cl.secret)
 	case AuthPrivateKeyJWT:
-		var signer *jws.PassportSigner
-		if cl.keys != nil {
-			signer = cl.keys.Current()
-		}
-		if signer == nil {
-			return false, ErrNoAssertionKey
-		}
-		a, err := ClientAssertionFor(signer, cl.ClientID, cl.audience, meta, time.Now())
+		a, err := ClientAssertionFor(cl.keys, cl.keyType, cl.ClientID, cl.audience, meta, time.Now())
 		if err != nil {
 			return false, err
 		}
@@ -238,7 +234,7 @@ func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMe
 }
 
 // localAssertionError says err is a client assertion that Koinon did not make, so no request was sent: no current
-// key, a token endpoint audience on another origin, or a server without ES256.
+// key, a token endpoint audience on another origin, or a server without an algorithm of the key.
 func localAssertionError(err error) bool {
 	return errors.Is(err, ErrNoAssertionKey) || errors.Is(err, ErrAudienceOrigin) || errors.Is(err, ErrAssertionAlg)
 }
@@ -260,7 +256,7 @@ func (g *Gateway) chooseClient(ctx context.Context, q *store.Queries, org pgtype
 	default:
 		stored = &Client{
 			ID: row.ID.String(), Issuer: row.Issuer, Source: row.Source, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod,
-			AssertionAudience: row.AssertionAudience,
+			AssertionAudience: row.AssertionAudience, AssertionKey: row.AssertionKey,
 		}
 	}
 	choice, err := ChooseClient(meta, stored, cimdClientID)
@@ -272,7 +268,7 @@ func (g *Gateway) chooseClient(ctx context.Context, q *store.Queries, org pgtype
 	}
 	out := gatewayClient{ClientChoice: choice, keys: g.assertion}
 	if choice.Kind == ClientStored {
-		out.audience = stored.AssertionAudience
+		out.audience, out.keyType = stored.AssertionAudience, stored.AssertionKey
 	}
 	if choice.Kind == ClientStored && stored.HasSecret() {
 		plain, err := g.open(ClientSecretBinding(org.String(), stored.ID), row.ClientSecret)

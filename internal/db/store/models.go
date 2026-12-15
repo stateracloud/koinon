@@ -2496,6 +2496,7 @@ type McpOauthClient struct {
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
 	AssertionAudience       string
+	AssertionKey            string
 }
 
 type McpServer struct {
@@ -2855,18 +2856,19 @@ type PassportPairwiseSecret struct {
 }
 
 type PassportSigningKey struct {
-	Kid        string
-	Alg        string
-	PublicJwk  []byte
-	State      string
-	Envelope   []byte
-	CreatedAt  pgtype.Timestamptz
-	CurrentAt  pgtype.Timestamptz
-	PreviousAt pgtype.Timestamptz
-	RetiredAt  pgtype.Timestamptz
-	RevokedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
-	Purpose    string
+	Kid             string
+	Alg             string
+	PublicJwk       []byte
+	State           string
+	Envelope        []byte
+	CreatedAt       pgtype.Timestamptz
+	CurrentAt       pgtype.Timestamptz
+	PreviousAt      pgtype.Timestamptz
+	RetiredAt       pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	Purpose         string
+	X509Certificate []byte
 }
 
 type PlatformAdmin struct {

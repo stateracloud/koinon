@@ -4,14 +4,16 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AuthService } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { McpServerService } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import {
   AssertionAudience,
+  AssertionKey,
   ClientAuthMethod,
   McpOAuthClientService,
   OAuthClientSchema,
+  RSAKeySchema,
   SignInClientIdentity,
   type CreateOAuthClientRequest,
   type DeleteOAuthClientRequest,
@@ -33,6 +35,15 @@ const entered = create(OAuthClientSchema, {
   auth: ClientAuthMethod.CLIENT_SECRET_BASIC,
   secretSet: true,
 })
+// A published RSA key: public material only, fake values.
+const rsaKey = create(RSAKeySchema, {
+  kid: 'koinon_test_not-a-real-kid-000000000000000',
+  alg: 'PS256',
+  state: 'current',
+  publicKeyPem: '-----BEGIN PUBLIC KEY-----\nkoinon_test_not-a-real-public-key\n-----END PUBLIC KEY-----\n',
+  certificatePem: '-----BEGIN CERTIFICATE-----\nkoinon_test_not-a-real-certificate\n-----END CERTIFICATE-----\n',
+  x5tS256: 'koinon_test_not-a-real-thumbprint',
+})
 const registered = create(OAuthClientSchema, { id: 'oc-2', issuer: 'https://dcr.example.com', source: 'dcr', clientId: 'reg-1', auth: ClientAuthMethod.NONE })
 
 /** itemOf is the list item of the OAuth client whose issuer is shown in el. */
@@ -51,7 +62,7 @@ function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: strin
       },
     })
     service(McpOAuthClientService, {
-      listOAuthClients: () => ({ clients, clientJwksUrl: 'https://koinon.example.com/oauth/client-jwks.json' }),
+      listOAuthClients: () => ({ clients, clientJwksUrl: 'https://koinon.example.com/oauth/client-jwks.json', rsaKeys: [rsaKey] }),
       createOAuthClient: (req) => {
         calls.creates.push(req)
         if (opts.failCreate) throw new ConnectError(opts.failCreate, Code.AlreadyExists)
@@ -63,6 +74,7 @@ function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: strin
           auth: req.auth,
           secretSet: !!req.clientSecret,
           assertionAudience: req.assertionAudience,
+          assertionKey: req.assertionKey,
         })
         clients = [...clients, c]
         return { client: c }
@@ -135,6 +147,48 @@ describe('OAuth clients page (#1827)', () => {
     const item = itemOf(await screen.findByText('https://okta.example.com'))
     expect(within(item).getByText('private_key_jwt')).toBeInTheDocument()
     expect(within(item).getByText('The token endpoint')).toBeInTheDocument()
+  })
+
+  it('enters a private_key_jwt client with an RSA key, and offers the public key and the certificate to download (#1931)', async () => {
+    const calls = setup('/mcp-servers/oauth-clients')
+    const keys = await screen.findByRole('list', { name: 'RSA keys' })
+    expect(within(keys).getByText('PS256')).toBeInTheDocument()
+    expect(within(keys).getByText('koinon_test_not-a-real-thumbprint')).toBeInTheDocument()
+    const saved: Blob[] = []
+    const files: string[] = []
+    const realCreate = URL.createObjectURL
+    const realRevoke = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn((b: Blob) => {
+      saved.push(b)
+      return 'blob:koinon-test'
+    })
+    URL.revokeObjectURL = vi.fn()
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push(this.download)
+    })
+    try {
+      await userEvent.click(within(keys).getByRole('button', { name: `Download the public key ${rsaKey.kid}` }))
+      await userEvent.click(within(keys).getByRole('button', { name: `Download the certificate ${rsaKey.kid}` }))
+      expect(files).toEqual(['koinon-ps256-koinon_test_.pem', 'koinon-ps256-koinon_test_.crt'])
+      expect(await Promise.all(saved.map((b) => b.text()))).toEqual([rsaKey.publicKeyPem, rsaKey.certificatePem])
+    } finally {
+      click.mockRestore()
+      URL.createObjectURL = realCreate
+      URL.revokeObjectURL = realRevoke
+    }
+
+    await userEvent.click(screen.getByRole('button', { name: 'Enter a client' }))
+    const form = screen.getByRole('form', { name: 'Enter an OAuth client' })
+    await userEvent.type(within(form).getByLabelText('Issuer'), 'https://login.example.com/tenant/v2.0')
+    await userEvent.type(within(form).getByLabelText('Client ID'), 'koinon-rsa')
+    await userEvent.selectOptions(within(form).getByLabelText('Client authentication'), String(ClientAuthMethod.PRIVATE_KEY_JWT))
+    await userEvent.selectOptions(within(form).getByLabelText('Key of the client assertion'), String(AssertionKey.RSA))
+    expect(within(form).queryByText('https://koinon.example.com/oauth/client-jwks.json')).toBeNull()
+    await userEvent.click(within(form).getByRole('button', { name: 'Save client' }))
+    await waitFor(() => expect(calls.creates).toHaveLength(1))
+    expect(calls.creates[0]).toMatchObject({ clientId: 'koinon-rsa', auth: ClientAuthMethod.PRIVATE_KEY_JWT, assertionKey: AssertionKey.RSA })
+    const item = itemOf(await screen.findByText('https://login.example.com/tenant/v2.0'))
+    expect(within(item).getByText('RSA (PS256 or RS256)')).toBeInTheDocument()
   })
 
   it('asks for the secret of a client secret method, and refuses a secret for a public client, before sending', async () => {

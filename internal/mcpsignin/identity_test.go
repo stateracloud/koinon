@@ -20,6 +20,9 @@ var _ = Describe("the client identity of a sign-in", func() {
 	admin := func(method string) *mcpsignin.Client {
 		return &mcpsignin.Client{Issuer: issuer, Source: mcpsignin.SourceAdmin, ClientID: "entered", AuthMethod: method}
 	}
+	rsaClient := &mcpsignin.Client{
+		Issuer: issuer, Source: mcpsignin.SourceAdmin, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: mcpsignin.AssertionKeyRSA,
+	}
 	dcr := &mcpsignin.Client{Issuer: issuer, Source: mcpsignin.SourceDCR, ClientID: "registered", AuthMethod: mcpsignin.AuthNone}
 
 	DescribeTable("picks the identity",
@@ -35,6 +38,9 @@ var _ = Describe("the client identity of a sign-in", func() {
 		Entry("client_secret_post when the server lists only that",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt", "client_secret_post"}}, admin(mcpsignin.AuthClientSecretBasic),
 			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthClientSecretPost}),
+		Entry("a private_key_jwt client with an RSA key at a server of RSA algorithms only (#1931)",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt"}, TokenEndpointAuthSigningAlgValuesSupported: []string{"RS256", "PS256"}},
+			rsaClient, mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT}),
 		Entry("the client_secret_post that the admin chose, when the server accepts it (#1827)",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "client_secret_post"}}, admin(mcpsignin.AuthClientSecretPost),
 			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthClientSecretPost}),
@@ -76,6 +82,11 @@ var _ = Describe("the client identity of a sign-in", func() {
 				TokenEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
 				TokenEndpointAuthSigningAlgValuesSupported: []string{"RS256"},
 			}, admin(mcpsignin.AuthPrivateKeyJWT), mcpsignin.ErrAssertionAlg),
+		Entry("a server whose signing algorithms include no RSA algorithm, for a client with an RSA key (#1931)",
+			oauthex.AuthServerMeta{
+				TokenEndpointAuthMethodsSupported:          []string{"private_key_jwt"},
+				TokenEndpointAuthSigningAlgValuesSupported: []string{"ES256", "RS384"},
+			}, rsaClient, mcpsignin.ErrAssertionAlg),
 		Entry("a server that does not accept a public client",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthNone), mcpsignin.ErrNoClientAuth),
 		Entry("a stored client of another issuer",

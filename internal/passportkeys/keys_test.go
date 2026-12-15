@@ -7,7 +7,11 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"math/big"
 	"strings"
 	"sync"
 	"time"
@@ -200,6 +204,64 @@ var _ = Describe("passport signing keys", func() {
 		Expect(err).To(MatchError(passportkeys.ErrKeyMismatch))
 		Expect(s).To(BeNil(), "the gateway holds no key")
 	})
+
+	// An RSA client-assertion key row (ADR 0096, amendment for #1931) whose sealed private key, or whose certificate,
+	// is of another key: the gateway refuses to sign with it, and koinon-api leaves a row whose certificate is of
+	// another key out of the keys that an admin downloads.
+	DescribeTable("refuses a stored RSA key whose private key or certificate is not the key of its kid (#1931)",
+		func(ctx SpecContext, sealOther, certOther, listed bool) {
+			a, err := rsa.GenerateKey(rand.Reader, 2048)
+			Expect(err).NotTo(HaveOccurred())
+			b, err := rsa.GenerateKey(rand.Reader, 2048)
+			Expect(err).NotTo(HaveOccurred())
+			jwk, err := jws.RSAPublicJWKOf(&a.PublicKey, jws.AlgPS256)
+			Expect(err).NotTo(HaveOccurred())
+			sealed, certKey := a, a
+			if sealOther {
+				sealed = b
+			}
+			if certOther {
+				certKey = b
+			}
+			tmpl := &x509.Certificate{
+				SerialNumber: big.NewInt(1), Subject: pkix.Name{Organization: []string{"Koinon"}, CommonName: jwk.Kid},
+				NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+				KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+			}
+			cert, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &certKey.PublicKey, certKey)
+			Expect(err).NotTo(HaveOccurred())
+			plain, err := x509.MarshalPKCS8PrivateKey(sealed)
+			Expect(err).NotTo(HaveOccurred())
+			env, err := secretstore.SealV2(gk.Public(), passportkeys.Binding(jwk.Kid), plain)
+			Expect(err).NotTo(HaveOccurred())
+			jb, _ := json.Marshal(jwk)
+			eb, _ := json.Marshal(env)
+			_, err = pool.Exec(ctx, `INSERT INTO passport_signing_keys (kid, purpose, alg, public_jwk, state, envelope, x509_certificate, current_at)
+				VALUES ($1, 'client_assertion', 'PS256', $2, 'current', $3, $4, now())`, jwk.Kid, jb, eb, cert)
+			Expect(err).NotTo(HaveOccurred())
+
+			k := passportkeys.NewAssertionKeeper(passportkeys.Gateway{
+				DB: gateway, Keyring: secretstore.NewRecipientKeyring(gk), Version: "v0.0.0-test",
+				Purpose: passportkeys.PurposeClientAssertion, Alg: jws.AlgPS256,
+			}, nil)
+			Expect(k.Refresh(ctx)).To(MatchError(passportkeys.ErrKeyMismatch))
+			Expect(k.Current()).To(BeNil(), "the gateway holds no key")
+
+			keys, err := passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion}.UploadKeys(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			var kids []string
+			for _, u := range keys {
+				kids = append(kids, u.Kid)
+			}
+			if listed {
+				Expect(kids).To(ContainElement(jwk.Kid), "its public columns agree; only the gateway can open the private key")
+			} else {
+				Expect(kids).NotTo(ContainElement(jwk.Kid), "an admin never downloads the certificate of another key")
+			}
+		},
+		Entry("a sealed private key of another key", true, false, true),
+		Entry("a certificate of another key", false, true, false),
+	)
 
 	It("gives koinon-api the public keys of the published keys only, with no private member", func(ctx SpecContext) {
 		_, err := gw(secretstore.NewRecipientKeyring(gk)).Rotate(ctx)

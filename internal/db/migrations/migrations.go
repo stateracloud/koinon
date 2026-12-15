@@ -184,9 +184,9 @@ var gatewayGrants = []string{
 // argument types: only GatewayRole may execute it (ADR 0073 P1.3).
 const PassportKeyStoreFunction = `passport_signing_key_store(text, jsonb, jsonb, text)`
 
-// PassportKeyRotateFunction is the rotate function of the signing keys of one purpose (ADR 0096, amendment for
-// #1806), with its argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
-const PassportKeyRotateFunction = `passport_signing_key_rotate(text, text, jsonb, jsonb, text)`
+// PassportKeyRotateFunction is the rotate function of the signing keys of one purpose and algorithm (ADR 0096,
+// amendments for #1806 and #1931), with its argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
+const PassportKeyRotateFunction = `passport_signing_key_rotate(text, text, text, jsonb, jsonb, bytea, text)`
 
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
 // 12.4). It is the only role that may INSERT a public key or move its state. It has no read of the
@@ -292,18 +292,19 @@ var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at", "claime
 // client secret or the registration access token.
 var AppOAuthClientColumns = []string{
 	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience",
-	"client_secret_expires_at", "registration_client_uri", "created_by", "created_at", "updated_at",
+	"assertion_key", "client_secret_expires_at", "registration_client_uri", "created_by", "created_at", "updated_at",
 }
 
 // AppOAuthClientInsertColumns and AppOAuthClientUpdateColumns are what koinon-api writes of an admin-entered
 // client (a trigger refuses its write to a DCR row). The secret is sealed to the gateway key.
 var (
 	AppOAuthClientInsertColumns = []string{
-		"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience", "client_secret",
-		"client_secret_expires_at", "created_by",
+		"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience", "assertion_key",
+		"client_secret", "client_secret_expires_at", "created_by",
 	}
 	AppOAuthClientUpdateColumns = []string{
-		"client_id", "token_endpoint_auth_method", "assertion_audience", "client_secret", "client_secret_expires_at",
+		"client_id", "token_endpoint_auth_method", "assertion_audience", "assertion_key", "client_secret",
+		"client_secret_expires_at",
 	}
 )
 
@@ -352,7 +353,7 @@ func grantAppMCPSignIns(ctx context.Context, db Execer) error {
 // (P3.5, P3.6).
 var AppPassportKeyColumns = []string{
 	"kid", "alg", "public_jwk", "state", "created_at", "current_at", "previous_at", "retired_at", "revoked_at", "updated_at",
-	"purpose",
+	"purpose", "x509_certificate",
 }
 
 var appPassportKeyGrants = []appColumnGrant{

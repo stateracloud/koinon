@@ -3,7 +3,7 @@ status: accepted
 date: 2026-11-06
 area: connectors-tools
 tags: [mcp, auth, credentials, encryption]
-amends: ["0030", "0057", "0066", "0072", "0097"]
+amends: ["0030", "0057", "0066", "0072", "0073", "0097"]
 relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
@@ -20,7 +20,8 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
   [0066](0066-triggers-and-scheduling.md) (amendment 2026-12-09: a trigger whose run waits for a sign-in is
   held); [0072](0072-agent-model-run-now-echo-check.md) (amendment 2026-12-09: "Run now" on a held trigger
   checks the sign-in, then refuses or releases the hold and fires); [0030](0030-run-state-machine.md) (amendment
-  2026-12-14 for #1801: a starting run parks on a sign-in)
+  2026-12-14 for #1801: a starting run parks on a sign-in); [0073](0073-agent-passport.md) (amendment 2026-12-15,
+  #1931: P3.1, a client-assertion key can be an RSA key; a passport key stays ES256)
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
   [0073](0073-agent-passport.md) (the token service and its delivery spike, decisions 6, 11 and 12; the
   [amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746),
@@ -33,7 +34,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
-  2026-12-14: #1800, #1803, #1806, #1801
+  2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -1512,6 +1513,8 @@ still refused when it is added, until slice 9.
    - **The algorithm.** ES256 only; the algorithm check of the key table stays. When the AS lists
      `token_endpoint_auth_signing_alg_values_supported` and ES256 is not in the list, the sign-in does not start and a
      request of a stored client is not sent, with a message that names the cause. An RSA algorithm is #1931.
+     _(Changed 2026-12-15, #1931: an admin-entered client can sign with an RSA key, PS256 or RS256. See the
+     [amendment of 2026-12-15 for #1931](#amendment-2026-12-15-rsa-client-assertion-keys-1931).)_
 5. **DCR.** The gateway asks for `none` when the AS lists it, else `private_key_jwt` when the AS lists it and the
    install has an `https` `publicUrl` (the `jwks_uri` of item 3), else `client_secret_basic`, else
    `client_secret_post`. A key-based method comes before a shared secret: no secret is stored.
@@ -1726,6 +1729,56 @@ What Koinon does differently: the sign-in is for the org, not for each user, so 
 server page; until then the server shows "Needs sign-in", and the runs of agents that use it wait instead of
 failing.
 
+## Amendment 2026-12-15: RSA client-assertion keys (#1931)
+
+Issue #1931 lets an admin-entered `private_key_jwt` client sign its client assertions with an RSA key, for
+authorization servers that accept no EC key, such as Auth0 and Microsoft Entra ID. It changes item 4 of the
+[amendment of 2026-12-14 for #1806](#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806) (marker
+there). Keys that an admin brings from outside are not in scope.
+
+1. **The keys.** The gateway makes RSA keys of 2048 bits in the passport key machinery of ADR 0073 P1, with the
+   purpose `client_assertion`: the same table, the sealing to the gateway key, the states and the rotation. Each pair
+   of purpose and algorithm has its own `current` and `next` key and its own rotation, so there are three
+   client-assertion keys: ES256, PS256 and RS256. One key signs with exactly one algorithm (RFC 8725 section 3.1), so
+   the PS256 key and the RS256 key are different keys. The private key never leaves the gateway.
+2. **The key check.** A new migration replaces the algorithm check of the key table: a `passport` key is ES256; a
+   `client_assertion` key is ES256, PS256 or RS256. The public JWK of an RSA key has `kty: RSA`, its `alg`, `use: sig`
+   and a modulus of at least 2048 bits (RFC 7518 sections 3.3 and 3.5). The gateway code checks the purpose and the
+   algorithm again before it makes or opens a key: a passport key is never an RSA key.
+3. **The certificate.** When the gateway makes an RSA key, it also makes a self-signed X.509 certificate for that
+   key, because only the gateway holds the private key. The certificate has the subject `O=Koinon, CN=<kid>`, is valid
+   for 365 days, has the key usage `digitalSignature` and the extended key usage `clientAuth`, and is not a CA. It is
+   signed with the algorithm of the key (RSASSA-PSS with SHA-256 for PS256, PKCS #1 v1.5 with SHA-256 for RS256). The
+   certificate is public, is stored with the key and never changes. A key rotates every 30 days, before its
+   certificate expires.
+4. **The admin's choice.** An admin-entered client has one stored setting, `mcp_oauth_clients.assertion_key`: `ec`
+   (the default) or `rsa`; `rsa` is only for the method `private_key_jwt`. A DCR client always uses the EC key.
+5. **The algorithm.** For an `rsa` client the gateway signs with PS256. It signs with RS256 only when the AS lists
+   `token_endpoint_auth_signing_alg_values_supported` with RS256 and without PS256. When the AS lists no algorithms,
+   it signs with PS256. When the list has neither, the sign-in does not start and a request of a stored client is not
+   sent, with a message that names the cause, as for an `ec` client without ES256.
+6. **The assertion.** The claims of item 4 of #1806 do not change. The header of an RSA assertion has `alg`, the `typ`
+   of item 4, and `x5t#S256`: the base64url SHA-256 thumbprint of the DER certificate (RFC 7515 section 4.1.8). It has
+   no `kid`, because Auth0 makes its own key ID for an uploaded credential.
+7. **Where the public keys are.** Not in `/oauth/client-jwks.json`, which keeps the EC keys only. The OAuth clients
+   page lists the published RSA keys (`next`, `current` and `previous`) and the admin downloads each as a PEM public
+   key (for Auth0) or as the certificate (for Entra ID). The admin uploads the key again after a rotation, and in
+   Auth0 chooses PS256 as the algorithm of the credential.
+
+**Prior art.** Read on 2026-12-15 at the commits named in "Upstream verification".
+
+- Microsoft Entra ID (`certificate-credentials.md`): the client assertion header has `alg` ("Should be PS256"),
+  `typ` and `x5t#S256`, with PSS padding. `howto-create-self-signed-certificate.md`: Entra ID supports only RSA keys,
+  2048 bits are recommended, and a self-signed certificate is valid for one year.
+- Auth0 (the Terraform provider, `resource_credentials_schema.go`): a credential is a PEM (a public key or an X.509
+  certificate) with one algorithm, RS256, RS384 or PS256 (RS256 by default), and a key ID that Auth0 makes.
+- Spring Security (`NimbusJwtClientAuthenticationParametersConverter`): the algorithm comes from the `alg` of the
+  JWK, else RS256 for an RSA key and ES256 for an EC key. oauth4webapi (`PrivateKeyJwt`): the algorithm comes from the
+  key (RSA-PSS gives PS256, RSASSA-PKCS1-v1_5 gives RS256).
+
+What Koinon does differently: the libraries take one key and its one algorithm. Koinon holds a PS256 key and an RS256
+key and picks one for each AS from its algorithm list, PS256 first, because Entra ID asks for PS256.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1786,6 +1839,14 @@ failing.
   v1.9.0 module cache (`oauthex/auth_meta.go`, `token_endpoint_auth_signing_alg_values_supported`);
   golang/oauth2 `0f01e82` (`internal/token.go`, no client assertion). The audience and algorithm research of the
   maintainer (RFC 10070, Keycloak, Duende, Cloudflare, Okta, Entra ID, Ory Hydra) is on issue #1806.
+- 2026-12-15 (amendment for #1931): MicrosoftDocs/entra-docs `5350fe3`
+  (`docs/identity-platform/certificate-credentials.md`, `docs/identity-platform/howto-create-self-signed-certificate.md`);
+  auth0/terraform-provider-auth0 `9998899` (`internal/auth0/client/resource_credentials_schema.go`);
+  spring-security `2d74e6b` (`NimbusJwtClientAuthenticationParametersConverter.java`); panva/oauth4webapi `e3d6890`
+  (`src/index.ts`, `PrivateKeyJwt`, `keyToJws`); RFC 7518 sections 3.3 and 3.5 and RFC 7523 in
+  openid-certification/conformance-suite `2757ef4` (`library/specs/ietf`); RFC 8725 section 3.1 in the editors'
+  source, yaronf/I-D `783d6d4` (`jwt-bcp/draft-ietf-oauth-jwt-bcp.md`). The vendor sites and rfc-editor.org could
+  not be fetched (network policy).
 
 ## Links
 
@@ -1807,6 +1868,8 @@ failing.
 - Amendment 2026-12-14 (park a run on a sign-in): issue #1801; [0030](0030-run-state-machine.md) (starting to parked)
 - Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 10070, RFC 8725 section 3.12; an RSA
   algorithm: issue #1931
+- Amendment 2026-12-15 (RSA client-assertion keys): issue #1931; RFC 7518 sections 3.3 and 3.5, RFC 7515
+  section 4.1.8, RFC 8725 section 3.1
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),
