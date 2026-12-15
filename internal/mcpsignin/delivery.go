@@ -212,6 +212,10 @@ func (d *Delivery) Refused(ctx context.Context, org, server, resource string, re
 	case n > 0:
 		d.forget(signInKey{org: orgID, server: serverID})
 		d.log.Info("mcp sign-in: a person must sign in again", "org", org, "server", server, "reason", detail)
+	default:
+		// The row is a newer sign-in, a newer version or another resource, or it is gone: it stays as it is.
+		d.log.Info("mcp sign-in: the refused token is not the stored sign-in; the sign-in stays as it is",
+			"org", org, "server", server, "reason", detail)
 	}
 }
 
