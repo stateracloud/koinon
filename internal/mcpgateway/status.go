@@ -31,10 +31,18 @@ type statusTransport struct {
 	max int64
 }
 
+// sessionIDHeader is the header of the MCP session ID (MCP Streamable HTTP, "Session Management").
+const sessionIDHeader = "Mcp-Session-Id"
+
 func (t *statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || req.Method != http.MethodPost || resp.StatusCode < 400 {
 		return resp, err
+	}
+	// A 404 to a request with a session ID goes to the SDK as it is: the SDK reads it as a session that the target
+	// no longer knows, and the call is sent once more on a new session (#1951).
+	if resp.StatusCode == http.StatusNotFound && req.Header.Get(sessionIDHeader) != "" {
+		return resp, nil
 	}
 	n := int64(maxStatusBody)
 	if t.max > 0 {
