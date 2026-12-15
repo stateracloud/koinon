@@ -2179,8 +2179,9 @@ type ServerInterface interface {
 	// ListMcpServers List the org's remote MCP servers, entered and declared, with their health.
 	// (GET /mcp-servers)
 	ListMcpServers(w http.ResponseWriter, r *http.Request)
-	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-	// for v0.2).
+	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+	// sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+	// sign-in.
 	// (POST /mcp-servers)
 	CreateMcpServer(w http.ResponseWriter, r *http.Request)
 	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409.
@@ -6584,8 +6585,9 @@ type StrictServerInterface interface {
 	// ListMcpServers List the org's remote MCP servers, entered and declared, with their health.
 	// (GET /mcp-servers)
 	ListMcpServers(ctx context.Context, request ListMcpServersRequestObject) (ListMcpServersResponseObject, error)
-	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-	// for v0.2).
+	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+	// sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+	// sign-in.
 	// (POST /mcp-servers)
 	CreateMcpServer(ctx context.Context, request CreateMcpServerRequestObject) (CreateMcpServerResponseObject, error)
 	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409.

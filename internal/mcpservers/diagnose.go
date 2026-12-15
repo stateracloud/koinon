@@ -17,9 +17,10 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 )
 
-// OAuthMessage is what an admin reads when a server needs per-user OAuth, which v0.1 does not do.
-const OAuthMessage = "this server asks each user to sign in with OAuth, which Koinon does not support yet (planned for v0.2); " +
-	"use a server that accepts a static token or API key"
+// OAuthMessage is what an admin reads when a server needs per-user OAuth and MCP sign-in is off on the install (the
+// chart value api.mcpSignIn.enabled; issue #1805).
+const OAuthMessage = "this server asks each user to sign in with OAuth, and MCP sign-in is off on this install; " +
+	"ask the operator to turn it on (api.mcpSignIn.enabled), or use a server that accepts a static token or API key"
 
 // Diagnosis is what a direct request to a server showed.
 type Diagnosis struct {

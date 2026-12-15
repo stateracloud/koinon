@@ -199,8 +199,9 @@ paths:
       tags: [mcp]
       operationId: createMcpServer
       summary: |
-        Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-        for v0.2).
+        Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+        sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+        sign-in.
       requestBody:
         required: true
         content:

@@ -250,7 +250,8 @@ var (
 type McpServerServiceClient interface {
 	ListServers(context.Context, *v1alpha1.ListServersRequest) (*v1alpha1.ListServersResponse, error)
 	// CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with
-	// INVALID_ARGUMENT (planned for v0.2).
+	// INVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is
+	// added with sign_in_required set (ADR 0096; issue #1805).
 	CreateServer(context.Context, *v1alpha1.CreateServerRequest) (*v1alpha1.CreateServerResponse, error)
 	UpdateServer(context.Context, *v1alpha1.UpdateServerRequest) (*v1alpha1.UpdateServerResponse, error)
 	// SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it
@@ -314,8 +315,8 @@ type McpServerServiceClient interface {
 	// /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
 	// koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
 	// signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
-	// gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
-	// is refused when it is added.
+	// gateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with
+	// INVALID_ARGUMENT, as an OAuth server is refused when it is added.
 	StartSignIn(context.Context, *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error)
 	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
 	// token.
@@ -343,7 +344,8 @@ func NewMcpServerServiceClient(client *connect.Client) McpServerServiceClient {
 type McpServerServiceHandler interface {
 	ListServers(context.Context, *v1alpha1.ListServersRequest) (*v1alpha1.ListServersResponse, error)
 	// CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with
-	// INVALID_ARGUMENT (planned for v0.2).
+	// INVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is
+	// added with sign_in_required set (ADR 0096; issue #1805).
 	CreateServer(context.Context, *v1alpha1.CreateServerRequest) (*v1alpha1.CreateServerResponse, error)
 	UpdateServer(context.Context, *v1alpha1.UpdateServerRequest) (*v1alpha1.UpdateServerResponse, error)
 	// SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it
@@ -407,8 +409,8 @@ type McpServerServiceHandler interface {
 	// /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
 	// koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
 	// signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
-	// gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
-	// is refused when it is added.
+	// gateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with
+	// INVALID_ARGUMENT, as an OAuth server is refused when it is added.
 	StartSignIn(context.Context, *v1alpha1.StartSignInRequest) (*v1alpha1.StartSignInResponse, error)
 	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
 	// token.
