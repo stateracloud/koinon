@@ -301,8 +301,12 @@ const fakeServerEnv = "SINKCATALOG_FAKE_SERVER"
 // fails each call when it sees a token or a HOME other than its working directory.
 func fakeServer(mode string) {
 	_, _ = fmt.Fprintln(os.Stderr, "fake server: started")
+	// Compare the resolved paths: on macOS the temporary directory is a symlink (/var to /private/var), and the
+	// working directory comes back resolved.
 	wd, _ := os.Getwd()
-	leak := os.Getenv("GITHUB_TOKEN") != "" || os.Getenv("HOME") != wd
+	wd, _ = filepath.EvalSymlinks(wd)
+	home, _ := filepath.EvalSymlinks(os.Getenv("HOME"))
+	leak := os.Getenv("GITHUB_TOKEN") != "" || home == "" || home != wd
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
