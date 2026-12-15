@@ -5,6 +5,7 @@ package agentd_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"html"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +41,7 @@ var _ = Describe("the real uv in the agent environment (issue #1932)", func() {
 	)
 
 	BeforeEach(func() {
-		testenv.Require(testenv.Binary("uv"), testenv.Binary("python3"))
+		testenv.Require(uvRequirement("uv"), testenv.Binary("python3"))
 		now := time.Now()
 		gateway = newFakeIndex("/egress/pypi.org/simple/", map[string]time.Time{"1.0": now.AddDate(0, 0, -30), "1.1": now.Add(-time.Hour)})
 		x = newFakeIndex("/simple/", map[string]time.Time{"2.0": now.AddDate(0, 0, -30), "2.1": now.Add(-time.Hour)})
@@ -167,3 +170,74 @@ func tinyWheel(version string) []byte {
 	Expect(z.Close()).To(Succeed())
 	return b.Bytes()
 }
+
+// uvMinVersion is the first uv that takes a duration for UV_EXCLUDE_NEWER (uv 0.9.17, "Add support for relative
+// durations in exclude-newer", astral-sh/uv#16814). The agent environment sets UV_EXCLUDE_NEWER=P3D: an older uv
+// refuses it ("could not be parsed as a valid date"), so it cannot run these specs.
+var uvMinVersion = [3]int{0, 9, 17}
+
+var uvVersionLine = regexp.MustCompile(`^uv (\d+)\.(\d+)\.(\d+)`)
+
+// uvRequirement is met when bin is on PATH and `bin --version` names uv uvMinVersion or newer. Its name is "uv",
+// so KOINON_REQUIRE=uv (the go-test job) turns a missing or older uv into a failure, as for a missing one.
+func uvRequirement(bin string) testenv.Requirement {
+	return testenv.Check("uv", func() error {
+		path, err := exec.LookPath(bin)
+		if err != nil {
+			return fmt.Errorf("%s is not on PATH", bin)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, path, "--version").Output()
+		if err != nil {
+			return fmt.Errorf("%s --version: %w", path, err)
+		}
+		line := strings.TrimSpace(string(out))
+		m := uvVersionLine.FindStringSubmatch(line)
+		if m == nil {
+			return fmt.Errorf("%s --version printed %q, not a uv version", path, line)
+		}
+		var got [3]int
+		for i := range got {
+			got[i], _ = strconv.Atoi(m[i+1])
+		}
+		for i := range got {
+			if got[i] != uvMinVersion[i] {
+				if got[i] < uvMinVersion[i] {
+					return fmt.Errorf("%s is uv %d.%d.%d; these specs need uv %d.%d.%d or newer, the first that takes a duration (P3D) for UV_EXCLUDE_NEWER",
+						path, got[0], got[1], got[2], uvMinVersion[0], uvMinVersion[1], uvMinVersion[2])
+				}
+				break
+			}
+		}
+		return nil
+	})
+}
+
+var _ = Describe("the uv requirement of the real-uv specs (issue #1932)", func() {
+	fakeUV := func(version string) string {
+		dir := GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(dir, "uv"), []byte("#!/bin/sh\necho '"+version+"'\n"), 0o755)).To(Succeed())
+		return filepath.Join(dir, "uv")
+	}
+
+	It("is not met by a uv older than the first that takes a duration, and says both versions", func() {
+		err := uvRequirement(fakeUV("uv 0.6.6 (Homebrew 2025-03-12)")).Err()
+		Expect(err).To(MatchError(And(ContainSubstring("uv 0.6.6"), ContainSubstring("uv 0.9.17 or newer"))))
+	})
+
+	It("is not met by uv 0.9.16, the last uv without durations", func() {
+		Expect(uvRequirement(fakeUV("uv 0.9.16")).Err()).To(MatchError(ContainSubstring("uv 0.9.16")))
+	})
+
+	It("is met by uv 0.9.17 and by newer versions", func() {
+		for _, v := range []string{"uv 0.9.17", "uv 0.10.0", "uv 0.13.14 (abc 2026-11-01)", "uv 1.0.0"} {
+			Expect(uvRequirement(fakeUV(v)).Err()).To(Succeed(), v)
+		}
+	})
+
+	It("is not met by a program that prints no uv version, or by none on PATH", func() {
+		Expect(uvRequirement(fakeUV("hello")).Err()).To(MatchError(ContainSubstring("not a uv version")))
+		Expect(uvRequirement(filepath.Join(GinkgoT().TempDir(), "uv")).Err()).To(MatchError(ContainSubstring("is not on PATH")))
+	})
+})

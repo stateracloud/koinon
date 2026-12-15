@@ -17,7 +17,7 @@ age koinon-agentd sets for each client (issue #1748).
 | git | `http.<base>/egress/.extraHeader` | `Koinon-Actor-Token` | kind e2e (`egressCloneE2E`) |
 | curl | `-H "$KOINON_EGRESS_HEADER"` at `$KOINON_EGRESS_URL<host>/...` | `Koinon-Actor-Token` | kind e2e story E11 (nightly and on dispatch with `stories=true`; `test/e2e/environment_story_test.go`): curl 8.5.0 gets HTTP 200 |
 | npm | `//<host>/egress/registry.npmjs.org/:_authToken=koinon-actor-placeholder` | `Authorization: Bearer` | `internal/codehost` test with the real npm |
-| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | kind e2e stories E9 (uv 0.13.14) and E10 (pip 26.3.1), nightly and on dispatch with `stories=true`, in `test/e2e/environment_story_test.go`: an install from the fake index with only the placeholder of the index URL, and an allowed line with the agent and run in the gateway log; the URL form and the minimum age: `internal/agentd` specs; the rank of uv's index flags: `internal/agentd/uvindex_test.go` with the real uv; the PEP 691 JSON form of the fake index: `cmd/koinon-fakepublic` specs |
+| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | kind e2e stories E9 (uv 0.13.14) and E10 (pip 26.3.1), nightly and on dispatch with `stories=true`, in `test/e2e/environment_story_test.go`: an install from the fake index with only the placeholder of the index URL, and an allowed line with the agent and run in the gateway log; the URL form and the minimum age: `internal/agentd` specs; the rank of uv's index flags: `internal/agentd/uvindex_test.go` with the real uv (0.9.17 or newer, the first that takes a duration for `UV_EXCLUDE_NEWER`; with an older uv the specs skip); the PEP 691 JSON form of the fake index: `cmd/koinon-fakepublic` specs |
 | mise | none: it reads a host it names itself (GitHub releases) and has no base-URL setting | not served | not covered |
 
 The egress rule replaces two headers: `Koinon-Actor-Token` (no prefix) and `Authorization` (prefix
@@ -83,7 +83,7 @@ The costs of `UV_INDEX_URL`:
   replaced the default index of a project (`[[tool.uv.index]]` with `default = true` in `pyproject.toml`).
   Now `uv lock` and `uv sync` use the project's default index (checked with uv 0.13.14). uv connects to
   that host directly, and the sandbox reaches no host directly, so the request fails. The agent can give
-  the gateway route with `--default-index`. Indexes of a project are not in the scope of issue #1932.
+  the gateway route with `--default-index`. Issue #1974 tracks indexes of a project.
 
 The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
 Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
