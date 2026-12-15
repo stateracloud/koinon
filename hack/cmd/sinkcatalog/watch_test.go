@@ -188,6 +188,21 @@ var _ = Describe("the scheduled check of the sink catalog (#1929)", func() {
 			Expect(string(body)).To(HavePrefix("The scheduled workflow `sink-catalog-watch` could not record the newest release"))
 		})
 
+		It("gives every failure of an entry one marker, so its open issue gets no weekly comment", func() {
+			// The open issue already says that the entry cannot be recorded, also after a run in between recorded
+			// it: a later failure adds no comment. A person closes the issue, and the next failure opens a new one.
+			first, err := ParseReport(strings.NewReader("error prometheus-mcp-server\n"), c)
+			Expect(err).NotTo(HaveOccurred())
+			later, err := ParseReport(strings.NewReader(good+"error prometheus-mcp-server\n"), c)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(Marker(later[1])).To(Equal(Marker(first[0])))
+			Expect(IssueTitle(later[1])).To(Equal(IssueTitle(first[0])))
+			body, err := IssueBody(c, first[0])
+			Expect(err).NotTo(HaveOccurred())
+			Expect(body).To(ContainSubstring("This issue gets no further comment while it is open."))
+			Expect(body).To(ContainSubstring("close this issue when a later run records the entry again"))
+		})
+
 		It("writes one fixed issue for a run whose record job wrote no report", func() {
 			out := filepath.Join(GinkgoT().TempDir(), "issues")
 			var stdout, stderr bytes.Buffer

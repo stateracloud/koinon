@@ -134,7 +134,8 @@ title: `Sink catalog: <id> changed upstream` for a change, `Sink catalog: <id> c
 for an `error` line. The text is fixed. A marker in the text names the report; the job adds no comment
 when the body or a comment of the open issue has the marker. It reads the comments that `gh issue view`
 returns (the first 100). An `error` issue and the failed-run issue have a fixed marker, so they get no
-second comment while they are open. A closed issue is not reopened: the next change opens a new one.
+second comment while they are open: the open issue already says that the entry cannot be recorded, also when a
+run in between recorded it. A person closes it when a later run records the entry again. A closed issue is not reopened: the next change opens a new one.
 
 The report has one block per changed entry and one line per entry that could not be recorded:
 
