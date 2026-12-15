@@ -231,6 +231,15 @@ expect_gates "scripts" web/pnpm-lock.yaml
 expect_gates "scripts" charts/koinon/values.yaml
 expect_gates "scripts" test/e2e/commands/quickstart.e1
 expect_gates "scripts" harnesses/opencode/Dockerfile
+# The Dockerfile lint runs in `scripts` (#1940): a Dockerfile anywhere, the lint's config and its Go form turn the job
+# on; a docs-only change does not.
+expect_gates "scripts" cmd/koinon-guest-launcher/Dockerfile
+expect_gates "scripts" test/fixtures/rt1/prometheus/Dockerfile.mcp
+expect_gates "scripts" hack/e2e-toolchain/web.Dockerfile
+expect_gates "scripts" some-new-dir/Dockerfile
+expect_gates "scripts" .hadolint.yaml
+expect_gates "tidy scripts" hack/cmd/cirules/dockerfile.go
+expect_gates "" docs/dev/dockerfiles.md
 expect_gates "scripts" some-new-top-level-file
 expect_gates "tidy scripts" internal/zzz-new/x.go
 expect_gates "tidy scripts" web/webui.go

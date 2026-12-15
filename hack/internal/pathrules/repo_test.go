@@ -78,13 +78,21 @@ var _ = Describe("the rules file of this repository", func() {
 
 	// Section 3.
 	Describe("the script steps of ci.yml", func() {
+		// key is the key of a command: `go tool <name> <command>` for a ported check (ADR 0118), whose first word `go`
+		// names no check of its own, else its first word (the script).
+		key := func(f []string) string {
+			if len(f) >= 4 && f[0] == "go" && f[1] == "tool" {
+				return strings.Join(f[:4], " ")
+			}
+			return f[0]
+		}
 		listed := func() (checks, skips []string) {
 			for _, c := range r.ScriptChecks() {
-				checks = append(checks, strings.Fields(c.Command)[0])
+				checks = append(checks, key(strings.Fields(c.Command)))
 			}
 			for _, l := range r.Raw("script-skip", "-") {
 				if f := strings.Fields(l); len(f) > 0 {
-					skips = append(skips, f[0])
+					skips = append(skips, key(f))
 				}
 			}
 			return checks, skips
@@ -97,13 +105,17 @@ var _ = Describe("the rules file of this repository", func() {
 				in[s] = true
 			}
 			runStep := regexp.MustCompile(`(?m)^ +(?:- )?run: (hack/[A-Za-z0-9_./-]+)(?: [^$"\n]*)?$`)
-			blockLine := regexp.MustCompile(`(?m)^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)(?: .*)?$`) // also the lines of a `run: |` block
+			blockLine := regexp.MustCompile(`(?m)^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)(?: .*)?$`)              // also the lines of a `run: |` block
+			goToolStep := regexp.MustCompile(`(?m)^ +(?:- )?run: (go tool [a-z0-9-]+ [a-z0-9-]+)(?: .*)?$`) // a one-line ported check
 			steps := map[string]bool{}
 			for _, sec := range []string{section("  quick-checks:"), section("  scripts:")} {
 				for _, m := range runStep.FindAllStringSubmatch(sec, -1) {
 					steps[m[1]] = true
 				}
 				for _, m := range blockLine.FindAllStringSubmatch(sec, -1) {
+					steps[m[1]] = true
+				}
+				for _, m := range goToolStep.FindAllStringSubmatch(sec, -1) {
 					steps[m[1]] = true
 				}
 			}
@@ -116,7 +128,7 @@ var _ = Describe("the rules file of this repository", func() {
 		It("every listed script is an executable file", func() {
 			checks, skips := listed()
 			for _, c := range append(checks, skips...) {
-				if c == "go" { // `go tool <name>` (a ported check, ADR 0118): the tool is in go.mod and `go tool` checks it
+				if strings.HasPrefix(c, "go tool ") { // a ported check (ADR 0118): the tool is in go.mod and `go tool` checks it
 					continue
 				}
 				st, err := os.Stat(c)

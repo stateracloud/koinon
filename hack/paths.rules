@@ -327,11 +327,18 @@ script-skip - hack/migrate-lint.sh
 script-skip - hack/harness-tag-test.sh
 # Fails on a Mac with the sandbox's /private/tmp paths or its git setup; it runs on Linux in CI.
 script-skip - hack/e2e-bisect-test.sh
-# Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
-script-skip - hack/versions-check.sh
-script-skip - hack/buf.sh # runs the pinned buf (the proto lint step of ci.yml); the preflight gate `proto` runs it
+# The Dockerfile lint (#1940): the `scripts` CI job runs the test and the Go form on every run it makes (a change to a
+# Dockerfile anywhere turns the job on: `job scripts .`). Locally the preflight gate `dockerfile` runs the same two,
+# selected by any Dockerfile, which an inputs= list cannot name, and it reports a missing hadolint as incomplete
+# where the `scripts` gate would fail.
 script-skip - hack/dockerfile-lint-test.sh
 script-skip - hack/dockerfile-lint.sh
+script-skip - go tool cirules dockerfile-lint
+# Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
+script-skip - hack/versions-check.sh
+script-skip - go tool depcheck versions # the Go form of versions-check.sh (#1696); the preflight gate `versions` runs it
+script-skip - go tool depcheck age # the Go form of dep-age-check.sh (#1696), in the `deps` job; the preflight gate `deps` runs it
+script-skip - hack/buf.sh # runs the pinned buf (the proto lint step of ci.yml); the preflight gate `proto` runs it
 script-skip - hack/mktemp-lint-test.sh
 script-skip - hack/mktemp-lint.sh
 script-skip - hack/pinned-download-lint.sh

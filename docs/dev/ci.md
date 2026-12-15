@@ -695,7 +695,8 @@ that file and nowhere else.
   variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever
   changed. A
   step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
-  the same specs fail when a `run: hack/...` step of `ci.yml` is in neither list.
+  the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
+  is in neither list (a ported check is keyed on its tool and command, not on `go`).
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
   sets through `changes ci` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
@@ -847,14 +848,15 @@ chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it
 not start.
 
 Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
-(#175; preflight gate `dockerfile`; the lint and its parity test run in preflight only, no CI job runs them yet). It runs hadolint, pinned in
+(#175). The `scripts` CI job runs the parity test and then the Go form with the pinned hadolint (#1940); a change to
+any Dockerfile turns that job on. Locally the preflight gate `dockerfile` runs the same two. It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,
 PASSWORD, API_KEY, ...; a `_FILE` or `_PATH` name is fine; values are gitleaks' job). An exception is
 `# dockerfile-lint: allow=digest <reason>` (or `allow=secret`) on the line above the instruction; for a
 hadolint rule, `# hadolint ignore=DLxxxx` with a reason. Without hadolint the script exits 3
-(INCOMPLETE) after the awk pass; CI sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
+(INCOMPLETE) after the awk pass; the `scripts` job sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
 Apt retries stay in `hack/apt-retries-test.sh`. `hack/dockerfile-lint-test.sh` tests the rules offline.
 
 Pinned tools and manifests from GitHub releases (shellcheck, actionlint, zizmor, hadolint, gitleaks, kind, ko, the
