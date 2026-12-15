@@ -222,10 +222,13 @@ UPDATE mcp_sign_ins SET status = 'revoked'
 WHERE org_id = @org_id AND id = @id
 RETURNING id, mcp_server_id, issuer, resource, signed_in_by, scopes, has_refresh_token;
 
--- name: GetMCPSignInOfServer :one
+-- name: ListMCPSignInIDsOfServer :many
+-- Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
+-- sign-in comes first.
 SELECT id
 FROM mcp_sign_ins
-WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id;
+WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id
+ORDER BY (owner_kind = 'org') DESC, id;
 
 -- name: ListMCPSignInIDs :many
 SELECT id

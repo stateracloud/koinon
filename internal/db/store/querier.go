@@ -716,7 +716,6 @@ type Querier interface {
 	// issued by and to.
 	GetMCPSignInForRevocation(ctx context.Context, arg GetMCPSignInForRevocationParams) (GetMCPSignInForRevocationRow, error)
 	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
-	GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error)
 	// Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
 	// sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
 	GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSignInStateForGatewayParams) (GetMCPSignInStateForGatewayRow, error)
@@ -1221,6 +1220,9 @@ type Querier interface {
 	// returned with empty lists and not expected to list anything.
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
 	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
+	// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
+	// sign-in comes first.
+	ListMCPSignInIDsOfServer(ctx context.Context, arg ListMCPSignInIDsOfServerParams) ([]pgtype.UUID, error)
 	ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgtype.UUID) ([]McpSignInRevocationWarning, error)
 	// The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
 	// waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.

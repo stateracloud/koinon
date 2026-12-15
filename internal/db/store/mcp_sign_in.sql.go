@@ -596,24 +596,6 @@ func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInID
 	return id, err
 }
 
-const getMCPSignInOfServer = `-- name: GetMCPSignInOfServer :one
-SELECT id
-FROM mcp_sign_ins
-WHERE org_id = $1 AND mcp_server_id = $2
-`
-
-type GetMCPSignInOfServerParams struct {
-	OrgID       pgtype.UUID
-	McpServerID pgtype.UUID
-}
-
-func (q *Queries) GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, getMCPSignInOfServer, arg.OrgID, arg.McpServerID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const getMCPSignInStateForGateway = `-- name: GetMCPSignInStateForGateway :one
 
 SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
@@ -763,6 +745,40 @@ ORDER BY id
 
 func (q *Queries) ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listMCPSignInIDs, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignInIDsOfServer = `-- name: ListMCPSignInIDsOfServer :many
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2
+ORDER BY (owner_kind = 'org') DESC, id
+`
+
+type ListMCPSignInIDsOfServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
+// sign-in comes first.
+func (q *Queries) ListMCPSignInIDsOfServer(ctx context.Context, arg ListMCPSignInIDsOfServerParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInIDsOfServer, arg.OrgID, arg.McpServerID)
 	if err != nil {
 		return nil, err
 	}
