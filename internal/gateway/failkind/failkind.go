@@ -23,8 +23,10 @@ type Kind string
 
 // The kinds. Of gives one of them; the MCP path adds TooLarge and JSONRPC from its own errors.
 const (
-	// Connect: the connection to the upstream failed: it was refused, or the dial timed out or failed.
+	// Connect: the connection to the upstream failed: it was refused, or the dial failed.
 	Connect Kind = "connect"
+	// ConnectTimeout: the dial of the upstream did not end in time. The gateway never reached the upstream.
+	ConnectTimeout Kind = "connect_timeout"
 	// DNS: the lookup of the upstream's name failed.
 	DNS Kind = "dns"
 	// TLS: the TLS handshake failed, or the gateway could not verify the upstream's certificate.
@@ -48,7 +50,7 @@ const (
 
 // Kinds is every kind, so each series of a metric exists from the start.
 func Kinds() []Kind {
-	return []Kind{Connect, DNS, TLS, Policy, Timeout, HTTP4xx, HTTP5xx, TooLarge, JSONRPC, Canceled, Other}
+	return []Kind{Connect, ConnectTimeout, DNS, TLS, Policy, Timeout, HTTP4xx, HTTP5xx, TooLarge, JSONRPC, Canceled, Other}
 }
 
 // StatusError is an HTTP answer that the gateway takes as a failure. Its text holds only the status.
@@ -91,12 +93,19 @@ func Of(err error) Kind {
 	if isTLS(err) {
 		return TLS
 	}
-	var oe *net.OpError
-	if (errors.As(err, &oe) && oe.Op == "dial") || errors.Is(err, syscall.ECONNREFUSED) {
+	var (
+		oe *net.OpError
+		ne net.Error
+	)
+	timedOut := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
+	if (de != nil && de.Failure == catalog.DialConnect) || (errors.As(err, &oe) && oe.Op == "dial") ||
+		errors.Is(err, syscall.ECONNREFUSED) {
+		if timedOut {
+			return ConnectTimeout
+		}
 		return Connect
 	}
-	var ne net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+	if timedOut {
 		return Timeout
 	}
 	return Other

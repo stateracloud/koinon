@@ -12,6 +12,9 @@ import (
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
 
+// TransportResult is the result label of a call that got no answer head, for the kind k.
+var TransportResult = transportResult
+
 // FailUpstream is the error reason that transportError writes on a request the upstream never answered.
 const FailUpstream = failUpstream
 

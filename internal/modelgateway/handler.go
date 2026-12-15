@@ -686,7 +686,7 @@ func statusResult(status int) string {
 // reach the provider, else upstream_error.
 func transportResult(k failkind.Kind) string {
 	switch k {
-	case failkind.Connect, failkind.DNS, failkind.TLS, failkind.Policy:
+	case failkind.Connect, failkind.ConnectTimeout, failkind.DNS, failkind.TLS, failkind.Policy:
 		return resConnect
 	}
 	return resUpstream

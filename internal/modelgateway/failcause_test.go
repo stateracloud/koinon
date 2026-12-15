@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/modelgateway"
 	"github.com/stateracloud/koinon/internal/testing/fakemodel"
@@ -165,6 +166,13 @@ var _ = Describe("the cause of a failed or refused model request", func() {
 				return s.URL
 			}, "connect_error", "error_kind=tls"),
 		)
+
+		// A dial that did not end in time never reached the provider, as a refused dial: connect_error.
+		It("gives the result of each kind of a call that got no answer head", func() {
+			Expect(modelgateway.TransportResult(failkind.ConnectTimeout)).To(Equal("connect_error"))
+			Expect(modelgateway.TransportResult(failkind.Connect)).To(Equal("connect_error"))
+			Expect(modelgateway.TransportResult(failkind.Timeout)).To(Equal("upstream_error"))
+		})
 
 		DescribeTable("writes no try for a retry count that is not a number from 0 to 1000",
 			func(ctx SpecContext, count string) {

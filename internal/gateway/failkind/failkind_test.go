@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -46,6 +47,24 @@ var _ = Describe("the kind of an upstream failure", func() {
 		err := get(ctx, "http://"+closedPort()+"/")
 		Expect(err).To(HaveOccurred())
 		Expect(failkind.Of(err)).To(Equal(failkind.Connect))
+	})
+
+	// A dial that does not end in time is connect_timeout: the gateway never reached the upstream. timeout is for an
+	// exchange that did not end in time after the connection.
+	It("names a dial that timed out connect_timeout, from net.Dialer and from the URL policy dialer", func(ctx SpecContext) {
+		d := &net.Dialer{Timeout: time.Nanosecond}
+		_, err := d.DialContext(ctx, "tcp", "192.0.2.1:80")
+		Expect(err).To(HaveOccurred())
+		var ne net.Error
+		Expect(errors.As(err, &ne) && ne.Timeout()).To(BeTrue(), "the dial must time out: %v", err)
+		Expect(failkind.Of(&url.Error{Op: "Post", URL: "http://192.0.2.1", Err: err})).To(Equal(failkind.ConnectTimeout))
+		Expect(failkind.Of(&url.Error{Op: "Post", URL: "http://192.0.2.1", Err: &catalog.DialError{Failure: catalog.DialConnect, Err: err}})).
+			To(Equal(failkind.ConnectTimeout))
+		dctx, cancel := context.WithTimeout(ctx, time.Nanosecond)
+		defer cancel()
+		_, err = (&net.Dialer{}).DialContext(dctx, "tcp", "192.0.2.1:80")
+		Expect(err).To(HaveOccurred())
+		Expect(failkind.Of(err)).To(Equal(failkind.ConnectTimeout))
 	})
 
 	It("names a certificate that the gateway cannot verify tls", func(ctx SpecContext) {
