@@ -36,7 +36,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/cli"
@@ -76,7 +76,8 @@ import (
 const mcpPath = "/mcp"
 
 // usageFlushLimit bounds the last export at shutdown. The pod's grace period is the shutdown delay,
-// the drain timeout and 30 seconds, and the flush runs after the drain, so it must fit in the 30.
+// the drain timeout and 30 seconds, and the flush runs after the drain, so it must fit in the 30, with the
+// trace flush (traceFlushLimit) after it.
 const usageFlushLimit = 20 * time.Second
 
 type config struct {
@@ -152,6 +153,11 @@ type config struct {
 	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
+
+	// tracing is the opt-in OTLP export of the gateway's spans (issue #1838); off without an endpoint.
+	tracing tracingConfig
+	// traceExporter replaces the OTLP exporter of tracing (tests only); nil in the binary.
+	traceExporter sdktrace.SpanExporter
 	// usageInterval is how often the model path sends a partial batch of usage records. No flag sets it, so
 	// it is zero (the exporter's default of 1 s) in every deployment. A spec sets it longer than the spec, so
 	// that only the last flush at shutdown can deliver a record (#1841).
@@ -235,6 +241,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice), with the model path at least --max-stream")
 	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
 		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
+	c.tracing.flags(fs)
 	fs.IntVar(&c.modelMaxCalls, "model-max-calls", modelgateway.DefaultMaxCalls,
 		"the most model calls that this copy serves at the same time, open streams included; a call over it gets 503 with Retry-After, before the provider is called")
 	fs.IntVar(&c.modelMaxMiB, "model-max-mib", modelgateway.DefaultMaxBytes>>20,
@@ -328,7 +335,7 @@ func (c *config) validate() error {
 		return fmt.Errorf("--model-max-mib (%d) must be from %d to %d: one call must fit with its largest request body and buffered answer",
 			c.modelMaxMiB, modelgateway.MinMaxBytes>>20, 1<<20)
 	}
-	return nil
+	return c.tracing.validate()
 }
 
 // validateSignIn checks the flags of the sign-in listener (issue #1798): it is never served without the hash of
@@ -437,6 +444,17 @@ func run(ctx context.Context, cfg config) error {
 	if _, err := readToken(cfg.stateTokenFile); err != nil {
 		return err // fail at start, not on the first request
 	}
+	// The spans of the model and MCP paths go through the same scrub. Off (no --trace-endpoint), tr.tracer is nil
+	// and no span is made. The queued spans are flushed last, after the usage records (traceFlushLimit).
+	tr, err := newGatewayTracing(cfg.tracing, credScrub, cfg.traceExporter)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := tr.shutdown(ctx); err != nil {
+			log.Warn("the last trace export did not finish", "error", err)
+		}
+	}()
 	reg := metrics.NewRegistry()
 	// The egress keys and routes load before any listener starts: a bad key directory or route file
 	// stops the start, not a gateway that is half up.
@@ -450,7 +468,7 @@ func run(ctx context.Context, cfg config) error {
 	}
 	gopts := mcpgateway.Options{
 		Metrics: mcpgateway.NewMetrics(reg),
-		Tracer:  otel.Tracer("koinon-gateway"),
+		Tracer:  tr.tracer,
 		Audit:   logAudit{log: log},
 		Logger:  log,
 		Scrub:   credScrub,
@@ -573,7 +591,7 @@ func run(ctx context.Context, cfg config) error {
 			Interval: cfg.usageInterval,
 		})
 		mopts := modelgateway.Options{
-			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: credScrub.Tracer(otel.Tracer("koinon-gateway")),
+			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: tr.tracer,
 			Logger: log,
 			// Each provider key the model path reads goes into the scrub of every log line and span (#1221).
 			Scrub: credScrub.Record,
