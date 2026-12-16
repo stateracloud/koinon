@@ -1113,12 +1113,19 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// Each of Koinon's own tool servers serves a tools/call or tools/list only with a valid agent passport for its
+		// audience (ADR 0073 amendment 2026-12-14). It checks the passport on the key table, so the issuer is only a
+		// name here.
+		check, err := ownServerCheck(cfg, pool)
+		if err != nil {
+			return err
+		}
 		mux := http.NewServeMux()
-		mux.Handle("/mcp", tools.Handler())
+		mux.Handle("/mcp", check(fixedAudience(cfg.passportAudiences.GitHubTools), tools.Handler()))
 		// The ask-tier tools of org MCP servers (plan item MC1), for koinon-gateway only like /mcp.
-		mux.Handle(mcpask.Path, asm.Ask.Handler())
+		mux.Handle(mcpask.Path, check(askAudience(cfg.passportAudiences.MCPAsk), asm.Ask.Handler()))
 		// ask_user (plan item TK3), the "koinon" target of the gateway.
-		mux.Handle(askuser.Path, askuser.New(pool, askuser.Options{Metrics: apiMetrics}).Handler())
+		mux.Handle(askuser.Path, check(fixedAudience(cfg.passportAudiences.KoinonTools), askuser.New(pool, askuser.Options{Metrics: apiMetrics}).Handler()))
 		mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 		toolsSrv := &http.Server{Addr: cfg.toolsAddr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 		servers = append(servers, toolsSrv)
