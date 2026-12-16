@@ -4,6 +4,7 @@ package mcpgateway_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -250,6 +251,21 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		res = call(ctx, s, "post_comment", "hello")
 		Expect(text(res)).To(ContainSubstring("already ran in this run"))
 		Expect(target.count("post_comment")).To(Equal(1), "the repeat did not reach the target")
+	})
+
+	// Two calls are the same write only when their arguments are the same JSON: a number keeps all its digits.
+	It("gives calls whose arguments differ different keys, and the same arguments one key", func() {
+		key := func(args string) string {
+			GinkgoHelper()
+			k, err := mcpgateway.CallKey(agent, "tracker", "post_comment", json.RawMessage(args))
+			Expect(err).NotTo(HaveOccurred())
+			return k
+		}
+		Expect(key(`{"id":9007199254740993}`)).NotTo(Equal(key(`{"id":9007199254740992}`)))
+		Expect(key(`{"id":12345678901234567890123}`)).NotTo(Equal(key(`{"id":12345678901234567890124}`)))
+		Expect(key(`{"a":1,"b":"x"}`)).To(Equal(key(`{ "b": "x", "a": 1 }`)), "the order of the keys and the spaces do not count")
+		_, err := mcpgateway.CallKey(agent, "tracker", "post_comment", json.RawMessage(`{"a":1} {"b":2}`))
+		Expect(err).To(HaveOccurred(), "the arguments are one JSON value")
 	})
 
 	It("keeps no record for a caller outside a run", func(ctx SpecContext) {

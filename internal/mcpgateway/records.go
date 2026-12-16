@@ -3,11 +3,13 @@
 package mcpgateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -62,12 +64,18 @@ type Records interface {
 }
 
 // callKey returns the hash of one call. The arguments are JSON objects; encoding/json writes the keys of a map in
-// sorted order, so the same arguments give the same hash.
+// sorted order, so the same arguments give the same hash. A number keeps its text, so two numbers that differ in
+// any digit give two hashes.
 func callKey(agent gateway.AgentRef, target, tool string, args json.RawMessage) (string, error) {
 	var v any
 	if len(args) > 0 {
-		if err := json.Unmarshal(args, &v); err != nil {
+		dec := json.NewDecoder(bytes.NewReader(args))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err != nil {
 			return "", err
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return "", errors.New("mcpgateway: the arguments are more than one JSON value")
 		}
 	}
 	canon, err := json.Marshal([]any{agent.Org, agent.Name, target, tool, v})

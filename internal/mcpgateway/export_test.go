@@ -85,3 +85,8 @@ func SearchLimits() [3]int { return [3]int{searchLimitDefault, searchLimitMin, s
 
 // InsufficientScope exposes the check of a 403 answer for the bearer error insufficient_scope.
 func InsufficientScope(resp *http.Response) bool { return insufficientScope(resp) }
+
+// CallKey is the hash of one call of a write record.
+func CallKey(agent gateway.AgentRef, target, tool string, args json.RawMessage) (string, error) {
+	return callKey(agent, target, tool, args)
+}
