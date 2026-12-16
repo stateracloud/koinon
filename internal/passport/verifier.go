@@ -23,10 +23,10 @@ import (
 	"fmt"
 	"math"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/keycache"
 )
 
 // Limits of the verifier.
@@ -183,7 +183,7 @@ func NewVerifier(cfg Config) (*Verifier, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Verifier{keyCache: &keyCache{src: cfg.Keys, now: now}, issuer: cfg.Issuer, audience: cfg.Audience}, nil
+	return &Verifier{keyCache: newKeyCache(cfg.Keys, now), issuer: cfg.Issuer, audience: cfg.Audience}, nil
 }
 
 // WithAudience returns a verifier for audience that shares v's issuer and keys.
@@ -295,94 +295,37 @@ func numericDate(raw json.RawMessage) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)), true
 }
 
-// keyCache holds the keys of the key source. The verifiers of one process for several audiences share
-// it (WithAudience).
+// keyCache holds the keys of the key source (package keycache). The verifiers of one process for several audiences
+// share it (WithAudience).
 type keyCache struct {
-	src KeySource
-	now func() time.Time
-
-	mu          sync.Mutex
-	keys        map[string]*ecdsa.PublicKey // nil before the first good read
-	readAt      time.Time                   // when the read that gave keys started
-	lastAttempt time.Time                   // when the last read started; zero if never
-	lastErr     error                       // the error of the last read, nil after a success
-	inflight    chan struct{}               // closed when the read in flight ends; nil if none
-	waiters     int                         // requests that wait for inflight now; for specs
+	src   KeySource
+	now   func() time.Time
+	cache *keycache.Cache[*ecdsa.PublicKey]
 }
 
-// key returns the key of kid. It reads the keys when there are none, when they are older than
-// KeyMaxAge, or when kid is unknown, but at most once per KeyRefetchInterval. The read runs without the
-// lock, so requests with a known kid do not wait for it; a request that needs the read in flight waits
-// for it to end.
+func newKeyCache(src KeySource, now func() time.Time) *keyCache {
+	c := &keyCache{src: src, now: now}
+	c.cache = keycache.New(keycache.Config[*ecdsa.PublicKey]{
+		Fetch: c.read, RefetchInterval: KeyRefetchInterval, MaxAge: KeyMaxAge, Now: now,
+	})
+	return c
+}
+
+// key returns the key of kid. It reads the keys when there are none, when they are older than KeyMaxAge, or when
+// kid is unknown, but at most once per KeyRefetchInterval. A request that needs the read in flight waits for it.
 func (c *keyCache) key(ctx context.Context, kid string) (*ecdsa.PublicKey, error) {
-	c.mu.Lock()
-	now := c.now()
-	if k, ok := c.keys[kid]; ok && c.freshLocked(now) {
-		c.mu.Unlock()
+	k, err := c.cache.Key(ctx, kid)
+	if err == nil {
 		return k, nil
 	}
-	switch wait := c.inflight; {
-	case wait != nil:
-		c.waiters++
-		c.mu.Unlock()
-		select {
-		case <-wait:
-		case <-ctx.Done():
-		}
-		c.mu.Lock()
-		c.waiters--
-		c.mu.Unlock()
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
-		}
-	case c.lastAttempt.IsZero() || now.Sub(c.lastAttempt) >= KeyRefetchInterval:
-		c.lastAttempt = now
-		done := make(chan struct{})
-		c.inflight = done
-		c.mu.Unlock()
-		c.refresh(ctx, now, done)
-	default:
-		c.mu.Unlock()
+	// The cache returns ErrUnknownKey bare; an error of the key source that wraps it is a cause of ErrUnavailable.
+	if err == keycache.ErrUnknownKey { //nolint:errorlint // compared bare on purpose, see above
+		return nil, ErrUnknownKey
 	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.freshLocked(c.now()) {
-		if c.lastErr != nil {
-			return nil, fmt.Errorf("%w: %w", ErrUnavailable, c.lastErr)
-		}
-		return nil, ErrUnavailable
+	if cause := keycache.Cause(err); cause != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, cause)
 	}
-	if k, ok := c.keys[kid]; ok {
-		return k, nil
-	}
-	return nil, ErrUnknownKey
-}
-
-// errReadPanic is the read error that refresh keeps when the key source panics.
-var errReadPanic = errors.New("passport: the key source panicked")
-
-// refresh reads the keys, keeps them, and ends the read in flight: it clears inflight and closes done in a
-// deferred call, so a panic in the key source cannot leave the requests that wait for it stuck.
-func (c *keyCache) refresh(ctx context.Context, now time.Time, done chan struct{}) {
-	var keys map[string]*ecdsa.PublicKey
-	err := errReadPanic
-	defer func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if err == nil {
-			c.keys, c.readAt = keys, now
-		}
-		c.lastErr = err
-		c.inflight = nil
-		close(done)
-	}()
-	keys, err = c.read(ctx)
-}
-
-// freshLocked reports whether the keys are younger than KeyMaxAge. c.mu must be held.
-func (c *keyCache) freshLocked(now time.Time) bool {
-	return c.keys != nil && now.Sub(c.readAt) < KeyMaxAge
+	return nil, ErrUnavailable
 }
 
 // read reads the key source and keeps the usable keys by kid. A JWK that is not a public ES256 key on
