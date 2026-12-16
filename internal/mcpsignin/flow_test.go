@@ -1370,7 +1370,6 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 	})
 
-	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
 	// The delete of a server revokes its sign-in at the authorization server of the kind e2e (the fake of
 	// internal/testing/fakeoauth, which counts every request to its revocation endpoint), through the gateway.
 	It("revokes the tokens of a sign-in at the fake authorization server of the e2e when its server is deleted", func(ctx SpecContext) {
@@ -1434,6 +1433,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(st.Revocations).To(Equal(2), "the refresh token and the access token")
 	})
 
+	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
 	It("stores no DCR client whose issuer and client ID belong to another org, and ends the sign-in", func(ctx SpecContext) {
 		as.set("client_id_metadata_document_supported", nil)
 		as.set("registration_endpoint", as.issuer+"/register")
