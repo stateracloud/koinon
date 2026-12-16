@@ -557,6 +557,9 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) {
 		ok, err := g.recheck(ctx, t, agent)
 		switch {
+		case passportReasonOf(err) != "":
+			// The list got no discovery passport: nothing went upstream, and the call gets its passport refusal.
+			return g.refusePassport(ctx, agent, target, passportReasonOf(err), &row, finish)
 		case err != nil && t.Builtin != "":
 			// A built-in target has no upstream: its list fails only when this process has no code for its
 			// kind. The built-in call below fails closed for that, with its own answer.

@@ -70,11 +70,12 @@ func (p *passportUpstream) requests() []passportSeen {
 }
 
 // fakePassports stands in for the passport cache: each passport names its request, and refuse, when set, is the
-// answer to every request.
+// answer to every request. refuseDiscovery, when set, is the answer to a request for a discovery passport only.
 type fakePassports struct {
-	mu     sync.Mutex
-	asked  []mcpgateway.PassportRequest
-	refuse error
+	mu              sync.Mutex
+	asked           []mcpgateway.PassportRequest
+	refuse          error
+	refuseDiscovery error
 }
 
 func (f *fakePassports) Passport(_ context.Context, r mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
@@ -83,6 +84,9 @@ func (f *fakePassports) Passport(_ context.Context, r mcpgateway.PassportRequest
 	f.asked = append(f.asked, r)
 	if f.refuse != nil {
 		return mcpgateway.Passport{}, f.refuse
+	}
+	if r.Discovery && f.refuseDiscovery != nil {
+		return mcpgateway.Passport{}, f.refuseDiscovery
 	}
 	return mcpgateway.Passport{Token: passportToken(r), ID: "jti-" + r.Scope}, nil
 }
@@ -404,6 +408,42 @@ var _ = Describe("the agent passport on the MCP path", func() {
 			Entry("a target that wants no passport, a changed tool", false, true),
 			Entry("a target that wants a passport, an unchanged tool", true, false),
 			Entry("a target that wants a passport, a changed tool", true, true),
+		)
+
+		// The recheck of an approved call that gets no discovery passport sends nothing upstream. koinon-api learns the
+		// refusal as a JSON-RPC error: a refusal with a fixed reason is final, and a passport that koinon-api did not
+		// give is a call that was not sent, which it tries again (D3.5, D5.2).
+		DescribeTable("answers an approved call whose recheck gets no discovery passport with a JSON-RPC error",
+			func(ctx SpecContext, refusal error, want error, reason string) {
+				e := setup(ctx, withRun, &fakePassports{refuseDiscovery: refusal})
+				lists := &listGuard{}
+				gw := mcpgateway.New(mcpgateway.Options{Guard: lists, Audit: e.audit, Passports: e.passports})
+				DeferCleanup(gw.Drain)
+				_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+					Keys: []gateway.Key{e.exec.Key},
+					MCPState: gateway.MCPState{
+						MCP:   []gateway.MCPTarget{{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true}},
+						Tools: map[gateway.AgentRef][]gateway.ToolGrant{e.exec.Agent: {{Target: "wiki", All: true}}},
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				mux := http.NewServeMux()
+				mux.Handle("/mcp", gw.Handler())
+				front := httptest.NewServer(mux)
+				DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+				_, err = mcpservers.CallTool(ctx, mcpservers.CallRequest{
+					GatewayMCPURL: front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+					Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
+				})
+				Expect(err).To(MatchError(want))
+				if reason != "" {
+					Expect(err).To(MatchError(ContainSubstring(reason)))
+				}
+				Expect(e.wiki.requests()).To(BeEmpty(), "nothing went upstream")
+			},
+			Entry("a refusal with a fixed reason", &mcpgateway.PassportError{Reason: "audience_refused"},
+				mcpservers.ErrRefused, "passport_audience_refused"),
+			Entry("koinon-api did not answer", errors.New("koinon-api did not answer"), mcpservers.ErrNotSent, ""),
 		)
 
 		It("refuses the executor's call that names no approval, and sends nothing upstream (D5.1)", func(ctx SpecContext) {

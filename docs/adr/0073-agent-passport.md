@@ -1029,7 +1029,9 @@ and the install binding (ADR 0110) of local and test installs.
    names no approval gets no passport, and a target that wants one refuses it.
 2. **The executor's tool list recheck.** An approved executor call re-checks the tool list of its target before it is
    sent, as every call does (the tool list check of ADR 0097). A tool whose text is not the approved text is refused,
-   and nothing goes upstream. For a target that wants a passport, the list carries the discovery passport of D5.3.
+   and nothing goes upstream. For a target that wants a passport, the list carries the discovery passport of D5.3. A
+   recheck that gets no discovery passport ends the call with the refusal of the passport step, and nothing goes
+   upstream.
 3. **The discovery passport.** The prober (`<org>/mcp-probe-<server>`, `gatewayplan`) lists the tools of a server for
    discovery, and the executor lists them for D5.2, with no agent and no run. They get a discovery passport with the
    fixed subject `koinon:<org>:mcp-probe` (pairwise for an org's server), no `run`, `agent` or `task`, and `scope`
