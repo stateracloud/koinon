@@ -1021,6 +1021,12 @@ jobs:
       - run: hack/ubuntu-snapshot-bump_test.sh
       - run: hack/buf-breaking-against-test.sh
       - run: hack/buf-test.sh
+      # Script tests that ran only in the local preflight or nowhere (#1699).
+      - run: hack/generate-test.sh
+      - run: hack/govulncheck-test.sh
+      - run: hack/harness-apt-base-test.sh
+      - run: hack/ko-config-test.sh
+      - run: hack/release-refs-test.sh
       - run: hack/ci-changes-test.sh
       # The rules against ci.yml and the Makefile (the old paths-test.sh) and the example change sets (#1690).
       - run: hack/paths-rules-test.sh
