@@ -17,10 +17,10 @@ type PassportMinter interface {
 // is the whole Request, so it holds every claim that can differ between two passports: the org and the subject (the
 // agent, or the prober's discovery subject) first, then the run, the audience, the scope, the tool and the approval. A
 // cached passport serves only a request that is equal in all of them. It asks again at 75 % of a passport's lifetime. A
-// final refusal (Transient) removes the entry at once. A change of the signing key removes every entry, and
-// a Mint call that started before it serves only the callers that already wait for it. When koinon-api does not answer,
-// or the refusal is transient, it gives the cached passport until its exp, and no longer. Callers of one request share one Mint call. It is safe for
-// concurrent use.
+// final refusal (Transient) removes the entry at once. A change of the signing key removes every entry, and a Mint call
+// that started before it serves only the callers that already wait for it. When koinon-api does not answer, or the
+// refusal is transient, it gives the cached passport until its exp, and no longer. Callers of one request share one
+// Mint call. It is safe for concurrent use.
 type Cache struct {
 	mint PassportMinter
 	keys Signer
