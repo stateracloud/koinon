@@ -21,7 +21,8 @@ service McpServerService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with
-  // INVALID_ARGUMENT (planned for v0.2).
+  // INVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is
+  // added with sign_in_required set (ADR 0096; issue #1805).
   rpc CreateServer(CreateServerRequest) returns (CreateServerResponse);
   rpc UpdateServer(UpdateServerRequest) returns (UpdateServerResponse);
   // SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it
@@ -97,8 +98,8 @@ service McpServerService {
   // /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
   // koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
   // signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
-  // gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
-  // is refused when it is added.
+  // gateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with
+  // INVALID_ARGUMENT, as an OAuth server is refused when it is added.
   rpc StartSignIn(StartSignInRequest) returns (StartSignInResponse);
   // ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
   // token.
@@ -193,6 +194,10 @@ message Server {
   // show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
   // text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
   bool show_unreviewed_tools = 28;
+  // sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time
+  // check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it
+  // (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox.
+  bool sign_in_required = 29;
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).
@@ -492,6 +497,9 @@ message ListSignInsResponse {
   repeated SignIn sign_ins = 1;
   // revocation_warnings are the failed revocations that no admin dismissed yet, newest first.
   repeated RevocationWarning revocation_warnings = 2;
+  // waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also
+  // when it has no sign-in row (a revoke deleted it).
+  repeated SignInWait waits = 3;
 }
 
 message RevokeSignInRequest {
@@ -550,6 +558,29 @@ message SignIn {
   // signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
   // server with that person's account until an admin revokes the sign-in.
   bool signer_left = 11;
+}
+
+// SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason
+// authorization_required).
+message SignInWait {
+  string server_id = 1;
+  // runs is the number of parked runs that wait. It does not count the held triggers (held_triggers).
+  int32 runs = 2;
+  // since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in
+  // again" item stands for the runs and the held triggers of the server.
+  google.protobuf.Timestamp since = 3;
+  // held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first.
+  repeated HeldTrigger held_triggers = 4;
+}
+
+// HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.
+message HeldTrigger {
+  string agent_id = 1;
+  string agent_name = 2;
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 3;
+  // The due times that the hold skipped. They do not fire when the hold ends.
+  int32 skipped = 4;
 }
 
 // SinkCatalog is the sink catalog built into this release.

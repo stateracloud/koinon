@@ -2535,6 +2535,7 @@ type McpServer struct {
 	InsecureSkipVerify      bool
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
+	SignInRequired          bool
 }
 
 type McpServerSinkCatalog struct {
@@ -2832,6 +2833,16 @@ type OrgWorkspace struct {
 	WorkspaceID string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type PassportMint struct {
+	Jti       string
+	OrgID     pgtype.UUID
+	AgentID   pgtype.UUID
+	RunID     pgtype.UUID
+	Audience  string
+	IssuedAt  pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
 }
 
 type PassportPairwiseSecret struct {
@@ -3172,6 +3183,7 @@ type Run struct {
 	Traced               pgtype.Bool
 	LastTurnSeq          int32
 	ContentPurgedAt      pgtype.Timestamptz
+	ParkMcpServerID      pgtype.UUID
 }
 
 type RunArtifact struct {
@@ -3437,6 +3449,15 @@ type TraceDestination struct {
 	AdminDisabledNote      pgtype.Text
 	AdminDisabledUnderBy   pgtype.Text
 	AdminDisabledUnderNote pgtype.Text
+}
+
+type TriggerSignInHold struct {
+	OrgID       pgtype.UUID
+	TriggerID   pgtype.UUID
+	AgentID     pgtype.UUID
+	McpServerID pgtype.UUID
+	HeldAt      pgtype.Timestamptz
+	Skipped     int32
 }
 
 type User struct {

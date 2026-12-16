@@ -10,14 +10,14 @@
 INSERT INTO mcp_servers (org_id, id, name, url, transport, credential_header, credential_prefix, credential,
                          source, managed_by_secret, declared_version, disabled_reason, created_by,
                          kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, ca_bundle, insecure_skip_verify,
-                         show_unreviewed_tools)
+                         show_unreviewed_tools, sign_in_required)
 -- A NULL kind or leg is the column default (kind other, both legs: not yet classified).
 VALUES (@org_id, @id, @name, @url, @transport, sqlc.narg(credential_header), @credential_prefix, sqlc.narg(credential),
         @source, sqlc.narg(managed_by_secret), sqlc.narg(declared_version), sqlc.narg(disabled_reason), sqlc.narg(created_by),
         COALESCE(sqlc.narg(kind)::mcp_server_kind, 'other'),
         COALESCE(sqlc.narg(exposes_untrusted_input)::boolean, true),
         COALESCE(sqlc.narg(exposes_private_data)::boolean, true),
-        sqlc.narg(code_host_connection_id), @ca_bundle, @insecure_skip_verify, @show_unreviewed_tools)
+        sqlc.narg(code_host_connection_id), @ca_bundle, @insecure_skip_verify, @show_unreviewed_tools, @sign_in_required)
 RETURNING *;
 
 -- name: SetMCPServerDataClass :one
@@ -81,6 +81,9 @@ WHERE removed_at IS NULL AND id IS DISTINCT FROM sqlc.narg(except_id)::uuid;
 UPDATE mcp_servers
 SET url = @url, transport = @transport, ca_bundle = @ca_bundle, insecure_skip_verify = @insecure_skip_verify,
     show_unreviewed_tools = @show_unreviewed_tools,
+    -- The mark of a server that asks for a sign-in follows the add-time check, which runs again only when the
+    -- connection changes (@set_sign_in_required).
+    sign_in_required = CASE WHEN @set_sign_in_required::boolean THEN @sign_in_required ELSE sign_in_required END,
     credential_lost_at = CASE WHEN @set_credential::boolean THEN NULL ELSE credential_lost_at END,
     credential_header = CASE WHEN @set_credential_meta::boolean THEN sqlc.narg(credential_header) ELSE credential_header END,
     credential_prefix = CASE WHEN @set_credential_meta::boolean THEN @credential_prefix ELSE credential_prefix END,
@@ -431,6 +434,35 @@ SELECT * FROM agent_mcp_servers
 WHERE org_id = @org_id AND agent_id = @agent_id
 ORDER BY server_id;
 
+-- name: ListUnusableSignInsOfAgent :many
+-- The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
+-- the agent parks on the first. A server that an admin disabled, or that its Secret removed, is left out: the
+-- gateway does not serve it. The sign-in rows are locked FOR SHARE: a park in the same transaction commits before a
+-- sign-in to the server can store (mcp_sign_in_store updates the row), so the resume after that sign-in sees it.
+SELECT s.id AS mcp_server_id, s.name AS server_name, si.id AS sign_in_id, si.status, si.refresh_version
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+JOIN mcp_sign_ins si ON si.org_id = a.org_id AND si.mcp_server_id = a.server_id AND si.owner_kind = 'org' AND si.owner_id = a.org_id
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id AND si.status <> 'active' AND s.admin_disabled_at IS NULL
+  AND s.removed_at IS NULL
+ORDER BY s.name, s.id
+FOR SHARE OF si;
+
+-- name: ListUnsignedMarkedServersOfAgent :many
+-- The servers that the agent may use that ask for a sign-in (sign_in_required, issue #1805) and have no org sign-in
+-- row: a run of the agent parks on the first, as on a sign-in that is not active. A disabled or removed server is
+-- left out, as in ListUnusableSignInsOfAgent. The server rows are locked FOR SHARE; a sign-in row that is stored at
+-- the same time is a new row, so its resume can miss the park: the approvals sweep resumes the run then.
+SELECT s.id AS mcp_server_id, s.name AS server_name
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+WHERE a.org_id = @org_id AND a.agent_id = @agent_id AND s.sign_in_required AND s.admin_disabled_at IS NULL
+  AND s.removed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = a.org_id AND si.mcp_server_id = s.id
+                  AND si.owner_kind = 'org' AND si.owner_id = a.org_id)
+ORDER BY s.name, s.id
+FOR SHARE OF s;
+
 -- name: ListAgentsAllowingMCPServer :many
 SELECT agent_id FROM agent_mcp_servers
 WHERE org_id = @org_id AND server_id = @server_id;
@@ -456,7 +488,7 @@ SELECT org_id, id, name, url, transport, credential_header, credential_prefix, s
        consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input,
        exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by,
        admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify,
-       show_unreviewed_tools, unreviewed_tools_capped_at
+       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
 FROM mcp_servers
 WHERE org_id = @org_id AND name = @name AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL;
 

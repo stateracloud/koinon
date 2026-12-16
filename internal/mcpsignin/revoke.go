@@ -159,25 +159,33 @@ func (f *Flows) Revoke(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 	return f.revoke(ctx, org, actor, id)
 }
 
-// RevokeServer revokes and deletes the sign-in of a server, when it has one: a deleted server revokes at the
-// provider first (A4.1). ok is false when the server has no sign-in.
+// RevokeServer revokes and deletes every sign-in of a server: a deleted server revokes at the provider first (A4.1).
+// ok is false when the server has no sign-in.
 func (f *Flows) RevokeServer(ctx context.Context, org pgtype.UUID, actor audit.Actor, serverID string) (r Revocation, ok bool, err error) {
 	var server pgtype.UUID
 	if server.Scan(serverID) != nil || !server.Valid {
 		return Revocation{}, false, nil
 	}
-	id, err := store.New(f.cfg.DB).GetMCPSignInOfServer(ctx, store.GetMCPSignInOfServerParams{OrgID: org, McpServerID: server})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return Revocation{}, false, nil
-	case err != nil:
+	ids, err := store.New(f.cfg.DB).ListMCPSignInIDsOfServer(ctx, store.ListMCPSignInIDsOfServerParams{OrgID: org, McpServerID: server})
+	if err != nil {
 		return Revocation{}, false, err
 	}
-	r, err = f.revoke(ctx, org, actor, id)
-	if errors.Is(err, ErrNotFound) {
-		return Revocation{}, false, nil // another revocation deleted it in between
+	// Every sign-in to the server is revoked: the delete of the server removes each row. The first failure stops the
+	// delete. The result is the first revocation with a warning, else the first one; every warning is also kept.
+	for _, id := range ids {
+		one, err := f.revoke(ctx, org, actor, id)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			continue // another revocation deleted it in between
+		case err != nil:
+			return Revocation{}, false, err
+		}
+		if !ok || (r.Warning == nil && one.Warning != nil) {
+			r = one
+		}
+		ok = true
 	}
-	return r, err == nil, err
+	return r, ok, nil
 }
 
 // RevokeAll revokes and deletes every sign-in of the org: the "revoke all sign-ins" step of the compromise runbook

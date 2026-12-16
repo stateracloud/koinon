@@ -21,6 +21,7 @@ servers:
     source: https://example.com/demo
     releases: [{version: "1.0.0", toolList: demo-1.0.0.json}]
     requires: {}
+    upstream: {registry: npm, package: demo-mcp, command: demo-mcp, env: {DEMO_URL: "http://127.0.0.1:9"}}
     tools:
       - name: read_thing
         hashes: [` + "0000000000000000000000000000000000000000000000000000000000000001" + `]
@@ -91,6 +92,16 @@ var _ = Describe("the sink catalog (ADR 0092 amendment 2026-12-14, #1065)", func
 		Entry("a field the format does not have", "tier: auto", "tier: auto\n        readOnlyHint: true", "readOnlyHint"),
 		Entry("an entry with no recorded tool list", "releases: [{version: \"1.0.0\", toolList: demo-1.0.0.json}]", "releases: []", "recorded tool list"),
 		Entry("a version that is not dated", `version: "2026-12-14.1"`, `version: "latest"`, "version"),
+		Entry("no upstream recipe (#1929)", "    upstream: {registry: npm, package: demo-mcp, command: demo-mcp, env: {DEMO_URL: \"http://127.0.0.1:9\"}}\n", "", "registry"),
+		Entry("an upstream registry the check cannot ask", "registry: npm", "registry: github", "npm or pypi"),
+		Entry("an upstream package name with a version or an option in it", "package: demo-mcp", "package: \"demo-mcp@1.0.0 --yes\"", "npm package name"),
+		Entry("an upstream command with a path in it", "command: demo-mcp", "command: ../bin/sh", "command name"),
+		Entry("an upstream env name that is not a plain name", "DEMO_URL:", "\"LD_PRELOAD x\":", "env"),
+		Entry("an upstream env that changes how the runner starts code", "DEMO_URL:", "NODE_OPTIONS:", "changes how the runner"),
+		Entry("an upstream env name that starts with PYTHON", "DEMO_URL:", "PYTHONPATH:", "changes how the runner"),
+		Entry("an upstream env name that starts with NODE", "DEMO_URL:", "NODEOPTIONS:", "changes how the runner"),
+		Entry("an upstream env name that starts with PATH", "DEMO_URL:", "PATHEXT:", "changes how the runner"),
+		Entry("an upstream env name that starts with UV", "DEMO_URL:", "UVCACHE:", "changes how the runner"),
 	)
 
 	It("applies an entry that requires a URL only to a server at that URL", func() {

@@ -238,6 +238,12 @@ function taskItem(ev: TaskEvent): TimelineItem {
     case 'runQueued':
       return note(`Run ${shortId(ev.runId)} queued`)
     case 'runParked': {
+      if (e.value.reason === 'authorization_required') {
+        // An MCP sign-in of the agent's servers cannot be used (ADR 0096 A3.1): an admin signs in again.
+        return note(
+          `Run ${shortId(ev.runId)} waits for a sign-in to the MCP server ${e.value.mcpServerName || 'that it uses'}. An org admin signs in again on the server's page, and the run resumes.`,
+        )
+      }
       // agentd parks a run whose turn ended with approvals outstanding (old issue 34).
       const n = e.value.approvalIds.length
       return note(`Run ${shortId(ev.runId)} parked for ${n === 1 ? '1 approval' : `${n} approvals`}`)

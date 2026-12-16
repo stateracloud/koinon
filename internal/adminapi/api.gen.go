@@ -173,6 +173,7 @@ func (e ErrorCode) Valid() bool {
 const (
 	ABOVECEILING          ErrorReason = "ABOVE_CEILING"
 	ADMINREQUIRED         ErrorReason = "ADMIN_REQUIRED"
+	AUTHORIZATIONREQUIRED ErrorReason = "AUTHORIZATION_REQUIRED"
 	CHANGED               ErrorReason = "CHANGED"
 	CREDENTIALTOOSHORT    ErrorReason = "CREDENTIAL_TOO_SHORT"
 	INSTALLHELD           ErrorReason = "INSTALL_HELD"
@@ -193,6 +194,8 @@ func (e ErrorReason) Valid() bool {
 	case ABOVECEILING:
 		return true
 	case ADMINREQUIRED:
+		return true
+	case AUTHORIZATIONREQUIRED:
 		return true
 	case CHANGED:
 		return true
@@ -481,6 +484,30 @@ func (e ProviderServingState) Valid() bool {
 	case Saved:
 		return true
 	case Serving:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RevocationWarningReason.
+const (
+	ErrorResponse      RevocationWarningReason = "error_response"
+	GatewayUnavailable RevocationWarningReason = "gateway_unavailable"
+	NoEndpoint         RevocationWarningReason = "no_endpoint"
+	Unreachable        RevocationWarningReason = "unreachable"
+)
+
+// Valid indicates whether the value is a known member of the RevocationWarningReason enum.
+func (e RevocationWarningReason) Valid() bool {
+	switch e {
+	case ErrorResponse:
+		return true
+	case GatewayUnavailable:
+		return true
+	case NoEndpoint:
+		return true
+	case Unreachable:
 		return true
 	default:
 		return false
@@ -1053,6 +1080,9 @@ type McpServer struct {
 	// ShowUnreviewedTools Present and true when agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. Absent while new tools are hidden until an admin reviews them.
 	ShowUnreviewedTools *bool `json:"showUnreviewedTools,omitempty"`
 
+	// SignInRequired Present and true when the server asks each user to sign in with OAuth (ADR 0096). Agents use it only while the org has an active sign-in to it.
+	SignInRequired *bool `json:"signInRequired,omitempty"`
+
 	// Source `secret` entries are declared by a Kubernetes Secret and read-only here.
 	Source        Source             `json:"source"`
 	ToolsSyncedAt *time.Time         `json:"toolsSyncedAt,omitempty"`
@@ -1120,6 +1150,12 @@ type McpServerDataClass struct {
 
 	// Kind What the server is for. `other` is the default.
 	Kind McpServerKind `json:"kind"`
+}
+
+// McpServerDeleted defines model for McpServerDeleted.
+type McpServerDeleted struct {
+	// RevocationWarning A revocation of a sign-in that the provider did not confirm (ADR 0096 A4.3).
+	RevocationWarning RevocationWarning `json:"revocationWarning"`
 }
 
 // McpServerKind What the server is for. `other` is the default.
@@ -1719,6 +1755,20 @@ type Rates struct {
 // RestoreStatus The restore status report; its sections are described on the operation.
 type RestoreStatus map[string]interface{}
 
+// RevocationWarning A revocation of a sign-in that the provider did not confirm (ADR 0096 A4.3).
+type RevocationWarning struct {
+	Issuer     string                  `json:"issuer"`
+	IssuerHost string                  `json:"issuerHost"`
+	Reason     RevocationWarningReason `json:"reason"`
+	ServerName string                  `json:"serverName"`
+
+	// Text The warning for the operator. Koinon deleted its copy; the operator revokes Koinon's access at the provider by hand.
+	Text string `json:"text"`
+}
+
+// RevocationWarningReason defines model for RevocationWarning.Reason.
+type RevocationWarningReason string
+
 // Role defines model for Role.
 type Role string
 
@@ -2176,11 +2226,13 @@ type ServerInterface interface {
 	// ListMcpServers List the org's remote MCP servers, entered and declared, with their health.
 	// (GET /mcp-servers)
 	ListMcpServers(w http.ResponseWriter, r *http.Request)
-	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-	// for v0.2).
+	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+	// sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+	// sign-in.
 	// (POST /mcp-servers)
 	CreateMcpServer(w http.ResponseWriter, r *http.Request)
-	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409.
+	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409. The delete revokes
+	// the org's sign-in to the server first (ADR 0096 A4.1).
 	// (DELETE /mcp-servers/{serverId})
 	DeleteMcpServer(w http.ResponseWriter, r *http.Request, serverId ServerId)
 	// GetMcpServer Get a server.
@@ -4988,6 +5040,20 @@ type DeleteMcpServerResponseObject interface {
 	VisitDeleteMcpServerResponse(w http.ResponseWriter) error
 }
 
+type DeleteMcpServer200JSONResponse McpServerDeleted
+
+func (response DeleteMcpServer200JSONResponse) VisitDeleteMcpServerResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteMcpServer204Response struct {
 }
 
@@ -6581,11 +6647,13 @@ type StrictServerInterface interface {
 	// ListMcpServers List the org's remote MCP servers, entered and declared, with their health.
 	// (GET /mcp-servers)
 	ListMcpServers(ctx context.Context, request ListMcpServersRequestObject) (ListMcpServersResponseObject, error)
-	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-	// for v0.2).
+	// CreateMcpServer Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+	// sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+	// sign-in.
 	// (POST /mcp-servers)
 	CreateMcpServer(ctx context.Context, request CreateMcpServerRequestObject) (CreateMcpServerResponseObject, error)
-	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409.
+	// DeleteMcpServer Delete a server, its tools and the agents' allowances of it. Declared servers answer 409. The delete revokes
+	// the org's sign-in to the server first (ADR 0096 A4.1).
 	// (DELETE /mcp-servers/{serverId})
 	DeleteMcpServer(ctx context.Context, request DeleteMcpServerRequestObject) (DeleteMcpServerResponseObject, error)
 	// GetMcpServer Get a server.

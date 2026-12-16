@@ -118,7 +118,8 @@ spec:
           # run (cmd/koinon-faketls) and gives them as the Secret fakemcp-tls, so a restart of this pod keeps the
           # same CA. The CA is the server record's caBundle. No key is in the tree.
           args: ["-addr", ":8080", "-header", "X-Api-Key", "-value", "not-a-real-token", "-http-addr", ":8081",
-                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key"]
+                 "-tls-cert-file", "/tls/tls.crt", "-tls-key-file", "/tls/tls.key",
+                 "-oauth-base", "https://fakemcp.koinon-e2e-fakes.svc:8080"]
           volumeMounts:
             - {name: tls, mountPath: /tls, readOnly: true}
           ports:

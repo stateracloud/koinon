@@ -45,11 +45,22 @@ var _ = Describe("FillEgressCA (#1487)", func() {
 					} `yaml:"koinon"`
 				} `yaml:"mcp"`
 			} `yaml:"gateway"`
+			API struct {
+				MCPSignIn struct {
+					Enabled  bool   `yaml:"enabled"`
+					CABundle string `yaml:"caBundle"`
+				} `yaml:"mcpSignIn"`
+			} `yaml:"api"`
+			PublicURL string `yaml:"publicUrl"`
 		}
 		Expect(yaml.Unmarshal(out, &v)).To(Succeed())
 		// The file leaves egress.enabled to the chart default (on), so the kind e2e runs the default (issue #1743).
 		Expect(v.Gateway.MCP.Koinon.Egress.Enabled).To(BeNil())
 		Expect(v.Gateway.MCP.Koinon.Egress.CABundle).To(Equal(string(ca)))
+		// MCP sign-in is on, with the same run CA for the fake authorization server (issue #1805).
+		Expect(v.API.MCPSignIn.Enabled).To(BeTrue())
+		Expect(v.API.MCPSignIn.CABundle).To(Equal(string(ca)), "the anchor gives the filled CA to the sign-in bundle")
+		Expect(v.PublicURL).To(HavePrefix("https://"))
 	})
 
 	It("keeps the indentation and the rest of the file", func() {

@@ -3,12 +3,12 @@ status: accepted
 date: 2026-11-06
 area: connectors-tools
 tags: [mcp, auth, credentials, encryption]
-amends: ["0057", "0066", "0072", "0097"]
-relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
+amends: ["0030", "0057", "0066", "0072", "0097"]
+relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, three times)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14 and 2026-12-15 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -19,7 +19,8 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   sign-in tokens, in their own table with a narrow gateway write grant for refresh);
   [0066](0066-triggers-and-scheduling.md) (amendment 2026-12-09: a trigger whose run waits for a sign-in is
   held); [0072](0072-agent-model-run-now-echo-check.md) (amendment 2026-12-09: "Run now" on a held trigger
-  checks the sign-in, then refuses or releases the hold and fires)
+  checks the sign-in, then refuses or releases the hold and fires); [0030](0030-run-state-machine.md) (amendment
+  2026-12-14 for #1801: a starting run parks on a sign-in)
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
   [0073](0073-agent-passport.md) (the token service and its delivery spike, decisions 6, 11 and 12; the
   [amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746),
@@ -27,13 +28,12 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   [0056](0056-model-providers-pricing-and-budgets-per-org.md) (the KEK and envelopes),
   [0085](0085-upgrade-compatibility-and-recovery-policy.md) (`keys forget`, `keys reencrypt`, decisions 13 and 14),
   [0084](0084-leak-guard.md) and [0091](0091-leak-guard-by-destination.md) (the leak guard and sink classes),
-  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0030](0030-run-state-machine.md) (park
-  reasons), [0023](0023-observability-and-audit.md) (fixed metric labels; the org audit chain that records a failed
+  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0023](0023-observability-and-audit.md) (fixed metric labels; the org audit chain that records a failed
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
-  2026-12-14: #1800, #1803, #1806
+  2026-12-14: #1800, #1803, #1806, #1801
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -558,6 +558,8 @@ decisions above stays as it was decided; a marker at each changed decision point
    says. The run records the sign-in (or the server, when there is no sign-in) that it waits for. The park
    reason is a new value of `run_park_reason`; `runpark.Resolve` resumes only `approval` and `input_required`
    parks today (`internal/runpark/runpark.go:27-31`), so the sign-in gets its own resume path.
+   _(Changed: which sign-in parks, the check before the sandbox, the park during a run, the notification and the
+   resume are fixed in the [amendment of 2026-12-14 for #1801](#amendment-2026-12-14-park-a-run-on-a-sign-in-and-resume-it-1801).)_
 2. **The trigger is held.** A run that a trigger started can park this way, at the check before the sandbox or
    during the run. Then Koinon also holds that trigger. A hold row names the org, the agent, the trigger, the
    sign-in or server it waits for, the time, and the number of firings it skipped. The "Sign in again" item names
@@ -1391,6 +1393,8 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
 7. **A 401.** The copy reads the row again. A newer token that another copy stored is used for one retry. Else the
    copy refreshes under the lease and retries once. A 401 to the retry gives the clean error, with no third request.
    The retry sends the same request body again, so it is sent only when the request can be read again.
+   _(Changed: a 401 to the retry also makes the sign-in `needs_sign_in`, and a 403 `insufficient_scope` gives the
+   clean error with no retry. See the [amendment of 2026-12-14 for #1801](#amendment-2026-12-14-park-a-run-on-a-sign-in-and-resume-it-1801).)_
 8. **Cost.** Each upstream request to an org's server with no static credential reads the small state of its
    sign-in from Postgres, also for a server with no sign-in (A1.5). The guard of an org target already needs the
    database, so an outage of the database already stops these calls.
@@ -1539,6 +1543,189 @@ still refused when it is added, until slice 9.
 What Koinon does differently: the issuer is the default and the only audience of a DCR client, as RFC 10070 asks;
 the token endpoint is a setting of an admin-entered client, and only on the origin of the issuer.
 
+## Amendment 2026-12-14: park a run on a sign-in, and resume it (#1801)
+
+Slice 5 (issue #1801) builds the park of A3.1 and check 3 for Koinon's MCP path. It settles these points that A3.1
+left open; it changes the 401 rule of the amendment for #1800, item 7 (a marker there), and ADR 0030 (the
+transition starting to parked; a marker there). The trigger hold of A3.2 is slice 6. An OAuth MCP server is still
+refused when it is added, until slice 9.
+
+1. **Which sign-in parks a run.** An org sign-in row that exists and is not `active` (`needs_sign_in`, `lost` or
+   `revoked`), of a server that the agent may use (`agent_mcp_servers`) and that an admin did not disable. A server
+   with no sign-in row does not park a run yet: nothing in the schema says that a server needs a sign-in. It parks
+   once slice 9 adds that mark (maintainer decision 2026-12-14).
+   _(Changed: slice 9 adds the mark `mcp_servers.sign_in_required`, and a marked server with no org sign-in parks a
+   run. See the [amendment of 2026-12-15 for #1805](#amendment-2026-12-15-stage-a-e2e-and-turn-on-1805), item 3.)_
+2. **Before the sandbox.** koinon-agentd checks the sign-ins after the check of the code-host credential and before
+   the waits for the model and the sandbox. The run parks from `starting`; `runs_check_transition` allows starting
+   to parked.
+3. **During the run.** The MCP path does not know the run of a call made with an agent key, so the gateway does not
+   park the run itself. It makes the sign-in `needs_sign_in` when the server refuses the token for good: a 401 to
+   the token after the re-read and a refresh (item 7 of the amendment for #1800), or a 403 with the bearer error
+   `insufficient_scope` (RFC 6750 section 3.1; no retry, the fixed detail "the MCP server asked for more scope than
+   the sign-in has"). It changes only the sign-in row, refresh version and resource of the refused token, so a newer
+   sign-in, or a sign-in made again after a delete, stays `active`. koinon-agentd marks a turn in which a tool update holds the clean error
+   (`authorization_required: `). At the end of that turn, under the run's row lock, the run parks when a stored
+   sign-in of item 1 is not `active`. Both parks read the sign-ins again in the transaction of the park, with their
+   rows locked `FOR SHARE`: a sign-in that the gateway stores at the same time waits for the park, and its resume
+   (item 6) sees the run. When the sign-in was renewed between the check and the park, a starting run goes back to
+   the queue instead. The text is only a hint: the park follows the stored state, so a server that
+   sends that text does not park a run. An open approval or question parks the run first; the run meets the sign-in
+   again after it resumes.
+4. **What the park records.** `runs.park_mcp_server_id` names the server (its delete sets it NULL). The run event
+   `run.parked` and the task event name the server and the status of the sign-in. The task moves to input-required.
+   The park expires after 7 days, as an approval park: the approvals sweep cancels the run with the reason
+   `sign_in_expired` and moves the task back to To do.
+5. **"Sign in again".** The org's owners and admins get the notification `mcp.sign_in_required`, once for each
+   failure of a sign-in (deduped on the sign-in and its refresh version). `ListSignIns` gives the servers that parked
+   runs wait for, from the runs (`ListSignInsResponse.waits`: the number of runs and since when), so a server whose
+   sign-in a revoke deleted is still named; the inbox shows admins a "Sign in again" item for each, with a link to
+   the server page. The person who created the task sees the task
+   waiting, as for an approval.
+6. **Resume.** When koinon-api writes the audit event of a stored sign-in (also for an event that a lost answer left,
+   `auditStale`), it resolves the runs parked on its server in the same transaction, while the sign-in is `active`.
+   The delete of the server resolves them too. The approvals sweep also resolves a run whose server has an `active`
+   sign-in, or that an admin disabled, its Secret removed or a delete took: a resume is not lost when koinon-api
+   stopped before the audit event. A run that parked before its first prompt gets the task as its
+   prompt; a run that parked during a turn gets a note that names the server and asks the agent to call its tools
+   again. A run whose sign-in still cannot be used parks again at the check before the sandbox.
+7. **Not in this slice.** A run parked on a server that the agent then loses its grant to waits until a sign-in, the
+   delete of the server or its expiry. _(Changed: the sweep also resumes it. See the
+   [amendment of 2026-12-14 for #1802](#amendment-2026-12-14-hold-a-trigger-whose-run-parked-on-a-sign-in-1802),
+   item 4.)_ A turn whose calls were refused for several servers parks on the first of them
+   by name; the run meets the others when it resumes. The hold of the trigger that started a parked run is slice 6.
+
+**Prior art.** Read on 2026-12-14.
+
+- LibreChat (the MCP documentation, `oauthPrompt`): on a token that the server refuses during a session it refreshes
+  and reconnects once, then asks the person to sign in, at the start of a turn (`on_start`) or at the first call of
+  a tool of the server (`on_use`).
+- The MCP specification (2026-07-28, "Scope challenge handling") and the step-up write-ups of WunderGraph and Clerk:
+  a 403 `insufficient_scope` asks the client to authorize again with more scope; the token itself stays good.
+- Temporal ("Authentication is a long-running Workflow" and the human-in-the-loop cookbook): a step that waits for a
+  person is durable state with a time limit, not a failure, and a signal resumes it.
+
+What Koinon does differently: no person is in the chat of an unattended run, so the run parks with a time limit and
+the org's admins sign in; a sign-in or the delete of the server resumes it.
+
+## Amendment 2026-12-14: hold a trigger whose run parked on a sign-in (#1802)
+
+Slice 6 (issue #1802) builds the hold of A3.2, the releases of A3.3, the audit events of A3.5 and "Run now" of A3.6.
+It settles these points that A3 left open. It changes item 7 of the amendment for #1801 (a marker there); ADR 0066
+and ADR 0072 have markers from the amendment of 2026-12-09.
+
+1. **What holds a trigger.** A run that parks on a sign-in (both parks of the amendment for #1801) holds its trigger
+   in the transaction of the park, when the run's origin is `scheduled` and a trigger created its task
+   (`tasks.created_by_trigger_id`). "Run now" also starts a run of origin `scheduled`, so its park holds the trigger
+   too. A direct message is an interactive run and holds nothing (A3.4). The hold row
+   (`trigger_sign_in_holds`) names the org, the trigger (`triggers.UUID` of the agent and the trigger ID), the agent,
+   the server, when the hold began and the number of skipped due times. The org and the trigger are its key: the
+   first park holds the trigger, and a later park keeps that hold. The audit event `agent.trigger.hold` names the
+   trigger and the server.
+2. **A held due time.** `services.CreateTriggeredTask` reads the hold `FOR UPDATE` inside the `durable.Once` claim of
+   the due time. For a held trigger it adds one to the count and records the effect `held`; it creates no task and
+   no run, and returns `ErrTriggerHeld`. The fire of the schedule treats that as a permanent skip. A replay of the
+   due time finds the effect `held` again, also after a release, so a release fires nothing that the hold skipped.
+3. **Run now.** For a manual fire, `CreateTriggeredTask` reads the hold before the claim. The hold ends when the
+   sweep of item 4 would end it: the org sign-in of the server is `active`, the server is disabled or removed, or
+   the agent may not use it. Then "Run now" fires, and the audit event names the person and the reason `run_now`.
+   Otherwise "Run now" is refused with `FailedPrecondition` and creates no task, and the hold stays. The error
+   carries the refusal reason `AUTHORIZATION_REQUIRED` (a new value of `koinon.refusal.v1.Reason`, add-only) and a
+   `google.rpc.ResourceInfo` with the server's ID and name, so the UI links to the server's page ("Sign in again").
+   The REST API gives 409 with the same reason. The workflow of "Run now" carries the server as data.
+4. **Releases.** Each release writes the audit event `agent.trigger.hold_release`, with the trigger, the server, the
+   skipped count and the reason:
+   - `sign_in`: a stored sign-in to the server (the resume of the amendment for #1801, item 6).
+   - `server_deleted`: the delete of the server. The foreign key also deletes the row.
+   - `sweep`: the approvals sweep, when the sign-in is `active`, the server is disabled or removed, or the agent lost
+     its grant (`agent_mcp_servers`). The sweep also resumes a run parked on a server that the agent lost its grant
+     to.
+   - `left_version`: the activation of a version releases the holds of the agent's triggers that are not in it, in
+     its transaction. The archive of the agent releases all of its holds. The sweep does the same check as a
+     backstop. An active version whose config does not parse releases nothing. An agent that goes back to draft
+     keeps its holds; the next activation checks them.
+   - `by_hand`: `ReleaseAgentTriggerHold`, admins and owners. The next due time fires, and its run checks the
+     sign-in again.
+   - `run_now`: item 3.
+5. **What people see.** `ListAgentTriggerHolds` (admins and owners) gives the held triggers of the agent's active
+   version with the server and the skipped count; the trigger list shows each hold with a link to the server and a
+   "Release hold" button. `ListSignInsResponse.waits` also gives the servers that held triggers wait for, with the
+   agent, the trigger and the skipped count (`SignInWait.held_triggers`). The "Sign in again" item names them, also
+   when no run waits.
+6. **Not in this slice.** Event triggers do not ship yet (A3.4). The REST API has no call to release a hold. The
+   workflow ID of "Run now" names the trigger and the second, so a second press in the same second gets the result
+   of the first, also a refusal.
+
+**Prior art.** Read on 2026-12-14.
+
+- Kubernetes CronJob (`.spec.suspend`): a suspended CronJob starts no Jobs, and the runs it skips count as missed.
+  On resume without `startingDeadlineSeconds`, the missed runs start at once.
+- Temporal Schedules (pause, `catchupWindow`): a paused schedule takes no actions, but a person can still trigger
+  one by hand; missed actions inside the catch-up window can run late.
+- Apache Airflow (a paused DAG, `catchup`): with `catchup=False`, a DAG that is enabled again does not backfill the
+  missed runs, but it creates one run for the latest interval.
+
+What Koinon does differently: a hold is not a pause that a person sets. It begins when a run parks and ends with the
+sign-in, so the skipped due times never run late; the count tells a person what did not run. "Run now" checks the
+sign-in first, so a manual fire does not park another run.
+
+## Amendment 2026-12-15: stage A e2e and turn-on (#1805)
+
+Slices 9 and 10 (issue #1805) turn MCP sign-in on for an install that asks for it, and add the stage A e2e of A10,
+the merge gate of decision 2.4. They settle these points. Item 3 changes item 1 of the amendment for #1801 (a
+marker there); ADR 0057 items 2 and 5 have markers.
+
+1. **The switch.** MCP sign-in is off by default (maintainer decision 2026-12-15). The chart value
+   `api.mcpSignIn.enabled` sets `--mcp-signin` on koinon-api (`apiassembly.Settings.MCPSignIn`), the one switch of
+   the add of a server that asks for a sign-in and of the start and the callback of a sign-in. The render fails
+   without an https public URL (the callback is `<publicUrl>/oauth/callback`), and koinon-api refuses
+   `--mcp-signin` without the sign-in listener of koinon-gateway. While it is off, such a server is refused when it
+   is added, and the text names the chart value. A later slice can change the default.
+2. **The trust of the authorization servers.** `api.mcpSignIn.caBundle` is a PEM bundle in a ConfigMap. koinon-api
+   (`--mcp-signin-ca-file`) and koinon-gateway (`--signin-ca-file`) add it to the system roots of their calls to
+   authorization servers: discovery in koinon-api; the code exchange, the registration, the refresh and the
+   revocation in koinon-gateway. Public certificates only. The CA bundle of an MCP server stays the trust of that
+   server only (ADR 0057). A file without a certificate stops the start, and the render fails first.
+3. **The mark of a server that asks for a sign-in.** The add-time check (`mcpservers.OAuthInspect`) stores
+   `sign_in_required` when the server answers 401 with the protected resource metadata (RFC 9728), and checks it
+   again when the URL, transport or TLS trust changes. `Server.sign_in_required` gives it to the UI. A run of an
+   agent that may use a marked server with no org sign-in parks before its sandbox, as on a sign-in that is not
+   active: the status in the run event is `missing`, and the notification is sent once for the server. The query
+   locks the server rows `FOR SHARE`; a sign-in that is stored at the same time is a new row, so its resume can
+   miss the park, and the approvals sweep then resumes the run (the server has an active sign-in). A server that a
+   Secret declares is not marked: the add-time check does not run for it.
+4. **The UI.** The Servers page shows "Needs sign-in" for a marked server whose org sign-in is not active. The
+   server page has "Sign in" (or "Sign in again"): it calls `StartSignIn`, says "You are signing in at {issuer
+   host}" (A2.2), and links to the authorization URL. The browser comes back to the callback, which sends it on to
+   the Servers page with the result.
+5. **The stage A e2e** (`test/e2e/mcp_signin_test.go`, after the quickstart's time check, label `mcp-sign-in`).
+   The fake MCP server (`cmd/koinon-fakemcp`) serves `/oauth-mcp` behind the bearer tokens of a fake authorization
+   server at `/as` of the same host (`internal/testing/fakeoauth`), on the run CA, which the kind values give to
+   `api.mcpSignIn.caBundle` with an https public URL. The driver follows the authorization server as a browser
+   would and calls the callback with the session of the admin. It covers the 401 discovery at add time, a refused
+   callback with another `iss`, DCR and S256 PKCE, the code exchange in koinon-gateway, the token on the calls of
+   the prober and the agent, a refresh with rotation that runs once for five concurrent calls after the access
+   tokens end, the 403 `insufficient_scope` (the clean error, `needs_sign_in`, and a new sign-in with the larger
+   scope), and a token for another resource that the server refuses (the clean error after one refresh). The
+   delete of the server revokes the sign-in at the authorization server.
+6. **Not in this slice.** The secret-keys runbook (the compromise step, `koinon-api keys revoke-sign-ins`) and the
+   quickstart page are in the docs site (ADR 0108). During a run, a marked server with no sign-in gets no token,
+   and its 401 reaches the agent as an error of the server, not as the clean error: the check before the sandbox
+   parks such a run first.
+
+**Prior art.** Read on 2026-12-15.
+
+- Claude connectors (help center, "custom connectors"): an Owner adds a remote MCP server for the organization,
+  and each member clicks "Connect" to sign in through the OAuth flow of the server before they use it.
+- LibreChat (MCP documentation): a server that needs OAuth is saved disconnected and shows so until a person
+  authenticates once from the chat or the server panel.
+- VS Code (MCP documentation and issues): a 401 from the server starts dynamic client registration, and the
+  person is asked to authenticate and to open the URL of the authorization server.
+
+What Koinon does differently: the sign-in is for the org, not for each user, so an admin signs in once on the
+server page; until then the server shows "Needs sign-in", and the runs of agents that use it wait instead of
+failing.
+
 ## Upstream verification
 
 - 2026-11-06: MCP authorization specification 2026-07-28 (authorization, client registration,
@@ -1592,6 +1779,9 @@ the token endpoint is a setting of an admin-entered client, and only on the orig
 - 2026-12-14 (amendment for #1803): Docker MCP Gateway `4b5180c` (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go`);
   LibreChat `e431522` (`packages/api/src/mcp/oauth/cleanup.ts`); mattermost-plugin-agents `f30bb00`
   (`mcp/oauth_revoke.go`).
+- 2026-12-14 (amendment for #1801): the MCP specification repository at `8ac6f19d` (`authorization.mdx`, scope
+  challenge handling); the LibreChat MCP documentation (`oauthPrompt`); the Temporal blog post "Authentication is a
+  long-running Workflow" and its human-in-the-loop cookbook. Read as web pages, not in source repositories.
 - 2026-12-14 (amendment for #1806): MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); go-sdk
   v1.9.0 module cache (`oauthex/auth_meta.go`, `token_endpoint_auth_signing_alg_values_supported`);
   golang/oauth2 `0f01e82` (`internal/token.go`, no client assertion). The audience and algorithm research of the
@@ -1614,6 +1804,7 @@ the token endpoint is a setting of an admin-entered client, and only on the orig
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-14 (delivery and refresh): issue #1800
 - Amendment 2026-12-14 (revocation and delete): issue #1803
+- Amendment 2026-12-14 (park a run on a sign-in): issue #1801; [0030](0030-run-state-machine.md) (starting to parked)
 - Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 10070, RFC 8725 section 3.12; an RSA
   algorithm: issue #1931
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of

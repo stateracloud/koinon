@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# MCP sign-in on (ADR 0096, issue #1805): koinon-api starts with --mcp-signin and --mcp-signin-ca-file, koinon-gateway
+# with --signin-ca-file, both on the ConfigMap of api.mcpSignIn.caBundle. The bundle is the public certificate of a
+# test CA that signs nothing; its key is not kept.
+postgres:
+  mode: external
+  external:
+    secretName: koinon-db
+bootstrapAdmin:
+  enabled: false
+gateway:
+  mcp:
+    # The egress listener and the actor token key (#1086 part C2): the ensure-secrets Job makes the key,
+    # koinon-agentd starts with the seed and koinon-gateway with the public key.
+    koinon:
+      egress:
+        enabled: true
+
+# Substrate runs a harness image only when it is pinned by digest (issue #1192), and Substrate is the
+# default driver (#1093): the reconciler refuses to start without one. The digest is a fake: CI never
+# pulls the image.
+harnesses:
+  opencode:
+    image:
+      repository: sandbox
+      tag: ""
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+
+# Substrate is the default driver (#1093) and needs this acknowledgement (docs/dev/guest-launcher.md, Open items).
+execution:
+  substrate:
+    allowUnhardened: true
+
+publicUrl: https://koinon.example.test
+api:
+  mcpSignIn:
+    enabled: true
+    caBundle: |
+      -----BEGIN CERTIFICATE-----
+      MIIBejCCASCgAwIBAgIIGPFmEr/ZrYcwCgYIKoZIzj0EAwIwITEfMB0GA1UEAxMW
+      a29pbm9uLWZha2V0bHMgdGVzdCBDQTAeFw0yNjEyMTUwOTE5MTdaFw0yNzEyMTUx
+      MDE5MTdaMCExHzAdBgNVBAMTFmtvaW5vbi1mYWtldGxzIHRlc3QgQ0EwWTATBgcq
+      hkjOPQIBBggqhkjOPQMBBwNCAATeUFTisb8jqL++OwZPDqQdPSZKEWwoZCVBKyBE
+      TCrvu0vgarA/BUWnMXXJ7iioFs0Wwidzu8dd2EOADTtMbx0lo0IwQDAOBgNVHQ8B
+      Af8EBAMCAQYwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQULAGvGp/Hz20gRnwi
+      TcdGgc4y278wCgYIKoZIzj0EAwIDSAAwRQIhALB9hIAmMqgNFfQqkSVXEieOMlZh
+      sS1pTzyGPnNdgXN5AiAl7pwujjr/CC0rBIymE58knII48KT/ctXPD39LxDJLSw==
+      -----END CERTIFICATE-----

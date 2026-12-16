@@ -102,6 +102,83 @@ var _ = Describe("Raw and ScriptChecks", func() {
 	})
 })
 
+var _ = Describe("ScriptSkips and Selected", func() {
+	It("reads the script-skip lines as the script-check lines", func() {
+		r := mustParse(good + "script-skip - inputs=hack/a.sh,hack/d/ hack/a.sh # why\nscript-skip - hack/b.sh\n")
+		Expect(r.ScriptSkips()).To(Equal([]ScriptCheck{
+			{Inputs: "hack/a.sh,hack/d/", Command: "hack/a.sh # why"},
+			{Inputs: "-", Command: "hack/b.sh"},
+		}))
+	})
+	DescribeTable("a line is selected by",
+		func(inputs string, changed []string, want bool) {
+			Expect(ScriptCheck{Inputs: inputs, Command: "x"}.Selected(changed)).To(Equal(want))
+		},
+		Entry("a changed input", "hack/a.sh,hack/d/", []string{"docs/x.md", "hack/d/y"}, true),
+		Entry("no changed input", "hack/a.sh,hack/d/", []string{"docs/x.md", "hack/b.sh"}, false),
+		Entry("a guard, whatever changed", "guard", []string{"docs/x.md"}, true),
+		Entry("a guard, nothing changed", "guard", nil, true),
+		Entry("no inputs (fail closed)", "-", []string{"docs/x.md"}, true),
+	)
+})
+
+var _ = Describe("StepKey", func() {
+	DescribeTable("names the step of a command",
+		func(command, want string) { Expect(StepKey(command)).To(Equal(want)) },
+		Entry("a script", "hack/a.sh", "hack/a.sh"),
+		Entry("a script with arguments", "hack/a.sh --self-test", "hack/a.sh"),
+		Entry("a ported check", "go tool cirules runner-lint", "go tool cirules runner-lint"),
+		Entry("a ported check with a trailing comment", "go tool depcheck age # why", "go tool depcheck age"),
+		Entry("a ported check with an argument", "go tool depcheck age origin/main", "go tool depcheck age"),
+		Entry("nothing", "  ", ""),
+	)
+})
+
+var _ = Describe("ScriptSteps", func() {
+	rules := func() *Rules {
+		return mustParse("everything ci ^(ci\\.yml|hack/paths\\.rules)$\neverything - ^go\\.mod$\njob go .\n" +
+			"script-check - inputs=hack/a-test.sh,hack/a.sh hack/a-test.sh\n" +
+			"script-check - inputs=hack/d/ hack/b.sh --self-test\n" +
+			"script-check - inputs=guard hack/b.sh\n" + // one key, two lines: guard wins
+			"script-check - inputs=guard go tool x lint\n" +
+			"script-skip - inputs=hack/slow.sh,docs/ hack/slow-test.sh\n")
+	}
+	all := []string{"go tool x lint", "hack/a-test.sh", "hack/b.sh", "hack/slow-test.sh"}
+
+	DescribeTable("the steps a change selects",
+		func(changed []string, want []string) {
+			Expect(rules().ScriptSteps(changed, ScriptStepOptions{})).To(Equal(want))
+		},
+		Entry("an input of one step: that step and the guards", []string{"hack/a.sh"}, []string{"go tool x lint", "hack/a-test.sh", "hack/b.sh"}),
+		Entry("an input of a skip line selects its step", []string{"docs/y.md"}, []string{"go tool x lint", "hack/b.sh", "hack/slow-test.sh"}),
+		Entry("a change that no input names: the guards only", []string{"web/src/a.ts"}, []string{"go tool x lint", "hack/b.sh"}),
+		Entry("the plumbing selects every step", []string{"web/src/a.ts", "hack/paths.rules"}, all),
+		Entry("the workflow selects every step", []string{"ci.yml"}, all),
+		Entry("a workflow other than ci.yml with a script: such a pull request may skip the merge queue", []string{"hack/a.sh", ".github/workflows/e2e-kind.yml"}, all),
+		Entry("a file of .github/ that is no workflow", []string{".github/CODEOWNERS"}, all),
+		Entry("a path that only looks like .github/", []string{"docs/.github/x.md", "hack/.github/y"}, []string{"go tool x lint", "hack/b.sh", "hack/slow-test.sh"}),
+		Entry("no change list selects every step", nil, all),
+		Entry("a list of blanks selects every step", []string{"", ""}, all),
+		Entry("a build input is not plumbing", []string{"go.mod"}, []string{"go tool x lint", "hack/b.sh"}),
+	)
+
+	It("is a subset of the full set, which is every key of the rules", func() {
+		r := rules()
+		full := r.ScriptSteps(nil, ScriptStepOptions{})
+		Expect(full).To(Equal(all))
+		Expect(full).To(ContainElements(r.ScriptSteps([]string{"hack/a.sh"}, ScriptStepOptions{})))
+	})
+
+	It("lets a caller drop the plumbing rule", func() {
+		Expect(rules().ScriptSteps([]string{"hack/paths.rules"}, ScriptStepOptions{IgnorePlumbing: true})).
+			To(Equal([]string{"go tool x lint", "hack/b.sh"}))
+	})
+
+	It("selects every step for a change under .github/ also when the caller drops the plumbing rule (such a pull request may skip the merge queue)", func() {
+		Expect(rules().ScriptSteps([]string{".github/CODEOWNERS"}, ScriptStepOptions{IgnorePlumbing: true})).To(Equal(all))
+	})
+})
+
 var _ = DescribeTable("InputsHit",
 	func(inputs, path string, want bool) { Expect(InputsHit(inputs, path)).To(Equal(want)) },
 	Entry("guard always", "guard", "anything", true),
@@ -207,6 +284,41 @@ var _ = Describe("ScriptRefs", func() {
 		refs, err2 := ScriptRefs("hack/s.sh")
 		Expect(err2).NotTo(HaveOccurred())
 		Expect(refs).To(Equal([]string{"hack/lib/", "hack/lib/x.env", "hack/lib/x.env", "hack/near.env"}))
+	})
+
+	It("finds a path behind a variable: the variable is not part of the token", func() {
+		dir := GinkgoT().TempDir()
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(dir)).To(Succeed())
+		DeferCleanup(os.Chdir, wd)
+		Expect(os.MkdirAll("hack/lib", 0o755)).To(Succeed())
+		Expect(os.WriteFile("hack/t.tsv", nil, 0o644)).To(Succeed())
+		Expect(os.WriteFile("hack/lib/x.sh", nil, 0o644)).To(Succeed())
+		body := `read <"$repo/hack/t.tsv"; "$here/lib/x.sh"; "$nowhere/gone.tsv"`
+		Expect(os.WriteFile("hack/s.sh", []byte(body), 0o644)).To(Succeed())
+		refs, err2 := ScriptRefs("hack/s.sh")
+		Expect(err2).NotTo(HaveOccurred())
+		Expect(refs).To(Equal([]string{"hack/lib/x.sh", "hack/t.tsv"}))
+	})
+
+	// A tail is a guess. As an input, the root or a top-level directory selects almost every step, so a guess
+	// never comes to one; the word as written always wins over its tails.
+	It("takes a word that exists as written, and never takes the root or a top-level directory from a tail", func() {
+		dir := GinkgoT().TempDir()
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(dir)).To(Succeed())
+		DeferCleanup(os.Chdir, wd)
+		Expect(os.MkdirAll("hack/cmd/changes", 0o755)).To(Succeed())
+		Expect(os.MkdirAll(".github", 0o755)).To(Succeed())
+		Expect(os.WriteFile("hack/cmd/changes/main.go", nil, 0o644)).To(Succeed())
+		Expect(os.WriteFile("go.mod", nil, 0o644)).To(Succeed())
+		body := `go run hack/cmd/changes/main.go; cp -r "$sim/.github" x; ls "$tmp/hack/."; cat "$repo/go.mod"; ls "$here/../"`
+		Expect(os.WriteFile("hack/s.sh", []byte(body), 0o644)).To(Succeed())
+		refs, err2 := ScriptRefs("hack/s.sh")
+		Expect(err2).NotTo(HaveOccurred())
+		Expect(refs).To(ConsistOf("go.mod", "hack/cmd/changes/main.go"))
 	})
 })
 

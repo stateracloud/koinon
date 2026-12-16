@@ -30,6 +30,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/faketls"
 	"github.com/stateracloud/koinon/internal/project"
+	"github.com/stateracloud/koinon/internal/testing/fakeoauth"
 )
 
 // record is one request the server received.
@@ -74,6 +75,7 @@ func main() {
 	keyFile := flag.String("tls-key-file", "", "the PEM private key of -tls-cert-file")
 	loadTools := flag.Bool("load-tools", false, "also serve stream_progress, a tool that answers after a number of progress notifications (the long-stream case of the gateway load suite, issue 280)")
 	httpAddr := flag.String("http-addr", "", "with TLS: also serve plain HTTP on this address (for a server that needs no credential, such as the OAuth case)")
+	oauthBase := flag.String("oauth-base", "", "the scheme and host that the fake authorization server and /oauth-mcp name in their metadata (for example https://fakemcp.koinon-e2e-fakes.svc:8080); empty: the host of each request")
 	flag.Parse()
 	if (*certFile == "") != (*keyFile == "") {
 		slog.Error("-tls-cert-file and -tls-key-file go together")
@@ -83,13 +85,13 @@ func main() {
 		slog.Error("-http-addr needs TLS (without it, -addr already serves plain HTTP)")
 		os.Exit(2)
 	}
-	if err := run(*addr, *httpAddr, *header, *value, *certFile, *keyFile, *loadTools); err != nil {
+	if err := run(*addr, *httpAddr, *header, *value, *certFile, *keyFile, *oauthBase, *loadTools); err != nil {
 		slog.Error("koinon-fakemcp failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr, httpAddr, header, value, certFile, keyFile string, loadTools bool) error {
+func run(addr, httpAddr, header, value, certFile, keyFile, oauthBase string, loadTools bool) error {
 	recs := &log{}
 	srv := mcp.NewServer(&mcp.Implementation{Name: project.Name + "-fakemcp", Version: project.Version}, nil)
 	type args struct {
@@ -157,16 +159,19 @@ func run(addr, httpAddr, header, value, certFile, keyFile string, loadTools bool
 		}
 		inner.ServeHTTP(w, r)
 	})
-	// A server that wants per-user OAuth, as the MCP authorization specification describes it: a 401
-	// whose WWW-Authenticate names the protected resource metadata.
-	// It records the request, so a test sees that the add-time OAuth check came without a credential.
+	// A server that asks each user to sign in, as the MCP authorization specification describes it (ADR 0096; the
+	// stage A e2e of issue #1805): the same tools behind a bearer token of the fake authorization server at /as. A
+	// request without a valid token gets a 401 whose WWW-Authenticate names the protected resource metadata. It
+	// records each request, so a test sees what the gateway sent; the token itself is never recorded.
+	oauth := fakeoauth.New(oauthBase)
+	oauth.Mount(mux, "/oauth-mcp")
+	protected := oauth.Protect("/oauth-mcp", inner)
 	mux.HandleFunc("/oauth-mcp", func(w http.ResponseWriter, r *http.Request) {
 		recs.add(record{
-			Time: time.Now(), Method: r.Method, Path: r.URL.Path, Authorized: r.Header.Get(header) == value,
+			Time: time.Now(), Method: r.Method, Path: r.URL.Path, MCPMethod: r.Header.Get("Mcp-Method"), Authorized: r.Header.Get(header) == value,
 			Agent: r.Header.Get("X-Koinon-Agent"), UserAgent: r.UserAgent(), ClientAuthorization: r.Header.Get("Authorization") != "",
 		})
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="http://fakemcp/.well-known/oauth-protected-resource"`)
-		http.Error(w, "sign in", http.StatusUnauthorized)
+		protected.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /_fake/requests", func(w http.ResponseWriter, _ *http.Request) {
 		recs.mu.Lock()

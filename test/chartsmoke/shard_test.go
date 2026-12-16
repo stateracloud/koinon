@@ -27,7 +27,7 @@ var shards = map[string][]string{
 		"external-standalone", "run-evidence",
 	},
 	"external": {
-		"checkpoints", "checkpoints-readonly", "external-mcp-koinon", "external-operator-secrets",
+		"checkpoints", "checkpoints-readonly", "external-mcp-koinon", "external-mcp-signin", "external-operator-secrets",
 		"external-restore-hold", "external-standalone-restore-hold", "substrate", "substrate-egress", "substrate-no-egress",
 	},
 	"kms": {"kms-awskms", "kms-openbao", "kms-openbao-mcp-koinon"},

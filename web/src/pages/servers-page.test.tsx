@@ -34,6 +34,7 @@ import {
   type ReviewAllToolsRequest,
   type Server,
   type SignIn,
+  type StartSignInRequest,
   type Tool,
   type SetAgentServersRequest,
   type SetServerClassRequest,
@@ -134,7 +135,7 @@ const sinkCatalog = create(SinkCatalogSchema, {
   ],
 })
 
-function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean } = {}) {
+function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean; failStart?: string; holdSignIns?: boolean } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -151,6 +152,7 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
     revokes: [] as RevokeSignInRequest[],
     links: [] as LinkServerSinkCatalogRequest[],
     unlinks: [] as UnlinkServerSinkCatalogRequest[],
+    starts: [] as StartSignInRequest[],
     listed: 0,
   }
   let warnings = opts.warnings ?? []
@@ -272,9 +274,16 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
       },
       getAgentServers: () => ({ servers: opts.allowed ?? [] }),
       listSignIns: () => {
+        // holdSignIns: a list that does not load, as a slow or failed read.
+        if (opts.holdSignIns) return new Promise<never>(() => {})
         // A refetch that does not end: the page keeps the list it had before the revoke.
         if (opts.holdListAfterRevoke && calls.revokes.length > 0) return new Promise<never>(() => {})
         return { signIns, revocationWarnings: warnings }
+      },
+      startSignIn: (req) => {
+        calls.starts.push(req)
+        if (opts.failStart) throw new ConnectError(opts.failStart, Code.FailedPrecondition)
+        return { authorizationUrl: 'https://auth.example.com/authorize?state=koinon_test_not-a-real-state', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com' }
       },
       revokeSignIn: (req) => {
         calls.revokes.push(req)
@@ -397,6 +406,54 @@ describe('Servers page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
     await waitFor(() => expect(calls.revokes).toHaveLength(1))
     expect(await screen.findByText(text)).toBeInTheDocument()
+  })
+
+  it('shows a server that asks for a sign-in as needing one until the org signs in (issue #1805)', async () => {
+    const files = create(ServerSchema, { id: 's-files', name: 'files', url: 'https://files.example.com/mcp', source: 'ui', health: Health.UNKNOWN, signInRequired: true })
+    const signed = create(ServerSchema, { id: 's-signed', name: 'signed', url: 'https://signed.example.com/mcp', source: 'ui', health: Health.HEALTHY, signInRequired: true })
+    setup({
+      path: '/mcp-servers',
+      extraServers: [files, signed],
+      signIns: [create(SignInSchema, { id: 'si-2', serverId: 's-signed', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+    })
+    const table = await screen.findByRole('table', { name: 'MCP servers' })
+    const row = (name: string) => within(within(table).getByRole('link', { name }).closest('tr') as HTMLElement)
+    expect(await row('files').findByText('Needs sign-in')).toBeInTheDocument()
+    expect(row('signed').queryByText('Needs sign-in')).not.toBeInTheDocument()
+    expect(row('docs').queryByText('Needs sign-in')).not.toBeInTheDocument()
+  })
+
+  it('shows no server as needing a sign-in while the sign-ins are not loaded', async () => {
+    const files = create(ServerSchema, { id: 's-files', name: 'files', url: 'https://files.example.com/mcp', source: 'ui', health: Health.HEALTHY, signInRequired: true })
+    setup({ path: '/mcp-servers', extraServers: [files], holdSignIns: true })
+    const table = await screen.findByRole('table', { name: 'MCP servers' })
+    expect(within(table).getByRole('link', { name: 'files' })).toBeInTheDocument()
+    expect(within(table).queryByText('Needs sign-in')).not.toBeInTheDocument()
+  })
+
+  it('starts a sign-in and names the authorization server before the browser leaves (ADR 0096 A2, issue #1805)', async () => {
+    const files = create(ServerSchema, { id: 's-files', name: 'files', url: 'https://files.example.com/mcp', source: 'ui', health: Health.UNKNOWN, signInRequired: true })
+    const calls = setup({ path: '/mcp-servers/s-files', extraServers: [files] })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    expect(section).toHaveTextContent('files asks each user to sign in. Nobody has signed in for the org yet: agents cannot use it.')
+    await userEvent.click(within(section).getByRole('button', { name: 'Sign in to files' }))
+    await waitFor(() => expect(calls.starts).toEqual([expect.objectContaining({ orgId: 'org-1', serverId: 's-files' })]))
+    expect(await within(section).findByText('You are signing in at auth.example.com.')).toBeInTheDocument()
+    const link = within(section).getByRole('link', { name: 'Continue to auth.example.com' })
+    expect(link).toHaveAttribute('href', 'https://auth.example.com/authorize?state=koinon_test_not-a-real-state')
+    expect(link).toHaveFocus()
+  })
+
+  it('offers to sign in again when the sign-in of a server cannot be used, and says why a start was refused', async () => {
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      failStart: 'the authorization server of this MCP server cannot be used',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'needs_sign_in', renewable: true })],
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    await userEvent.click(within(section).getByRole('button', { name: 'Sign in to docs again' }))
+    await waitFor(() => expect(calls.starts).toHaveLength(1))
+    expect(await within(section).findByText(/cannot be used/)).toBeInTheDocument()
   })
 
   it('lists servers in a table with state, tools waiting, source and the outward switch', async () => {

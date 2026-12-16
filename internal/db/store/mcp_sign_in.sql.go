@@ -331,6 +331,25 @@ func (q *Queries) DeleteMCPSignInRevocationWarning(ctx context.Context, arg Dele
 	return i, err
 }
 
+const getActiveMCPSignInServer = `-- name: GetActiveMCPSignInServer :one
+SELECT mcp_server_id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2 AND status = 'active' AND owner_kind = 'org' AND owner_id = $1
+`
+
+type GetActiveMCPSignInServerParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// The server of an org sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+func (q *Queries) GetActiveMCPSignInServer(ctx context.Context, arg GetActiveMCPSignInServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getActiveMCPSignInServer, arg.OrgID, arg.ID)
+	var mcp_server_id pgtype.UUID
+	err := row.Scan(&mcp_server_id)
+	return mcp_server_id, err
+}
+
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
        created_by, created_at, updated_at
@@ -577,24 +596,6 @@ func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInID
 	return id, err
 }
 
-const getMCPSignInOfServer = `-- name: GetMCPSignInOfServer :one
-SELECT id
-FROM mcp_sign_ins
-WHERE org_id = $1 AND mcp_server_id = $2
-`
-
-type GetMCPSignInOfServerParams struct {
-	OrgID       pgtype.UUID
-	McpServerID pgtype.UUID
-}
-
-func (q *Queries) GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error) {
-	row := q.db.QueryRow(ctx, getMCPSignInOfServer, arg.OrgID, arg.McpServerID)
-	var id pgtype.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
 const getMCPSignInStateForGateway = `-- name: GetMCPSignInStateForGateway :one
 
 SELECT org_id, id, mcp_server_id, issuer, resource, status, refresh_version, expires_at, lease_holder, lease_until,
@@ -762,6 +763,40 @@ func (q *Queries) ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pg
 	return items, nil
 }
 
+const listMCPSignInIDsOfServer = `-- name: ListMCPSignInIDsOfServer :many
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2
+ORDER BY (owner_kind = 'org') DESC, id
+`
+
+type ListMCPSignInIDsOfServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
+// sign-in comes first.
+func (q *Queries) ListMCPSignInIDsOfServer(ctx context.Context, arg ListMCPSignInIDsOfServerParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInIDsOfServer, arg.OrgID, arg.McpServerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMCPSignInRevocationWarnings = `-- name: ListMCPSignInRevocationWarnings :many
 SELECT org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
 FROM mcp_sign_in_revocation_warnings
@@ -788,6 +823,43 @@ func (q *Queries) ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgt
 			&i.RemovedBy,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignInWaits = `-- name: ListMCPSignInWaits :many
+SELECT park_mcp_server_id::uuid AS mcp_server_id, count(*)::integer AS runs, min(parked_at)::timestamptz AS since
+FROM runs
+WHERE org_id = $1 AND state = 'parked' AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND park_mcp_server_id IS NOT NULL
+GROUP BY park_mcp_server_id
+ORDER BY min(parked_at)
+`
+
+type ListMCPSignInWaitsRow struct {
+	McpServerID pgtype.UUID
+	Runs        int32
+	Since       pgtype.Timestamptz
+}
+
+// The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
+// waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.
+func (q *Queries) ListMCPSignInWaits(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInWaits, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMCPSignInWaitsRow
+	for rows.Next() {
+		var i ListMCPSignInWaitsRow
+		if err := rows.Scan(&i.McpServerID, &i.Runs, &i.Since); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -876,6 +948,40 @@ type MarkMCPSignInNeedsSignInParams struct {
 // a sign-in again replaces them or koinon-api deletes the row.
 func (q *Queries) MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markMCPSignInNeedsSignIn, arg.LastError, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markMCPSignInRefused = `-- name: MarkMCPSignInRefused :execrows
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = $1, lease_holder = NULL, lease_until = NULL
+WHERE org_id = $2 AND id = $3 AND mcp_server_id = $4 AND owner_kind = 'org' AND owner_id = $2
+  AND status = 'active' AND refresh_version = $5 AND resource = $6
+`
+
+type MarkMCPSignInRefusedParams struct {
+	LastError      pgtype.Text
+	OrgID          pgtype.UUID
+	ID             pgtype.UUID
+	McpServerID    pgtype.UUID
+	RefreshVersion int64
+	Resource       string
+}
+
+// The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+// A3.1): a person must sign in again, and the runs that need it park. Only the row, the version and the resource
+// that the refused token came from change: a newer sign-in, a sign-in made again after a delete, or a sign-in for
+// another URL stays `active`.
+func (q *Queries) MarkMCPSignInRefused(ctx context.Context, arg MarkMCPSignInRefusedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMCPSignInRefused,
+		arg.LastError,
+		arg.OrgID,
+		arg.ID,
+		arg.McpServerID,
+		arg.RefreshVersion,
+		arg.Resource,
+	)
 	if err != nil {
 		return 0, err
 	}

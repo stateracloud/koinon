@@ -81,6 +81,19 @@ func (s *Server) ListSignIns(ctx context.Context, req *mcpserverv1alpha1.ListSig
 			Status: si.Status, Renewable: si.HasRefreshToken, SignerLeft: si.SignerLeft,
 		})
 	}
+	waits, err := s.signIns.Waits(ctx, c.org)
+	if err != nil {
+		return nil, s.signInError(err)
+	}
+	for _, w := range waits {
+		pw := &mcpserverv1alpha1.SignInWait{ServerId: w.ServerID, Runs: w.Runs, Since: timestamppb.New(w.Since)}
+		for _, h := range w.Held {
+			pw.HeldTriggers = append(pw.HeldTriggers, &mcpserverv1alpha1.HeldTrigger{
+				AgentId: h.AgentID, AgentName: h.AgentName, TriggerId: h.TriggerID, Skipped: h.Skipped,
+			})
+		}
+		res.Waits = append(res.Waits, pw)
+	}
 	warnings, err := s.signIns.Warnings(ctx, c.org)
 	if err != nil {
 		return nil, s.signInError(err)

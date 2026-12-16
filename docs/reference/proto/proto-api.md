@@ -24,7 +24,9 @@ org it acts in; IDs from another org are not found.
 | GetAgentModel | `koinon.agent.v1alpha1.GetAgentModelRequest` | `koinon.agent.v1alpha1.GetAgentModelResponse` | - | GetAgentModel says which model the agent's next run uses and where that choice comes from, and lists the models an admin may pick. Admins and owners only. |
 | GetAgentSandboxResources | `koinon.agent.v1alpha1.GetAgentSandboxResourcesRequest` | `koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse` | - | GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override, the template's values, what the next sandbox gets, and the platform bounds an override must stay inside (ADR 0083). Admins and owners only. |
 | ListAgentSummaries | `koinon.agent.v1alpha1.ListAgentSummariesRequest` | `koinon.agent.v1alpha1.ListAgentSummariesResponse` | - | ListAgentSummaries returns one page of the org's agents that are not archived, as cards (ADR 0126 section 4): the state, the team, "reports to", the runs, today's spend and what waits on the caller. The page comes from one database query. Ordered by team (agents with no team last), then oldest first. Viewers and above. |
+| ListAgentTriggerHolds | `koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest` | `koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse` | - | ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2). Admins and owners only. |
 | ListAgents | `koinon.agent.v1alpha1.ListAgentsRequest` | `koinon.agent.v1alpha1.ListAgentsResponse` | - | ListAgents returns one page of the org's agents, oldest first. Viewers and above. |
+| ReleaseAgentTriggerHold | `koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest` | `koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse` | - | ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the sign-in again (ADR 0096 A3.3). Audited. Admins and owners only. |
 | ResumeAgent | `koinon.agent.v1alpha1.ResumeAgentRequest` | `koinon.agent.v1alpha1.ResumeAgentResponse` | - | ResumeAgent clears the unhealthy state of an agent whose sandbox got stuck again and again (ADR 0054), so it takes runs again; its stuck sandbox is recreated. Audited. Admins and owners only. |
 | RevokeAgentEnvironmentEntry | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest` | `koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse` | - | RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only. |
 | RunAgentTrigger | `koinon.agent.v1alpha1.RunAgentTriggerRequest` | `koinon.agent.v1alpha1.RunAgentTriggerResponse` | - | RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited. Admins and owners only. |
@@ -405,6 +407,23 @@ ListAgentSummariesResponse lists one page of agent cards.
 | next_page_token | 2 | `string` | singular |  | next_page_token is empty on the last page. |
 | day_start | 3 | `google.protobuf.Timestamp` | singular |  | The start of today (UTC) for the spend and token fields. |
 
+### Message ListAgentTriggerHoldsRequest
+
+ListAgentTriggerHoldsRequest names the agent.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+
+### Message ListAgentTriggerHoldsResponse
+
+ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| holds | 1 | `koinon.agent.v1alpha1.TriggerHold` | repeated |  |  |
+
 ### Message ListAgentsRequest
 
 ListAgentsRequest names the org and the page.
@@ -423,6 +442,22 @@ ListAgentsResponse lists one page of the org's agents.
 | --- | --- | --- | --- | --- | --- |
 | agents | 1 | `koinon.agent.v1alpha1.Agent` | repeated |  |  |
 | next_page_token | 2 | `string` | singular |  | next_page_token is empty on the last page. |
+
+### Message ReleaseAgentTriggerHoldRequest
+
+ReleaseAgentTriggerHoldRequest names the held trigger.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| agent_id | 2 | `string` | singular |  |  |
+| trigger_id | 3 | `string` | singular |  | The trigger's ID in the agent's active version. |
+
+### Message ReleaseAgentTriggerHoldResponse
+
+ReleaseAgentTriggerHoldResponse is empty.
+
+No fields.
 
 ### Message ResumeAgentRequest
 
@@ -687,6 +722,18 @@ ThinkingState is the agent's thinking setting and what it resolves to (ADR 0069 
 | always_thinks | 6 | `bool` | singular |  | Whether the effective model thinks whatever the setting. A UI then offers no off choice and says "this model always thinks"; setting "off" is refused with that message. |
 | off_overridden | 7 | `bool` | singular |  | Whether the setting resolves to off and the model thinks anyway (it always thinks). The setting is kept for a model that can stop; runs think. |
 | notice | 8 | `string` | singular |  | What a UI shows about the setting: "this model always thinks; your off setting doesn't apply" when off_overridden, empty otherwise. |
+
+### Message TriggerHold
+
+TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| trigger_id | 1 | `string` | singular |  | The trigger's ID in the agent's active version. |
+| mcp_server_id | 2 | `string` | singular |  | The MCP server whose sign-in the trigger waits for. |
+| mcp_server_name | 3 | `string` | singular |  |  |
+| held_at | 4 | `google.protobuf.Timestamp` | singular |  |  |
+| skipped | 5 | `int32` | singular |  | The due times that the hold skipped. They do not fire when the hold ends. |
 
 ### Message UpdateAgentRequest
 
@@ -2637,7 +2684,7 @@ Tier is a scope's risk tier (ADR 0008).
 
 ## koinon.gateway.v1alpha1
 
-Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/state.proto`
+Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/passport.proto`, `koinon/gateway/v1alpha1/state.proto`
 
 ### Service GatewayApprovalService
 
@@ -2683,6 +2730,21 @@ request for an agent that is not active.
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | RequestEnvironment | `koinon.gateway.v1alpha1.RequestEnvironmentRequest` | `koinon.gateway.v1alpha1.RequestEnvironmentResponse` | - | RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a human decides it in the approval flow) or denied with a fixed reason code. Any error fails the call closed. |
+
+### Service GatewayPassportService
+
+GatewayPassportService is the token service of the agent passport (ADR 0073, amendment of 2026-12-10, P2). A
+gateway copy asks here for the payload of a passport: the claims, as bytes. koinon-api checks the request
+against its own records, writes one mint row and returns the payload. It never signs: koinon-gateway checks
+the payload and signs it unchanged with its current key, so the passport exists only in koinon-gateway and at
+the receiver.
+
+It is internal: only a gateway copy calls it, on the listener of the State stream, with the projected token of
+its pod. Each call binds its copy_id to the pod of the token.
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| Mint | `koinon.gateway.v1alpha1.MintRequest` | `koinon.gateway.v1alpha1.MintResponse` | - | Mint returns the payload of one passport, or a refusal with a fixed reason and no payload. Each call that returns a payload writes one mint row with a new jti, so it is not idempotent. |
 
 ### Service GatewayStateService
 
@@ -2943,6 +3005,27 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | org_id | 16 | `string` | singular |  | org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in target. |
 | server_id | 17 | `string` | singular |  |  |
 
+### Message MintRequest
+
+MintRequest names the actor (from the State) and one audience and scope (P2.1).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| copy_id | 1 | `string` | singular |  | copy_id is the id of StreamStateRequest. It must belong to the pod of the token. |
+| org_id | 2 | `string` | singular |  | org_id and agent_id are the UUIDs of the actor's org and agent. |
+| agent_id | 3 | `string` | singular |  |  |
+| run_id | 4 | `string` | singular |  | run_id is the UUID of the actor's run, or empty when the actor has no run. |
+| audience | 5 | `string` | singular |  | audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool server audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED. |
+| scope | 6 | `string` | singular |  | scope is the scope claim, at most 1 KiB, or empty. |
+| approval_scope_id | 7 | `string` | singular |  | approval_scope_id is the UUID of the approval scope that the call runs under, or empty. |
+
+### Message MintResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| payload | 1 | `bytes` | singular |  | payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway checks it and signs it unchanged. |
+| refusal | 2 | `koinon.gateway.v1alpha1.MintRefusal` | singular |  | refusal is the reason when no payload is given. |
+
 ### Message Model
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3156,6 +3239,20 @@ Half is one of the two paths a gateway copy serves.
 | HALF_MODEL | 1 |  |
 | HALF_MCP | 2 |  |
 
+### Enum MintRefusal
+
+MintRefusal is the fixed reason of a refusal (P2.2).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| MINT_REFUSAL_UNSPECIFIED | 0 | MINT_REFUSAL_UNSPECIFIED means no refusal: the response holds a payload. |
+| MINT_REFUSAL_AGENT_ARCHIVED | 1 | MINT_REFUSAL_AGENT_ARCHIVED: the agent is archived. |
+| MINT_REFUSAL_AGENT_PAUSED | 2 | MINT_REFUSAL_AGENT_PAUSED: the agent does not run now. |
+| MINT_REFUSAL_OVER_BUDGET | 3 | MINT_REFUSAL_OVER_BUDGET: a budget limit of the run, the agent or the org is reached. |
+| MINT_REFUSAL_RUN_ENDED | 4 | MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled. |
+| MINT_REFUSAL_SCOPE_REVOKED | 5 | MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent. |
+| MINT_REFUSAL_AUDIENCE_REFUSED | 6 | MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org. |
+
 ## koinon.leakguard.v1alpha1
 
 Files: `koinon/leakguard/v1alpha1/leakguard.proto`
@@ -3291,7 +3388,7 @@ be set here. Credentials are write-only; they are never returned.
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | AcknowledgeToolReview | `koinon.mcpserver.v1alpha1.AcknowledgeToolReviewRequest` | `koinon.mcpserver.v1alpha1.AcknowledgeToolReviewResponse` | - | AcknowledgeToolReview clears a tool's review flag without changing its tier. |
-| CreateServer | `koinon.mcpserver.v1alpha1.CreateServerRequest` | `koinon.mcpserver.v1alpha1.CreateServerResponse` | - | CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with INVALID_ARGUMENT (planned for v0.2). |
+| CreateServer | `koinon.mcpserver.v1alpha1.CreateServerRequest` | `koinon.mcpserver.v1alpha1.CreateServerResponse` | - | CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with INVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added with sign_in_required set (ADR 0096; issue #1805). |
 | DeleteServer | `koinon.mcpserver.v1alpha1.DeleteServerRequest` | `koinon.mcpserver.v1alpha1.DeleteServerResponse` | - | DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A declared server can be deleted only after its Secret was deleted (removed). |
 | DismissRevocationWarning | `koinon.mcpserver.v1alpha1.DismissRevocationWarningRequest` | `koinon.mcpserver.v1alpha1.DismissRevocationWarningResponse` | - | DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at the provider by hand. NOT_FOUND when the org has no such warning. |
 | GetAgentServers | `koinon.mcpserver.v1alpha1.GetAgentServersRequest` | `koinon.mcpserver.v1alpha1.GetAgentServersResponse` | - | GetAgentServers returns the servers an agent may use. |
@@ -3308,7 +3405,7 @@ be set here. Credentials are write-only; they are never returned.
 | SetToolSink | `koinon.mcpserver.v1alpha1.SetToolSinkRequest` | `koinon.mcpserver.v1alpha1.SetToolSinkResponse` | - | SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The request names the content hash of the tool the admin reviewed; if the server republished the tool since, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as mcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to the default, audited as mcp_tool.declaration.reset. |
 | SetToolTier | `koinon.mcpserver.v1alpha1.SetToolTierRequest` | `koinon.mcpserver.v1alpha1.SetToolTierResponse` | - | SetToolTier moves a tool to a tier and clears its review flag. |
 | SetToolTwoApprovers | `koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest` | `koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse` | - | SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs two approvers: distinct admins or owners, neither the ticket's creator. Off by default. |
-| StartSignIn | `koinon.mcpserver.v1alpha1.StartSignInRequest` | `koinon.mcpserver.v1alpha1.StartSignInResponse` | - | StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of the authorization server to send the browser to, after the checks of A7. The browser comes back to /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=&lt;result&gt;. koinon-gateway redeems the code: koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server is refused when it is added. |
+| StartSignIn | `koinon.mcpserver.v1alpha1.StartSignInRequest` | `koinon.mcpserver.v1alpha1.StartSignInResponse` | - | StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of the authorization server to send the browser to, after the checks of A7. The browser comes back to /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=&lt;result&gt;. koinon-gateway redeems the code: koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active gateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with INVALID_ARGUMENT, as an OAuth server is refused when it is added. |
 | UnlinkServerSinkCatalog | `koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogRequest` | `koinon.mcpserver.v1alpha1.UnlinkServerSinkCatalogResponse` | - | UnlinkServerSinkCatalog removes a server's link. Each tool declaration the catalog set goes back to the default, and each tier it set goes back to ask. Declarations and tiers an admin set do not change. NOT_FOUND when the server has no link. Audited as mcp_server.sink_catalog.unlink. |
 | UpdateServer | `koinon.mcpserver.v1alpha1.UpdateServerRequest` | `koinon.mcpserver.v1alpha1.UpdateServerResponse` | - |  |
 
@@ -3464,6 +3561,17 @@ No fields.
 | --- | --- | --- | --- | --- | --- |
 | catalog | 1 | `koinon.mcpserver.v1alpha1.SinkCatalog` | singular |  |  |
 
+### Message HeldTrigger
+
+HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| agent_id | 1 | `string` | singular |  |  |
+| agent_name | 2 | `string` | singular |  |  |
+| trigger_id | 3 | `string` | singular |  | The trigger's ID in the agent's active version. |
+| skipped | 4 | `int32` | singular |  | The due times that the hold skipped. They do not fire when the hold ends. |
+
 ### Message LinkServerSinkCatalogRequest
 
 | Field | Number | Type | Label | Oneof | Description |
@@ -3515,6 +3623,7 @@ No fields.
 | --- | --- | --- | --- | --- | --- |
 | sign_ins | 1 | `koinon.mcpserver.v1alpha1.SignIn` | repeated |  |  |
 | revocation_warnings | 2 | `koinon.mcpserver.v1alpha1.RevocationWarning` | repeated |  | revocation_warnings are the failed revocations that no admin dismissed yet, newest first. |
+| waits | 3 | `koinon.mcpserver.v1alpha1.SignInWait` | repeated |  | waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also when it has no sign-in row (a revoke deleted it). |
 
 ### Message ListToolsRequest
 
@@ -3640,6 +3749,7 @@ Server is a remote MCP server of the org. It never holds the credential.
 | insecure_skip_verify | 26 | `bool` | singular |  | insecure_skip_verify says the server's certificate is NOT verified (as curl -k): TLS is used, but the server's identity is not checked and its credential can be sent to an impostor. https only; never set together with ca_bundle. |
 | unreviewed_tools_capped_at | 27 | `google.protobuf.Timestamp` | singular |  | unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room. Unset otherwise. |
 | show_unreviewed_tools | 28 | `bool` | singular |  | show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default. |
+| sign_in_required | 29 | `bool` | singular |  | sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox. |
 
 ### Message ServerClass
 
@@ -3743,6 +3853,18 @@ SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
 | status | 9 | `string` | singular |  | status is "active", "needs_sign_in" (a person must sign in again), "lost" or "revoked". |
 | renewable | 10 | `bool` | singular |  | renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access token ends. |
 | signer_left | 11 | `bool` | singular |  | signer_left is true when the person who signed in is no longer a member of the org. Agents still call the server with that person's account until an admin revokes the sign-in. |
+
+### Message SignInWait
+
+SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason
+authorization_required).
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| server_id | 1 | `string` | singular |  |  |
+| runs | 2 | `int32` | singular |  | runs is the number of parked runs that wait. It does not count the held triggers (held_triggers). |
+| since | 3 | `google.protobuf.Timestamp` | singular |  | since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in again" item stands for the runs and the held triggers of the server. |
+| held_triggers | 4 | `koinon.mcpserver.v1alpha1.HeldTrigger` | repeated |  | held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first. |
 
 ### Message SinkCatalog
 
@@ -4979,6 +5101,7 @@ buf:lint:ignore ENUM_VALUE_PREFIX
 | TEST_FAILED | 12 | The test trace was not accepted, so nothing was saved. |
 | PRICE_REFRESH_OFF | 13 | The price refresh is off on this install. |
 | CREDENTIAL_TOO_SHORT | 14 | The credential of an MCP server is too short. |
+| AUTHORIZATION_REQUIRED | 15 | The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096 A3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name. |
 
 ## koinon.remoteagent.v1alpha1
 
@@ -5636,9 +5759,12 @@ RunParked records a run that waits for a person.
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
-| reason | 1 | `string` | singular |  | "approval" or "input_required". |
+| reason | 1 | `string` | singular |  | "approval", "input_required" or "authorization_required" (an MCP sign-in cannot be used). |
 | approval_ids | 2 | `string` | repeated |  | The approvals and the questions that the run waits for. |
 | question_ids | 3 | `string` | repeated |  |  |
+| mcp_server_id | 4 | `string` | singular |  | For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in. |
+| mcp_server_name | 5 | `string` | singular |  |  |
+| sign_in_status | 6 | `string` | singular |  |  |
 
 ### Message RunQueued
 

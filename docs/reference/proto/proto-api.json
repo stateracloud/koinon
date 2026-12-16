@@ -114,10 +114,28 @@
               "deprecated": false
             },
             {
+              "name": "ListAgentTriggerHolds",
+              "description": "ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run\nthat the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).\nAdmins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest",
+              "responseType": "koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "ListAgents",
               "description": "ListAgents returns one page of the org's agents, oldest first. Viewers and above.",
               "requestType": "koinon.agent.v1alpha1.ListAgentsRequest",
               "responseType": "koinon.agent.v1alpha1.ListAgentsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "ReleaseAgentTriggerHold",
+              "description": "ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the\nsign-in again (ADR 0096 A3.3). Audited. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest",
+              "responseType": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -1846,6 +1864,51 @@
           ]
         },
         {
+          "name": "ListAgentTriggerHoldsRequest",
+          "fullName": "koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ListAgentTriggerHoldsRequest names the agent.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListAgentTriggerHoldsResponse",
+          "fullName": "koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "holds",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.TriggerHold",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "ListAgentsRequest",
           "fullName": "koinon.agent.v1alpha1.ListAgentsRequest",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1907,6 +1970,50 @@
               "description": "next_page_token is empty on the last page."
             }
           ]
+        },
+        {
+          "name": "ReleaseAgentTriggerHoldRequest",
+          "fullName": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ReleaseAgentTriggerHoldRequest names the held trigger.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "trigger_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            }
+          ]
+        },
+        {
+          "name": "ReleaseAgentTriggerHoldResponse",
+          "fullName": "koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "ReleaseAgentTriggerHoldResponse is empty.",
+          "deprecated": false,
+          "fields": []
         },
         {
           "name": "ResumeAgentRequest",
@@ -2823,6 +2930,60 @@
               "oneof": "",
               "deprecated": false,
               "description": "What a UI shows about the setting: \"this model always thinks; your off setting doesn't apply\"\nwhen off_overridden, empty otherwise."
+            }
+          ]
+        },
+        {
+          "name": "TriggerHold",
+          "fullName": "koinon.agent.v1alpha1.TriggerHold",
+          "file": "koinon/agent/v1alpha1/agent.proto",
+          "description": "TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "trigger_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            },
+            {
+              "name": "mcp_server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The MCP server whose sign-in the trigger waits for."
+            },
+            {
+              "name": "mcp_server_name",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "held_at",
+              "number": 4,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "skipped",
+              "number": 5,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The due times that the hold skipped. They do not fire when the hold ends."
             }
           ]
         },
@@ -11084,6 +11245,7 @@
         "koinon/gateway/v1alpha1/approval.proto",
         "koinon/gateway/v1alpha1/credential.proto",
         "koinon/gateway/v1alpha1/environment.proto",
+        "koinon/gateway/v1alpha1/passport.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
       "services": [
@@ -11135,6 +11297,24 @@
               "description": "RequestEnvironment decides one request for a change of the agent's environment: applied, pending (a\nhuman decides it in the approval flow) or denied with a fixed reason code. Any error fails the call\nclosed.",
               "requestType": "koinon.gateway.v1alpha1.RequestEnvironmentRequest",
               "responseType": "koinon.gateway.v1alpha1.RequestEnvironmentResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        },
+        {
+          "name": "GatewayPassportService",
+          "fullName": "koinon.gateway.v1alpha1.GatewayPassportService",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "GatewayPassportService is the token service of the agent passport (ADR 0073, amendment of 2026-12-10, P2). A\ngateway copy asks here for the payload of a passport: the claims, as bytes. koinon-api checks the request\nagainst its own records, writes one mint row and returns the payload. It never signs: koinon-gateway checks\nthe payload and signs it unchanged with its current key, so the passport exists only in koinon-gateway and at\nthe receiver.\n\nIt is internal: only a gateway copy calls it, on the listener of the State stream, with the projected token of\nits pod. Each call binds its copy_id to the pod of the token.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "Mint",
+              "description": "Mint returns the payload of one passport, or a refusal with a fixed reason and no payload. Each call that\nreturns a payload writes one mint row with a new jti, so it is not idempotent.",
+              "requestType": "koinon.gateway.v1alpha1.MintRequest",
+              "responseType": "koinon.gateway.v1alpha1.MintResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -12250,6 +12430,105 @@
           ]
         },
         {
+          "name": "MintRequest",
+          "fullName": "koinon.gateway.v1alpha1.MintRequest",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "MintRequest names the actor (from the State) and one audience and scope (P2.1).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "copy_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "copy_id is the id of StreamStateRequest. It must belong to the pod of the token."
+            },
+            {
+              "name": "org_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id and agent_id are the UUIDs of the actor's org and agent."
+            },
+            {
+              "name": "agent_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "run_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "run_id is the UUID of the actor's run, or empty when the actor has no run."
+            },
+            {
+              "name": "audience",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool\nserver audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED."
+            },
+            {
+              "name": "scope",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "scope is the scope claim, at most 1 KiB, or empty."
+            },
+            {
+              "name": "approval_scope_id",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_scope_id is the UUID of the approval scope that the call runs under, or empty."
+            }
+          ]
+        },
+        {
+          "name": "MintResponse",
+          "fullName": "koinon.gateway.v1alpha1.MintResponse",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "payload",
+              "number": 1,
+              "type": "bytes",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway\nchecks it and signs it unchanged."
+            },
+            {
+              "name": "refusal",
+              "number": 2,
+              "type": "koinon.gateway.v1alpha1.MintRefusal",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "refusal is the reason when no payload is given."
+            }
+          ]
+        },
+        {
           "name": "Model",
           "fullName": "koinon.gateway.v1alpha1.Model",
           "file": "koinon/gateway/v1alpha1/state.proto",
@@ -13210,6 +13489,57 @@
               "description": ""
             }
           ]
+        },
+        {
+          "name": "MintRefusal",
+          "fullName": "koinon.gateway.v1alpha1.MintRefusal",
+          "file": "koinon/gateway/v1alpha1/passport.proto",
+          "description": "MintRefusal is the fixed reason of a refusal (P2.2).",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "MINT_REFUSAL_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_UNSPECIFIED means no refusal: the response holds a payload."
+            },
+            {
+              "name": "MINT_REFUSAL_AGENT_ARCHIVED",
+              "number": 1,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AGENT_ARCHIVED: the agent is archived."
+            },
+            {
+              "name": "MINT_REFUSAL_AGENT_PAUSED",
+              "number": 2,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AGENT_PAUSED: the agent does not run now."
+            },
+            {
+              "name": "MINT_REFUSAL_OVER_BUDGET",
+              "number": 3,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_OVER_BUDGET: a budget limit of the run, the agent or the org is reached."
+            },
+            {
+              "name": "MINT_REFUSAL_RUN_ENDED",
+              "number": 4,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled."
+            },
+            {
+              "name": "MINT_REFUSAL_SCOPE_REVOKED",
+              "number": 5,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent."
+            },
+            {
+              "name": "MINT_REFUSAL_AUDIENCE_REFUSED",
+              "number": 6,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org."
+            }
+          ]
         }
       ]
     },
@@ -13663,7 +13993,7 @@
             },
             {
               "name": "CreateServer",
-              "description": "CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with\nINVALID_ARGUMENT (planned for v0.2).",
+              "description": "CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with\nINVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is\nadded with sign_in_required set (ADR 0096; issue #1805).",
               "requestType": "koinon.mcpserver.v1alpha1.CreateServerRequest",
               "responseType": "koinon.mcpserver.v1alpha1.CreateServerResponse",
               "clientStreaming": false,
@@ -13816,7 +14146,7 @@
             },
             {
               "name": "StartSignIn",
-              "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server\nis refused when it is added.",
+              "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with\nINVALID_ARGUMENT, as an OAuth server is refused when it is added.",
               "requestType": "koinon.mcpserver.v1alpha1.StartSignInRequest",
               "responseType": "koinon.mcpserver.v1alpha1.StartSignInResponse",
               "clientStreaming": false,
@@ -14456,6 +14786,51 @@
           ]
         },
         {
+          "name": "HeldTrigger",
+          "fullName": "koinon.mcpserver.v1alpha1.HeldTrigger",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "agent_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_name",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "trigger_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The trigger's ID in the agent's active version."
+            },
+            {
+              "name": "skipped",
+              "number": 4,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "The due times that the hold skipped. They do not fire when the hold ends."
+            }
+          ]
+        },
+        {
           "name": "LinkServerSinkCatalogRequest",
           "fullName": "koinon.mcpserver.v1alpha1.LinkServerSinkCatalogRequest",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
@@ -14632,6 +15007,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "revocation_warnings are the failed revocations that no admin dismissed yet, newest first."
+            },
+            {
+              "name": "waits",
+              "number": 3,
+              "type": "koinon.mcpserver.v1alpha1.SignInWait",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also\nwhen it has no sign-in row (a revoke deleted it)."
             }
           ]
         },
@@ -15298,6 +15682,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised\ntext, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default."
+            },
+            {
+              "name": "sign_in_required",
+              "number": 29,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time\ncheck found a 401 that names the protected resource metadata. Until the org has an active sign-in to it\n(ListSignIns), the UI shows \"needs sign-in\" and a run of an agent that may use it waits before its sandbox."
             }
           ]
         },
@@ -15757,6 +16150,51 @@
               "oneof": "",
               "deprecated": false,
               "description": "signer_left is true when the person who signed in is no longer a member of the org. Agents still call the\nserver with that person's account until an admin revokes the sign-in."
+            }
+          ]
+        },
+        {
+          "name": "SignInWait",
+          "fullName": "koinon.mcpserver.v1alpha1.SignInWait",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason\nauthorization_required).",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "runs",
+              "number": 2,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "runs is the number of parked runs that wait. It does not count the held triggers (held_triggers)."
+            },
+            {
+              "name": "since",
+              "number": 3,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One \"Sign in\nagain\" item stands for the runs and the held triggers of the server."
+            },
+            {
+              "name": "held_triggers",
+              "number": 4,
+              "type": "koinon.mcpserver.v1alpha1.HeldTrigger",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first."
             }
           ]
         },
@@ -20658,6 +21096,12 @@
               "number": 14,
               "deprecated": false,
               "description": "The credential of an MCP server is too short."
+            },
+            {
+              "name": "AUTHORIZATION_REQUIRED",
+              "number": 15,
+              "deprecated": false,
+              "description": "The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096\nA3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name."
             }
           ]
         }
@@ -23436,7 +23880,7 @@
               "label": "singular",
               "oneof": "",
               "deprecated": false,
-              "description": "\"approval\" or \"input_required\"."
+              "description": "\"approval\", \"input_required\" or \"authorization_required\" (an MCP sign-in cannot be used)."
             },
             {
               "name": "approval_ids",
@@ -23452,6 +23896,33 @@
               "number": 3,
               "type": "string",
               "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "mcp_server_id",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "For authorization_required: the MCP server whose sign-in the run waits for, and the status of that sign-in."
+            },
+            {
+              "name": "mcp_server_name",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "sign_in_status",
+              "number": 6,
+              "type": "string",
+              "label": "singular",
               "oneof": "",
               "deprecated": false,
               "description": ""

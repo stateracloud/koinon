@@ -45,9 +45,12 @@ import (
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
+	"github.com/stateracloud/koinon/internal/testing/fakeoauth"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
@@ -1367,6 +1370,69 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 	})
 
+	// The delete of a server revokes its sign-in at the authorization server of the kind e2e (the fake of
+	// internal/testing/fakeoauth, which counts every request to its revocation endpoint), through the gateway.
+	It("revokes the tokens of a sign-in at the fake authorization server of the e2e when its server is deleted", func(ctx SpecContext) {
+		fake := fakeoauth.New("")
+		fmux := http.NewServeMux()
+		fake.Mount(fmux, "/oauth-mcp")
+		fsrv := httptest.NewTLSServer(fmux)
+		DeferCleanup(fsrv.Close)
+		issuer := fsrv.URL + fakeoauth.IssuerPath
+		roots := x509.NewCertPool()
+		roots.AddCert(fsrv.Certificate())
+		ftls := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		fpolicy := catalog.URLPolicy{AllowedHosts: []string{strings.TrimPrefix(fsrv.URL, "https://")}}
+
+		var fserver, signIn pgtype.UUID
+		Expect(owner.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'oauth-files', $2) RETURNING id`,
+			org, fsrv.URL+"/oauth-mcp").Scan(&fserver)).To(Succeed())
+		_, err := owner.Exec(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+			VALUES ($1, $2, 'dcr', 'koinon-e2e-client', 'none')`, org, issuer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(owner.QueryRow(ctx, `SELECT uuidv7()`).Scan(&signIn)).To(Succeed())
+		seal := func(b secretstore.Binding, v string) []byte {
+			env, err := secretstore.SealV2(gk.Public(), b, []byte(v))
+			Expect(err).NotTo(HaveOccurred())
+			raw, err := json.Marshal(env)
+			Expect(err).NotTo(HaveOccurred())
+			return raw
+		}
+		_, err = owner.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token,
+			refresh_token, status, client_id) VALUES ($1, $2, 'org', $1, $3, $4, $5, $6, $7, 'active', 'koinon-e2e-client')`,
+			org, signIn, fserver, issuer, fsrv.URL+"/oauth-mcp",
+			seal(mcpsignin.AccessTokenBinding(org.String(), signIn.String()), "koinon_test_not-a-real-access"),
+			seal(mcpsignin.RefreshTokenBinding(org.String(), signIn.String()), "koinon_test_not-a-real-refresh"))
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg := gwCfg
+		cfg.Policy, cfg.TLS = fpolicy, ftls
+		backend, err := mcpsignin.NewGateway(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		dir := GinkgoT().TempDir()
+		const key = "koinon_test_not-a-real-signin-key-00000001"
+		keyFile, hashFile := filepath.Join(dir, "token"), filepath.Join(dir, "token.sha256")
+		Expect(os.WriteFile(keyFile, []byte(key), 0o600)).To(Succeed())
+		Expect(os.WriteFile(hashFile, []byte(gateway.HashKey(key)), 0o600)).To(Succeed())
+		h, err := signinroute.NewHandler(signinroute.HandlerConfig{
+			KeyHash: func() (string, error) { return signinroute.ReadKeyHash(hashFile) }, Backend: backend,
+			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		listener := httptest.NewServer(h)
+		DeferCleanup(listener.Close)
+		client, err := signinroute.NewClient(signinroute.ClientConfig{URL: listener.URL, KeyFile: keyFile})
+		Expect(err).NotTo(HaveOccurred())
+		fc := flowCfg
+		fc.Policy, fc.TLS, fc.Gateway = fpolicy, ftls, client
+		r, ok, err := mcpsignin.NewFlows(fc).RevokeServer(ctx, org, audit.User(admin), fserver.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(r.Result).To(Equal(signinroute.RevokeConfirmed), "the gateway log:\n%s", gwLogs.String())
+		st := fakeControl(ctx, fsrv)
+		Expect(st.Revocations).To(Equal(2), "the refresh token and the access token")
+	})
+
 	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
 	It("stores no DCR client whose issuer and client ID belong to another org, and ends the sign-in", func(ctx SpecContext) {
 		as.set("client_id_metadata_document_supported", nil)
@@ -1428,6 +1494,143 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(revokedTokens()).To(ConsistOf(refreshToken, accessToken, refreshToken+"-second", accessToken+"-second"),
 			"the gateway revokes the tokens of the new sign-in that it could not store")
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero(), "no token is stored")
+	})
+
+	// parkedOnServer makes a run of a new agent that is parked on the sign-in of the server (ADR 0096 A3.1), as agentd
+	// parks it before the sandbox.
+	claimedRun := func(ctx context.Context) (store.Run, store.Task) {
+		GinkgoHelper()
+		q := store.New(owner)
+		agent, err := q.CreateAgent(ctx, store.CreateAgentParams{OrgID: org, DisplayName: "files agent", Harness: "opencode", CreatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		version, err := q.CreateAgentVersion(ctx, store.CreateAgentVersionParams{OrgID: org, AgentID: agent.ID, Config: []byte(`{"instructions":"help"}`), CreatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.ActivateAgent(ctx, store.ActivateAgentParams{OrgID: org, ID: agent.ID, VersionID: version.ID, ActivatedBy: admin})
+		Expect(err).NotTo(HaveOccurred())
+		task, err := q.CreateTask(ctx, store.CreateTaskParams{
+			OrgID: org, Title: "read the files", AgentID: agent.ID, CreatedByKind: store.TaskCreatorKindUser, CreatedByUserID: admin,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.CreateRun(ctx, store.CreateRunParams{OrgID: org, AgentID: agent.ID, TaskID: task.ID, MaxWallClockSeconds: 1800})
+		Expect(err).NotTo(HaveOccurred())
+		claimed, err := q.ClaimNextRun(ctx, store.ClaimNextRunParams{OrgID: org, OwnerID: "agentd-a", LeaseSeconds: 60})
+		Expect(err).NotTo(HaveOccurred())
+		return claimed, task
+	}
+	parkedOnServer := func(ctx context.Context) (store.Run, store.Task) {
+		GinkgoHelper()
+		claimed, task := claimedRun(ctx)
+		q := store.New(owner)
+		var server pgtype.UUID
+		Expect(server.Scan(serverID)).To(Succeed())
+		parked, err := q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: org, ID: claimed.ID, Epoch: claimed.Epoch, McpServerID: server,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.SetTaskStateFrom(ctx, store.SetTaskStateFromParams{
+			OrgID: org, ID: task.ID, ToState: store.TaskStateInputRequired, FromStates: []string{string(store.TaskStateSubmitted)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return parked, task
+	}
+	runOf := func(ctx context.Context, r store.Run) store.Run {
+		GinkgoHelper()
+		got, err := store.New(owner).GetRun(ctx, store.GetRunParams{OrgID: org, ID: r.ID})
+		Expect(err).NotTo(HaveOccurred())
+		return got
+	}
+
+	It("resumes the runs parked on the server when a person signs in, and their tasks wait no more (A3.3)", func(ctx SpecContext) {
+		r, task := parkedOnServer(ctx)
+		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeFalse())
+		list, err := flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(BeEmpty(), "no sign-in yet")
+
+		signedIn(ctx)
+		resumed := runOf(ctx, r)
+		Expect(resumed.State).To(Equal(store.RunStateParked), "an owner claims it")
+		Expect(resumed.ReadyAt.Valid).To(BeTrue(), "claimable")
+		got, err := store.New(owner).GetTask(ctx, store.GetTaskParams{OrgID: org, ID: task.ID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(store.TaskStateWorking))
+	})
+
+	It("resumes the runs parked on the server when the server is deleted: nothing they wait for comes back (A3.3)", func(ctx SpecContext) {
+		r, _ := parkedOnServer(ctx)
+		Expect(mcpservers.New(app, nil).Delete(ctx, org, audit.User(admin), serverID)).To(Succeed())
+		resumed := runOf(ctx, r)
+		Expect(resumed.ReadyAt.Valid).To(BeTrue())
+		Expect(resumed.ParkMcpServerID.Valid).To(BeFalse(), "the delete cleared the server of the park")
+	})
+
+	It("resumes in the sweep a run whose server has an active sign-in, when the resume of the sign-in was not written", func(ctx SpecContext) {
+		signedIn(ctx)
+		r, _ := parkedOnServer(ctx) // parked after the sign-in: its resume did not see the run
+		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeFalse())
+		_, err := audit.InTx(ctx, app, func(q *store.Queries, b audit.Batch) error {
+			_, err := runpark.ResolveUsableServers(ctx, q, b, org)
+			return err
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeTrue())
+	})
+
+	It("lets a sign-in that completes while a run parks wait for the park, and then resumes that run (A3.1)", func(ctx SpecContext) {
+		signedIn(ctx)
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'needs_sign_in' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		r, _ := claimedRun(ctx) // starting: the check before the sandbox parks it below
+		_, err = owner.Exec(ctx, `INSERT INTO agent_mcp_servers (org_id, agent_id, server_id) VALUES ($1, $2, $3::uuid)`, org, r.AgentID, serverID)
+		Expect(err).NotTo(HaveOccurred())
+
+		// The park reads the sign-ins in its transaction, as runoutcome does under the run lock.
+		tx, err := app.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = tx.Rollback(context.Background()) })
+		q := store.New(tx)
+		waits, err := q.ListUnusableSignInsOfAgent(ctx, store.ListUnusableSignInsOfAgentParams{OrgID: org, AgentID: r.AgentID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waits).To(HaveLen(1))
+
+		q2, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		done := make(chan string, 1)
+		go func() {
+			defer GinkgoRecover()
+			done <- callback("admin", answer(q2))
+		}()
+		Consistently(done, 500*time.Millisecond).ShouldNot(Receive(), "the store of the sign-in waits for the park")
+
+		run := runOf(ctx, r)
+		_, err = q.ParkRunOnSignIn(ctx, store.ParkRunOnSignInParams{
+			OrgID: org, ID: r.ID, Epoch: run.Epoch, McpServerID: waits[0].McpServerID,
+			ParkExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.Commit(ctx)).To(Succeed())
+
+		Eventually(done).WithTimeout(racescale.D(20 * time.Second)).Should(Receive(Equal("signed_in")))
+		Expect(runOf(ctx, r).ReadyAt.Valid).To(BeTrue(), "the resume of the sign-in sees the park")
+	})
+
+	It("counts the runs that wait for a sign-in of the server, for the admins' Sign in again item", func(ctx SpecContext) {
+		signedIn(ctx)
+		_, err := owner.Exec(ctx, `UPDATE mcp_sign_ins SET status = 'needs_sign_in' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		parkedOnServer(ctx)
+		waits, err := flows.Waits(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waits).To(ConsistOf(HaveField("Runs", int32(1))))
+		Expect(waits[0].ServerID).To(Equal(serverID))
+
+		By("a revoke deletes the sign-in row, and the runs still wait")
+		_, err = owner.Exec(ctx, `DELETE FROM mcp_sign_ins WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		waits, err = flows.Waits(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waits).To(HaveLen(1))
 	})
 
 	It("flags a sign-in whose signer is no longer a member of the org", func(ctx SpecContext) {
@@ -1498,4 +1701,18 @@ type failingGateway struct {
 
 func (failingGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
 	return signinroute.RevokeResponse{}, errors.New("koinon_test: the gateway cannot be reached")
+}
+
+// fakeControl reads the counters of a fake authorization server of internal/testing/fakeoauth.
+func fakeControl(ctx context.Context, srv *httptest.Server) fakeoauth.Stats {
+	GinkgoHelper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+fakeoauth.ControlPath, strings.NewReader(`{}`))
+	Expect(err).NotTo(HaveOccurred())
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = res.Body.Close() }()
+	var st fakeoauth.Stats
+	Expect(json.NewDecoder(res.Body).Decode(&st)).To(Succeed())
+	return st
 }

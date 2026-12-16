@@ -46,7 +46,8 @@ var (
 	ErrAudienceRefused = errors.New("passportmint: the audience is refused")
 	// ErrScopeTooLong means the scope is longer than MaxScope.
 	ErrScopeTooLong = errors.New("passportmint: the scope is longer than 1 KiB")
-	// ErrInvalidRequest means the org or the agent is not a UUID.
+	// ErrInvalidRequest means the request names no actor of koinon-api's records: an org, agent, run or approval
+	// scope ID that is not a UUID, an unknown agent or run, or a run of another agent.
 	ErrInvalidRequest = errors.New("passportmint: the request has no valid org or agent")
 )
 

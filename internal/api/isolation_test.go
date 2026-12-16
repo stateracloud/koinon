@@ -245,6 +245,16 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.RunAgentTrigger(ctx, &agentv1alpha1.RunAgentTriggerRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
 		},
 	},
+	agentv1alpha1connect.AgentServiceListAgentTriggerHoldsProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ListAgentTriggerHolds(ctx, &agentv1alpha1.ListAgentTriggerHoldsRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceReleaseAgentTriggerHoldProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ReleaseAgentTriggerHold(ctx, &agentv1alpha1.ReleaseAgentTriggerHoldRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceArchiveAgentProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.ArchiveAgent(ctx, &agentv1alpha1.ArchiveAgentRequest{OrgId: org, AgentId: f.agent.GetId()})
@@ -1252,6 +1262,10 @@ var isolationExempt = map[string]string{
 		"served by internal/gateway/credentialroute on the internal listener, not on this API: only a gateway copy with " +
 		"a pod-bound token reaches it. Every ref carries an org_id and the server checks that a stored revision names " +
 		"that ref before it returns a credential",
+	gatewayv1alpha1connect.GatewayPassportServiceMintProcedure: "the passport token service (ADR 0073 P2, #1847); " +
+		"served by internal/gateway/passportroute on the internal listener, not on this API: only a gateway copy with " +
+		"a pod-bound token reaches it. The request names an org, an agent and a run, and koinon-api reads each inside " +
+		"that org itself (passportmint.Mint) and refuses a run of another agent",
 }
 
 var _ = Describe("org isolation", func() {

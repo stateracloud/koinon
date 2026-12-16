@@ -86,6 +86,12 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 			if (c.gatewaySignInURL == "") != (c.gatewaySignInKeyFile == "") {
 				return errors.New("--gateway-signin-url and --gateway-signin-key-file go together: the sign-in listener of koinon-gateway takes the sign-in key")
 			}
+			if c.mcpSignIn && c.gatewaySignInURL == "" {
+				return errors.New("--mcp-signin needs --gateway-signin-url: koinon-gateway redeems the code of a sign-in and holds its tokens")
+			}
+			if c.mcpSignInCAFile != "" && !c.mcpSignIn {
+				return errors.New("--mcp-signin-ca-file needs --mcp-signin: only the calls of an MCP sign-in use it")
+			}
 			if _, err := ledgerResolver(c.unpricedFallback); err != nil {
 				return err
 			}

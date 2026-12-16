@@ -3,6 +3,7 @@
 import type { Agent } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import type { Approval } from '@/gen/koinon/approval/v1alpha1/approval_pb'
+import type { SignInWait } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { QuestionState, type Question } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { TaskState, type Task } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { targetRepo } from '@/lib/approvals'
@@ -54,7 +55,21 @@ export type AgentHealthItem = Common & {
   reason: string
 }
 
-export type InboxItem = ApprovalItem | QuestionItem | TaskInputItem | AgentHealthItem
+/**
+ * An MCP server whose sign-in cannot be used while runs or held triggers wait for it (ADR 0096 A3.1, A3.2): an admin
+ * signs in again on the server's page, the runs resume and the holds end. Derived from the waits of ListSignIns, so it
+ * goes away when nothing waits.
+ */
+export type SignInItem = Common & {
+  kind: 'sign-in-required'
+  serverId: string
+  serverName: string
+  waitingRuns: number
+  /** The triggers held until the sign-in, with the due times each skipped. */
+  heldTriggers: readonly { agentId: string; agentName: string; triggerId: string; skipped: number }[]
+}
+
+export type InboxItem = ApprovalItem | QuestionItem | TaskInputItem | AgentHealthItem | SignInItem
 
 export type InboxInput = {
   tasks: readonly Task[]
@@ -63,8 +78,12 @@ export type InboxInput = {
   questions?: readonly Question[]
   /** Every agent of the org; admins get an item for each unhealthy one that is not archived. */
   agents?: readonly Agent[]
-  /** Whether the viewer is an admin or owner (who can resume an agent). */
+  /** Whether the viewer is an admin or owner (who can resume an agent, and sign in to an MCP server). */
   isAdmin?: boolean
+  /** The servers that parked runs wait for a sign-in to (ListSignInsResponse.waits); admins get an item for each. */
+  signInWaits?: readonly SignInWait[]
+  /** The names of the org's MCP servers, by ID. */
+  serverNames?: ReadonlyMap<string, string>
   agentNames: ReadonlyMap<string, string>
   /** The signed-in user. Input-required tasks without an item above are the viewer's own. */
   userId: string
@@ -73,7 +92,17 @@ export type InboxInput = {
 const ms = (t?: { seconds: bigint; nanos: number }) => (t ? Number(t.seconds) * 1000 + Math.floor(t.nanos / 1e6) : 0)
 
 /** buildInbox lists what waits on the viewer: decidable approvals, then input-required tasks they do not explain. */
-export function buildInbox({ tasks, approvals, questions = [], agents = [], isAdmin = false, agentNames, userId }: InboxInput): InboxItem[] {
+export function buildInbox({
+  tasks,
+  approvals,
+  questions = [],
+  agents = [],
+  isAdmin = false,
+  signInWaits = [],
+  serverNames = new Map(),
+  agentNames,
+  userId,
+}: InboxInput): InboxItem[] {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const items: InboxItem[] = []
   const covered = new Set<string>()
@@ -131,6 +160,21 @@ export function buildInbox({ tasks, approvals, questions = [], agents = [], isAd
         at: ms(a.unhealthyAt),
         agentId: a.id,
         reason: a.unhealthyReason,
+      })
+    }
+    for (const w of signInWaits) {
+      if (w.runs <= 0 && w.heldTriggers.length === 0) continue
+      items.push({
+        kind: 'sign-in-required',
+        key: `sign-in-required:${w.serverId}`,
+        taskId: '',
+        taskTitle: '',
+        agentId: '',
+        at: ms(w.since),
+        serverId: w.serverId,
+        serverName: serverNames.get(w.serverId) ?? 'an MCP server',
+        waitingRuns: w.runs,
+        heldTriggers: w.heldTriggers.map((h) => ({ agentId: h.agentId, agentName: h.agentName, triggerId: h.triggerId, skipped: h.skipped })),
       })
     }
   }
@@ -195,11 +239,12 @@ export const inboxFilters: readonly { value: InboxFilter; label: string }[] = [
   { value: 'question', label: 'Questions' },
   { value: 'task-input', label: 'Needs input' },
   { value: 'agent-unhealthy', label: 'Unhealthy agents' },
+  { value: 'sign-in-required', label: 'Sign-ins' },
 ]
 
 /** inboxFilterCounts is the number of items under each chip. */
 export function inboxFilterCounts(items: readonly InboxItem[]): Record<InboxFilter, number> {
-  const out: Record<InboxFilter, number> = { all: items.length, approval: 0, question: 0, 'task-input': 0, 'agent-unhealthy': 0 }
+  const out: Record<InboxFilter, number> = { all: items.length, approval: 0, question: 0, 'task-input': 0, 'agent-unhealthy': 0, 'sign-in-required': 0 }
   for (const i of items) out[i.kind]++
   return out
 }

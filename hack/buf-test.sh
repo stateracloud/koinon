@@ -24,11 +24,12 @@ printf '#!/usr/bin/env bash\necho "a global buf ran: $*" >>"$FAKE_LOG"\nexit 97\
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/true-tool"
 chmod +x "$tmp/bin/go" "$tmp/bin/buf" "$tmp/bin/true-tool"
 export FAKE_LOG="$tmp/log"
+toolroot=$root # the checkout whose hack/tools/buf/go.mod the log must name (the copy of section 3 changes it)
 
 want_tool() { # <name> <buf args...>: the log has exactly the pinned-tool call and no global buf
 	local name=$1
 	shift
-	grep -qF -- "go tool -modfile=$root/hack/tools/buf/go.mod buf $*" "$FAKE_LOG" || fail "$name: no pinned-tool call 'buf $*': $(cat "$FAKE_LOG")"
+	grep -qxF -- "go tool -modfile=$toolroot/hack/tools/buf/go.mod buf $*" "$FAKE_LOG" || fail "$name: no pinned-tool call 'buf $*': $(cat "$FAKE_LOG")"
 	! grep -q 'a global buf ran' "$FAKE_LOG" || fail "$name: a global buf ran"
 	echo "ok: $name"
 }
@@ -51,16 +52,47 @@ want_tool "make lint-proto" lint
 PATH="$tmp/bin:$PATH" make -s breaking
 want_tool "make breaking" breaking --against '.git#branch=main'
 
-# 3. The preflight gate `proto` and `make generate` (hack/generate.sh): no bare buf call, they go through hack/buf.sh.
+# 3. The callers run the pinned tool. `gates preflight --only proto` and hack/generate.sh run with the stub `go` and the
+# poisoned `buf` on the PATH; the log must hold the pinned-tool calls and no global buf. gates is built first, with
+# the real go, so the stub only sees what the callers run.
 bare='(^|[[:space:];&|])buf (lint|breaking|generate|build|format|dep|export|convert|config|push|curl|registry|--)'
-# `gates preflight` (#1688): no command named "buf"; the gate runs hack/buf.sh lint and breaking.
-gopf=hack/cmd/gates/preflight.go
-! grep -nE '^[^/]*"buf"' "$gopf" || fail "$gopf runs a bare buf"
-grep -q '"hack/buf.sh", "lint"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh lint"
-grep -q '"hack/buf.sh", "breaking"' "$gopf" || fail "the Go preflight gate proto does not run hack/buf.sh breaking"
-# generate.sh calls a shell function `buf`; that function must be the one-line delegate to hack/buf.sh.
-grep -qE '^buf\(\) \{ GO=\$GO "\$buf_sh" "\$@"; \}$' hack/generate.sh || fail "the buf function of hack/generate.sh is not the delegate to hack/buf.sh"
-grep -q '^buf_sh=.*/buf.sh$' hack/generate.sh || fail "hack/generate.sh does not name hack/buf.sh"
+go build -o "$tmp/gates" ./hack/cmd/gates || fail "cannot build hack/cmd/gates"
+# preflight runs in a small copy of the repository (the files of the proto gate), so a later change of preflight
+# cannot write to the index or the files of the caller's checkout. The copy has a base that is not HEAD and not the
+# merge base: A <- B (HEAD) and A <- C (the base). The breaking check must compare with A, as CI does (#542).
+cp=$tmp/repo
+mkdir "$cp"
+git ls-files -z -- buf.yaml hack/buf.sh hack/buf-breaking-against.sh hack/paths.rules hack/tools/buf/go.mod hack/tools/buf/go.sum | tar --null -T - -cf - | tar -xf - -C "$cp"
+cg() { git -C "$cp" -c user.name=buf-test -c user.email=buf-test@invalid -c commit.gpgsign=false "$@"; }
+cg init -q
+cg add -A
+cg commit -q -m a
+mb=$(cg rev-parse HEAD)
+cg commit -q --allow-empty -m b
+base=$(cg commit-tree "$mb^{tree}" -p "$mb" -m c)
+[[ $base != "$mb" && $base != "$(cg rev-parse HEAD)" ]] || fail "the test base is not distinct from HEAD and the merge base"
+: >"$FAKE_LOG"
+toolroot=$(cd "$cp" && pwd -P) # preflight resolves symlinks of the toplevel (/var is /private/var on macOS)
+(cd "$cp" && PATH="$tmp/bin:$PATH" TMPDIR=$tmp CI='' KOINON_GATE_REUSE=0 "$tmp/gates" preflight --only proto --base "$base" --no-reuse) >"$tmp/proto.out" 2>&1 || fail "gates preflight --only proto failed: $(cat "$tmp/proto.out") log: $(cat "$FAKE_LOG")"
+want_tool "gates preflight proto lint" lint
+want_tool "gates preflight proto breaking" breaking --against ".git#ref=$mb"
+toolroot=$root
+
+# hack/generate.sh in a fixture tree (GENERATE_ROOT); the stub go makes `go build -o X` a no-op program.
+printf '#!/usr/bin/env bash\necho "go $*" >>"$FAKE_LOG"\nif [[ ${1:-} == build && ${2:-} == -o ]]; then printf "#!/bin/sh\\nexit 0\\n" >"$3"; chmod +x "$3"; fi\n' >"$tmp/bin/go"
+fx=$tmp/fixture
+mkdir -p "$fx/third_party/substrate/proto" "$fx/api/admin/v1"
+printf 'message X {\n  MethodAnnotation method = 50000;\n}\n' >"$fx/third_party/substrate/proto/ateapi.proto"
+: >"$fx/api/admin/v1/openapi.yaml"
+: >"$fx/api/admin/v1/oapi-codegen.yaml"
+: >"$FAKE_LOG"
+PATH="$tmp/bin:$PATH" TMPDIR=$tmp GENERATE_ROOT=$fx "$root/hack/generate.sh" >"$tmp/generate.out" 2>&1 || fail "hack/generate.sh failed: $(cat "$tmp/generate.out") log: $(cat "$FAKE_LOG")"
+want_tool "hack/generate.sh buf generate" generate
+want_tool "hack/generate.sh buf generate googleapis template" generate --template buf.gen.googleapis.yaml
+want_tool "hack/generate.sh buf generate docs template" generate --template buf.gen.docs.yaml
+# The substrate call ends in the path of a temp directory: match the line up to that path.
+grep -qF -- "go tool -modfile=$root/hack/tools/buf/go.mod buf generate --template buf.gen.substrate.yaml $tmp/" "$FAKE_LOG" || fail "hack/generate.sh: no pinned-tool call for the substrate template: $(cat "$FAKE_LOG")"
+echo "ok: hack/generate.sh buf generate substrate template"
 echo "ok: preflight and generate use hack/buf.sh"
 
 # 4. No script, Makefile or workflow runs a global buf or installs one with buf-action.

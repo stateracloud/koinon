@@ -75,6 +75,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
+	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
@@ -97,6 +98,8 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/otlpauth"
 	"github.com/stateracloud/koinon/internal/outward"
+	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/pricefetch"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/project"
@@ -157,6 +160,9 @@ type config struct {
 	trustedProxyHeader string
 
 	publicURL string
+	// passportAudiences are Koinon's own tool server audiences of the passport token service (ADR 0073 P2.3):
+	// the URLs that koinon-reconciler gives koinon-gateway for these servers.
+	passportAudiences passportmint.Audiences
 
 	bootstrapLogin        bool
 	bootstrapUsername     string
@@ -239,7 +245,11 @@ type config struct {
 	// (issue #1798): the internal call for MCP sign-in (ADR 0096, amendment of 2026-12-10). Empty: no sign-in call.
 	gatewaySignInURL     string
 	gatewaySignInKeyFile string
-	egressAllowedHosts   string
+	// mcpSignIn turns MCP sign-in on (ADR 0096; issue #1805), and mcpSignInCAFile adds a PEM bundle to the system
+	// roots of the calls to authorization servers.
+	mcpSignIn          bool
+	mcpSignInCAFile    string
+	egressAllowedHosts string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
 	// environment requests (ADR 0129 decision 5).
 	agentEnvAllowed, agentEnvBlocked string
@@ -291,6 +301,16 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.publicURL, "public-url", "",
 		"URL browsers reach Koinon at, e.g. https://koinon.example.com; an http:// URL drops the "+
 			"cookies' Secure attribute (for installs without TLS); default https")
+
+	fs.StringVar(&c.passportAudiences.GitHubTools, "github-tools-url", "",
+		"URL of the GitHub tools MCP server as koinon-gateway reaches it (koinon-reconciler's setting of the same name); "+
+			"the passport token service accepts it as one of Koinon's own audiences; empty accepts none")
+	fs.StringVar(&c.passportAudiences.KoinonTools, "koinon-tools-url", "",
+		"URL of Koinon's own agent tools (ask_user) MCP server as koinon-gateway reaches it (koinon-reconciler's setting of the "+
+			"same name); the passport token service accepts it as one of Koinon's own audiences; empty accepts none")
+	fs.StringVar(&c.passportAudiences.MCPAsk, "mcp-ask-url", "",
+		"base URL of the approval-gated MCP proxy as koinon-gateway reaches it (koinon-reconciler's setting of the same name); "+
+			"the passport token service accepts <url>/<server name> for the server's own org; empty accepts none")
 
 	fs.BoolVar(&c.bootstrapLogin, "bootstrap-login", true,
 		"allow the bootstrap admin to log in with a password; disable once OIDC works")
@@ -385,6 +405,10 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"the base URL of koinon-gateway's sign-in listener (for example http://koinon-mcp-gateway.koinon.svc.cluster.local:8082), for the MCP sign-in calls; needs --gateway-signin-key-file; empty: no sign-in call")
 	fs.StringVar(&c.gatewaySignInKeyFile, "gateway-signin-key-file", "",
 		"file with the sign-in key of koinon-gateway's sign-in listener; the gateway holds only its hash. Read at start and on each call")
+	fs.BoolVar(&c.mcpSignIn, "mcp-signin", false,
+		"turn MCP sign-in on (ADR 0096): an admin can add an MCP server that asks each user to sign in with OAuth, and sign in to it; needs --gateway-signin-url and a public URL; default off")
+	fs.StringVar(&c.mcpSignInCAFile, "mcp-signin-ca-file", "",
+		"PEM bundle of extra CA roots, added to the system roots, for the calls to authorization servers of an MCP sign-in; needs --mcp-signin; empty: the system roots only")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
 		"comma-separated hosts (optionally host:port) that providers and MCP servers may name although they are internal "+
 			"(loopback, link-local, metadata and Koinon's own namespace are denied otherwise); platform-level")
@@ -800,6 +824,10 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		gatewaySignIn = c
 	}
+	signInTLS, err := mcpsignin.TLSConfig(cfg.mcpSignInCAFile)
+	if err != nil {
+		return fmt.Errorf("--mcp-signin-ca-file: %w", err)
+	}
 	asm, err := apiassembly.Assemble(ctx, apiassembly.Outside{
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
@@ -812,6 +840,8 @@ func serve(ctx context.Context, cfg config) error {
 		MCPRecipient:            gatewayKeys,
 		GatewayProbe:            gatewayProbe,
 		GatewaySignIn:           gatewaySignIn,
+		MCPSignIn:               cfg.mcpSignIn,
+		MCPSignInTLS:            signInTLS,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})
@@ -1026,9 +1056,28 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The passport token service (ADR 0073, amendment of 2026-12-10, P2): a gateway copy asks here for the payload
+		// of a passport and signs it. Same listener and token; each call binds its copy id to the pod of the token.
+		// Without a --public-url there is no issuer, and the route answers no call.
+		mounts := []func(http.Handler) http.Handler{gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()}
+		if issuer := passport.IssuerOf(cfg.publicURL); issuer != "" {
+			mintSvc, err := passportmint.New(passportmint.Config{DB: pool, Keys: keyring, Issuer: issuer, Audiences: cfg.passportAudiences})
+			if err != nil {
+				return err
+			}
+			passportSrv, err := passportroute.NewServer(passportroute.ServerConfig{
+				Mint: mintSvc, Auth: gwAuth, Metrics: passportroute.NewMetrics(reg), Log: slog.Default(),
+			})
+			if err != nil {
+				return err
+			}
+			mounts = append(mounts, passportSrv.Mount())
+		} else {
+			slog.Warn("no --public-url: the passport token service is off")
+		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: ledgerPrices}, slog.Default(), gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: ledgerPrices}, slog.Default(), mounts...); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}

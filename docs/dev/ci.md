@@ -631,7 +631,7 @@ Actions minutes are a limited, shared resource; the `changes` job decides with t
 old issue 594: every job pays a fixed start-up cost) and the other workflows (`gitleaks`, `claim`,
 `e2e result`) always run; `lint-shell` and `scripts` run when the path rules say a change can affect them, and
 are skipped on a draft and on a push to main whose heavy jobs are skipped (#572); the heavy jobs follow the
-same draft rule. A skipped heavy job reports
+same draft rule. When `scripts` runs on a pull request, it runs only the steps that the changed files feed (see Path rules). A skipped heavy job reports
 success, so every required check still reports.
 
 ### Path rules
@@ -652,7 +652,7 @@ that file and nowhere else.
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
   (`.sh` files, `.github/`, the tool pins); a docs-only or web-only pull request runs neither (#572).
 - **A docs-only change is fast.** The doc lints (adr-lint, doc-meta-lint, agentsmd-lint, old-issue-refs-lint)
-  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 20 minutes) skips
+  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 9 minutes on a merge group; a pull request runs only the steps its files feed) skips
   `docs/` and Markdown. Only the files that a script test reads bring it back: `docs/dev/ci.md`, the ADR template
   `docs/adr/0000-template.md`, `docs/metadata/areas.txt` and `docs/metadata/tags.txt`, the `AGENTS.md` and `CLAUDE.md`
   files, `CONTRIBUTING.md`, `docs/agents/agents-md.md` and `hack/README.md`. A normal ADR or research change runs no `scripts` job.
@@ -695,15 +695,38 @@ that file and nowhere else.
   `inputs=guard` (a check of the whole tree or of the commit range: it always runs). The gate runs a
   line only when a changed file is one of its inputs, four at a time. The specs of `hack/internal/pathrules/repo_test.go` fail on a
   line without `inputs=`, on an input that does not exist, and on a repository path the script names
-  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from a
-  variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever
-  changed. A
-  step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
-  the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
-  is in neither list (a ported check is keyed on its tool and command, not on `go`).
+  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from
+  several variables is invisible to it, so add such an input by hand). A
+  step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line,
+  and it has `inputs=` too; the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
+  is in neither list (a ported check is keyed on its tool and command, not on `go`). For a `go tool` line the specs also
+  fail on a package of this module that the tool builds (`go list -deps`) and that is not among the inputs, and for the
+  Dockerfile lint on a tracked Dockerfile whose directory is not among its inputs.
+- **The `scripts` job runs the steps a pull request needs (#1701).** On a pull request the job runs a step when a changed
+  file is one of the inputs of its `script-check` or `script-skip` line, or the line is `inputs=guard`. This is the
+  same predicate as in `gates preflight` (`pathrules.ScriptCheck.Selected`), but CI applies it to the `script-check`
+  and the `script-skip` lines, and preflight runs the `script-check` lines only. The `changes` job computes the list with
+  `changes scripts <base>` and exports it as the output `scripts_steps`; the first step of the job (`select`)
+  reads it and logs it, and each other step has an `if: contains(steps.select.outputs.run, ',<key>,')`. The key is the
+  script, or `go tool <name> <command>`, with no arguments. Thus the steps that run one script with different
+  arguments have one key, and CI runs all of them when one of their lines is selected. Example: the step
+  `hack/apt-retries-test.sh --self-test` has a line of its own, but it has the key of the guard line
+  `hack/apt-retries-test.sh`, so CI runs it on every pull request (preflight runs it only when its inputs change). A skipped step shows as skipped in the job log, and the required check `scripts` still reports
+  success. The job runs every step in these cases: the merge queue and a push to main (no base); a change to the CI
+  plumbing (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule);
+  a change to any file under `.github/`; a failed `changes` job (an empty list: the `select` step asks
+  `go run ./hack/cmd/changes scripts` for every step); and a change list that is empty. A pull request that changes
+  `.github/**` may merge with `--admin` and then skips the merge queue (ADR 0105 decision 6), so it runs every step
+  itself. Other pull requests have a safety net: a script that reads a file that is not among its inputs does not run
+  on a pull request that changes the file, but the merge queue runs every step, so a miss fails in the queue and
+  never on main. The tripwire of `repo_test.go` finds the paths a script names (also behind a variable:
+  `"$repo/hack/x.tsv"` finds `hack/x.tsv`), the libraries it sources (transitively), the paths those libraries name,
+  the data files of the hack scripts it only runs (one level; not their `*.md` files or `hack/**/*.sh` scripts), and
+  the packages of every `go tool` it runs; a path built from several variables is invisible to it, so add such an input by hand.
+  To add a step: add its `run:` with the `if:`, and its line with `inputs=`; `hack/internal/pathrules/repo_test.go` fails for a step with no `if:` or a key with no line.
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
-  sets through `changes ci` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
+  sets through `changes ci` and `changes e2e`, and fixture diffs through `changes scripts`), `hack/ci-changes-test.sh` (table and the inputs derived from
   the Makefile and generator configs, through `changes ci`),
   `hack/changes-e2e-test.sh` (fixtures, the `ko build` line of `run.sh`, the decide step of `e2e-kind.yml`),
   `hack/changes-skip-heavy-test.sh` and `hack/changes-e2e-decide-test.sh`, and the Go tests of
@@ -1055,7 +1078,9 @@ reports on every pull request, push and merge group build); it also runs in `go 
 | `ubuntu-snapshot.yml` | schedule, dispatch (write access) | `permissions: {}` at top level; `resolve` has `contents: read` and no write token; `propose` has `contents: write, pull-requests: write` and pushes only `bot/ubuntu-snapshot` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `harness-base.yml` | push to `main` (paths `harnesses/base/**`, `hack/harness-apt-base.sh`), dispatch (write access) | `permissions: {}` at top level; `prepare` has `contents: read`; `publish` has `contents: read`, `packages: write` (the images) and `id-token: write` (the keyless cosign signature); `pin` has `contents: write` and `pull-requests: write` and pushes only `bot/harness-base-pin` (guarded) | ok: not reachable from a fork; no secret besides `GITHUB_TOKEN`; needs the "create and approve pull requests" repository setting |
 | `scorecard.yml`, `govulncheck.yml`, `web-isolated.yml`, `review-prices.yml` | schedule, push, dispatch | `govulncheck.yml` and `web-isolated.yml` are `contents: read`; `review-prices.yml` has `issues: write`; `scorecard.yml` is `read-all` plus `security-events: write, id-token: write` | ok |
+| `docs-drift.yml` | schedule (weekly), dispatch with an optional `tag` (write access) | top level `contents: read`; the one job adds `issues: write`; no secret besides `GITHUB_TOKEN`; checks out koinon-docs `main` and Koinon (tag and `main`) with `persist-credentials: false`; the dispatch `tag` goes through `env:` and is matched against `^v[0-9]...` | ok: not reachable from a fork; changes and pushes no file |
 
+| `sink-catalog-watch.yml` | none (`schedule` and `workflow_dispatch` only) | `GITHUB_TOKEN` only; `permissions: {}` at top level; the `record` job has `{}` and runs the upstream MCP packages of the sink catalog, each in a container as an unprivileged user with no capabilities; the `issue` job has `contents: read, issues: write` and runs no upstream code | ok: the report is an artifact that `issue` reads as data with `sinkcatalog issues` (size and line caps, strict format, catalog names only); no `${{ }}` in a `run:` script; `hack/cmd/sinkcatalog/workflow_test.go` holds these rules |
 Checks behind the table:
 
 - No workflow uses `pull_request_target` (#463). GitHub blocks it by default for public repositories (brownouts from 2026-11-09, permanent 2026-12-02); it runs with the base branch's secrets and a write token next to pull request content. `hack/runner-lint.sh` fails any workflow that names it, and bringing it back needs an ADR that amends ADR 0082 plus an admin Actions event policy.
@@ -1078,7 +1103,7 @@ external contributors". The maintainer set it on 2026-12-07
 `hack/ci-required.txt` is the list the `main` ruleset mirrors. `harnesses` is required but runs only in the merge
 queue and on pushes to main (#572, #128): on a pull request its job-level `if:` skips it, which reports success,
 so the name exists on every build. `harness-publish` is advisory and push-only. `harness-repro` (`harness-repro.yml`, #176) is advisory too: it runs on
-a push to main, nightly and on dispatch, so it is not a `ci.yml` job and has no line in the list. `hack/ci-required-test.sh` (CI job
+a push to main, nightly and on dispatch, so it is not a `ci.yml` job and has no line in the list. `docs-drift` (`docs-drift.yml`, #1703) is not required either: it runs weekly and on dispatch, so it has no line in the list. It checks the docs site (koinon-docs `main`) against the newest Koinon tag, prereleases included, with the docs repository's `hack/commands-check.sh` and `hack/pages-check.sh` (`KOINON_SRC` at the tag, `KOINON_MAIN_SRC` at `main`, the Go and Helm versions of `hack/koinon-pins.sh`; its runner copy of `koinon.ref` is set to the tag, and the links in the runner copy of the pages that name the old pin, `koinon/blob|tree/<old>/` and `raw.githubusercontent.com/stateracloud/koinon/<old>/`, are rewritten to the tag, because `pages-check` accepts only `main` or the pinned tag in a link; a path that is gone at the tag still fails). When a check fails it opens one issue (label `area:docs`, title "Docs site drifts from the newest Koinon tag") or comments on the open one, with the tag, the failed checks and the `FAIL:` lines; when the checks pass it does nothing and it never closes the issue. Verify: `gh workflow run docs-drift.yml -f tag=v0.1.0-rc.25`. `hack/ci-required-test.sh` (CI job
 `scripts`) fails when a `ci.yml` job is neither required nor advisory;
 `hack/ci-required-test.sh --ruleset` diffs the list with the live ruleset. A new job goes into the
 list in the same PR, and a required job must report on every pull request and push (a job-level

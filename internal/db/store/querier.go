@@ -554,6 +554,8 @@ type Querier interface {
 	// Authentication: the org is not known before the token is. Looked up by the unique prefix
 	// and then compared by hash in constant time.
 	GetAPITokenByPrefix(ctx context.Context, prefix string) (GetAPITokenByPrefixRow, error)
+	// The server of an org sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+	GetActiveMCPSignInServer(ctx context.Context, arg GetActiveMCPSignInServerParams) (pgtype.UUID, error)
 	GetActiveUser(ctx context.Context, id pgtype.UUID) (User, error)
 	GetAgent(ctx context.Context, arg GetAgentParams) (Agent, error)
 	GetAgentBudget(ctx context.Context, arg GetAgentBudgetParams) (GetAgentBudgetRow, error)
@@ -687,6 +689,8 @@ type Querier interface {
 	// A separate statement after the writes of Report: at READ COMMITTED it sees every revision that
 	// committed before it started, which is after the copy sent its request.
 	GetLatestGatewayStateRevisionNumber(ctx context.Context) (int64, error)
+	// The newest event of a kind of the run: the last run.parked, for the note of a resumed run.
+	GetLatestRunEventOfKind(ctx context.Context, arg GetLatestRunEventOfKindParams) (RunEvent, error)
 	GetLeakGuardFeed(ctx context.Context, arg GetLeakGuardFeedParams) (GetLeakGuardFeedRow, error)
 	GetLeakGuardSession(ctx context.Context, arg GetLeakGuardSessionParams) (LeakGuardSession, error)
 	// The agent's running run, during its end-of-turn summary too: its harness runs until the run ends,
@@ -712,7 +716,6 @@ type Querier interface {
 	// issued by and to.
 	GetMCPSignInForRevocation(ctx context.Context, arg GetMCPSignInForRevocationParams) (GetMCPSignInForRevocationRow, error)
 	GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error)
-	GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error)
 	// Delivery and refresh in the gateway (ADR 0096 A1.5, A1.6; issue #1800). The gateway reads the small state of the
 	// sign-in of a server on each upstream call, and its token envelopes only when the refresh version changed.
 	GetMCPSignInStateForGateway(ctx context.Context, arg GetMCPSignInStateForGatewayParams) (GetMCPSignInStateForGatewayRow, error)
@@ -842,6 +845,8 @@ type Querier interface {
 	// A platform template or a template of the org; any other org's template is not found.
 	GetTemplateForOrg(ctx context.Context, arg GetTemplateForOrgParams) (Template, error)
 	GetTraceDestination(ctx context.Context, arg GetTraceDestinationParams) (TraceDestination, error)
+	// The hold of the trigger, locked until the fire or the Run now that reads it commits.
+	GetTriggerHoldForUpdate(ctx context.Context, arg GetTriggerHoldForUpdateParams) (GetTriggerHoldForUpdateRow, error)
 	GetUserByIdentity(ctx context.Context, arg GetUserByIdentityParams) (User, error)
 	GetUserDisplayName(ctx context.Context, id pgtype.UUID) (string, error)
 	// The session if it is still valid at @now, without touching it: the install binding check runs
@@ -866,6 +871,10 @@ type Querier interface {
 	// Extends the owner's lease. No row: the caller is no longer the owner and
 	// must stop (ADR 0030).
 	HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run, error)
+	// SPDX-License-Identifier: Apache-2.0
+	// The holds of triggers whose runs parked on an MCP sign-in (ADR 0096 A3.2, A3.3; issue #1802).
+	// A run that the trigger started parked on the sign-in of the server: the trigger is held, once.
+	HoldTrigger(ctx context.Context, arg HoldTriggerParams) (int64, error)
 	// Gives a new agent its template's limit as its own editable limit.
 	InsertAgentBudgetDefault(ctx context.Context, arg InsertAgentBudgetDefaultParams) error
 	// SPDX-License-Identifier: Apache-2.0
@@ -906,6 +915,12 @@ type Querier interface {
 	// running), so a fenced replica cannot add a turn. A turn row the previous owner left open (it died or
 	// lost the run) is ended as interrupted in the same statement, before the new one starts.
 	InsertOwnedRunTurn(ctx context.Context, arg InsertOwnedRunTurnParams) (RunTurn, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// The mint rows of the agent passport (ADR 0073 decision 10, amendment of 2026-12-10, P2.6; issue #1847).
+	//
+	// Every query on an org-owned table takes @org_id (TestQueriesAreOrgScoped).
+	InsertPassportMint(ctx context.Context, arg InsertPassportMintParams) error
 	InsertPlatformPriceEntry(ctx context.Context, arg InsertPlatformPriceEntryParams) error
 	// created_at is the writer's clock (koinon-api's), read once after it holds the platform lock: one
 	// clock, the writer's, never the database clock, so a resolve on the writer's clock finds the version
@@ -1145,6 +1160,8 @@ type Querier interface {
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
+	// The agents of the org that have a held trigger, for the sweep (runpark.ResolveUsableServers).
+	ListHeldAgentsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
 	// The complete checkpoints that ListCompleteHomeCheckpoints hides and that are newer than the one a
 	// restore used (@used_finished_at, @used_id): newest first, each with why it is hidden. A restore
 	// that uses an older checkpoint reports them, so the loss of newer work is never silent (issue #1538).
@@ -1209,7 +1226,13 @@ type Querier interface {
 	// returned with empty lists and not expected to list anything.
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
 	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
+	// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
+	// sign-in comes first.
+	ListMCPSignInIDsOfServer(ctx context.Context, arg ListMCPSignInIDsOfServerParams) ([]pgtype.UUID, error)
 	ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgtype.UUID) ([]McpSignInRevocationWarning, error)
+	// The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
+	// waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.
+	ListMCPSignInWaits(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInWaitsRow, error)
 	// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
 	// the person is no longer a member of the org, or their user is gone (section 4, "Deleting a server or removing a
 	// user revokes at the provider": such a sign-in is flagged, not kept in silence).
@@ -1459,6 +1482,10 @@ type Querier interface {
 	// Run traces (rc.9, ADR 0074): destinations, content levels, sampling, the traced flag of a run and
 	// the turns of a run. Every query on an org-owned table takes @org_id (TestQueriesAreOrgScoped).
 	ListTraceDestinations(ctx context.Context, orgID pgtype.UUID) ([]TraceDestination, error)
+	// The held triggers of the agent, for its trigger list.
+	ListTriggerHoldsOfAgent(ctx context.Context, arg ListTriggerHoldsOfAgentParams) ([]ListTriggerHoldsOfAgentRow, error)
+	// The held triggers of the org with what they skipped, for the "Sign in again" item (A3.2).
+	ListTriggerHoldsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]ListTriggerHoldsOfOrgRow, error)
 	// The servers an agent may use that are down or disabled right now, for the note agentd gives the
 	// agent when a session starts. credential_lost: its credential was lost (#85), so it is not served.
 	ListUnavailableMCPServersOfAgent(ctx context.Context, arg ListUnavailableMCPServersOfAgentParams) ([]ListUnavailableMCPServersOfAgentRow, error)
@@ -1466,6 +1493,16 @@ type Querier interface {
 	ListUndeliveredApprovalRequestsForRun(ctx context.Context, arg ListUndeliveredApprovalRequestsForRunParams) ([]ApprovalRequest, error)
 	// A run's questions whose outcome the agent has not been sent yet (asked, open or resolved).
 	ListUndeliveredQuestionsForRun(ctx context.Context, arg ListUndeliveredQuestionsForRunParams) ([]Question, error)
+	// The servers that the agent may use that ask for a sign-in (sign_in_required, issue #1805) and have no org sign-in
+	// row: a run of the agent parks on the first, as on a sign-in that is not active. A disabled or removed server is
+	// left out, as in ListUnusableSignInsOfAgent. The server rows are locked FOR SHARE; a sign-in row that is stored at
+	// the same time is a new row, so its resume can miss the park: the approvals sweep resumes the run then.
+	ListUnsignedMarkedServersOfAgent(ctx context.Context, arg ListUnsignedMarkedServersOfAgentParams) ([]ListUnsignedMarkedServersOfAgentRow, error)
+	// The org sign-ins of the servers that the agent may use whose status is not `active` (ADR 0096 A3.1): a run of
+	// the agent parks on the first. A server that an admin disabled, or that its Secret removed, is left out: the
+	// gateway does not serve it. The sign-in rows are locked FOR SHARE: a park in the same transaction commits before a
+	// sign-in to the server can store (mcp_sign_in_store updates the row), so the resume after that sign-in sees it.
+	ListUnusableSignInsOfAgent(ctx context.Context, arg ListUnusableSignInsOfAgentParams) ([]ListUnusableSignInsOfAgentRow, error)
 	// Users by ID, deleted ones included, to name who created something.
 	ListUsersByIDs(ctx context.Context, ids []pgtype.UUID) ([]ListUsersByIDsRow, error)
 	// A token being used to create a child holds a share lock on itself until the child is committed,
@@ -1577,6 +1614,11 @@ type Querier interface {
 	// an expired token with no refresh token. A person must sign in again. The lease is cleared; the tokens stay until
 	// a sign-in again replaces them or koinon-api deletes the row.
 	MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignInNeedsSignInParams) (int64, error)
+	// The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+	// A3.1): a person must sign in again, and the runs that need it park. Only the row, the version and the resource
+	// that the refused token came from change: a newer sign-in, a sign-in made again after a delete, or a sign-in for
+	// another URL stays `active`.
+	MarkMCPSignInRefused(ctx context.Context, arg MarkMCPSignInRefusedParams) (int64, error)
 	// Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
 	// to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
 	// every case.
@@ -1648,6 +1690,10 @@ type Querier interface {
 	// running -> parked. The owner releases the run; a later claim resumes it
 	// after ResolveRunPark.
 	ParkRun(ctx context.Context, arg ParkRunParams) (Run, error)
+	// starting | running -> parked, on the MCP sign-in of a server that cannot be used (ADR 0096 A3.1): the check
+	// before the sandbox parks a starting run, the end of a turn a running one. The owner releases the run; a sign-in
+	// to the server resolves the park (ResolveRunsParkedOnMCPServer).
+	ParkRunOnSignIn(ctx context.Context, arg ParkRunOnSignInParams) (Run, error)
 	// The ledger of every org in [@from_at, @to_at) by UTC day, org and model. Platform admins only.
 	// It reads each org through the (org_id, occurred_at) index.
 	PlatformUsageByDay(ctx context.Context, arg PlatformUsageByDayParams) ([]PlatformUsageByDayRow, error)
@@ -1757,6 +1803,18 @@ type Querier interface {
 	// the org's healthy ones.
 	ReleaseSandboxCreation(ctx context.Context, arg ReleaseSandboxCreationParams) error
 	ReleaseSandboxRestore(ctx context.Context, arg ReleaseSandboxRestoreParams) error
+	ReleaseTriggerHold(ctx context.Context, arg ReleaseTriggerHoldParams) (TriggerSignInHold, error)
+	// Run now on a held trigger (A3.6): the hold ends when the sweep would end it (ReleaseTriggerHoldsUsable). No row: the
+	// hold stays, and Run now is refused.
+	ReleaseTriggerHoldIfUsable(ctx context.Context, arg ReleaseTriggerHoldIfUsableParams) (TriggerSignInHold, error)
+	// The triggers of the agent that left its active version (A3.3): every hold of the agent whose trigger is not in
+	// @kept (triggers.UUID of the triggers of the version in effect).
+	ReleaseTriggerHoldsOfAgentExcept(ctx context.Context, arg ReleaseTriggerHoldsOfAgentExceptParams) ([]TriggerSignInHold, error)
+	// A sign-in to the server, or its delete, releases every hold that waits for it (A3.3).
+	ReleaseTriggerHoldsOfServer(ctx context.Context, arg ReleaseTriggerHoldsOfServerParams) ([]TriggerSignInHold, error)
+	// The sweep of the holds (A3.3): a hold whose server has an `active` org sign-in again, is disabled or removed, or
+	// that the agent may not use any more.
+	ReleaseTriggerHoldsUsable(ctx context.Context, orgID pgtype.UUID) ([]TriggerSignInHold, error)
 	// Replaces the client ID, the client authentication and the sealed secret of a client that an admin entered
 	// (#1827). A NULL client_secret makes a public client. The issuer does not change.
 	ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdminMCPOAuthClientParams) (ReplaceAdminMCPOAuthClientRow, error)
@@ -1823,6 +1881,15 @@ type Querier interface {
 	// Makes a parked run claimable again (approval decided, input given). It
 	// stays parked until an owner claims it: parked -> starting.
 	ResolveRunPark(ctx context.Context, arg ResolveRunParkParams) (Run, error)
+	// Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
+	// gone (ADR 0096 A3.3). They stay parked until an owner claims them. A park past its expiry is not resumed: the
+	// approvals sweep cancels it.
+	ResolveRunsParkedOnMCPServer(ctx context.Context, arg ResolveRunsParkedOnMCPServerParams) ([]ResolveRunsParkedOnMCPServerRow, error)
+	// The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
+	// `active` again, whose server an admin disabled, its Secret removed or a delete took, or that the agent may not use
+	// any more. It resumes a run whose resume a stored sign-in did not write (koinon-api stopped before the audit event).
+	// A park past its expiry is not resumed: the sweep cancels it.
+	ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error)
 	// A crash may revert the sandbox to a snapshot that lacks the restored home. This points the next run
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
@@ -2049,6 +2116,8 @@ type Querier interface {
 	// Reads the ceiling and keeps it from being lowered until the transaction ends, without blocking
 	// other readers of it (org settings writes).
 	ShareLockPlatformTraceSettings(ctx context.Context) (PlatformTraceSetting, error)
+	// A due time of a held trigger: counted, no task (A3.2).
+	SkipHeldTrigger(ctx context.Context, arg SkipHeldTriggerParams) error
 	// Spend of agents per model since @since, with estimated usage kept apart. System checks are
 	// reported by SpendSystemSince.
 	SpendReport(ctx context.Context, arg SpendReportParams) ([]SpendReportRow, error)

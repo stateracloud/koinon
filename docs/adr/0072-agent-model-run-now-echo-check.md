@@ -54,7 +54,7 @@ namespaces come back altered), with nothing in Koinon able to say so.
    _(Changed by 0096: "Run now" on a trigger that is held for a missing or dead MCP sign-in checks the sign-in
    first. While it is still dead, "Run now" is refused with `FailedPrecondition`, reason `authorization_required`,
    and creates no task; when it is `active`, the hold is released and the trigger fires. See the ADR 0096
-   amendment of 2026-12-09, A3.6.)_
+   amendment of 2026-12-09, A3.6, and the amendment of 2026-12-14 for #1802, item 3.)_
 6. **Marked as manual:** the `task.created` and `message` events carry `fire: manual` and `firedBy`
    (scheduled fires carry `fire: scheduled`), the title reads "Run now: ...", and the dedupe source
    is `trigger_manual`, so a manual fire never counts as the scheduled fire of the same second.

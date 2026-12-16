@@ -29,6 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -379,6 +380,20 @@ func (f *Flows) audit(ctx context.Context, take func(q *store.Queries) ([]store.
 			}
 			ev.After = m
 			b.Org(ev)
+			if r.TargetKind != "mcp_sign_in" {
+				continue
+			}
+			// A stored sign-in resumes the runs that wait for its server, in the transaction of its audit event
+			// (ADR 0096 A3.3). A sign-in that is not active any more resumes nothing.
+			server, err := q.GetActiveMCPSignInServer(ctx, store.GetActiveMCPSignInServerParams{OrgID: r.OrgID, ID: r.TargetID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if _, err := runpark.ResolveServer(ctx, q, b, r.OrgID, server, "sign_in"); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -538,6 +553,75 @@ type SignIn struct {
 	// SignerLeft says the person who signed in is no longer a member of the org (section 4): the sign-in is
 	// flagged, and an admin decides whether to revoke it.
 	SignerLeft bool
+}
+
+// SignInWait is a server that parked runs wait for a sign-in to (ADR 0096 A3.1).
+type SignInWait struct {
+	ServerID string
+	// Runs is the number of parked runs that wait; it does not count the held triggers (Held).
+	Runs int32
+	// Since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger.
+	Since time.Time
+	// Held are the triggers that are held until the sign-in (ADR 0096 A3.2).
+	Held []HeldTrigger
+}
+
+// HeldTrigger is a trigger that is held until a sign-in, with the due times that it skipped.
+type HeldTrigger struct {
+	AgentID, AgentName, TriggerID string
+	Skipped                       int32
+}
+
+// Waits returns the servers that parked runs or held triggers of the org wait for a sign-in to, the longest wait
+// first. A hold whose trigger is no longer in the agent's active version is left out; the sweep releases it.
+func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error) {
+	q := store.New(f.cfg.DB)
+	rows, err := q.ListMCPSignInWaits(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SignInWait, 0, len(rows))
+	at := map[string]int{}
+	for _, r := range rows {
+		at[r.McpServerID.String()] = len(out)
+		out = append(out, SignInWait{ServerID: r.McpServerID.String(), Runs: r.Runs, Since: r.Since.Time})
+	}
+	holds, err := q.ListTriggerHoldsOfOrg(ctx, org)
+	if err != nil {
+		return nil, err
+	}
+	names := map[pgtype.UUID]map[pgtype.UUID]string{}
+	for _, h := range holds {
+		ids, ok := names[h.AgentID]
+		if !ok {
+			ids, err = runpark.TriggerIDs(ctx, q, org, h.AgentID)
+			if errors.Is(err, runpark.ErrUnknownTriggers) {
+				ids = map[pgtype.UUID]string{} // a version that does not parse names no trigger
+			} else if err != nil {
+				return nil, err
+			}
+			names[h.AgentID] = ids
+		}
+		trigger, ok := ids[h.TriggerID]
+		if !ok {
+			continue
+		}
+		server := h.McpServerID.String()
+		i, ok := at[server]
+		if !ok {
+			i = len(out)
+			at[server] = i
+			out = append(out, SignInWait{ServerID: server, Since: h.HeldAt.Time})
+		}
+		if h.HeldAt.Time.Before(out[i].Since) {
+			out[i].Since = h.HeldAt.Time
+		}
+		out[i].Held = append(out[i].Held, HeldTrigger{
+			AgentID: h.AgentID.String(), AgentName: h.AgentName, TriggerID: trigger, Skipped: h.Skipped,
+		})
+	}
+	slices.SortStableFunc(out, func(a, b SignInWait) int { return a.Since.Compare(b.Since) })
+	return out, nil
 }
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
