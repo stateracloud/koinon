@@ -620,7 +620,7 @@ SELECT org_id, id, name, url, transport, credential_header, credential_prefix, s
        consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input,
        exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by,
        admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify,
-       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 FROM mcp_servers
 WHERE org_id = $1 AND name = $2 AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL
 `
@@ -667,6 +667,7 @@ type GetServedMCPServerForGuardRow struct {
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
 	SignInRequired          bool
+	Passport                bool
 }
 
 // GetServedMCPServerByName without the sealed credential column. The leak guard runs as the gateway's
@@ -712,6 +713,7 @@ func (q *Queries) GetServedMCPServerForGuard(ctx context.Context, arg GetServedM
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
