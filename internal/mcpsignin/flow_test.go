@@ -50,6 +50,7 @@ import (
 	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
+	"github.com/stateracloud/koinon/internal/testing/fakeoauth"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
@@ -1370,6 +1371,69 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 	})
 
 	// An OAuth client's issuer and client ID belong to one org (ADR 0096, amendment of 2026-12-14 for #1806).
+	// The delete of a server revokes its sign-in at the authorization server of the kind e2e (the fake of
+	// internal/testing/fakeoauth, which counts every request to its revocation endpoint), through the gateway.
+	It("revokes the tokens of a sign-in at the fake authorization server of the e2e when its server is deleted", func(ctx SpecContext) {
+		fake := fakeoauth.New("")
+		fmux := http.NewServeMux()
+		fake.Mount(fmux, "/oauth-mcp")
+		fsrv := httptest.NewTLSServer(fmux)
+		DeferCleanup(fsrv.Close)
+		issuer := fsrv.URL + fakeoauth.IssuerPath
+		roots := x509.NewCertPool()
+		roots.AddCert(fsrv.Certificate())
+		ftls := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		fpolicy := catalog.URLPolicy{AllowedHosts: []string{strings.TrimPrefix(fsrv.URL, "https://")}}
+
+		var fserver, signIn pgtype.UUID
+		Expect(owner.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'oauth-files', $2) RETURNING id`,
+			org, fsrv.URL+"/oauth-mcp").Scan(&fserver)).To(Succeed())
+		_, err := owner.Exec(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+			VALUES ($1, $2, 'dcr', 'koinon-e2e-client', 'none')`, org, issuer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(owner.QueryRow(ctx, `SELECT uuidv7()`).Scan(&signIn)).To(Succeed())
+		seal := func(b secretstore.Binding, v string) []byte {
+			env, err := secretstore.SealV2(gk.Public(), b, []byte(v))
+			Expect(err).NotTo(HaveOccurred())
+			raw, err := json.Marshal(env)
+			Expect(err).NotTo(HaveOccurred())
+			return raw
+		}
+		_, err = owner.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token,
+			refresh_token, status, client_id) VALUES ($1, $2, 'org', $1, $3, $4, $5, $6, $7, 'active', 'koinon-e2e-client')`,
+			org, signIn, fserver, issuer, fsrv.URL+"/oauth-mcp",
+			seal(mcpsignin.AccessTokenBinding(org.String(), signIn.String()), "koinon_test_not-a-real-access"),
+			seal(mcpsignin.RefreshTokenBinding(org.String(), signIn.String()), "koinon_test_not-a-real-refresh"))
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg := gwCfg
+		cfg.Policy, cfg.TLS = fpolicy, ftls
+		backend, err := mcpsignin.NewGateway(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		dir := GinkgoT().TempDir()
+		const key = "koinon_test_not-a-real-signin-key-00000001"
+		keyFile, hashFile := filepath.Join(dir, "token"), filepath.Join(dir, "token.sha256")
+		Expect(os.WriteFile(keyFile, []byte(key), 0o600)).To(Succeed())
+		Expect(os.WriteFile(hashFile, []byte(gateway.HashKey(key)), 0o600)).To(Succeed())
+		h, err := signinroute.NewHandler(signinroute.HandlerConfig{
+			KeyHash: func() (string, error) { return signinroute.ReadKeyHash(hashFile) }, Backend: backend,
+			Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		listener := httptest.NewServer(h)
+		DeferCleanup(listener.Close)
+		client, err := signinroute.NewClient(signinroute.ClientConfig{URL: listener.URL, KeyFile: keyFile})
+		Expect(err).NotTo(HaveOccurred())
+		fc := flowCfg
+		fc.Policy, fc.TLS, fc.Gateway = fpolicy, ftls, client
+		r, ok, err := mcpsignin.NewFlows(fc).RevokeServer(ctx, org, audit.User(admin), fserver.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(r.Result).To(Equal(signinroute.RevokeConfirmed), "the gateway log:\n%s", gwLogs.String())
+		st := fakeControl(ctx, fsrv)
+		Expect(st.Revocations).To(Equal(2), "the refresh token and the access token")
+	})
+
 	It("stores no DCR client whose issuer and client ID belong to another org, and ends the sign-in", func(ctx SpecContext) {
 		as.set("client_id_metadata_document_supported", nil)
 		as.set("registration_endpoint", as.issuer+"/register")
@@ -1637,4 +1701,18 @@ type failingGateway struct {
 
 func (failingGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
 	return signinroute.RevokeResponse{}, errors.New("koinon_test: the gateway cannot be reached")
+}
+
+// fakeControl reads the counters of a fake authorization server of internal/testing/fakeoauth.
+func fakeControl(ctx context.Context, srv *httptest.Server) fakeoauth.Stats {
+	GinkgoHelper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+fakeoauth.ControlPath, strings.NewReader(`{}`))
+	Expect(err).NotTo(HaveOccurred())
+	req.Header.Set("Content-Type", "application/json")
+	res, err := srv.Client().Do(req)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = res.Body.Close() }()
+	var st fakeoauth.Stats
+	Expect(json.NewDecoder(res.Body).Decode(&st)).To(Succeed())
+	return st
 }
