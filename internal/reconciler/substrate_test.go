@@ -379,7 +379,7 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		pass(ctx)
 		Expect(stateActors(ctx, agent.ID)).To(Equal([]gateway.EgressActor{{
 			Atespace: ws, Name: second.ActorName.String, UID: second.ActorUid.String,
-			Org: slug, Agent: execution.UUIDString(agent.ID.Bytes),
+			Org: slug, Agent: execution.UUIDString(agent.ID.Bytes), OrgID: execution.UUIDString(org.Bytes),
 		}}), "only the current actor")
 	})
 
