@@ -631,7 +631,7 @@ Actions minutes are a limited, shared resource; the `changes` job decides with t
 old issue 594: every job pays a fixed start-up cost) and the other workflows (`gitleaks`, `claim`,
 `e2e result`) always run; `lint-shell` and `scripts` run when the path rules say a change can affect them, and
 are skipped on a draft and on a push to main whose heavy jobs are skipped (#572); the heavy jobs follow the
-same draft rule. A skipped heavy job reports
+same draft rule. When `scripts` runs on a pull request, it runs only the steps that the changed files feed (see Path rules). A skipped heavy job reports
 success, so every required check still reports.
 
 ### Path rules
@@ -652,7 +652,7 @@ that file and nowhere else.
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
   (`.sh` files, `.github/`, the tool pins); a docs-only or web-only pull request runs neither (#572).
 - **A docs-only change is fast.** The doc lints (adr-lint, doc-meta-lint, agentsmd-lint, old-issue-refs-lint)
-  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 20 minutes) skips
+  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 9 minutes on a merge group; a pull request runs only the steps its files feed) skips
   `docs/` and Markdown. Only the files that a script test reads bring it back: `docs/dev/ci.md`, the ADR template
   `docs/adr/0000-template.md`, `docs/metadata/areas.txt` and `docs/metadata/tags.txt`, the `AGENTS.md` and `CLAUDE.md`
   files, `CONTRIBUTING.md`, `docs/agents/agents-md.md` and `hack/README.md`. A normal ADR or research change runs no `scripts` job.
@@ -695,15 +695,38 @@ that file and nowhere else.
   `inputs=guard` (a check of the whole tree or of the commit range: it always runs). The gate runs a
   line only when a changed file is one of its inputs, four at a time. The specs of `hack/internal/pathrules/repo_test.go` fail on a
   line without `inputs=`, on an input that does not exist, and on a repository path the script names
-  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from a
-  variable is invisible to it, so add such an input by hand). CI runs every step of the jobs whatever
-  changed. A
-  step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line;
-  the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
-  is in neither list (a ported check is keyed on its tool and command, not on `go`).
+  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from
+  several variables is invisible to it, so add such an input by hand). A
+  step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line,
+  and it has `inputs=` too; the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
+  is in neither list (a ported check is keyed on its tool and command, not on `go`). For a `go tool` line the specs also
+  fail on a package of this module that the tool builds (`go list -deps`) and that is not among the inputs, and for the
+  Dockerfile lint on a tracked Dockerfile whose directory is not among its inputs.
+- **The `scripts` job runs the steps a pull request needs (#1701).** On a pull request the job runs a step when a changed
+  file is one of the inputs of its `script-check` or `script-skip` line, or the line is `inputs=guard`. This is the
+  same predicate as in `gates preflight` (`pathrules.ScriptCheck.Selected`), but CI applies it to the `script-check`
+  and the `script-skip` lines, and preflight runs the `script-check` lines only. The `changes` job computes the list with
+  `changes scripts <base>` and exports it as the output `scripts_steps`; the first step of the job (`select`)
+  reads it and logs it, and each other step has an `if: contains(steps.select.outputs.run, ',<key>,')`. The key is the
+  script, or `go tool <name> <command>`, with no arguments. Thus the steps that run one script with different
+  arguments have one key, and CI runs all of them when one of their lines is selected. Example: the step
+  `hack/apt-retries-test.sh --self-test` has a line of its own, but it has the key of the guard line
+  `hack/apt-retries-test.sh`, so CI runs it on every pull request (preflight runs it only when its inputs change). A skipped step shows as skipped in the job log, and the required check `scripts` still reports
+  success. The job runs every step in these cases: the merge queue and a push to main (no base); a change to the CI
+  plumbing (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule);
+  a change to any file under `.github/`; a failed `changes` job (an empty list: the `select` step asks
+  `go run ./hack/cmd/changes scripts` for every step); and a change list that is empty. A pull request that changes
+  `.github/**` may merge with `--admin` and then skips the merge queue (ADR 0105 decision 6), so it runs every step
+  itself. Other pull requests have a safety net: a script that reads a file that is not among its inputs does not run
+  on a pull request that changes the file, but the merge queue runs every step, so a miss fails in the queue and
+  never on main. The tripwire of `repo_test.go` finds the paths a script names (also behind a variable:
+  `"$repo/hack/x.tsv"` finds `hack/x.tsv`), the libraries it sources (transitively), the paths those libraries name,
+  the data files of the hack scripts it only runs (one level; not their `*.md` files or `hack/**/*.sh` scripts), and
+  the packages of every `go tool` it runs; a path built from several variables is invisible to it, so add such an input by hand.
+  To add a step: add its `run:` with the `if:`, and its line with `inputs=`; `hack/internal/pathrules/repo_test.go` fails for a step with no `if:` or a key with no line.
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
-  sets through `changes ci` and `changes e2e`), `hack/ci-changes-test.sh` (table and the inputs derived from
+  sets through `changes ci` and `changes e2e`, and fixture diffs through `changes scripts`), `hack/ci-changes-test.sh` (table and the inputs derived from
   the Makefile and generator configs, through `changes ci`),
   `hack/changes-e2e-test.sh` (fixtures, the `ko build` line of `run.sh`, the decide step of `e2e-kind.yml`),
   `hack/changes-skip-heavy-test.sh` and `hack/changes-e2e-decide-test.sh`, and the Go tests of

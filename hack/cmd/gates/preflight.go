@@ -1251,15 +1251,9 @@ func (p *preflight) gateScripts(ctx context.Context, log io.Writer) int {
 		n++
 		c := strings.ReplaceAll(strings.ReplaceAll(sc.Command, "@BASE@", mb), "@HEAD@", "HEAD")
 		// Selected when a changed file is one of the line's inputs; a guard line (and, failing closed, a
-		// line with no annotation, which hack/internal/pathrules/repo_test.go rejects) always runs.
-		hit := sc.Inputs == "guard" || sc.Inputs == "-" || sc.Inputs == ""
-		for _, f := range p.files {
-			if hit {
-				break
-			}
-			hit = pathrules.InputsHit(sc.Inputs, f)
-		}
-		if !hit {
+		// line with no annotation, which hack/internal/pathrules/repo_test.go rejects) always runs. CI selects
+		// its script steps with the same method (`changes scripts`).
+		if !sc.Selected(p.files) {
 			skipped++
 			continue
 		}

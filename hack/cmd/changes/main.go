@@ -5,13 +5,15 @@
 //
 //	changes [--root DIR] ci [base | --stdin | --harnesses-dirs | --chartsmoke-dirs]
 //	changes [--root DIR] e2e [--forced-only] [--stdin] [base]
+//	changes [--root DIR] scripts [base | --stdin]
 //	changes [--root DIR] skip-heavy decide|apply
 //	changes [--root DIR] e2e-decide
 //
 // ci: which CI jobs a change turns on (ci.yml `changes`, hack/pr-merge.sh --admin, hack/release-gate.sh).
 // e2e: does the change need the kind e2e (`gates preflight`, hack/pr-merge.sh, hack/e2e-bisect.sh).
-// skip-heavy: does a ci run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml
-// run need the e2e (its `decide` job). Each function's comment holds its rule.
+// scripts: which script steps of the `scripts` job a change selects (ci.yml `changes`). skip-heavy: does a ci
+// run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml run need the e2e (its
+// `decide` job). Each function's comment holds its rule.
 //
 // The bash form of `ci` is gone (#1690, docs/dev/ci.md "Old script names"); `gates lane` runs `ci`. hack/ci-changes-test.sh
 // tests it over the real rules; hack/cmd/changes/repo_test.go over the example change sets.
@@ -130,7 +132,7 @@ func run(args []string, a *app) int {
 		a.root = "."
 	}
 	if len(args) == 0 {
-		a.eprintln("usage: changes [--root DIR] ci|e2e|skip-heavy|e2e-decide [args]")
+		a.eprintln("usage: changes [--root DIR] ci|e2e|scripts|skip-heavy|e2e-decide [args]")
 		return 2
 	}
 	switch args[0] {
@@ -138,6 +140,8 @@ func run(args []string, a *app) int {
 		return a.ci(args[1:])
 	case "e2e":
 		return a.e2e(args[1:])
+	case "scripts":
+		return a.scripts(args[1:])
 	case "skip-heavy":
 		return a.skipHeavy(args[1:])
 	case "e2e-decide":

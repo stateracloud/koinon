@@ -3,7 +3,10 @@
 package pathrules
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -11,6 +14,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/testing/gitenv"
 )
 
 // The checks of the old hack/paths-test.sh sections 2, 3, 3b and 3c and its `vuln` and `fuzz` rule cases
@@ -78,22 +83,12 @@ var _ = Describe("the rules file of this repository", func() {
 
 	// Section 3.
 	Describe("the script steps of ci.yml", func() {
-		// key is the key of a command: `go tool <name> <command>` for a ported check (ADR 0118), whose first word `go`
-		// names no check of its own, else its first word (the script).
-		key := func(f []string) string {
-			if len(f) >= 4 && f[0] == "go" && f[1] == "tool" {
-				return strings.Join(f[:4], " ")
-			}
-			return f[0]
-		}
 		listed := func() (checks, skips []string) {
 			for _, c := range r.ScriptChecks() {
-				checks = append(checks, key(strings.Fields(c.Command)))
+				checks = append(checks, StepKey(c.Command))
 			}
-			for _, l := range r.Raw("script-skip", "-") {
-				if f := strings.Fields(l); len(f) > 0 {
-					skips = append(skips, key(f))
-				}
+			for _, c := range r.ScriptSkips() {
+				skips = append(skips, StepKey(c.Command))
 			}
 			return checks, skips
 		}
@@ -145,16 +140,18 @@ var _ = Describe("the rules file of this repository", func() {
 		})
 	})
 
-	// Section 3b.
-	Describe("each script-check line", func() {
-		It("names its inputs (#990): the local gate runs a line only when one of them changed", func() {
-			for _, c := range r.ScriptChecks() {
-				Expect(c.Inputs).NotTo(BeElementOf("-", ""), "script-check line has no inputs= annotation: %s", c.Command)
+	// Section 3b. A script-skip line is selected in CI like a script-check line (#1701), so it names its inputs too.
+	Describe("each script-check and script-skip line", func() {
+		lines := func() []ScriptCheck { return append(r.ScriptChecks(), r.ScriptSkips()...) }
+
+		It("names its inputs (#990, #1701): the local gate (a script-check line) and the scripts job of CI (both) run a step only when one of them changed", func() {
+			for _, c := range lines() {
+				Expect(c.Inputs).NotTo(BeElementOf("-", ""), "script line has no inputs= annotation: %s", c.Command)
 			}
 		})
 
 		It("names inputs that exist, its own script among them, and every repository path its script names", func() {
-			for _, c := range r.ScriptChecks() {
+			for _, c := range lines() {
 				if c.Inputs == "guard" {
 					continue
 				}
@@ -176,6 +173,163 @@ var _ = Describe("the rules file of this repository", func() {
 				for _, ref := range refs {
 					Expect(InputsHit(c.Inputs, ref)).To(BeTrue(), "script-check %s names %s, which is not in its inputs (add it, or mark the line inputs=guard)", sc, ref)
 				}
+			}
+		})
+
+		// Second-hand reads (#1701). The tripwire above sees only the paths a script names itself. A script also reads
+		// what the scripts it runs read: the libraries they source (transitively), the Go tools they run (`go tool
+		// <name>` builds the packages the tool imports), what those libraries name, and the data files that a script it
+		// only runs names (not its docs or sibling scripts). So for a line's script and for every hack/*.sh or
+		// hack/lib/*.sh file it names, the inputs must hold the libraries it sources, their own names, the data files of
+		// the scripts it runs, and the build graph of every `go tool` it runs. (Following every name transitively would
+		// pull in the whole of hack/: the scripts name each other in comments, usage lines and example lists.)
+		It("names what the scripts it runs source, and the packages of the Go tools they run", func() {
+			out, err := exec.Command("go", "list", "-m").Output()
+			Expect(err).NotTo(HaveOccurred())
+			mod := strings.TrimSpace(string(out)) + "/"
+			shScript := regexp.MustCompile(`^hack/(lib/)?[^/]+\.sh$`)
+			goTool := regexp.MustCompile(`\bgo tool ([a-z0-9]+)`)
+			sourceLine := regexp.MustCompile(`(?m)^[ \t]*(?:\.|source)[ \t]+(.+)$`)
+			word := regexp.MustCompile(`[A-Za-z0-9_.@+/-]+`)
+			read := func(file string) string {
+				b, err := os.ReadFile(file)
+				Expect(err).NotTo(HaveOccurred())
+				return string(b)
+			}
+			// sourced: the hack scripts that file sources, as `. "$here/lib/x.sh"` or `source x.sh`: a word of the line
+			// is tried by ResolveRef (whole and by each tail after a slash, from the root and the script's directory).
+			sourced := func(file string) []string {
+				var out []string
+				for _, m := range sourceLine.FindAllStringSubmatch(read(file), -1) {
+					for _, w := range word.FindAllString(m[1], -1) {
+						hit, ok := ResolveRef(strings.TrimPrefix(w, "./"), path.Dir(file), func(p string) bool {
+							st, err := os.Stat(p)
+							return err == nil && st.Mode().IsRegular() && shScript.MatchString(p)
+						})
+						if ok {
+							out = append(out, hit)
+						}
+					}
+				}
+				return out
+			}
+			graph := map[string][]string{} // tool -> the directories of this module it builds
+			toolDirs := func(tool string) []string {
+				if d, ok := graph[tool]; ok {
+					return d
+				}
+				graph[tool] = nil
+				if _, err := os.Stat("hack/cmd/" + tool); err != nil { // not a tool of this repository (`go tool cover`)
+					return nil
+				}
+				out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./hack/cmd/"+tool).Output()
+				Expect(err).NotTo(HaveOccurred(), "go list for go tool %s", tool)
+				for _, pkg := range strings.Fields(string(out)) {
+					if dir, ok := strings.CutPrefix(pkg, mod); ok {
+						graph[tool] = append(graph[tool], dir)
+					}
+				}
+				return graph[tool]
+			}
+			var problems []string
+			n := 0
+			for _, c := range lines() {
+				f := strings.Fields(c.Command)
+				if c.Inputs == "guard" || len(f) == 0 {
+					continue
+				}
+				need := func(p, why string) {
+					if !InputsHit(c.Inputs, p) {
+						problems = append(problems, fmt.Sprintf("%s: add %s (%s)", StepKey(c.Command), p, why))
+					}
+				}
+				needDir := func(d, why string) { // a package directory: the input is the directory
+					if !InputsHit(c.Inputs, d+"/x.go") {
+						problems = append(problems, fmt.Sprintf("%s: add %s/ (%s)", StepKey(c.Command), d, why))
+					}
+				}
+				tools := map[string]string{} // tool -> the file that runs it
+				var files []string           // the scripts to look at: the line's own, and those it names
+				if f[0] == "go" && len(f) >= 3 && f[1] == "tool" {
+					tools[f[2]] = c.Command
+				} else {
+					files = append(files, f[0])
+					refs, err := ScriptRefs(f[0])
+					Expect(err).NotTo(HaveOccurred())
+					for _, ref := range refs {
+						if shScript.MatchString(ref) {
+							files = append(files, ref)
+							// A script that is only run (not sourced) reads its own files: one level, not transitive. The
+							// docs and the sibling scripts it names in comments and usage lines are noise; the data files
+							// (tables, Dockerfiles, charts, tool sources) are real reads.
+							named, err := ScriptRefs(ref)
+							Expect(err).NotTo(HaveOccurred())
+							for _, n := range named {
+								if strings.HasSuffix(n, ".md") || (strings.HasPrefix(n, "hack/") && strings.HasSuffix(n, ".sh")) {
+									continue
+								}
+								need(n, "named by "+ref+", run by "+f[0])
+							}
+						}
+					}
+				}
+				seen := map[string]bool{}
+				for len(files) > 0 {
+					file := files[0]
+					files = files[1:]
+					if seen[file] {
+						continue
+					}
+					seen[file] = true
+					for _, m := range goTool.FindAllStringSubmatch(read(file), -1) {
+						if _, ok := tools[m[1]]; !ok {
+							tools[m[1]] = file
+						}
+					}
+					for _, lib := range sourced(file) {
+						need(lib, "sourced by "+file)
+						refs, err := ScriptRefs(lib) // what the library names: the files it reads
+						Expect(err).NotTo(HaveOccurred())
+						for _, ref := range refs {
+							if !shScript.MatchString(ref) { // a library names scripts in its comments and usage lines
+								need(ref, "named by "+lib+", sourced by "+file)
+							}
+						}
+						files = append(files, lib) // its own sources and go tools; its names are not followed
+					}
+				}
+				for tool, by := range tools {
+					dirs := toolDirs(tool)
+					if len(dirs) == 0 {
+						continue
+					}
+					n++
+					needDir("hack/cmd/"+tool, "go tool "+tool+", run by "+by)
+					for _, d := range dirs {
+						needDir(d, "built by go tool "+tool+", run by "+by)
+					}
+				}
+			}
+			Expect(n).To(BeNumerically(">", 0), "no go tool checked: the parser is stale")
+			sort.Strings(problems)
+			Expect(problems).To(BeEmpty(), "inputs missing from hack/paths.rules:\n%s", strings.Join(problems, "\n"))
+		})
+
+		It("names every Dockerfile that the Dockerfile lint reads, so a new one in a new directory fails here and not in the merge queue", func(ctx SpecContext) {
+			var in string
+			for _, c := range lines() {
+				if StepKey(c.Command) == "go tool cirules dockerfile-lint" {
+					in = c.Inputs
+				}
+			}
+			Expect(in).NotTo(BeEmpty())
+			// The same pathspec as hack/dockerfile-lint.sh and `cirules dockerfile-lint`.
+			out, err := gitenv.Command(ctx, GinkgoT().TempDir(), ".", "ls-files", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*").Output()
+			Expect(err).NotTo(HaveOccurred())
+			files := strings.Fields(string(out))
+			Expect(files).NotTo(BeEmpty())
+			for _, f := range files {
+				Expect(InputsHit(in, f)).To(BeTrue(), "the Dockerfile lint reads %s, which is not among its inputs (add its directory to the three Dockerfile-lint lines)", f)
 			}
 		})
 
@@ -211,6 +365,78 @@ var _ = Describe("the rules file of this repository", func() {
 			Expect(line).NotTo(BeEmpty())
 			Expect(InputsHit(line, "docs/maintainers/agent-workflow.md")).To(BeTrue(), "inputs=%s", line)
 			Expect(section("  quick-checks:")).To(ContainSubstring("run: hack/agentsmd-lint.sh"))
+		})
+	})
+
+	// #1701: on a pull request the scripts job runs the steps whose inputs a change hits.
+	Describe("the scripts job of ci.yml", func() {
+		var steps []string // one text per step
+		BeforeEach(func() {
+			steps = nil
+			var cur []string
+			for _, l := range strings.Split(section("  scripts:"), "\n") {
+				if strings.HasPrefix(l, "      - ") && len(cur) > 0 {
+					steps = append(steps, strings.Join(cur, "\n"))
+					cur = nil
+				}
+				if strings.HasPrefix(l, "      - ") || len(cur) > 0 {
+					cur = append(cur, l)
+				}
+			}
+			if len(cur) > 0 {
+				steps = append(steps, strings.Join(cur, "\n"))
+			}
+		})
+
+		guard := regexp.MustCompile(`(?m)^ +(?:- )?if: contains\(steps\.select\.outputs\.run, ',(.+),'\)$`)
+		command := regexp.MustCompile(`(?m)^ +(?:- )?run: (go tool [a-z0-9-]+ [a-z0-9-]+|hack/[A-Za-z0-9_./-]+)|^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)`)
+		always := func(step string) bool { // the steps that run whatever is selected
+			return strings.Contains(step, "uses: actions/checkout") || strings.Contains(step, "./.github/actions/setup-go-cache") || strings.Contains(step, "id: select")
+		}
+
+		It("has a guard on every step except the setup and the selection, and the guard names a key of the script lines", func() {
+			keys := map[string]bool{}
+			for _, k := range r.ScriptSteps(nil, ScriptStepOptions{}) {
+				keys[k] = true
+			}
+			Expect(len(steps)).To(BeNumerically(">=", 70), "the parser found too few steps in the scripts job (it is stale)")
+			guarded := 0
+			// A step that runs a script with a line of its own has that line's key. A setup step (the hadolint install)
+			// runs no such script: it has the key of the next step that does, the step it serves.
+			scriptKey := func(st string) string {
+				if c := command.FindStringSubmatch(st); c != nil && keys[StepKey(c[1]+c[2])] {
+					return StepKey(c[1] + c[2])
+				}
+				return ""
+			}
+			for i, st := range steps {
+				if always(st) {
+					continue
+				}
+				m := guard.FindStringSubmatch(st)
+				Expect(m).NotTo(BeNil(), "a step of the scripts job has no `if: contains(steps.select.outputs.run, ',<key>,')`:\n%s", st)
+				Expect(keys).To(HaveKey(m[1]), "the guard names %q, which is no key of a script-check or script-skip line", m[1])
+				want := scriptKey(st)
+				for j := i + 1; want == "" && j < len(steps); j++ {
+					want = scriptKey(steps[j])
+				}
+				Expect(want).NotTo(BeEmpty(), "no step after this one runs a listed script, so it serves none:\n%s", st)
+				Expect(m[1]).To(Equal(want), "the guard names %s, but the step (or the next step that runs a listed script) has the key %s:\n%s", m[1], want, st)
+				guarded++
+			}
+			Expect(guarded).To(BeNumerically(">=", 70))
+		})
+
+		It("selects every script step when the rules change (a change of the selection is tested by all of them) and when .github/ changes (such a pull request may merge with --admin and skip the merge queue)", func() {
+			full := r.ScriptSteps(nil, ScriptStepOptions{})
+			for _, changed := range []string{"hack/paths.rules", "hack/cmd/changes/scripts.go", "hack/internal/pathrules/pathrules.go", ".github/workflows/ci.yml", ".github/workflows/e2e-kind.yml", ".github/CODEOWNERS"} {
+				Expect(r.ScriptSteps([]string{"hack/board.sh", changed}, ScriptStepOptions{})).To(Equal(full), "a change to %s", changed)
+			}
+		})
+
+		It("reads the list of the changes job, and the changes job exports it", func() {
+			Expect(section("  changes:")).To(ContainSubstring("scripts_steps: ${{ steps.scriptsteps.outputs.scripts_steps }}"))
+			Expect(section("  scripts:")).To(ContainSubstring("SELECTED: ${{ needs.changes.outputs.scripts_steps }}"))
 		})
 	})
 
