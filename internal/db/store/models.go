@@ -2834,6 +2834,16 @@ type OrgWorkspace struct {
 	UpdatedAt   pgtype.Timestamptz
 }
 
+type PassportMint struct {
+	Jti       string
+	OrgID     pgtype.UUID
+	AgentID   pgtype.UUID
+	RunID     pgtype.UUID
+	Audience  string
+	IssuedAt  pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
 type PassportPairwiseSecret struct {
 	Singleton bool
 	Version   int32

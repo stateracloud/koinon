@@ -916,6 +916,12 @@ type Querier interface {
 	// running), so a fenced replica cannot add a turn. A turn row the previous owner left open (it died or
 	// lost the run) is ended as interrupted in the same statement, before the new one starts.
 	InsertOwnedRunTurn(ctx context.Context, arg InsertOwnedRunTurnParams) (RunTurn, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// The mint rows of the agent passport (ADR 0073 decision 10, amendment of 2026-12-10, P2.6; issue #1847).
+	//
+	// Every query on an org-owned table takes @org_id (TestQueriesAreOrgScoped).
+	InsertPassportMint(ctx context.Context, arg InsertPassportMintParams) error
 	InsertPlatformPriceEntry(ctx context.Context, arg InsertPlatformPriceEntryParams) error
 	// created_at is the writer's clock (koinon-api's), read once after it holds the platform lock: one
 	// clock, the writer's, never the database clock, so a resolve on the writer's clock finds the version
