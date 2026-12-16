@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/gateway/v1alpha1/passport.proto.
  */
 export const file_koinon_gateway_v1alpha1_passport: GenFile = /*@__PURE__*/
-  fileDesc("CiZrb2lub24vZ2F0ZXdheS92MWFscGhhMS9wYXNzcG9ydC5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEimgEKC01pbnRSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSDgoGb3JnX2lkGAIgASgJEhAKCGFnZW50X2lkGAMgASgJEg4KBnJ1bl9pZBgEIAEoCRIQCghhdWRpZW5jZRgFIAEoCRINCgVzY29wZRgGIAEoCRIZChFhcHByb3ZhbF9zY29wZV9pZBgHIAEoCRIMCgR0b29sGAggASgJIlYKDE1pbnRSZXNwb25zZRIPCgdwYXlsb2FkGAEgASgMEjUKB3JlZnVzYWwYAiABKA4yJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NaW50UmVmdXNhbCroAQoLTWludFJlZnVzYWwSHAoYTUlOVF9SRUZVU0FMX1VOU1BFQ0lGSUVEEAASHwobTUlOVF9SRUZVU0FMX0FHRU5UX0FSQ0hJVkVEEAESHQoZTUlOVF9SRUZVU0FMX0FHRU5UX1BBVVNFRBACEhwKGE1JTlRfUkVGVVNBTF9PVkVSX0JVREdFVBADEhoKFk1JTlRfUkVGVVNBTF9SVU5fRU5ERUQQBBIeChpNSU5UX1JFRlVTQUxfU0NPUEVfUkVWT0tFRBAFEiEKHU1JTlRfUkVGVVNBTF9BVURJRU5DRV9SRUZVU0VEEAYybwoWR2F0ZXdheVBhc3Nwb3J0U2VydmljZRJVCgRNaW50EiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTWludFJlcXVlc3QaJS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NaW50UmVzcG9uc2UiAEJVWlNnaXRodWIuY29tL3N0YXRlcmFjbG91ZC9rb2lub24vaW50ZXJuYWwvZ2VuL2tvaW5vbi9nYXRld2F5L3YxYWxwaGExO2dhdGV3YXl2MWFscGhhMWIGcHJvdG8z");
+  fileDesc("CiZrb2lub24vZ2F0ZXdheS92MWFscGhhMS9wYXNzcG9ydC5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEixAEKC01pbnRSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSDgoGb3JnX2lkGAIgASgJEhAKCGFnZW50X2lkGAMgASgJEg4KBnJ1bl9pZBgEIAEoCRIQCghhdWRpZW5jZRgFIAEoCRINCgVzY29wZRgGIAEoCRIZChFhcHByb3ZhbF9zY29wZV9pZBgHIAEoCRIMCgR0b29sGAggASgJEhMKC2FwcHJvdmFsX2lkGAkgASgJEhMKC2FyZ3Nfc2hhMjU2GAogASgJIlYKDE1pbnRSZXNwb25zZRIPCgdwYXlsb2FkGAEgASgMEjUKB3JlZnVzYWwYAiABKA4yJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NaW50UmVmdXNhbCqLAgoLTWludFJlZnVzYWwSHAoYTUlOVF9SRUZVU0FMX1VOU1BFQ0lGSUVEEAASHwobTUlOVF9SRUZVU0FMX0FHRU5UX0FSQ0hJVkVEEAESHQoZTUlOVF9SRUZVU0FMX0FHRU5UX1BBVVNFRBACEhwKGE1JTlRfUkVGVVNBTF9PVkVSX0JVREdFVBADEhoKFk1JTlRfUkVGVVNBTF9SVU5fRU5ERUQQBBIeChpNSU5UX1JFRlVTQUxfU0NPUEVfUkVWT0tFRBAFEiEKHU1JTlRfUkVGVVNBTF9BVURJRU5DRV9SRUZVU0VEEAYSIQodTUlOVF9SRUZVU0FMX0FQUFJPVkFMX1JFRlVTRUQQBzJvChZHYXRld2F5UGFzc3BvcnRTZXJ2aWNlElUKBE1pbnQSJC5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NaW50UmVxdWVzdBolLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLk1pbnRSZXNwb25zZSIAQlVaU2dpdGh1Yi5jb20vc3RhdGVyYWNsb3VkL2tvaW5vbi9pbnRlcm5hbC9nZW4va29pbm9uL2dhdGV3YXkvdjFhbHBoYTE7Z2F0ZXdheXYxYWxwaGExYgZwcm90bzM");
 
 /**
  * MintRequest names the actor (from the State) and one audience and scope (P2.1).
@@ -75,6 +75,21 @@ export type MintRequest = Message<"koinon.gateway.v1alpha1.MintRequest"> & {
    * @generated from field: string tool = 8;
    */
   tool: string;
+
+  /**
+   * approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.
+   * With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval.
+   *
+   * @generated from field: string approval_id = 9;
+   */
+  approvalId: string;
+
+  /**
+   * args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
+   *
+   * @generated from field: string args_sha256 = 10;
+   */
+  argsSha256: string;
 };
 
 /**
@@ -165,6 +180,14 @@ export enum MintRefusal {
    * @generated from enum value: MINT_REFUSAL_AUDIENCE_REFUSED = 6;
    */
   AUDIENCE_REFUSED = 6,
+
+  /**
+   * MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or
+   * arguments.
+   *
+   * @generated from enum value: MINT_REFUSAL_APPROVAL_REFUSED = 7;
+   */
+  APPROVAL_REFUSED = 7,
 }
 
 /**

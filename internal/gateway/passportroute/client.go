@@ -193,6 +193,8 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // Request is the actor of the passport (from the State) and its one audience and scope.
 type Request struct {
 	Org, Agent, Run, Audience, Scope, ApprovalScope, Tool string
+	// Approval and ArgsSHA256 name the approval of an executor's call and the hash of its arguments (D3.2).
+	Approval, ArgsSHA256 string
 }
 
 // Passport is a signed passport and the times that the passport cache needs.
@@ -221,6 +223,7 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 	res, err := c.api.Mint(cctx, &gwv1.MintRequest{
 		CopyId: c.copyID, OrgId: r.Org, AgentId: r.Agent, RunId: r.Run,
 		Audience: r.Audience, Scope: r.Scope, ApprovalScopeId: r.ApprovalScope, Tool: r.Tool,
+		ApprovalId: r.Approval, ArgsSha256: r.ArgsSHA256,
 	})
 	if err != nil {
 		return Passport{}, fmt.Errorf("passportroute: mint: %w", err)

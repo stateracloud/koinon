@@ -3022,6 +3022,8 @@ MintRequest names the actor (from the State) and one audience and scope (P2.1).
 | scope | 6 | `string` | singular |  | scope is the scope claim, at most 1 KiB, or empty. |
 | approval_scope_id | 7 | `string` | singular |  | approval_scope_id is the UUID of the approval scope that the call runs under, or empty. |
 | tool | 8 | `string` | singular |  | tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise. |
+| approval_id | 9 | `string` | singular |  | approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty. With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval. |
+| args_sha256 | 10 | `string` | singular |  | args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only. |
 
 ### Message MintResponse
 
@@ -3256,6 +3258,7 @@ MintRefusal is the fixed reason of a refusal (P2.2).
 | MINT_REFUSAL_RUN_ENDED | 4 | MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled. |
 | MINT_REFUSAL_SCOPE_REVOKED | 5 | MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent. |
 | MINT_REFUSAL_AUDIENCE_REFUSED | 6 | MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org. |
+| MINT_REFUSAL_APPROVAL_REFUSED | 7 | MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or arguments. |
 
 ## koinon.leakguard.v1alpha1
 

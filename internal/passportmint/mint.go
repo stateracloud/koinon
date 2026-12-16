@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +35,9 @@ const (
 	ScopeRevoked = "scope_revoked"
 	// AudienceRefused: the audience is not one known audience of the org (ErrAudienceRefused).
 	AudienceRefused = "audience_refused"
+	// ApprovalRefused: the approval of an executor's call is not approved now, already ran, or is for another
+	// server, tool or arguments (ADR 0073 amendment 2026-12-14, D3.5).
+	ApprovalRefused = "approval_refused"
 )
 
 // ErrRefused matches every refusal of Mint. Reason gives its fixed reason.
@@ -72,19 +77,35 @@ type MintRequest struct {
 	Tool string
 	// ApprovalScope is the UUID of the approval scope that the call runs under, or empty.
 	ApprovalScope string
+	// Approval is the UUID of the approval of an executor's call (D3), or empty. With it the request names no
+	// Agent, Run or ApprovalScope: the token service reads them from the approval row. ArgsSHA256 is then the hex
+	// SHA-256 of the canonical arguments of the call that the gateway received.
+	Approval, ArgsSHA256 string
 }
+
+// ExecutorName is the fixed name of Koinon's executor of approved calls, the subject in act (D3.6).
+const ExecutorName = "mcp-exec"
 
 // Mint checks r against koinon-api's records, builds the claims and writes one mint row (P2.2, P2.6). It
 // returns ErrRefused with a fixed reason (Reason) when the agent, the run, the budget, the approval scope or the
 // audience does not allow a passport, and ErrInvalidRequest when r names no actor of the records. A refusal
 // gives no payload and writes no row.
 func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
+	q := store.New(s.db)
+	var approval *store.ApprovalRequest
+	if r.Approval != "" {
+		row, err := s.approval(ctx, q, r)
+		if err != nil {
+			return Minted{}, err
+		}
+		approval = &row
+		r.Agent, r.Run, r.ApprovalScope = uuidText(row.AgentID), uuidText(row.RunID), uuidText(row.ScopeID)
+	}
 	org, ok1 := parseUUID(r.Org)
 	agentID, ok2 := parseUUID(r.Agent)
 	if !ok1 || !ok2 {
 		return Minted{}, ErrInvalidRequest
 	}
-	q := store.New(s.db)
 	agent, err := q.GetAgent(ctx, store.GetAgentParams{OrgID: org, ID: agentID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -122,7 +143,10 @@ func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 		case store.RunStateSucceeded, store.RunStateFailed, store.RunStateCanceled:
 			return Minted{}, refuse(RunEnded)
 		case store.RunStateParked:
-			return Minted{}, refuse(AgentPaused)
+			// The run of an approved call stays parked while the call runs (D3.4).
+			if approval == nil || got.ID != approval.RunID || got.ParkReason.RunParkReason != store.RunParkReasonApproval {
+				return Minted{}, refuse(AgentPaused)
+			}
 		}
 		run, versionID = &got, got.AgentVersionID
 		claims.Run = r.Run
@@ -133,6 +157,11 @@ func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 
 	if r.ApprovalScope != "" {
 		if err := s.scope(ctx, q, org, agentID, r.ApprovalScope); err != nil {
+			return Minted{}, err
+		}
+	}
+	if approval != nil {
+		if err := s.approvalClaims(ctx, q, *approval, &claims); err != nil {
 			return Minted{}, err
 		}
 	}
@@ -247,4 +276,59 @@ func uuidText(u pgtype.UUID) string {
 		return ""
 	}
 	return uuid.UUID(u.Bytes).String()
+}
+
+// approval reads and checks the approval of an executor's request (D3.2, D3.3): approved and not run, of the org,
+// for the server of the audience, the tool and the arguments. Any mismatch is ApprovalRefused.
+func (s *Service) approval(ctx context.Context, q *store.Queries, r MintRequest) (store.ApprovalRequest, error) {
+	org, ok1 := parseUUID(r.Org)
+	id, ok2 := parseUUID(r.Approval)
+	if !ok1 || !ok2 || r.Agent != "" || r.Run != "" || r.ApprovalScope != "" || r.Scope != ScopeToolsCall || r.Tool == "" || r.ArgsSHA256 == "" {
+		return store.ApprovalRequest{}, ErrInvalidRequest
+	}
+	row, err := q.GetApprovalRequest(ctx, store.GetApprovalRequestParams{OrgID: org, ID: id})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return store.ApprovalRequest{}, refuse(ApprovalRefused)
+	case err != nil:
+		return store.ApprovalRequest{}, fmt.Errorf("passportmint: read the approval: %w", err)
+	}
+	name, ok := strings.CutPrefix(row.Target, approvalConnector+":")
+	if row.Status != store.ApprovalStatusApproved || row.Connector != approvalConnector || !ok || name == "" ||
+		row.Tool != r.Tool || row.ArgsSha256 != r.ArgsSHA256 || !row.RunID.Valid {
+		return store.ApprovalRequest{}, refuse(ApprovalRefused)
+	}
+	found, err := s.exists(ctx, `SELECT EXISTS (SELECT 1 FROM mcp_servers WHERE org_id = $1 AND name = $2 AND url = $3 AND removed_at IS NULL)`, row.OrgID, name, r.Audience)
+	if err != nil {
+		return store.ApprovalRequest{}, err
+	}
+	if !found {
+		return store.ApprovalRequest{}, refuse(ApprovalRefused)
+	}
+	return row, nil
+}
+
+// approvalConnector is the connector of an approval of an org's MCP server (mcpask.ConnectorID): its target is
+// "mcp:<server name>".
+const approvalConnector = "mcp"
+
+// approvalClaims sets act and the approval claim of an approval passport (D3.6).
+func (s *Service) approvalClaims(ctx context.Context, q *store.Queries, row store.ApprovalRequest, c *Request) error {
+	a := &Approval{Decision: string(row.Decision), ArgsSHA256: row.ArgsSha256}
+	if row.Decision == store.ApprovalDecisionAsk {
+		for _, u := range []pgtype.UUID{row.FirstApprover, row.DecidedBy} {
+			if v := uuidText(u); v != "" && !slices.Contains(a.Approvers, v) {
+				a.Approvers = append(a.Approvers, v)
+			}
+		}
+	}
+	if row.ScopeID.Valid {
+		sc, err := q.GetApprovalScope(ctx, store.GetApprovalScopeParams{OrgID: row.OrgID, ID: row.ScopeID})
+		if err != nil {
+			return fmt.Errorf("passportmint: read the approval scope: %w", err)
+		}
+		a.Scope = &ApprovalScope{ID: uuidText(sc.ID), Kind: string(sc.Kind), Expiry: sc.ExpiresAt.Time.Unix()}
+	}
+	c.Act, c.Approval = ExecutorName, a
+	return nil
 }

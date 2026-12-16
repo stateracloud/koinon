@@ -12534,6 +12534,24 @@
               "oneof": "",
               "deprecated": false,
               "description": "tool is the exact name of the called tool, at most 128 bytes, when scope is \"tools/call\"; empty otherwise."
+            },
+            {
+              "name": "approval_id",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.\nWith it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval."
+            },
+            {
+              "name": "args_sha256",
+              "number": 10,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only."
             }
           ]
         },
@@ -13574,6 +13592,12 @@
               "number": 6,
               "deprecated": false,
               "description": "MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org."
+            },
+            {
+              "name": "MINT_REFUSAL_APPROVAL_REFUSED",
+              "number": 7,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or\narguments."
             }
           ]
         }

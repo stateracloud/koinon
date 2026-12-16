@@ -41,6 +41,9 @@ const (
 	MintRefusal_MINT_REFUSAL_SCOPE_REVOKED MintRefusal = 5
 	// MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org.
 	MintRefusal_MINT_REFUSAL_AUDIENCE_REFUSED MintRefusal = 6
+	// MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or
+	// arguments.
+	MintRefusal_MINT_REFUSAL_APPROVAL_REFUSED MintRefusal = 7
 )
 
 // Enum value maps for MintRefusal.
@@ -53,6 +56,7 @@ var (
 		4: "MINT_REFUSAL_RUN_ENDED",
 		5: "MINT_REFUSAL_SCOPE_REVOKED",
 		6: "MINT_REFUSAL_AUDIENCE_REFUSED",
+		7: "MINT_REFUSAL_APPROVAL_REFUSED",
 	}
 	MintRefusal_value = map[string]int32{
 		"MINT_REFUSAL_UNSPECIFIED":      0,
@@ -62,6 +66,7 @@ var (
 		"MINT_REFUSAL_RUN_ENDED":        4,
 		"MINT_REFUSAL_SCOPE_REVOKED":    5,
 		"MINT_REFUSAL_AUDIENCE_REFUSED": 6,
+		"MINT_REFUSAL_APPROVAL_REFUSED": 7,
 	}
 )
 
@@ -110,7 +115,12 @@ type MintRequest struct {
 	// approval_scope_id is the UUID of the approval scope that the call runs under, or empty.
 	ApprovalScopeId string `protobuf:"bytes,7,opt,name=approval_scope_id,json=approvalScopeId,proto3" json:"approval_scope_id,omitempty"`
 	// tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise.
-	Tool          string `protobuf:"bytes,8,opt,name=tool,proto3" json:"tool,omitempty"`
+	Tool string `protobuf:"bytes,8,opt,name=tool,proto3" json:"tool,omitempty"`
+	// approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.
+	// With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval.
+	ApprovalId string `protobuf:"bytes,9,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
+	// args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
+	ArgsSha256    string `protobuf:"bytes,10,opt,name=args_sha256,json=argsSha256,proto3" json:"args_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,6 +211,20 @@ func (x *MintRequest) GetTool() string {
 	return ""
 }
 
+func (x *MintRequest) GetApprovalId() string {
+	if x != nil {
+		return x.ApprovalId
+	}
+	return ""
+}
+
+func (x *MintRequest) GetArgsSha256() string {
+	if x != nil {
+		return x.ArgsSha256
+	}
+	return ""
+}
+
 type MintResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway
@@ -260,7 +284,7 @@ var File_koinon_gateway_v1alpha1_passport_proto protoreflect.FileDescriptor
 
 const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\n" +
-	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xe1\x01\n" +
+	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xa3\x02\n" +
 	"\vMintRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x19\n" +
@@ -269,10 +293,15 @@ const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\baudience\x18\x05 \x01(\tR\baudience\x12\x14\n" +
 	"\x05scope\x18\x06 \x01(\tR\x05scope\x12*\n" +
 	"\x11approval_scope_id\x18\a \x01(\tR\x0fapprovalScopeId\x12\x12\n" +
-	"\x04tool\x18\b \x01(\tR\x04tool\"h\n" +
+	"\x04tool\x18\b \x01(\tR\x04tool\x12\x1f\n" +
+	"\vapproval_id\x18\t \x01(\tR\n" +
+	"approvalId\x12\x1f\n" +
+	"\vargs_sha256\x18\n" +
+	" \x01(\tR\n" +
+	"argsSha256\"h\n" +
 	"\fMintResponse\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12>\n" +
-	"\arefusal\x18\x02 \x01(\x0e2$.koinon.gateway.v1alpha1.MintRefusalR\arefusal*\xe8\x01\n" +
+	"\arefusal\x18\x02 \x01(\x0e2$.koinon.gateway.v1alpha1.MintRefusalR\arefusal*\x8b\x02\n" +
 	"\vMintRefusal\x12\x1c\n" +
 	"\x18MINT_REFUSAL_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bMINT_REFUSAL_AGENT_ARCHIVED\x10\x01\x12\x1d\n" +
@@ -280,7 +309,8 @@ const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\x18MINT_REFUSAL_OVER_BUDGET\x10\x03\x12\x1a\n" +
 	"\x16MINT_REFUSAL_RUN_ENDED\x10\x04\x12\x1e\n" +
 	"\x1aMINT_REFUSAL_SCOPE_REVOKED\x10\x05\x12!\n" +
-	"\x1dMINT_REFUSAL_AUDIENCE_REFUSED\x10\x062o\n" +
+	"\x1dMINT_REFUSAL_AUDIENCE_REFUSED\x10\x06\x12!\n" +
+	"\x1dMINT_REFUSAL_APPROVAL_REFUSED\x10\a2o\n" +
 	"\x16GatewayPassportService\x12U\n" +
 	"\x04Mint\x12$.koinon.gateway.v1alpha1.MintRequest\x1a%.koinon.gateway.v1alpha1.MintResponse\"\x00BUZSgithub.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1;gatewayv1alpha1b\x06proto3"
 

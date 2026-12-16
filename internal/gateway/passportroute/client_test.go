@@ -315,6 +315,7 @@ var _ = Describe("the mint client", func() {
 		Entry(nil, passportmint.RunEnded),
 		Entry(nil, passportmint.ScopeRevoked),
 		Entry(nil, passportmint.AudienceRefused),
+		Entry(nil, passportmint.ApprovalRefused),
 	)
 
 	DescribeTable("needs an issuer that is an origin, a key holder and a verifier",

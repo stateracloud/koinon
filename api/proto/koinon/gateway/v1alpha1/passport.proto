@@ -38,6 +38,11 @@ message MintRequest {
   string approval_scope_id = 7;
   // tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise.
   string tool = 8;
+  // approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.
+  // With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval.
+  string approval_id = 9;
+  // args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
+  string args_sha256 = 10;
 }
 
 // MintRefusal is the fixed reason of a refusal (P2.2).
@@ -56,6 +61,9 @@ enum MintRefusal {
   MINT_REFUSAL_SCOPE_REVOKED = 5;
   // MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org.
   MINT_REFUSAL_AUDIENCE_REFUSED = 6;
+  // MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or
+  // arguments.
+  MINT_REFUSAL_APPROVAL_REFUSED = 7;
 }
 
 message MintResponse {

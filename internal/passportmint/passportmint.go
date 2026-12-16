@@ -153,6 +153,30 @@ type Request struct {
 	Scope string
 	// Tool is the exact name of the called tool, at most MaxTool bytes, on a ScopeToolsCall passport only.
 	Tool string
+	// Act is the subject of the party that acts for the agent (RFC 8693 act), or empty. It is a fixed name, not an
+	// internal ID (ADR 0073 amendment 2026-12-14, D3.6).
+	Act string
+	// Approval is the decision that an approved call runs under, or nil.
+	Approval *Approval
+}
+
+// Approval is the approval claim (D3.6). Approvers and Scope.ID are internal IDs, pairwise on an org's server.
+type Approval struct {
+	// Decision is "ask" (a person decided) or "allow" (an approval scope or the Trusted preset did).
+	Decision string
+	// Approvers are the user IDs of the people who approved; none for "allow".
+	Approvers []string
+	// Scope is the approval scope the call ran under, or nil.
+	Scope *ApprovalScope
+	// ArgsSHA256 is the hex SHA-256 of the canonical arguments.
+	ArgsSHA256 string
+}
+
+// ApprovalScope is the approval scope of an approval claim.
+type ApprovalScope struct {
+	ID, Kind string
+	// Expiry is the scope's expiry in seconds since the epoch.
+	Expiry int64
 }
 
 // Minted is the payload of a passport and what the mint row records of it.
@@ -234,12 +258,31 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 	}
 	put("scope", r.Scope)
 	put("tool", r.Tool)
+	if a := r.Approval; a != nil {
+		ap := map[string]any{"decision": a.Decision, "args_sha256": a.ArgsSHA256}
+		var approvers []string
+		for _, u := range a.Approvers {
+			approvers = append(approvers, id("approval.approvers", u))
+		}
+		if len(approvers) > 0 {
+			ap["approvers"] = approvers
+		}
+		if a.Scope != nil {
+			ap["scope"] = map[string]any{"id": id("approval.scope", a.Scope.ID), "kind": a.Scope.Kind, "exp": a.Scope.Expiry}
+		}
+		k["approval"] = ap
+	}
 
-	payload, err := json.Marshal(map[string]any{
+	top := map[string]any{
 		"iss": s.issuer, "sub": sub, "aud": r.Audience,
 		"iat": iat.Unix(), "exp": exp.Unix(), "jti": jti,
 		project.Domain: k,
-	})
+	}
+	if r.Act != "" {
+		// act.sub is the fixed name of the executor, not an internal ID: it stays clear (D3.6).
+		top["act"] = map[string]string{"sub": r.Act}
+	}
+	payload, err := json.Marshal(top)
 	if err != nil {
 		return Minted{}, err
 	}

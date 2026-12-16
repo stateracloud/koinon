@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -283,5 +284,132 @@ var _ = Describe("the token service mint", func() {
 		_, err := svc.Mint(ctx, r)
 		Expect(err).To(MatchError(passportmint.ErrInvalidRequest))
 		Expect(mints(ctx)).To(BeZero())
+	})
+
+	// The approval passport of the executor (ADR 0073 amendment 2026-12-14, D3): the request names the approval and
+	// the hash of the arguments, and the token service reads the agent, the run and the decision from the row.
+	Describe("an approval passport", func() {
+		const args = `{"q":"x"}`
+		var argsHash string
+		BeforeEach(func(ctx SpecContext) {
+			var h string
+			Expect(pool.QueryRow(ctx, `SELECT encode(sha256(convert_to($1, 'UTF8')), 'hex')`, args).Scan(&h)).To(Succeed())
+			argsHash = h
+		})
+		// approval makes an approved ask row of the run for tool search of the server wiki, and parks the run for it.
+		approval := func(ctx context.Context) string {
+			GinkgoHelper()
+			id := scan(ctx, `INSERT INTO approval_requests (org_id, task_id, run_id, agent_id, connector, tool, target, args_json, args_sha256, decision, status, decided_by, decided_at, expires_at)
+				VALUES ($1, $2, $3, $4, 'mcp', 'search', 'mcp:wiki', $5, $6, 'ask', 'approved', $7, now(), now() + interval '1 day') RETURNING id`,
+				org, task, run, agent, args, argsHash, user)
+			running(ctx)
+			exec(ctx, `UPDATE runs SET state = 'parked', park_reason = 'approval', parked_at = now(), owner_id = NULL, lease_expires_at = NULL WHERE org_id = $1 AND id = $2`, org, run)
+			return id
+		}
+		exe := func(id string) passportmint.MintRequest {
+			return passportmint.MintRequest{Org: org, Audience: serverURL, Scope: "tools/call", Tool: "search", Approval: id, ArgsSHA256: argsHash}
+		}
+		koinon := func(m passportmint.Minted) map[string]any {
+			GinkgoHelper()
+			var top map[string]any
+			Expect(json.Unmarshal(m.Payload, &top)).To(Succeed())
+			return top
+		}
+
+		It("names the asking agent, the run of the row, the executor in act, and the decision", func(ctx SpecContext) {
+			id := approval(ctx)
+			m, err := svc.Mint(ctx, exe(id))
+			Expect(err).NotTo(HaveOccurred())
+			top := koinon(m)
+			Expect(top).To(HaveKeyWithValue("act", map[string]any{"sub": "mcp-exec"}))
+			k := top[project.Domain].(map[string]any)
+			Expect(k).To(HaveKeyWithValue("tool", "search"))
+			Expect(k).To(HaveKey("run"))
+			Expect(k["run"]).NotTo(Equal(run), "pairwise on an org's server")
+			Expect(k).To(HaveKey("approval"))
+			a := k["approval"].(map[string]any)
+			Expect(a).To(HaveKeyWithValue("decision", "ask"))
+			Expect(a).To(HaveKeyWithValue("args_sha256", argsHash))
+			Expect(a).NotTo(HaveKey("scope"))
+			Expect(a["approvers"]).To(HaveLen(1))
+			Expect(a["approvers"].([]any)[0]).NotTo(Equal(user), "pairwise on an org's server")
+			Expect(top["sub"]).NotTo(ContainSubstring(agent))
+			var rowAgent, rowRun string
+			Expect(pool.QueryRow(ctx, `SELECT agent_id::text, run_id::text FROM passport_mints`).Scan(&rowAgent, &rowRun)).To(Succeed())
+			Expect([]string{rowAgent, rowRun}).To(Equal([]string{agent, run}))
+		})
+
+		It("gives an allow decision under an approval scope no approvers, and the scope", func(ctx SpecContext) {
+			id := approval(ctx)
+			sc := approvalScope(ctx, agent, "1 day", false)
+			exec(ctx, `UPDATE approval_requests SET decision = 'allow', decided_by = NULL, scope_id = $3 WHERE org_id = $1 AND id = $2`, org, id, sc)
+			m, err := svc.Mint(ctx, exe(id))
+			Expect(err).NotTo(HaveOccurred())
+			a := koinon(m)[project.Domain].(map[string]any)["approval"].(map[string]any)
+			Expect(a).To(HaveKeyWithValue("decision", "allow"))
+			Expect(a).NotTo(HaveKey("approvers"))
+			Expect(a["scope"]).To(And(HaveKeyWithValue("kind", "agent"), HaveKey("id"), HaveKey("exp")))
+			Expect(a["scope"].(map[string]any)["id"]).NotTo(Equal(sc))
+
+			exec(ctx, `UPDATE approval_scopes SET revoked_at = now(), revoked_by = $3 WHERE org_id = $1 AND id = $2`, org, sc, user)
+			_, err = svc.Mint(ctx, exe(id))
+			Expect(passportmint.Reason(err)).To(Equal(passportmint.ScopeRevoked))
+		})
+
+		DescribeTable("refuses with approval_refused, and writes no row",
+			func(ctx SpecContext, mut func(ctx context.Context, id string, r *passportmint.MintRequest)) {
+				id := approval(ctx)
+				r := exe(id)
+				mut(ctx, id, &r)
+				_, err := svc.Mint(ctx, r)
+				Expect(passportmint.Reason(err)).To(Equal(passportmint.ApprovalRefused))
+				Expect(mints(ctx)).To(BeZero())
+			},
+			Entry("a call that already ran", func(ctx context.Context, id string, _ *passportmint.MintRequest) {
+				exec(ctx, `UPDATE approval_requests SET status = 'executed', executed_at = now() WHERE org_id = $1 AND id = $2`, org, id)
+			}),
+			Entry("a request no one approved yet", func(ctx context.Context, id string, _ *passportmint.MintRequest) {
+				exec(ctx, `UPDATE approval_requests SET status = 'pending', decided_by = NULL, decided_at = NULL WHERE org_id = $1 AND id = $2`, org, id)
+			}),
+			Entry("other arguments", func(_ context.Context, _ string, r *passportmint.MintRequest) {
+				r.ArgsSHA256 = strings.Repeat("0", 64)
+			}),
+			Entry("another tool", func(_ context.Context, _ string, r *passportmint.MintRequest) { r.Tool = "delete" }),
+			Entry("another server", func(ctx context.Context, _ string, r *passportmint.MintRequest) {
+				exec(ctx, `INSERT INTO mcp_servers (org_id, name, url) VALUES ($1, 'tracker', 'https://tracker.example.com/mcp')`, org)
+				r.Audience = "https://tracker.example.com/mcp"
+			}),
+			Entry("an approval that does not exist", func(_ context.Context, _ string, r *passportmint.MintRequest) {
+				r.Approval = "11111111-2222-4333-8444-555555555555"
+			}),
+		)
+
+		It("accepts the run parked for the approval, and refuses a run parked for its budget or ended", func(ctx SpecContext) {
+			id := approval(ctx)
+			_, err := svc.Mint(ctx, exe(id))
+			Expect(err).NotTo(HaveOccurred())
+			exec(ctx, `UPDATE runs SET park_reason = 'budget' WHERE org_id = $1 AND id = $2`, org, run)
+			_, err = svc.Mint(ctx, exe(id))
+			Expect(passportmint.Reason(err)).To(Equal(passportmint.AgentPaused))
+			exec(ctx, `UPDATE runs SET state = 'canceled', park_reason = NULL, parked_at = NULL, finished_at = now() WHERE org_id = $1 AND id = $2`, org, run)
+			_, err = svc.Mint(ctx, exe(id))
+			Expect(passportmint.Reason(err)).To(Equal(passportmint.RunEnded))
+		})
+
+		It("refuses a request that names an agent, a run or a scope next to the approval", func(ctx SpecContext) {
+			id := approval(ctx)
+			for _, mut := range []func(*passportmint.MintRequest){
+				func(r *passportmint.MintRequest) { r.Agent = agent },
+				func(r *passportmint.MintRequest) { r.Run = run },
+				func(r *passportmint.MintRequest) { r.ApprovalScope = "11111111-2222-4333-8444-555555555555" },
+				func(r *passportmint.MintRequest) { r.Scope, r.Tool = "tools/list", "" },
+				func(r *passportmint.MintRequest) { r.ArgsSHA256 = "" },
+			} {
+				r := exe(id)
+				mut(&r)
+				_, err := svc.Mint(ctx, r)
+				Expect(err).To(MatchError(passportmint.ErrInvalidRequest))
+			}
+		})
 	})
 })
