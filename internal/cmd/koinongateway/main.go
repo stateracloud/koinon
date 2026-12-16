@@ -717,8 +717,9 @@ func run(ctx context.Context, cfg config) error {
 	// net/http writes handler panics and connection errors to ErrorLog; route them through the scrub. No
 	// WriteTimeout: it runs from the request and would cut a tool call (up to MinDrain) before its reply
 	// starts. The MCP path bounds the write of each reply itself (--reply-write-timeout).
+	// A listener for actors: the gateway refuses connection upgrades on it (gateway.RefuseUpgrades).
 	srv := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		Handler: gateway.RefuseUpgrades(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 	served := make(chan error, 3)
@@ -980,9 +981,10 @@ func serveEgress(ctx context.Context, cfg config, eg *egress.Gateway, log *slog.
 		return nil, fmt.Errorf("egress listener: %w", err)
 	}
 	// The handler is served as it is, never through a ServeMux: a mux cleans the path, and the gate
-	// must see the path the guest sent so it can refuse one that is not canonical.
+	// must see the path the guest sent so it can refuse one that is not canonical. A listener for actors: the
+	// gateway refuses connection upgrades on it (gateway.RefuseUpgrades), which leaves the path as it is.
 	srv := &http.Server{
-		Handler: eg.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		Handler: gateway.RefuseUpgrades(eg.Handler()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 	safego.Go(ctx, log, "egress-listener", func(context.Context) { served <- srv.Serve(ln) })
