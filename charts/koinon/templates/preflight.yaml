@@ -46,7 +46,6 @@ rules:
       # The Substrate CRDs (internal/preflight/substrate.go SubstrateCRDs).
       - sandboxconfigs.ate.dev
       - workerpools.ate.dev
-      - csidriverconfigs.ate.dev
       {{- if eq .Values.postgres.mode "cnpg" }}
       - clusters.postgresql.cnpg.io
       {{- end }}

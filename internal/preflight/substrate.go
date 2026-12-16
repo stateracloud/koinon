@@ -78,11 +78,10 @@ func SubstrateAgentdSPIFFEID(namespace, serviceAccount string) string {
 }
 
 // SubstrateCRDs are the CRDs the preflight requires (plural.group), verified against the Substrate
-// v1.0.1 manifests and a Talos install.
+// v1.1.0 manifests (manifests/ate-install/generated). Substrate v1.1.0 has no CSIDriverConfig CRD.
 var SubstrateCRDs = []string{
 	"sandboxconfigs." + SubstrateCRDGroup,
 	"workerpools." + SubstrateCRDGroup,
-	"csidriverconfigs." + SubstrateCRDGroup,
 }
 
 // ErrDevicesMissing marks a device probe that did not start because a node lacks a device: the kubelet
@@ -135,7 +134,7 @@ type SubstrateConfig struct {
 	ExpectedIssuer string
 }
 
-// WithDefaults fills the fixed names of Substrate v1.0.1.
+// WithDefaults fills the fixed names of Substrate v1.1.0.
 func (s SubstrateConfig) WithDefaults() SubstrateConfig {
 	if s.Namespace == "" {
 		s.Namespace = "ate-system"
@@ -458,7 +457,7 @@ func (c *Checker) checkSubstrateRouter(ctx context.Context) Result {
 }
 
 // SubstrateCASigner and SubstrateCABundleLabel select the ClusterTrustBundle that holds the roots of the servicedns
-// signer, which signs the serving certificate of ateapi and of the router (Substrate v1.0.1
+// signer, which signs the serving certificate of ateapi and of the router (Substrate v1.1.0
 // cmd/podcertcontroller/internal/servicednssigner/servicednssigner.go Name; label cmd/atecontroller/internal/controllers/workerpool_apply.go).
 // The chart mounts the same bundle (koinon.substrateCAVolumeSource).
 const (
@@ -507,7 +506,7 @@ func routerAllowedIDs(deploy *appsv1.Deployment) []string {
 }
 
 // checkRouterPort checks that the router Service serves the port of routerAddress. The router has no plain port:
-// Substrate v1.0.1 serves TLS on Service port 443 (container port 8443), so a leftover :80 fails here and not at
+// Substrate v1.1.0 serves TLS on Service port 443 (container port 8443), so a leftover :80 fails here and not at
 // the first Exec.
 func (c *Checker) checkRouterPort(ctx context.Context, check string, sub SubstrateConfig) Result {
 	dctx, cancel := c.callCtx(ctx)
@@ -577,8 +576,8 @@ func (c *Checker) checkWorkerPool(ctx context.Context, check, namespace, name st
 	case err != nil:
 		return apiFailure(check, fmt.Sprintf("WorkerPool %s/%s", namespace, name), err)
 	}
-	// Substrate v1.0.1 has no top-level conditions on a WorkerPool: status carries replicas and
-	// readyReplicas, and each sandbox class a Resolved condition (api/infra/k8s/ate/v1).
+	// Substrate v1.1.0 has no top-level conditions on a WorkerPool: status carries replicas and
+	// readyReplicas, and each sandbox class a Resolved condition (api/infra/k8s/ate/v1/workerpool_types.go).
 	want, _, _ := unstructured.NestedInt64(pool.Object, "spec", "replicas")
 	have, found, _ := unstructured.NestedInt64(pool.Object, "status", "readyReplicas")
 	if !found || have < 1 || have < want {
@@ -703,7 +702,7 @@ func (c *Checker) checkIssuer(ctx context.Context) Result {
 		}
 		return Result{
 			Check: check, Status: Fail, Message: msg + info + tokenInfo,
-			Fix: "pods in " + ns + " must reach the issuer Substrate trusts, and Substrate v1.0.1 has no separate discovery URL. " +
+			Fix: "pods in " + ns + " must reach the issuer Substrate trusts, and Substrate v1.1.0 has no separate discovery URL. " +
 				"Set the API server's first --service-account-issuer to https://kubernetes.default.svc (Substrate then reads discovery from the in-cluster API server with the pod's token), " +
 				"or to a URL that pods reach with a certificate from the system roots (on Talos: cluster.apiServer.extraArgs service-account-issuer). " +
 				"Keep the old value as a second --service-account-issuer so tokens already issued stay valid, and when the discovery document's jwks_uri is not reachable from pods, " +
@@ -724,7 +723,7 @@ func (c *Checker) checkIssuer(ctx context.Context) Result {
 		return Result{
 			Check: check, Status: Fail,
 			Message: fmt.Sprintf("Substrate would trust issuer %s%s, but the service-account tokens of pods in %s carry iss %s: its api server rejects every token with \"unexpected issuer\"", issuer, info, probeNS, res.TokenIssuer),
-			Fix: "Substrate must trust the iss the tokens carry (" + res.TokenIssuer + "), and pods in " + ns + " must reach that URL: Substrate v1.0.1 fetches discovery from the issuer itself. " +
+			Fix: "Substrate must trust the iss the tokens carry (" + res.TokenIssuer + "), and pods in " + ns + " must reach that URL: Substrate v1.1.0 fetches discovery from the issuer itself. " +
 				"Drop --expected-jwt-issuer (or set it to " + res.TokenIssuer + ") and run the check again: it then probes that URL. " +
 				"If pods cannot reach it, set the API server's first --service-account-issuer to https://kubernetes.default.svc or another URL pods reach " +
 				"(Kubernetes signs tokens with the first value; later ones are only accepted for validation)" +
@@ -793,9 +792,9 @@ const (
 // token (kubernetesJWTProvider in cmd/ate-setup/internal/steps/create.go).
 var inClusterIssuers = []string{"https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local"}
 
-// ProbeIssuerFromPod is what the issuer probe pod runs. It repeats what Substrate v1.0.1's api server does
+// ProbeIssuerFromPod is what the issuer probe pod runs. It repeats what Substrate v1.1.0's api server does
 // to validate a service-account token, and nothing else (permalinks at the pinned commit
-// 20778a6dbb01f13024642851bb592bf67c9fec05):
+// 16a64bfcacc70d0c151d3a4be810fe87632f34a5; these files are the same at v1.0.1):
 //   - internal/oidcjwt/oidcjwt.go discoverKeysForIssuer: GET <issuer>/.well-known/openid-configuration, require
 //     its "issuer" to equal the configured issuer, then GET its jwks_uri. The issuer string itself is not
 //     dialled for anything else; the JWKS comes from wherever jwks_uri points.

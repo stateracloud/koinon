@@ -265,7 +265,7 @@ proof in a microVM guest needs KVM and is a run on a test cluster.
 On the hardened and dev tiers (gVisor) the launcher gets `policy-gvisor.json`, with Landlock
 `best_effort`: the kernel may not offer it (maintainer decision on #1087). The
 gVisor tiers keep a **writable root filesystem** by maintainer decision (2026-11-19, issue
-[#1150](https://github.com/stateracloud/koinon/issues/1150)). Substrate v1.0.1 sets the root of an actor
+[#1150](https://github.com/stateracloud/koinon/issues/1150)). Substrate v1.1.0 sets the root of an actor
 container writable, and a read-only root breaks `MEMORY` snapshots (`runsc checkpoint: no checkpointable
 filesystems`). Koinon carries no Substrate patch. So without Landlock, a payload on these tiers can write to
 `/etc`, `/usr` and `/var`. The launcher's other controls (`no_new_privs`, capability drop, seccomp) stay. When

@@ -31,7 +31,7 @@ func (p *Provisioner) DeleteTag(ctx context.Context, atespace, name string) erro
 }
 
 // DeleteTags is the one place in Koinon that deletes a Substrate tag. The rule, from the pinned Substrate
-// (v1.0.1, 20778a6d; ateapi workflow_tag.go DeleteTag and actor.go CreateActor): DeleteTag has no in-use check and
+// (v1.1.0, 16a64bfc; ateapi workflow_tag.go DeleteTag and actor.go CreateActor): DeleteTag has no in-use check and
 // collects the snapshot of the tag, and an actor made from a tag reads that snapshot until its first suspend (the
 // snapshot it is born with has owner SNAPSHOT_OWNER_TAG; the first suspend writes one of its own, owner ACTOR).
 // So a tag is never deleted while an actor of the atespace has it as source_tag and no snapshot of its own.
@@ -80,7 +80,7 @@ func (p *Provisioner) DeleteTags(ctx context.Context, atespace string, tags []*a
 type tagKey struct{ atespace, name string }
 
 // borrowers lists every actor of the atespace, all pages, and returns the names of the actors that borrow each
-// source tag, keyed by the atespace and name of that tag, sorted. Substrate v1.0.1 requires the atespace of a
+// source tag, keyed by the atespace and name of that tag, sorted. Substrate v1.1.0 requires the atespace of a
 // source_tag (apivalidation Actor.SourceTag: RequiredValue) and reads the tag there (actor.go resolveTagSource);
 // a ref with no atespace is taken as the atespace of the actor, as a guard.
 func (p *Provisioner) borrowers(ctx context.Context, atespace string) (map[tagKey][]string, error) {

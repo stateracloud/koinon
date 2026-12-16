@@ -66,7 +66,7 @@ const (
 // The order is fixed: all actors, then all tags, then all templates, then the atespace. A call works on the first
 // stage that still has an object: it deletes up to cleanupBatch of them and returns that stage. The call that finds
 // no object in a stage goes on to the next one in the same call. A tag is never deleted while an actor is left,
-// also one that is still being deleted, and [Provisioner.DeleteTags] checks it too: Substrate v1.0.1 deletes a tag
+// also one that is still being deleted, and [Provisioner.DeleteTags] checks it too: Substrate v1.1.0 deletes a tag
 // that an actor borrows, and the actor loses its home. An actor made after the listing fails the step with
 // [execution.ErrBorrowed] and no tag is deleted. A tag whose scope is not the atespace is left alone and fails the
 // clean-up with [execution.ErrUnproven]: another atespace may borrow it. [StepDone] means that this call deleted the

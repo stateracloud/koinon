@@ -9,7 +9,7 @@ Same switch as substrate-networkpolicy.yaml: workerNetworkPolicy.enabled.
   --in-cluster=true (line 149) and it resolves no name (dnsPolicy Default, line 205). It only signs for
   --postgres-client-namespace=ate-system (line 159); it does not connect to that postgres.
 - otel-system: default deny for ingress and egress, then one policy per app (kind/otel-collector.yaml and
-  kind/prometheus.yaml of Substrate v1.0.1, 20778a6d). The collector receives OTLP on 4317 and 4318 from the
+  kind/prometheus.yaml of Substrate v1.1.0, 16a64bfc; the same as at v1.0.1). The collector receives OTLP on 4317 and 4318 from the
   control-plane namespace (containerPort at kind/otel-collector.yaml:186-190) and its two read ports from
   Prometheus (8889 and 8888, lines 192-194; the scrape job otel-collector-self in kind/prometheus.yaml:125). It
   sends traces to Jaeger on 4317 (kind/otel-collector.yaml:93). Jaeger takes OTLP from the collector only.
@@ -17,12 +17,14 @@ Same switch as substrate-networkpolicy.yaml: workerNetworkPolicy.enabled.
   the control-plane pods (kind/prometheus.yaml:71-77). Nothing else has a route. The Prometheus and Jaeger UI ports
   have no ingress rule: reach them with kubectl port-forward, which a NetworkPolicy does not filter.
 - Gap, not fenced here: worker pods also export OTLP (ate-controller copies OTEL_EXPORTER_OTLP_ENDPOINT into them,
-  ate-otel-config.yaml:16-22). Their egress is atenet-egress and DNS only (ADR 0120 section 2.4), and this policy does not
+  ate-otel-config.yaml:20-21 at v1.1.0). Their egress is atenet-egress and DNS only (ADR 0120 section 2.4), and this policy does not
   change that. Their OTLP export stays blocked until a decision on a worker telemetry route.
 - The control-plane namespace: atelet logged "OpenTelemetry SDK error ... deadline exceeded" because the default-deny
   egress policy of substrate-networkpolicy.yaml has no rule for the collector (every pod of ate-system uses
   ate-otel-config, kind/ate-otel-config.yaml:45, and the endpoint is in otel-system). The telemetry policy below
-  gives the control-plane apps egress to the collector on the OTLP ports only.
+  gives the control-plane apps and the API-only apps (k8s-credential-provider also reads ate-otel-config,
+  egress-credential-injection/k8s-credential-provider.yaml:109-114 of Substrate v1.1.0) egress to the collector on
+  the OTLP ports only.
 A CNI that does not enforce NetworkPolicy ignores all of it (the preflight probe reports it).
 */ -}}
 {{- if .Values.execution.substrate.workerNetworkPolicy.enabled }}
@@ -55,7 +57,7 @@ spec:
       - key: app
         operator: In
         values:
-          {{- toYaml $np.controlPlaneApps | nindent 10 }}
+          {{- toYaml (concat $np.controlPlaneApps ($np.apiOnlyApps | default list)) | nindent 10 }}
   policyTypes: [Egress]
   egress:
     - to:

@@ -22,9 +22,12 @@ tel=$(docof "name: koinon-substrate-telemetry\n" <<<"$fdocs")
 grep -Fq 'kubernetes.io/metadata.name: "otel-system"' <<<"$tel" || fail "the telemetry route must name the otel-system namespace"
 grep -Fq 'app: opentelemetry-collector' <<<"$tel" || fail "the telemetry route must select the collector pods"
 if [ "$(grep -c 'port: ' <<<"$tel")" != 2 ] || ! grep -Fq 'port: 4317' <<<"$tel" || ! grep -Fq 'port: 4318' <<<"$tel"; then fail "the telemetry route must open the two OTLP ports only"; fi
-for a in atelet ate-controller ate-api-server atenet-router atenet-egress; do
+for a in atelet ate-controller ate-api-server atenet-router atenet-egress k8s-credential-provider; do
 	grep -Eq "^ +- $a\$" <<<"$tel" || fail "the telemetry route must cover $a"
 done
+# The API-only pods export OTLP too, so the telemetry route covers them (their own policy gives DNS and the API only).
+tel_api=$(render "${wsub[@]}" "${fence[@]}" --set 'execution.substrate.workerNetworkPolicy.apiOnlyApps={app-api}')
+grep -Eq '^ +- app-api$' <<<"$tel_api" || fail "the telemetry route must cover every app of apiOnlyApps"
 # The collector takes OTLP from the control plane and its read ports from Prometheus only; the trace backend takes OTLP from the collector only.
 col=$(docof "name: koinon-substrate-otel-collector\n" <<<"$fdocs")
 grep -Fq 'kubernetes.io/metadata.name: "ate-system"' <<<"$col" || fail "the collector must take OTLP from the control-plane namespace"

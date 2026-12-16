@@ -73,7 +73,7 @@ func (s *controlServer) ListTags(_ context.Context, r *ateapiv1.ListTagsRequest)
 	return resp, nil
 }
 
-// DeleteTag deletes a tag. Like Substrate v1.0.1 it has no in-use check: it deletes a tag that an actor borrows,
+// DeleteTag deletes a tag. Like Substrate v1.1.0 it has no in-use check: it deletes a tag that an actor borrows,
 // and that actor loses its home and cannot resume (workflow_tag.go DeleteTag: "do not delete a tag while clones of
 // it exist"; seen on a test cluster). The fake marks such an actor (HomeLost); the caller must not delete the tag
 // while an actor borrows it (issue #1560).

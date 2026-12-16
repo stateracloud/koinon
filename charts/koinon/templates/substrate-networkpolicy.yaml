@@ -13,7 +13,8 @@ NetworkPolicy ignores all of it (the preflight's NetworkPolicy probe reports it)
   policy that Substrate's controller writes in this namespace is limited by the worker-netpol admission policy
   (substrate-policy.yaml; ADR 0120 section 6, issue 1158): it may allow egress only to the control-plane namespace
   and DNS, and only the installer and the controller write policies here. An actor's traffic to the outside runs through atenet and the gateway's
-  L7 rules, not through this policy. Substrate's controller adds its own per-pool policy next to it.
+  L7 rules, not through this policy. The chart holds the name of the per-pool policy of Substrate's controller
+  (substrate-<pool>, below), so the controller does not add one: this policy is the effective policy of the pool.
 - Control-plane namespace: the policy selects the pods whose `app` label is in
   workerNetworkPolicy.controlPlaneApps (an explicit list, not "every pod without the worker label",
   which would fail open for a pod that lost its label). They talk to each other and to the worker
@@ -183,8 +184,8 @@ spec:
 ---
 # The pods that call the Kubernetes API server (ADR 0120 amendment 10, issue 1172): TCP on apiServerPorts to any
 # address. A separate policy with its own app list, so atenet-egress is not selected: it has no API server client
-# (Substrate v1.0.1 20778a6d: atenet-egress.yaml:30-38 binds no RBAC, cmd/atenet/internal/router/router.go:75-79 builds
-# no client in egress mode). atenet-router IS selected: its ingress mode watches EndpointSlices (router.go:73-95,
+# (Substrate v1.1.0 16a64bfc: atenet-egress.yaml:28-39 binds no RBAC, cmd/atenet/internal/router/router.go:83-88 builds
+# no client in egress mode). atenet-router IS selected: its ingress mode watches EndpointSlices (router.go:81-104,
 # atenet-router.yaml:16-50 ServiceAccount, Role and RoleBinding). Egress rules add up with the control policy. The policy
 # lists no Ingress type.
 apiVersion: networking.k8s.io/v1
@@ -324,4 +325,28 @@ spec:
       ports:
         - {port: {{ required "execution.substrate.workerNetworkPolicy.imageSource.port is required with an image source" $img.port }}, protocol: TCP}
 {{- end }}
+{{- end }}
+{{- range $pool := include "koinon.substrate.chartPools" . | fromJsonArray }}
+---
+# The policy substrate-<pool> of each pool that the chart makes (koinon.substrate.chartPools), with the fence above on
+# or off. Rule: the fence of the chart decides the egress of the workers, and the chart owns this name. Substrate's controller applies a per-pool NetworkPolicy with this name
+# (Substrate v1.1.0 internal/resources/networkpolicy.go:21-23), and it does not take over a policy that it does not
+# control and that has no ate.dev/worker-pool label (cmd/atecontroller/internal/controllers/networkpolicy_controller.go:108-118
+# and checkNetworkPolicyOwner, :135-148). The admission policy (substrate-policy.yaml) is the second layer: the
+# controller may not write or delete this policy. The pod selector matches no pod and the policy has no rules, so it
+# changes no traffic: the workers policy above (or, with the fence off, the operator's own policies) decides the traffic
+# of the pool. The controller logs a retrying error for it (docs/dev/substrate-install.md, "The per-pool NetworkPolicy").
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "substrate-%s" $pool }}
+  namespace: {{ $.Values.execution.substrate.workerNamespace | quote }}
+  labels:
+    {{- include "koinon.commonLabels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: ate.dev/worker-pool, operator: Exists}
+      - {key: ate.dev/worker-pool, operator: DoesNotExist}
+  policyTypes: [Ingress, Egress]
 {{- end }}

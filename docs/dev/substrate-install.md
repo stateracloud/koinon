@@ -24,7 +24,7 @@ koinon-api substrate install --substrate-source /path/to/substrate \
 
 ## Platforms
 
-`ate-setup` v1.0.1 has two install routes: GKE (GCS for snapshots, a Google service account, the GKE
+`ate-setup` (v1.1.0) has two install routes: GKE (GCS for snapshots, a Google service account, the GKE
 credential provider) and kind. The kind route is mostly "not GCP": it installs an in-cluster object store
 (rustfs) for snapshots and an atelet without the GKE credential-provider hostPaths, which a read-only-root
 node such as Talos cannot create (upstream issue #2669). So Koinon uses it on any Kubernetes flavor and
@@ -106,7 +106,7 @@ the install when the pinned text is not there the expected number of times.
    the certificate again and refuses the call with `expected SAN api.anthropic.com, got npmjs.org`. A failed resume
    stores no new session, so every later call to that host fails for all actors until the pod restarts. The cache is
    also shared by all actors. The installer sets `max_session_keys: 0` in the `UpstreamTlsContext` of
-   `egress_forward_proxy` and `egress_forward_proxy_grpc`. Exit condition: remove the edit when a Substrate release sets
+   `egress_forward_proxy`, `egress_forward_proxy_grpc` and `egress_forward_proxy_websocket`. Exit condition: remove the edit when a Substrate release sets
    it, or keys the sessions by SNI.
 2. **IPv4-first DNS** (`--egress-dns-v4-preferred`, default off). Substrate resolves with `dns_lookup_family: ALL`.
    On a cluster without an IPv6 route, a call can fail at random with `503 Network is unreachable`. The option sets
@@ -264,7 +264,7 @@ The kubeconfig of the installer needs these rules:
   filesystem of the node root or of `/var/lib/kubelet` gets a warning. A node without `/var/lib/ate` gets a
   warning too. See "Node protection: /var/lib/ate on its own filesystem".
 - Substrate's api server can validate service-account tokens. The probe pod runs in the probe namespace. See below.
-- The Substrate CRDs (`workerpools.ate.dev`, `sandboxconfigs.ate.dev`, `csidriverconfigs.ate.dev`),
+- The Substrate CRDs (`workerpools.ate.dev`, `sandboxconfigs.ate.dev`),
   a ready `ate-api-server` of exactly the pinned release, the `atenet-router` allow-list, and per tier a
   WorkerPool with all its workers ready (`status.readyReplicas`) and every sandbox class resolved.
 
@@ -378,8 +378,8 @@ small pod of its own, the provisioner, holds that role. The reconciler and agent
 
 ## Service-account issuer
 
-The probe repeats what Substrate v1.0.1's api server does to validate a token, from a pod with the default
-ServiceAccount of the probe namespace (source at commit `20778a6d`). The issuer and the `iss` of a token are the
+The probe repeats what Substrate v1.1.0's api server does to validate a token, from a pod with the default
+ServiceAccount of the probe namespace (source at commit `16a64bfc`). The issuer and the `iss` of a token are the
 same in every namespace. The probe pod does not pass the NetworkPolicies of `ate-system`: before the install there
 are none, and after the install they allow the api server's own egress, not the probe's.
 
@@ -415,8 +415,8 @@ Supported fixes, in this order:
    to `https://kubernetes.default.svc/openid/v1/jwks`.
 2. Or set it to a URL that pods reach with a certificate from the system roots.
 
-The real requirement: pods in the Substrate namespace reach the issuer Substrate trusts, because Substrate v1.0.1
-has no separate discovery URL (`cmd/ateapi/main.go` line 674 passes the issuer to `HTTPKeySource`). Kubernetes
+The real requirement: pods in the Substrate namespace reach the issuer Substrate trusts, because Substrate v1.1.0
+has no separate discovery URL (`cmd/ateapi/main.go` line 611 passes the issuer to `HTTPKeySource`). Kubernetes
 signs tokens with the first issuer and writes the same value as `issuer` in the discovery document, so
 `--expected-jwt-issuer` cannot turn an unroutable issuer into a reachable one. It is only an override that must
 equal the `iss` of the cluster's tokens. In particular, `--expected-jwt-issuer=https://kubernetes.default.svc` on a
@@ -504,7 +504,9 @@ What the installer does:
    `sandboxconfig.ate.dev/is-class-default: "true"`, so it is newer than `gvisor-default` and wins). Its
    version `gvisor-<release>` has `s3://<bucket>/gvisor-assets/<arch>/<sha256><suffix>` and the same SHA-256 for each
    architecture. A new release adds a version and keeps the old ones, because a snapshot restores its memory only on
-   the version it was taken with. A version that exists with other assets is an error, never a rewrite. The one exception is the version of an
+   the version it was taken with. An old version stays enabled, unless the pinned Substrate disables its release in
+   `gvisor-default`: then the installer sets its state to `Disabled` too (with v1.1.0: 20261026.0 and 20261102.0).
+   A version that exists with other assets is an error, never a rewrite. The one exception is the version of an
    older installer whose URLs are exactly the new ones without the archive suffix. atelet refused it, so no
    snapshot depends on it. The installer replaces it in place.
 
@@ -666,12 +668,13 @@ Worker pods run in their own namespace, not in `ate-system` (ADR 0120 section 6)
 `execution.substrate.workerNamespace`, default `ate-workers`. The default WorkerPool
 (`execution.substrate.workerPool`), its ServiceAccount and the worker NetworkPolicy live there. A
 WorkerPool in another namespace needs no Substrate change (checked on kind with Substrate v1.0.1): the
-controller applies the pool Deployment and a per-pool NetworkPolicy in the pool's namespace.
+controller applies the pool Deployment in the pool's namespace. Substrate v1.1.0 also applies a per-pool
+NetworkPolicy there; for the chart's pool the chart refuses it (see [The per-pool NetworkPolicy](#the-per-pool-networkpolicy)).
 
 - The chart creates the default WorkerPool (issue #1089). It is on by default with `execution.driver: substrate`.
   `koinon-api substrate install` and ate-setup create no pool. `helm upgrade` changes the pool, and `helm uninstall`
   removes it. The default pool is `koinon-gvisor`: one replica of the pinned worker image
-  `ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1`. Each replica requests 500m CPU and 1Gi memory (the
+  `ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0`. Each replica requests 500m CPU and 1Gi memory (the
   idle cost), with limits of 4 CPU and 8704Mi (8.5Gi). The pool needs one node that runs the gvisor class: the node
   scheduler reserves the requests, and the largest sandbox needs 4 CPU and 8.5Gi free on that node. Change the size
   with `workerPool.replicas` and `workerPool.resources` (see "Worker capacity" below). The pool carries the label
@@ -683,11 +686,11 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   (the image follows the class). Set `workerPool.enabled: false` to manage the pools yourself. The WorkerPool CRD must
   exist before `helm install`, so install Substrate first. Only the installer identities write a WorkerPool, so the
   identity that runs helm must be in `workerPolicy.installerIdentities` or `installerGroups` (for example a GitOps
-  ServiceAccount), or set `workerPool.enabled: false`. The default image is the tag `v1.0.1`: the interim digest
+  ServiceAccount), or set `workerPool.enabled: false`. The default image is the tag `v1.1.0`: the interim digest
   exemption (#1140) admits it, and the chart refuses the render when that exemption is gone. If you installed
   Substrate with `--image-repo`, set `workerPool.workerImage` or a registry mirror (`global.registryMirrors`), or the
   pool pulls from `ghcr.io`.
-- **Worker capacity** (Substrate v1.0.1). Read this before you change the pool size.
+- **Worker capacity** (Substrate v1.1.0). Read this before you change the pool size.
   - One worker pod runs many sandboxes. Its pod **limits** are one capacity that all its sandboxes share. The worker
     keeps 64Mi of the memory limit for itself. The pod requests do not add capacity: they only tell the node
     scheduler what to reserve.
@@ -751,7 +754,7 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   list names it. Their ingress stays Substrate's own policies (`ate-system-networkpolicies.yaml`,
   `kind/rustfs.yaml`), because NetworkPolicies add up. Confirm the lists against your Substrate manifests.
 - The worker container may have extra privileges in one exact shape, and only in the worker namespace. Substrate
-  sets it in `workerpool_apply.go` (lines 377-468 at the pinned commit): user and group 0, not privileged, no
+  sets it in `workerpool_apply.go` (lines 402-501 at the pinned commit): user and group 0, not privileged, no
   privilege escalation, drop `ALL`, add the capabilities of the sandbox class, and seccomp and AppArmor
   `Unconfined`. The policy accepts this shape only on the main container named `worker` whose image is in
   `workerPolicy.workerShapes.gvisor.images` or `workerPolicy.workerShapes.microvm.images`. The list of the image
@@ -788,8 +791,8 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   on the GKE route set `otelSystem.enabled=false` and point `telemetry` at `gke-managed-otel` and its collector pods.
 - atelet and the other control-plane pods export OTLP to the collector in `otel-system`. The default-deny egress
   policy of `ate-system` blocked that route, and atelet logged "OpenTelemetry SDK error ... deadline exceeded".
-  `workerNetworkPolicy.telemetry` opens the OTLP ports of the collector pods to the `controlPlaneApps` and nothing
-  else. Worker pods also export OTLP, and their egress stays atenet-egress and DNS only (ADR 0120 section 2.4), so their
+  `workerNetworkPolicy.telemetry` opens the OTLP ports of the collector pods to the `controlPlaneApps` and the
+  `apiOnlyApps` (`k8s-credential-provider` exports OTLP too) and nothing else. Worker pods also export OTLP, and their egress stays atenet-egress and DNS only (ADR 0120 section 2.4), so their
   export stays blocked: a known gap. Set `telemetry.namespace` and `telemetry.podSelector` for another collector.
 - In `ate-system`, `pods/exec`, `attach` and `portforward` are allowed for the identities in
   `workerPolicy.installerIdentities` and `installerGroups` only, and each request gets the audit annotation `connect` (user, resource,
@@ -827,6 +830,42 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   IDs it added. A stale ID of an uninstalled install stays until you remove it: run
   `koinon-api substrate install --remove-router-id <spiffe id>` (repeat the flag for more IDs). The installer
   refuses to remove the atenet client and the agentd ID of this install (ADR 0120: keep the grant small).
+
+### The per-pool NetworkPolicy
+
+Substrate v1.1.0's `ate-controller` applies a NetworkPolicy `substrate-<pool>` for each WorkerPool
+(`cmd/atecontroller/internal/controllers/networkpolicy_controller.go:150-217`). Its DNS rule has no `to`, so it opens
+UDP and TCP port 53 to every address. Koinon does not use it. The chart owns the name `substrate-<pool>` of each pool
+that it makes:
+
+- The chart makes a NetworkPolicy `substrate-<pool>` for each pool that it makes, with `workerNetworkPolicy.enabled`
+  on or off. It has no `ate.dev/worker-pool` label, its pod selector matches no pod, and it has no rules, so it
+  changes no traffic. The controller refuses to take over a policy that it does not control and that has no pool
+  label (`networkpolicy_controller.go:108-118` and `:135-148`), so it never writes `substrate-<pool>`.
+- The admission policy `<namespace>-<fullname>-worker-netpol` is the second layer: the controller may not write or
+  delete the chart's policies, and it refuses a controller policy with an egress rule without `to`.
+- A pool that an operator makes outside the chart is covered only by the admission policy.
+
+With `workerNetworkPolicy.enabled`, the chart's worker policy (`<fullname>-substrate-workers`) is the effective policy
+of the worker namespace.
+
+`ate-controller` logs this error for each chart pool, and retries it with back-off. It is expected:
+
+```text
+ERROR  Failed to reconcile NetworkPolicy  {"error": "refusing to take over NetworkPolicy ate-workers:substrate-koinon-gvisor: label ate.dev/worker-pool is \"\", want \"koinon-gvisor\""}
+```
+
+The WorkerPool also gets a Warning event with the reason `NetworkPolicyConflict`. The pool still becomes ready, and its
+actors reach the gateway (the kind e2e checks both). For a pool that you make yourself (`workerPool.enabled: false`
+or another pool), the chart holds no name: the admission policy refuses the controller's policy, and the controller
+logs `Failed to reconcile NetworkPolicy` with `failed to apply NetworkPolicy <namespace>:substrate-<pool>` and the
+denial of the admission policy.
+
+The chart's worker policy admits everything that a v1.1.0 worker needs (compared with the per-pool policy and the
+worker pod template at the pinned commit): ingress from `atenet-router` on TCP 443 and 8443 (the chart admits every port
+from the control-plane namespace and Koinon's namespace), egress to `atenet-egress` on TCP 443 and 8443 (the chart
+admits every port of the `atenetEgressSelector` pods), and DNS on port 53 (the chart admits it to `kube-system` only).
+The worker's pprof port (6060) is off by default and has no rule in either policy.
 
 ## Snapshot bucket: encryption, credential, checksums
 
@@ -892,12 +931,14 @@ See [Options](#options).
 
 ## Verified and unverified
 
-Verified against the Substrate v1.0.1 source (commit `20778a6d`), its `ate-setup --help` and
-an install of the pinned version: the CRD names and the `v1` version, the Deployment names `ate-api-server`
+Verified against the Substrate v1.1.0 source (commit `16a64bfc`): the CRD names and the `v1` version, the Deployment names `ate-api-server`
 and `atenet-router`, the router flag `--ingress-allowed-spiffe-ids`, the SPIFFE ID
 `ns/<namespace>/sa/atenet-client`, the WorkerPool status (`replicas`, `readyReplicas`, a `Resolved`
 condition per sandbox class), the `ate-setup` command `deploy ate-system` and the flags used here, and
-that `internal/version` takes its version and commit from `-ldflags -X`, and that the release has no `ate-setup` asset (only `kubectl-ate` with `.sha256` files).
+that `internal/version` takes its version and commit from `-ldflags -X`. The same names were verified with
+`ate-setup --help` and an install of Substrate v1.0.1 (commit `20778a6d`), and that release has no `ate-setup`
+asset (only `kubectl-ate` with `.sha256` files). The kind e2e (`test/e2e/run.sh`) checks these names on an install of
+v1.1.0.
 
 ### Unverified
 

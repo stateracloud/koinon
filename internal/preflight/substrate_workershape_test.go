@@ -16,7 +16,7 @@ import (
 )
 
 // The worker container shape that the chart's admission policy admits (execution.substrate.workerPolicy.workerShapes) is the
-// shape that Substrate sets (workerpool_apply.go:377-468). The vendored excerpt is the source at the pinned commit. When the
+// shape that Substrate sets (workerpool_apply.go:402-501). The vendored excerpt is the source at the pinned commit. When the
 // pin moves, this spec fails until a person fetches the excerpt again, so a change of Substrate's shape never goes unseen
 // (ADR 0120 section 6, issue 1089).
 var _ = Describe("The worker shape of the admission policy", func() {
@@ -42,7 +42,7 @@ var _ = Describe("The worker shape of the admission policy", func() {
 
 	It("names the pinned Substrate commit", func() {
 		Expect(read(excerpt)).To(ContainSubstring("at commit "+preflight.SubstratePinnedCommit),
-			"the Substrate pin moved: fetch lines 377-468 of workerpool_apply.go at the new commit into "+excerpt+
+			"the Substrate pin moved: fetch lines 402-501 of workerpool_apply.go at the new commit into "+excerpt+
 				", compare the shape with the chart values (workerShapes), and update the commit in the excerpt header")
 	})
 

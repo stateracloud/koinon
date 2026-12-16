@@ -13,7 +13,7 @@ image_refs() {
 }
 pg=ghcr.io/cloudnative-pg/postgresql:18.6-system-trixie@sha256:f7e00138159bb45d70b624ba25e446924cb3ed1bf366d13e936c3f81b914064e
 zot=ghcr.io/project-zot/zot:v2.1.23@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7
-aw=ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1
+aw=ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0
 # (a) nothing set: every reference is the upstream one, unchanged.
 want=$(printf '%s\n' "$pg" "$zot" "$aw" ghcr.io/stateracloud/koinon/sandbox-substrate:0.0.0 \
 	ghcr.io/stateracloud/koinon/agentd:0.0.0 ghcr.io/stateracloud/koinon/api:0.0.0 ghcr.io/stateracloud/koinon/reconciler:0.0.0 \

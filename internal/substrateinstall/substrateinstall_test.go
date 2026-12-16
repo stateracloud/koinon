@@ -518,12 +518,16 @@ func TestLeavesTheAuthenticationConfigAloneForAnotherIssuer(t *testing.T) {
 
 func TestWaitCRDsTimesOutOnAnUnestablishedCRD(t *testing.T) {
 	g := NewWithT(t)
-	crds := []runtime.Object{crd(preflight.SubstrateCRDs[0], true), crd(preflight.SubstrateCRDs[1], false)}
-	i, _, _ := setup("37", true, nil, crds...)
-	err := i.WaitCRDs(t.Context())
-	g.Expect(err).To(MatchError(ContainSubstring(preflight.SubstrateCRDs[1])))
-	g.Expect(err).To(MatchError(ContainSubstring(preflight.SubstrateCRDs[2])))
-	g.Expect(err.Error()).NotTo(ContainSubstring(preflight.SubstrateCRDs[0]))
+	// One CRD is Established, the other is not Established, then missing.
+	for _, crds := range [][]runtime.Object{
+		{crd(preflight.SubstrateCRDs[0], true), crd(preflight.SubstrateCRDs[1], false)},
+		{crd(preflight.SubstrateCRDs[0], true)},
+	} {
+		i, _, _ := setup("37", true, nil, crds...)
+		err := i.WaitCRDs(t.Context())
+		g.Expect(err).To(MatchError(ContainSubstring(preflight.SubstrateCRDs[1])))
+		g.Expect(err.Error()).NotTo(ContainSubstring(preflight.SubstrateCRDs[0]))
+	}
 }
 
 func TestEnsureRouterSPIFFEIsIdempotent(t *testing.T) {
@@ -548,7 +552,7 @@ func TestEnsureRouterSPIFFEIsIdempotent(t *testing.T) {
 }
 
 // The options a real cluster needs reach ate-setup under the names the pinned ate-setup defines
-// (cmd/ate-setup/internal/config/setting.go and cmd/ate-setup/internal/cmd/deploy.go at v1.0.1).
+// (cmd/ate-setup/internal/config/setting.go and cmd/ate-setup/internal/cmd/deploy.go at v1.1.0).
 func TestProfilePassesTheClusterOptions(t *testing.T) {
 	g := NewWithT(t)
 	plain := substrateinstall.Profile{StorageBucket: "b"}.SetupArgs("ate-system")

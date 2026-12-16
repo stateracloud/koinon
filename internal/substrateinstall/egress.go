@@ -33,8 +33,9 @@ var ErrEgress = errors.New("egress gateway")
 const (
 	egressManifest = "manifests/ate-install/atenet-egress.yaml"
 
-	// egressTLSContextOld is the head of the UpstreamTlsContext of the two TLS-originating forward-proxy
-	// clusters, egress_forward_proxy and egress_forward_proxy_grpc. The other clusters send no TLS.
+	// egressTLSContextOld is the head of the UpstreamTlsContext of the three TLS-originating forward-proxy
+	// clusters, egress_forward_proxy, egress_forward_proxy_grpc and egress_forward_proxy_websocket. The
+	// client-certificate cluster already sets max_session_keys: 0 and does not match. The other clusters send no TLS.
 	egressTLSContextOld = `            "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
             common_tls_context:
 `
@@ -44,6 +45,9 @@ const (
             max_session_keys: 0
             common_tls_context:
 `
+	// egressTLSClusters is the number of clusters that egressTLSContextOld must match in the pinned tree.
+	egressTLSClusters = 3
+
 	egressDNSOld = "dns_lookup_family: ALL\n"
 	egressDNSNew = "dns_lookup_family: V4_PREFERRED\n"
 )
@@ -52,7 +56,7 @@ const (
 // edit names the text it expects and fails when the pinned tree does not hold it exactly as many times as expected.
 func (p Profile) ApplyEgressCorrections(dir string) error {
 	path := filepath.Join(dir, filepath.FromSlash(egressManifest))
-	if err := replaceN(path, egressTLSContextOld, egressTLSContextNew, 2); err != nil {
+	if err := replaceN(path, egressTLSContextOld, egressTLSContextNew, egressTLSClusters); err != nil {
 		return err
 	}
 	if p.EgressDNSV4Preferred {
