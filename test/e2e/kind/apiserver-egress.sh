@@ -79,6 +79,15 @@ nc_rc() { # nc_rc <namespace> <pod> <ip> <port>: exit code of a 3-second TCP con
 	k exec -n "$1" "$2" -- sh -c "nc -z -w 3 $3 $4 >/dev/null 2>&1; echo \$?" | tail -1
 }
 
+closes() { # closes <namespace> <pod>: 0 when the server's port 8080 closes for the pod within a minute
+	local deadline=$((SECONDS + 60))
+	while ((SECONDS < deadline)); do
+		[[ $(nc_rc "$1" "$2" "$sip" 8080) == 0 ]] || return 0
+		sleep 1 # an open port answers at once, so the tries alone do not wait
+	done
+	return 1
+}
+
 # A server pod outside the fence listens on 6443 and on 8080. Traffic to a node address does not pass the forward
 # path that kindnet filters, so another pod is the honest target for the "any address, only these ports" claim.
 k run server -n unfenced --image "$PROBE_IMAGE" --image-pull-policy=Never --restart=Never \
@@ -94,11 +103,7 @@ pod unfenced control ""
 echo "ok: control, an unfenced pod reaches both ports of the server"
 
 # Wait until the fence applies to the pod: port 8080 closes (up to about a minute). Then the checks must hold at once.
-applied=0
-for _ in $(seq 1 12); do
-	if [[ $(nc_rc "$fns" fenced "$sip" 8080) != 0 ]]; then applied=1; break; fi
-done
-[[ $applied == 1 ]] || fail "the fenced pod can still reach port 8080: the fence does not apply (does the CNI enforce NetworkPolicy?)"
+closes "$fns" fenced || fail "the fenced pod can still reach port 8080: the fence does not apply (does the CNI enforce NetworkPolicy?)"
 echo "ok: the fenced pod cannot reach another port (8080)"
 [[ $(nc_rc "$fns" fenced "$sip" 6443) == 0 ]] || fail "the fenced pod must reach TCP 6443 at any address (the rule names ports, not addresses)"
 echo "ok: the fenced pod reaches TCP 6443 at an address that is not the API server"
@@ -113,11 +118,7 @@ pod ate-system egress "app=atenet-egress"
 pod ate-system atelet "app=atelet"
 pod ate-system router "app=atenet-router"
 wait_fenced() { # wait_fenced <namespace> <pod>: port 8080 closes once the fence applies to the pod
-	local ok=0
-	for _ in $(seq 1 12); do
-		if [[ $(nc_rc "$1" "$2" "$sip" 8080) != 0 ]]; then ok=1; break; fi
-	done
-	[[ $ok == 1 ]] || fail "the $2 pod in $1 can still reach port 8080: the Substrate fence does not apply"
+	closes "$1" "$2" || fail "the $2 pod in $1 can still reach port 8080: the Substrate fence does not apply"
 }
 wait_fenced ate-system egress
 [[ $(nc_rc ate-system egress "$sip" 6443) != 0 ]] || fail "a pod labelled atenet-egress must NOT reach TCP 6443 at an address outside the control plane"
