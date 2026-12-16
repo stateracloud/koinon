@@ -634,6 +634,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	}
 	g.o.Metrics.callStarted()
 	*slot = func() { g.o.Metrics.callEnded(); release() }
+	// The passport again, after the call check and before any step that keeps a record of the call or goes
+	// upstream: the call check may have waited for a person past the passport's lifetime. A call refused here sent
+	// nothing. The cache gives the same passport while it is fresh. An approved executor call keeps its one approval
+	// passport: the token service mints one for each call.
+	if approval == "" {
+		if pass, reason = g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash); reason != "" {
+			return g.refusePassport(ctx, agent, target, reason, &row, finish)
+		}
+	}
 	if t.Builtin != "" {
 		return g.callBuiltin(ctx, agent, t, tool, p.Arguments, &row, finish)
 	}
@@ -657,14 +666,6 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
 	cctx, guarded := withGuardMark(cctx)
-	// The passport again, before the session: the call check may have waited for a person past the passport's
-	// lifetime. The cache gives the same passport while it is fresh. An approved executor call keeps its one
-	// approval passport: the token service mints one for each call.
-	if approval == "" {
-		if pass, reason = g.passport(cctx, t, PassportScopeCall, tool, approval, argsHash); reason != "" {
-			return g.refusePassport(ctx, agent, target, reason, &row, finish)
-		}
-	}
 	res, sent, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments, pass)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
 	// check 3, not "the MCP server did not answer". The target did not run the call, so it leaves no record.
