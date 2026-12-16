@@ -98,7 +98,6 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/otlpauth"
 	"github.com/stateracloud/koinon/internal/outward"
-	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/pricefetch"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -160,6 +159,8 @@ type config struct {
 	trustedProxyHeader string
 
 	publicURL string
+	// passportIssuer is the issuer of the agent passports: --passport-issuer, else the origin of publicURL; "" for none.
+	passportIssuer string
 	// passportAudiences are Koinon's own tool server audiences of the passport token service (ADR 0073 P2.3):
 	// the URLs that koinon-reconciler gives koinon-gateway for these servers.
 	passportAudiences passportmint.Audiences
@@ -298,6 +299,9 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.trustedProxyHeader, "trusted-proxy-header", ratelimit.HeaderXForwardedFor,
 		"the header the --trusted-proxies write the client address to: x-forwarded-for or forwarded; the other is ignored")
 
+	fs.StringVar(&c.passportIssuer, "passport-issuer", "",
+		"the issuer of the agent passports, an origin (ADR 0073); empty is the origin of --public-url. The chart gives "+
+			"koinon-api's in-cluster URL when the install has no public URL")
 	fs.StringVar(&c.publicURL, "public-url", "",
 		"URL browsers reach Koinon at, e.g. https://koinon.example.com; an http:// URL drops the "+
 			"cookies' Secure attribute (for installs without TLS); default https")
@@ -835,7 +839,7 @@ func serve(ctx context.Context, cfg config) error {
 		SandboxResources: cfg.sandboxResources, EgressAllowedHosts: splitList(cfg.egressAllowedHosts + "," + cfg.providerAllowedHosts),
 		Namespace: cfg.secretsNamespace, GatewayMCPURL: cfg.gatewayMCPURL, GatewayURL: cfg.gatewayURL, GitHubAPIURL: cfg.githubAPIURL, ClusterDomain: cfg.clusterDomain,
 		WatchPoll: cfg.watchPoll, TrustedOrigins: splitList(cfg.trustedOrigins), RestoreHold: cfg.restoreHold,
-		GuardByteCap: cfg.guardByteCap, PublicURL: cfg.publicURL, OIDCIssuer: cfg.oidcIssuer, OIDCRedirectURL: cfg.oidcRedirectURL,
+		GuardByteCap: cfg.guardByteCap, PublicURL: cfg.publicURL, PassportIssuer: cfg.passportIssuer, OIDCIssuer: cfg.oidcIssuer, OIDCRedirectURL: cfg.oidcRedirectURL,
 		AcceptImporterDeletions: cfg.restoreAcceptImporterDeletions,
 		MCPRecipient:            gatewayKeys,
 		GatewayProbe:            gatewayProbe,
@@ -1060,9 +1064,9 @@ func serve(ctx context.Context, cfg config) error {
 		}
 		// The passport token service (ADR 0073, amendment of 2026-12-10, P2): a gateway copy asks here for the payload
 		// of a passport and signs it. Same listener and token; each call binds its copy id to the pod of the token.
-		// Without a --public-url there is no issuer, and the route answers no call.
+		// Without an issuer (--passport-issuer or --public-url) the route answers no call.
 		mounts := []func(http.Handler) http.Handler{gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()}
-		if issuer := passport.IssuerOf(cfg.publicURL); issuer != "" {
+		if issuer := cfg.passportIssuer; issuer != "" {
 			mintSvc, err := passportmint.New(passportmint.Config{DB: pool, Keys: keyring, Issuer: issuer, Audiences: cfg.passportAudiences})
 			if err != nil {
 				return err
@@ -1075,7 +1079,7 @@ func serve(ctx context.Context, cfg config) error {
 			}
 			mounts = append(mounts, passportSrv.Mount())
 		} else {
-			slog.Warn("no --public-url: the passport token service is off")
+			slog.Warn("no passport issuer (--passport-issuer or --public-url): the passport token service is off")
 		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)

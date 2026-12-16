@@ -14,14 +14,28 @@ for pair in 'github-tools-url|githubTools|mcp' 'koinon-tools-url|koinonTools|mcp
   has "the reconciler config has the same $key URL" "url: $re\$" --show-only templates/config.yaml
 done
 
-# The passport issuer (ADR 0073 P2.4, issue #1848): koinon-gateway gets the origin of the public URL that koinon-api
-# gets, so both name the same issuer. With no public URL the gateway signs no passport.
-lacks "no passport issuer without a public URL" 'passport-issuer' --show-only templates/gateway-koinon-mcp.yaml
+# The passport issuer (ADR 0073 P2.4, issue #1848; amendment 2026-12-14, D6): koinon-gateway and koinon-api get the
+# same issuer, the origin of the public URL. With no public URL it is koinon-api's in-cluster URL, so every install
+# can sign passports.
+incluster='http://koinon-api.koinon.svc.cluster.local:8080'
+has "koinon-gateway gets the in-cluster issuer without a public URL" "^ +- --passport-issuer=${incluster//./\\.}\$" --show-only templates/gateway-koinon-mcp.yaml
+env_is KOINON_PASSPORT_ISSUER "\"$incluster\""
 for pair in 'https://koinon.example.com/|https://koinon.example.com|--set publicUrl=https://koinon.example.com/' \
   'http://k.example.org|http://k.example.org|--set ingress.enabled=true --set ingress.host=k.example.org'; do
   IFS='|' read -r public issuer args <<<"$pair"
   # shellcheck disable=SC2086 # args holds several helm flags
   env_is KOINON_PUBLIC_URL "\"${public%/}\"" $args
   # shellcheck disable=SC2086
+  env_is KOINON_PASSPORT_ISSUER "\"$issuer\"" $args
+  # shellcheck disable=SC2086
   has "koinon-gateway gets the issuer $issuer" "^ +- --passport-issuer=${issuer//./\\.}\$" --show-only templates/gateway-koinon-mcp.yaml $args
 done
+
+# Without the gateway key the chart renders, and its notes say that the MCP path needs it (D6.1). NOTES are printed by
+# install, not by template; gnotes is in 55-gateway-recipient-key.sh.
+notes=$(gnotes --set gateway.mcp.koinon.recipientKey.enabled=false)
+grep -Fq 'The MCP path needs the gateway key' <<<"$notes" || fail "the notes say the MCP path needs the gateway key"
+grep -Fq "Agent passport issuer: $incluster" <<<"$notes" || fail "the notes name the in-cluster issuer without a public URL"
+notes=$(gnotes --set publicUrl=https://koinon.example.com)
+if grep -Fq 'Agent passport issuer:' <<<"$notes"; then fail "no issuer note with a public URL"; fi
+if grep -Fq 'The MCP path needs the gateway key' <<<"$notes"; then fail "no gateway key warning with the key on"; fi

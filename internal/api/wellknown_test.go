@@ -22,6 +22,7 @@ import (
 	"github.com/stateracloud/koinon/internal/api"
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passport/passporttest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
@@ -39,7 +40,7 @@ var _ = Describe("the passport issuer documents", func() {
 		GinkgoHelper()
 		authSvc, err := auth.New(newPool(ctx), auth.Config{})
 		Expect(err).NotTo(HaveOccurred())
-		h, err := api.NewHandler(api.Options{Auth: authSvc, Mounts: []func(*http.ServeMux){api.MountPassportIssuer(publicURL, keys)}})
+		h, err := api.NewHandler(api.Options{Auth: authSvc, Mounts: []func(*http.ServeMux){api.MountPassportIssuer(passport.IssuerOf(publicURL), keys)}})
 		Expect(err).NotTo(HaveOccurred())
 		srv := httptest.NewUnstartedServer(h)
 		if len(conns) > 0 {
@@ -249,6 +250,24 @@ var _ = Describe("the passport issuer documents", func() {
 		Eventually(func() int { return get(ctx, srv, "/.well-known/jwks.json", nil).StatusCode }).
 			WithTimeout(racescale.D(3*time.Second)).WithPolling(100*time.Millisecond).Should(Equal(http.StatusOK),
 			"a later read serves again")
+	})
+
+	It("serves koinon-api's in-cluster URL as the issuer of an install with no public URL (ADR 0073 amendment 2026-12-14, D6)", func(ctx SpecContext) {
+		srv := serve(ctx, "http://koinon-api.koinon.svc:8080")
+		var doc map[string]any
+		Expect(get(ctx, srv, "/.well-known/openid-configuration", &doc).StatusCode).To(Equal(http.StatusOK))
+		Expect(doc).To(HaveKeyWithValue("issuer", "http://koinon-api.koinon.svc:8080"))
+		Expect(doc).To(HaveKeyWithValue("jwks_uri", "http://koinon-api.koinon.svc:8080/.well-known/jwks.json"))
+	})
+
+	It("answers 404 for an issuer that is not an origin", func(ctx SpecContext) {
+		authSvc, err := auth.New(newPool(ctx), auth.Config{})
+		Expect(err).NotTo(HaveOccurred())
+		h, err := api.NewHandler(api.Options{Auth: authSvc, Mounts: []func(*http.ServeMux){api.MountPassportIssuer("https://koinon.example.com/path", keys)}})
+		Expect(err).NotTo(HaveOccurred())
+		srv := httptest.NewServer(h)
+		DeferCleanup(srv.Close)
+		Expect(get(ctx, srv, "/.well-known/openid-configuration", nil).StatusCode).To(Equal(http.StatusNotFound))
 	})
 
 	It("answers 404 without a public URL, and never the web UI", func(ctx SpecContext) {

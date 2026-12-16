@@ -3,6 +3,7 @@
 package koinongateway
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,6 +77,17 @@ var _ = Describe("the passport signer without an issuer", func() {
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no keeper")
 		r.keeper.Store(passportkeys.NewKeeper(passportkeys.Gateway{}, slog.New(slog.NewTextHandler(GinkgoWriter, nil))))
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a keeper with no current key")
+	})
+
+	It("logs one error at start when the MCP path has no passport signer, and none when it has one (ADR 0073 D6)", func() {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, nil))
+		noteSigner(log, nil)
+		Expect(strings.Count(buf.String(), "level=ERROR")).To(Equal(1))
+		Expect(buf.String()).To(ContainSubstring("passport_unavailable"))
+		buf.Reset()
+		noteSigner(log, passportSource{})
+		Expect(buf.String()).To(BeEmpty())
 	})
 
 	It("refuses a --passport-issuer that is not an origin", func() {

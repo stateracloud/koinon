@@ -141,3 +141,12 @@ func (s passportSource) Passport(ctx context.Context, r mcpgateway.PassportReque
 	}
 	return mcpgateway.Passport{Token: p.Token, ID: p.ID}, nil
 }
+
+// noteSigner logs one error when the MCP path has no passport source (ADR 0073 amendment 2026-12-14, D6): without the
+// gateway key, or with keys that load no signer, every call to a target that wants a passport is refused.
+func noteSigner(log *slog.Logger, src mcpgateway.PassportSource) {
+	if src != nil {
+		return
+	}
+	log.Error("no agent passport signer: every call to Koinon's own tool servers, and to an org's server with the passport on, is refused (passport_unavailable); the MCP path needs the gateway key (gateway.mcp.koinon.recipientKey.enabled)")
+}

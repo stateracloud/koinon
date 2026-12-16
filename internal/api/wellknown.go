@@ -51,11 +51,14 @@ type jwkSet struct {
 }
 
 // MountPassportIssuer serves the discovery document and the JWK set of the passport issuer on mux, outside the
-// session: a receiver of a passport has no Koinon account. The issuer is the origin of publicURL. keys gives
-// the published keys (passportkeys.Table): public keys only. Without a public URL both paths answer 404, so they
-// never fall through to the web UI.
-func MountPassportIssuer(publicURL string, keys passport.KeySource) func(*http.ServeMux) {
-	issuer := passport.IssuerOf(publicURL)
+// session: a receiver of a passport has no Koinon account. issuer is the install's issuer, an origin (the origin of the
+// public URL, or koinon-api's in-cluster URL: ADR 0073 amendment 2026-12-14, D6). keys gives the published keys
+// (passportkeys.Table): public keys only. Without an issuer, or with one that is not an origin, both paths answer
+// 404, so they never fall through to the web UI.
+func MountPassportIssuer(issuer string, keys passport.KeySource) func(*http.ServeMux) {
+	if passport.IssuerOf(issuer) != issuer {
+		issuer = ""
+	}
 	doc, _ := json.Marshal(openIDConfiguration{
 		Issuer:                           issuer,
 		JWKSURI:                          issuer + JWKSPath,

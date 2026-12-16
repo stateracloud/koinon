@@ -77,6 +77,8 @@ type Settings struct {
 	// whether the declarative removals a restore brought in are accepted (ADR 0110).
 	PublicURL, OIDCIssuer, OIDCRedirectURL string
 	AcceptImporterDeletions                bool
+	// PassportIssuer is the issuer of the agent passports, an origin, or "" (ADR 0073 amendment 2026-12-14, D6).
+	PassportIssuer string
 }
 
 // InputError is a Settings value that no start can use. Setting names it; a caller shows it

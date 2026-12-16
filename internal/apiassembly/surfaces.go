@@ -130,7 +130,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	cimd := mcpsignin.MountCIMD(set.PublicURL)
 	// The passport issuer's discovery document and JWK set (ADR 0073 P3.4, P3.5): public, outside the session, from
 	// the key table that koinon-gateway writes.
-	issuer := api.MountPassportIssuer(set.PublicURL, passportkeys.Table{DB: pool})
+	issuer := api.MountPassportIssuer(set.PassportIssuer, passportkeys.Table{DB: pool})
 	// The public keys of the client assertions of private_key_jwt (ADR 0096, amendment for #1806): public, outside
 	// the session, apart from the passport keys, and only under an https public URL.
 	clientKeys := api.MountJWKS(mcpsignin.ClientJWKSPath, mcpsignin.ClientJWKSURL(set.PublicURL) != "",

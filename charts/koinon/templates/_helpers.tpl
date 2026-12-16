@@ -541,12 +541,16 @@ derives from its --public-url by the same rule (passport.IssuerOf). Empty when t
 URL with a host. koinon-gateway signs only a payload with this iss.
 */}}
 {{- define "koinon.passportIssuer" -}}
+{{- $issuer := "" -}}
 {{- with include "koinon.publicUrl" . -}}
 {{- $u := urlParse . -}}
 {{- if and (has $u.scheme (list "http" "https")) $u.host (not $u.userinfo) -}}
-{{- printf "%s://%s" $u.scheme $u.host -}}
+{{- $issuer = printf "%s://%s" $u.scheme $u.host -}}
 {{- end -}}
 {{- end -}}
+{{- /* No public URL: koinon-api's in-cluster URL (ADR 0073 amendment 2026-12-14, D6). Koinon's own tool servers
+verify against the key table; an org's server outside the cluster cannot fetch the JWK set from it. */ -}}
+{{- $issuer | default (printf "http://%s.%s.svc.%s:%v" (include "koinon.componentName" (list . "api")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") .Values.api.port) -}}
 {{- end }}
 
 {{/* The Secret holding the bootstrap admin's one-time password (key `password`). */}}
@@ -620,6 +624,8 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
   value: /etc/koinon/mcp-signin-ca/ca.crt
 {{- end }}
 {{- end }}
+- name: KOINON_PASSPORT_ISSUER
+  value: {{ include "koinon.passportIssuer" . | quote }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: KOINON_BOOTSTRAP_ADMIN_USERNAME
   value: {{ .Values.bootstrapAdmin.username | quote }}

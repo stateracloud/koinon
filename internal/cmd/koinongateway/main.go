@@ -614,6 +614,9 @@ func run(ctx context.Context, cfg config) error {
 	if c := loadCredentials(); keys == nil && c != nil {
 		gopts.Credentials = c
 	}
+	if cfg.mcpPath {
+		noteSigner(log, gopts.Passports)
+	}
 	gw := mcpgateway.New(gopts)
 	var (
 		mg        *modelgateway.Gateway
