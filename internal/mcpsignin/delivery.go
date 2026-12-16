@@ -616,7 +616,7 @@ func signInClient(ctx context.Context, db store.DBTX, keys *secretstore.Recipien
 	case err == nil && row.ClientID == clientID.String:
 		cl := gatewayClient{
 			ClientChoice: ClientChoice{Kind: ClientStored, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod},
-			keys:         assertion, audience: row.AssertionAudience,
+			keys:         assertion, audience: row.AssertionAudience, keyType: row.AssertionKey,
 		}
 		if secretMethod(row.TokenEndpointAuthMethod) {
 			var env secretstore.EnvelopeV2

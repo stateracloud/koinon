@@ -35,7 +35,7 @@ var _ = Describe("passport signing key rotation", Ordered, func() {
 	const (
 		liveKey = "gk-00000000000000c1" // the active gateway key
 		oldKey  = "gk-00000000000000c2" // the gateway key before it, now retiring
-		rotate  = `SELECT current_kid, needs_next FROM passport_signing_key_rotate('passport', $1::text, $2::jsonb, $3::jsonb, 'v0.0.0-test')`
+		rotate  = `SELECT current_kid, needs_next FROM passport_signing_key_rotate('passport', 'ES256', $1::text, $2::jsonb, $3::jsonb, NULL, 'v0.0.0-test')`
 	)
 	var (
 		pool         *pgxpool.Pool

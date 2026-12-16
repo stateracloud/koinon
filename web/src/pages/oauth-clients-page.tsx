@@ -15,9 +15,10 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { QueryError } from '@/components/ui/inline-error'
 import { PageHeader } from '@/components/ui/page-header'
 import { SkeletonRows } from '@/components/ui/skeleton'
-import { ClientAuthMethod, McpOAuthClientService, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { AssertionKey, ClientAuthMethod, McpOAuthClientService, type OAuthClient, type RSAKey } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 import { useOAuthClientActions } from '@/hooks/use-oauth-client-actions'
-import { assertionAudienceLabel, clientAuthLabel } from '@/lib/oauth-clients'
+import { downloadText } from '@/lib/download'
+import { assertionAudienceLabel, assertionKeyLabel, clientAuthLabel, rsaKeyFileName } from '@/lib/oauth-clients'
 import { useOrg } from '@/lib/org-context'
 
 /**
@@ -130,8 +131,12 @@ function OAuthClientsContent() {
                   <>
                     <dt className="text-muted-foreground">Audience</dt>
                     <dd>{assertionAudienceLabel(c.assertionAudience)}</dd>
+                    <dt className="text-muted-foreground">Key</dt>
+                    <dd>{assertionKeyLabel(c.assertionKey)}</dd>
                     <dt className="text-muted-foreground">Public keys</dt>
-                    <dd className="font-mono break-all">{list.data?.clientJwksUrl || 'None: this install has no https public URL'}</dd>
+                    <dd className="font-mono break-all">
+                      {c.assertionKey === AssertionKey.RSA ? 'Uploaded by an admin: see the RSA keys below' : list.data?.clientJwksUrl || 'None: this install has no https public URL'}
+                    </dd>
                   </>
                 )}
               </dl>
@@ -163,6 +168,48 @@ function OAuthClientsContent() {
           ))}
         </ul>
       )}
+      <RSAKeys keys={list.data?.rsaKeys ?? []} />
     </>
+  )
+}
+
+/**
+ * RSAKeys lists the RSA client-assertion keys of the install (#1931), for an authorization server that takes an
+ * uploaded key: the public key as a PEM file (Auth0) and the self-signed certificate (Microsoft Entra ID). The
+ * private keys never leave the gateway.
+ */
+function RSAKeys({ keys }: { keys: RSAKey[] }) {
+  if (keys.length === 0) return null
+  return (
+    <section aria-labelledby="rsa-keys-title" className="grid gap-2">
+      <h2 id="rsa-keys-title" className="text-base font-semibold">
+        RSA keys for private_key_jwt
+      </h2>
+      <p className="text-muted-foreground text-sm">
+        For a client with an RSA key, upload the key of the algorithm that the authorization server takes: PS256 for most servers (Microsoft Entra ID; in Auth0, choose PS256). Upload the current key and the next key.
+      </p>
+      <ul className="grid gap-2" aria-label="RSA keys">
+        {keys.map((k) => (
+          <li key={k.kid} className="bg-card grid gap-2 rounded-md border p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono">{k.alg}</span>
+              <Badge variant="outline">{k.state}</Badge>
+              <span className="font-mono text-xs break-all">{k.kid}</span>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              Certificate thumbprint (x5t#S256): <span className="font-mono break-all">{k.x5tS256}</span>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" aria-label={`Download the public key ${k.kid}`} onClick={() => downloadText(rsaKeyFileName(k, 'pem'), k.publicKeyPem, 'application/x-pem-file')}>
+                Public key (PEM)
+              </Button>
+              <Button variant="outline" size="sm" aria-label={`Download the certificate ${k.kid}`} onClick={() => downloadText(rsaKeyFileName(k, 'crt'), k.certificatePem, 'application/x-pem-file')}>
+                Certificate
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }

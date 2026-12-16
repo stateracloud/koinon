@@ -33,9 +33,20 @@ const (
 	AudienceTokenEndpoint = "token_endpoint"
 )
 
-// AssertionAlg is the algorithm of the client assertions. It is an input of BuildClientAssertion, so that another
-// algorithm is a change here (ADR 0096, amendment of 2026-12-14, item 4).
+// AssertionAlg is the algorithm of the client assertions of an EC key: of a DCR client, and of an admin-entered
+// client with AssertionKeyEC (ADR 0096, amendment of 2026-12-14, item 4). An RSA key signs with the algorithm of
+// AssertionAlgFor.
 const AssertionAlg = jws.AlgES256
+
+// The key types of the client assertions of a private_key_jwt client (mcp_oauth_clients.assertion_key; ADR 0096,
+// amendment of 2026-12-15 for #1931). A DCR client always has AssertionKeyEC.
+const (
+	// AssertionKeyEC signs with ES256. The default.
+	AssertionKeyEC = "ec"
+	// AssertionKeyRSA signs with PS256, or with RS256 when the authorization server lists RS256 and not PS256, for an
+	// authorization server that takes an uploaded RSA key or certificate (Auth0, Microsoft Entra ID).
+	AssertionKeyRSA = "rsa"
+)
 
 // secretMethod says the client authentication method sends a client secret.
 func secretMethod(method string) bool {
@@ -108,18 +119,20 @@ func ChooseClient(as *oauthex.AuthServerMeta, stored *Client, cimdClientID strin
 }
 
 // storedChoice is the stored client c with the authentication that as accepts. A public client uses none. A
-// private_key_jwt client uses only that, when the authorization server accepts it and its ES256 (#1806). A client
+// private_key_jwt client uses only that, when the authorization server accepts it and an algorithm of the key type
+// of the client (#1806, #1931). A client
 // with a secret sends it with the method that the admin chose, when the authorization server accepts it; else
 // with client_secret_basic, or with client_secret_post when the server lists only that (A6.5; the amendment of
 // 2026-12-10 for #1827).
 func storedChoice(as *oauthex.AuthServerMeta, c *Client) (ClientChoice, error) {
 	choice := ClientChoice{Kind: ClientStored, ClientID: c.ClientID}
 	switch {
-	case c.AuthMethod == AuthPrivateKeyJWT && acceptsAssertion(as):
-		choice.AuthMethod = AuthPrivateKeyJWT
 	case c.AuthMethod == AuthPrivateKeyJWT && accepts(as, AuthPrivateKeyJWT):
-		// The server takes private_key_jwt, but not with ES256: the message names that cause.
-		return ClientChoice{}, ErrAssertionAlg
+		// The server takes private_key_jwt; without an algorithm of the key, the message names that cause.
+		if _, err := AssertionAlgFor(as, c.AssertionKey); err != nil {
+			return ClientChoice{}, err
+		}
+		choice.AuthMethod = AuthPrivateKeyJWT
 	case c.AuthMethod == AuthPrivateKeyJWT:
 		return ClientChoice{}, ErrNoClientAuth
 	case !c.Confidential() && accepts(as, AuthNone):
@@ -147,9 +160,9 @@ func accepts(as *oauthex.AuthServerMeta, method string) bool {
 	return len(as.TokenEndpointAuthMethodsSupported) == 0 || slices.Contains(as.TokenEndpointAuthMethodsSupported, method)
 }
 
-// acceptsAssertion says the authorization server accepts private_key_jwt with AssertionAlg. A server that lists no
-// signing algorithms limits none (RFC 8414 section 2 gives no default).
+// acceptsAssertion says the authorization server accepts private_key_jwt with an EC key (AssertionAlg), as a DCR
+// client signs. A server that lists no signing algorithms limits none (RFC 8414 section 2 gives no default).
 func acceptsAssertion(as *oauthex.AuthServerMeta) bool {
-	algs := as.TokenEndpointAuthSigningAlgValuesSupported
-	return accepts(as, AuthPrivateKeyJWT) && (len(algs) == 0 || slices.Contains(algs, AssertionAlg))
+	_, err := AssertionAlgFor(as, AssertionKeyEC)
+	return accepts(as, AuthPrivateKeyJWT) && err == nil
 }

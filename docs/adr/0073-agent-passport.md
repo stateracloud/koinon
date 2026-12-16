@@ -12,7 +12,7 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096", "0097"
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
-- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0097](0097-koinon-owned-gateway.md) (decision 6 delivery and the decision 12 delivery spike, in step 2; decision 1 subject and decision 13, #1235), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver), [0096](0096-mcp-oauth-sign-in.md) (its amendment of 2026-12-15, #1931: P3.1, RSA client-assertion keys)
 - Amends: [0006](0006-identity-layers.md), [0043](0043-workload-identity-adapters-and-koinon-issuer.md)
 - Relates to: [0005](0005-agent-identity.md), [0019](0019-personal-agents-and-teams.md), [0023](0023-observability-and-audit.md), [0042](0042-ask-tier-park-and-execute.md), [0057](0057-mcp-servers.md), [0058](0058-gateway-modes.md), [0065](0065-work-model-tasks-inbox.md),
   [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-10: a marker at A6.5, because the issuer key is no
@@ -603,6 +603,9 @@ claims, so the passport never travels between Koinon's processes. The signer che
 1. **ES256 only.** Every passport key is a P-256 key with `alg: ES256`. The JWK set publishes ES256 keys only, and
    the verifier accepts ES256 only. RS256 is not built. When the cloud adapters of ADR 0043 need RS256, they add a
    key of their own, with its own `kid`, that never signs a passport.
+   _(Changed 2026-12-15, #1931: a client-assertion key of `private_key_jwt` can be an RSA key (PS256 or RS256); a
+   passport key stays ES256. See the
+   [ADR 0096 amendment of 2026-12-15 for #1931](0096-mcp-oauth-sign-in.md#amendment-2026-12-15-rsa-client-assertion-keys-1931).)_
 2. **`internal/jws` stays the one JWS code.** It gets a profile: the algorithm and the `typ` of one token type. The
    profile of today (EdDSA, `typ: JWT` or no `typ`) does not change for the guest API token and the actor token.
    The passport profile is ES256 with `typ: koinon-passport+jwt`, and its verifier requires that exact `typ`. So

@@ -4,7 +4,12 @@ package passportkeys_test
 
 import (
 	"context"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"strings"
@@ -12,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,6 +28,8 @@ import (
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
@@ -146,7 +154,7 @@ var _ = Describe("passport signing key rotation", func() {
 
 	It("keeps the client-assertion keys apart from the passport keys: their own current key, never in the passport JWK set (#1806)", func(ctx SpecContext) {
 		passports := keeper()
-		assertions := passportkeys.NewKeeper(passportkeys.Gateway{
+		assertions := passportkeys.NewAssertionKeeper(passportkeys.Gateway{
 			DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Purpose: passportkeys.PurposeClientAssertion,
 		}, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
 		Expect(passports.Refresh(ctx)).To(Succeed())
@@ -185,6 +193,114 @@ var _ = Describe("passport signing key rotation", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(kids(passportkeys.Table{DB: api})).To(BeEmpty())
 		Expect(kids(passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion})).To(BeEmpty())
+	})
+
+	// #1931: an authorization server that takes an uploaded RSA key (Auth0) or certificate (Microsoft Entra ID).
+	DescribeTable("makes a sealed RSA client-assertion key with its certificate, whose downloaded public key and certificate verify its assertions (#1931)",
+		func(ctx SpecContext, alg string, sigAlg x509.SignatureAlgorithm) {
+			k := passportkeys.NewAssertionKeeper(passportkeys.Gateway{
+				DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Purpose: passportkeys.PurposeClientAssertion, Alg: alg,
+			}, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
+			Expect(k.Refresh(ctx)).To(Succeed())
+			signer := k.Current()
+			Expect(signer).NotTo(BeNil())
+			Expect(signer.Alg()).To(Equal(alg))
+			Expect(sealedTo(ctx, signer.KeyID())).To(Equal(gk1.ID()), "sealed to the gateway key in its own row")
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys WHERE alg = $1 AND state IN ('current', 'next')`, alg).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(2), "a current and a next key, as for the other keys")
+
+			By("koinon-api reads the public key and the certificate of each published key, and no private key")
+			up, err := passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion}.UploadKeys(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(up).To(HaveLen(2))
+			var cur passportkeys.UploadKey
+			for _, u := range up {
+				Expect(u.Alg).To(Equal(alg))
+				Expect(u.PublicKeyPEM + u.CertificatePEM).NotTo(ContainSubstring("PRIVATE"))
+				if u.State == passportkeys.Current {
+					cur = u
+				}
+			}
+			Expect(cur.Kid).To(Equal(signer.KeyID()))
+			_, err = api.Exec(ctx, `SELECT envelope FROM passport_signing_keys LIMIT 1`)
+			Expect(err).To(HaveOccurred(), "koinon-api cannot read a private key")
+
+			By("the PEM public key: 2048 bits or more")
+			blk, _ := pem.Decode([]byte(cur.PublicKeyPEM))
+			Expect(blk).NotTo(BeNil())
+			Expect(blk.Type).To(Equal("PUBLIC KEY"))
+			parsed, err := x509.ParsePKIXPublicKey(blk.Bytes)
+			Expect(err).NotTo(HaveOccurred())
+			pemKey, ok := parsed.(*rsa.PublicKey)
+			Expect(ok).To(BeTrue())
+			Expect(pemKey.N.BitLen()).To(BeNumerically(">=", 2048))
+
+			By("the certificate: self-signed with the algorithm of the key, a signature key, not a CA, valid for a year")
+			blk, _ = pem.Decode([]byte(cur.CertificatePEM))
+			Expect(blk).NotTo(BeNil())
+			Expect(blk.Type).To(Equal("CERTIFICATE"))
+			cert, err := x509.ParseCertificate(blk.Bytes)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature)).To(Succeed(), "self-signed")
+			Expect(cert.SignatureAlgorithm).To(Equal(sigAlg))
+			Expect(cert.KeyUsage).To(Equal(x509.KeyUsageDigitalSignature))
+			Expect(cert.ExtKeyUsage).To(Equal([]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}))
+			Expect(cert.IsCA).To(BeFalse())
+			Expect(cert.NotBefore).To(BeTemporally("<", time.Now()))
+			Expect(cert.NotAfter).To(BeTemporally("~", time.Now().Add(passportkeys.CertificateLifetime), time.Hour))
+			certKey, ok := cert.PublicKey.(*rsa.PublicKey)
+			Expect(ok).To(BeTrue())
+			Expect(certKey.Equal(pemKey)).To(BeTrue())
+			sum := sha256.Sum256(blk.Bytes)
+			Expect(cur.X5tS256).To(Equal(base64.RawURLEncoding.EncodeToString(sum[:])))
+
+			By("the gateway signs a client assertion; the PEM key and the certificate verify it, and its x5t#S256 names the certificate")
+			token, err := mcpsignin.BuildClientAssertion(signer, mcpsignin.ClientAssertionInput{
+				ClientID: "koinon-client", Audience: "https://login.example.com/tenant/oauth2/v2.0/token", Alg: alg, Now: time.Now(), NoType: true,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			for _, pub := range []*rsa.PublicKey{pemKey, certKey} {
+				parsed, err := jose.ParseSignedCompact(token, []jose.SignatureAlgorithm{jose.SignatureAlgorithm(alg)})
+				Expect(err).NotTo(HaveOccurred())
+				_, err = parsed.Verify(pub)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(parsed.Signatures[0].Protected.ExtraHeaders).To(HaveKeyWithValue(jose.HeaderKey("x5t#S256"), base64.RawURLEncoding.EncodeToString(sum[:])))
+				Expect(parsed.Signatures[0].Protected.KeyID).To(BeEmpty())
+			}
+
+			By("the client-assertion JWK set holds no RSA key: an admin uploads it")
+			set, err := passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion}.PassportKeys(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(set).To(BeEmpty())
+		},
+		Entry("PS256", jws.AlgPS256, x509.SHA256WithRSAPSS),
+		Entry("RS256", jws.AlgRS256, x509.SHA256WithRSA),
+	)
+
+	It("never makes or opens an RSA key for passports (#1931)", func(ctx SpecContext) {
+		for _, alg := range []string{jws.AlgPS256, jws.AlgRS256} {
+			_, err := passportkeys.Gateway{DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Alg: alg}.Rotate(ctx)
+			Expect(err).To(MatchError(passportkeys.ErrPurposeAlg), alg)
+		}
+		Expect(keys(ctx)).To(BeEmpty(), "no key was made")
+
+		By("a passport keeper opens no client-assertion key, and an assertion keeper no passport key")
+		wrong := passportkeys.NewKeeper(passportkeys.Gateway{
+			DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Purpose: passportkeys.PurposeClientAssertion, Alg: jws.AlgPS256,
+		}, nil)
+		Expect(wrong.Refresh(ctx)).To(MatchError(passportkeys.ErrPurposeAlg))
+		Expect(wrong.Current()).To(BeNil())
+		rsaPassport := passportkeys.NewKeeper(passportkeys.Gateway{DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Alg: jws.AlgPS256}, nil)
+		Expect(rsaPassport.Refresh(ctx)).To(MatchError(passportkeys.ErrPurposeAlg))
+		Expect(rsaPassport.Current()).To(BeNil())
+		assertion := passportkeys.NewAssertionKeeper(passportkeys.Gateway{DB: gateway, Keyring: keyring, Version: "v0.0.0-test"}, nil)
+		Expect(assertion.Refresh(ctx)).To(MatchError(passportkeys.ErrPurposeAlg))
+		Expect(assertion.Current()).To(BeNil())
+
+		By("the rotate function refuses it too")
+		_, err := gateway.Exec(ctx, `SELECT * FROM passport_signing_key_rotate('passport', 'RS256', NULL, NULL, NULL, NULL, 'v0.0.0-test')`)
+		Expect(err).To(MatchError(ContainSubstring("does not sign with RS256")))
 	})
 
 	It("makes a new next key sealed to the new gateway key after a gateway key change", func(ctx SpecContext) {
@@ -442,7 +558,7 @@ type offerFailing struct {
 }
 
 func (f *offerFailing) QueryRow(ctx context.Context, q string, args ...any) pgx.Row {
-	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 1 && args[1] != nil {
+	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 2 && args[2] != nil {
 		return errRow{}
 	}
 	return f.DBTX.QueryRow(ctx, q, args...)

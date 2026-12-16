@@ -23,15 +23,16 @@ type Table struct {
 	Purpose Purpose
 }
 
-// PassportKeys returns the public JWKs of the published keys, oldest first. A row whose JWK is not a public ES256
-// key on P-256 with its RFC 7638 kid is left out: it can verify nothing.
+// PassportKeys returns the public JWKs of the published ES256 keys, oldest first. A row whose JWK is not a public
+// ES256 key on P-256 with its RFC 7638 kid is left out: it can verify nothing. The RSA client-assertion keys are not
+// in a JWK set: an admin uploads them to the authorization server (UploadKeys; ADR 0096, amendment for #1931).
 func (t Table) PassportKeys(ctx context.Context) ([]jws.JWK, error) {
 	purpose := t.Purpose
 	if purpose == "" {
 		purpose = PurposePassport
 	}
-	rows, err := t.DB.Query(ctx, `SELECT public_jwk FROM `+KeysTable+` WHERE purpose = $4 AND state IN ($1, $2, $3) ORDER BY created_at, kid`,
-		Next, Current, Previous, string(purpose))
+	rows, err := t.DB.Query(ctx, `SELECT public_jwk FROM `+KeysTable+` WHERE purpose = $4 AND alg = $5 AND state IN ($1, $2, $3) ORDER BY created_at, kid`,
+		Next, Current, Previous, string(purpose), jws.AlgES256)
 	if err != nil {
 		return nil, fmt.Errorf("passportkeys: read the published keys: %w", err)
 	}
