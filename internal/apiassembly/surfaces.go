@@ -45,6 +45,9 @@ type Assembly struct {
 
 	Admin     *adminapi.Server
 	Approvals *approvals.Service
+	// SignIns is koinon-api's side of MCP sign-in; its LeftAuditSweeper writes the audit events that a start or a
+	// callback left (issue #1861).
+	SignIns *mcpsignin.Flows
 	// Environment decides the environment requests of agents (ADR 0129).
 	Environment agentenv.Service
 	Tokens      *tokens.Service
@@ -77,7 +80,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	// keyring it refuses to start one (mcpsignin.ErrNoKEK); the callback is mounted in any case.
 	signInCfg := mcpsignin.FlowConfig{
 		DB: out.Pool, Policy: d.urlPolicy, PublicURL: set.PublicURL, Log: out.Logger, Gateway: set.GatewaySignIn,
-		Enabled: set.MCPSignIn, TLS: set.MCPSignInTLS,
+		Enabled: set.MCPSignIn, TLS: set.MCPSignInTLS, RestoreHold: d.hold,
 	}
 	if pre.Auth != nil {
 		signInCfg.Auth = pre.Auth
@@ -145,7 +148,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		return nil, err
 	}
 	return &Assembly{
-		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, Environment: d.env, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
+		Handler: handler, Server: svc, Admin: admin, Approvals: d.approvals, SignIns: signIns, Environment: d.env, Tokens: d.tokens, Catalog: d.catalog, MCP: d.mcp,
 		Traces: d.traces, Scope: d.scope, Hold: d.hold, Hosts: d.hosts, URLPolicy: d.urlPolicy, Opener: d.opener,
 		Guard: d.guard, GuardMetrics: d.guardMetrics, Ask: d.ask, ExecuteAllowed: d.executeAllowed,
 	}, nil

@@ -1310,6 +1310,10 @@ type Querier interface {
 	// The orgs that have a poller, returning org ids only; the sync and the claim after it are scoped
 	// by @org_id.
 	ListOrgIDsWithCodeHostPollers(ctx context.Context) ([]pgtype.UUID, error)
+	// The orgs with an audit event that the start or the callback of its flow did not write (older than two minutes, by
+	// the clock of the database), for the periodic sweep of koinon-api (#1861). Its cost follows the orgs with such
+	// events. TakeStaleMCPSignInPendingAudits checks the age again.
+	ListOrgIDsWithLeftSignInAudits(ctx context.Context) ([]pgtype.UUID, error)
 	// The live orgs with a probe to claim (due, unanswered, not expired) or a row to delete (expired
 	// for longer than @grace_seconds). agentd polls this every checkpoint poll, so its cost follows the
 	// orgs with probes, not every org that ever existed (as ListOrgIDsWithRunWork, koinon issue 378).
@@ -2180,8 +2184,10 @@ type Querier interface {
 	// (for example a killed agentd). The state is unchanged; the new epoch makes
 	// every later write of the old owner match no rows.
 	TakeOverExpiredRun(ctx context.Context, arg TakeOverExpiredRunParams) (Run, error)
-	// The events that the start or the callback of their flow did not write (koinon-api stopped).
-	TakeStaleMCPSignInPendingAudits(ctx context.Context, arg TakeStaleMCPSignInPendingAuditsParams) ([]McpSignInPendingAudit, error)
+	// The events that the start or the callback of their flow did not write (koinon-api stopped): those older than two
+	// minutes, by the clock of the database, at most 100 at a time. Of two sweeps that pick one row, the DELETE of one
+	// waits for the other and then finds no row, so each event is written once.
+	TakeStaleMCPSignInPendingAudits(ctx context.Context, orgID pgtype.UUID) ([]McpSignInPendingAudit, error)
 	// Whether the caller is in a transaction that holds a row lock (a locked row gives the
 	// transaction an id; outside a transaction the lock ended with the statement). The scheduler
 	// asserts it after GetTaskForUpdate. Org-scoped through the task it names.

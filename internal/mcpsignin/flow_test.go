@@ -49,6 +49,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/secretstoretest"
@@ -957,16 +958,175 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			org, otherAdmin.String())).To(Equal(1), "the sign-in is the other admin's, and audited as theirs")
 	})
 
-	It("writes an audit event that its own start or callback left, at the next start", func(ctx SpecContext) {
-		// A store whose koinon-api stopped before it wrote the event.
+	// leftIn adds n audit events that a store left 3 minutes ago in org o, by otherAdmin: their own start or callback
+	// did not write them (koinon-api stopped).
+	leftIn := func(ctx context.Context, o pgtype.UUID, n int, after string) {
+		GinkgoHelper()
 		Expect(owner.Exec(ctx, `INSERT INTO mcp_sign_in_pending_audits (org_id, flow_id, target_kind, target_id, action, actor_id, after, created_at)
-			VALUES ($1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, '{"issuer":"https://as.example.test"}', now() - interval '3 minutes')`,
-			org, otherAdmin)).Error().NotTo(HaveOccurred())
-		_, err := start(ctx)
+			SELECT $1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, $4::jsonb, now() - interval '3 minutes'
+			FROM generate_series(1, $3::int)`, o, otherAdmin, n, after)).Error().NotTo(HaveOccurred())
+	}
+	left := func(ctx context.Context, n int) {
+		GinkgoHelper()
+		leftIn(ctx, org, n, `{"issuer":"https://as.example.test"}`)
+	}
+	writtenIn := func(ctx context.Context, o pgtype.UUID) int {
+		GinkgoHelper()
+		return count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND actor_id = $2`,
+			o, otherAdmin.String())
+	}
+	leftWritten := func(ctx context.Context) int {
+		GinkgoHelper()
+		return writtenIn(ctx, org)
+	}
+	pendingIn := func(ctx context.Context, o pgtype.UUID) int {
+		GinkgoHelper()
+		return count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, o)
+	}
+
+	It("writes the left audit events of an org with no sign-in activity, at most 100 for each org and pass", func(ctx SpecContext) {
+		left(ctx, 101)
+		_, err := flows.SweepLeftAudits(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_sign_in.create' AND actor_id = $2`,
-			org, otherAdmin.String())).To(Equal(1))
+		Expect(leftWritten(ctx)).To(Equal(100))
+		Expect(pendingIn(ctx, org)).To(Equal(1))
+		_, err = flows.SweepLeftAudits(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leftWritten(ctx)).To(Equal(101))
+		Expect(pendingIn(ctx, org)).To(BeZero())
+	})
+
+	It("leaves the audit event of a store that is newer than 2 minutes to its own start or callback", func(ctx SpecContext) {
+		Expect(owner.Exec(ctx, `INSERT INTO mcp_sign_in_pending_audits (org_id, flow_id, target_kind, target_id, action, actor_id, after, created_at)
+			VALUES ($1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, '{}', now() - interval '1 minute')`,
+			org, otherAdmin)).Error().NotTo(HaveOccurred())
+		_, err := flows.SweepLeftAudits(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leftWritten(ctx)).To(BeZero())
+		Expect(pendingIn(ctx, org)).To(Equal(1))
+	})
+
+	It("writes no left audit event at a start, a callback or a list: the sweep does", func(ctx SpecContext) {
+		left(ctx, 1)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		_, err = flows.List(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(leftWritten(ctx)).To(BeZero())
+		Expect(pendingIn(ctx, org)).To(Equal(1))
+	})
+
+	It("goes on with the next org when the events of one org cannot be written", func(ctx SpecContext) {
+		other, _, _ := pgtest.NewOrg(ctx, owner)
+		// The sweep takes the orgs in the order of their IDs. The org that fails is the one that comes first.
+		bad, good := org, other
+		if bytes.Compare(other.Bytes[:], org.Bytes[:]) < 0 {
+			bad, good = other, org
+		}
+		// The audit table refuses the events of that org, as a failed write does.
+		fn := "koinon_test_refuse_" + strings.ReplaceAll(bad.String(), "-", "")
+		Expect(owner.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'koinon_test: refused'; END $$`)).Error().NotTo(HaveOccurred())
+		Expect(owner.Exec(ctx, `CREATE TRIGGER `+fn+` BEFORE INSERT ON audit_events FOR EACH ROW
+			WHEN (NEW.org_id = '`+bad.String()+`') EXECUTE FUNCTION `+fn+`()`)).Error().NotTo(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) {
+			_, err := owner.Exec(ctx, `DROP TRIGGER `+fn+` ON audit_events; DROP FUNCTION `+fn+`()`)
+			Expect(err).NotTo(HaveOccurred())
+		})
+		leftIn(ctx, bad, 1, `{"issuer":"https://as.example.test"}`)
+		leftIn(ctx, good, 1, `{"issuer":"https://as.example.test"}`)
+		_, err := flows.SweepLeftAudits(ctx)
+		Expect(err).To(HaveOccurred(), "the error of the first org is returned")
+		Expect(pendingIn(ctx, bad)).To(Equal(1), "the event that cannot be written stays")
+		Expect(writtenIn(ctx, good)).To(Equal(1))
+		Expect(pendingIn(ctx, good)).To(BeZero())
+		Expect(strings.Count(apiLogs.String(), bad.String())).To(Equal(1), "the error names the org, once")
+	})
+
+	It("writes each left audit event once when two sweeps run at one time", func(ctx SpecContext) {
+		left(ctx, 100)
+		other := mcpsignin.NewFlows(flowCfg)
+		var wg sync.WaitGroup
+		for _, f := range []*mcpsignin.Flows{flows, other} {
+			wg.Add(1)
+			go func() {
+				defer GinkgoRecover()
+				defer wg.Done()
+				_, err := f.SweepLeftAudits(ctx)
+				Expect(err).NotTo(HaveOccurred())
+			}()
+		}
+		wg.Wait()
+		Expect(leftWritten(ctx)).To(Equal(100))
+		Expect(pendingIn(ctx, org)).To(BeZero())
+	})
+
+	It("sweeps nothing in restore-hold", func(ctx SpecContext) {
+		left(ctx, 1)
+		cfg := flowCfg
+		cfg.RestoreHold = restorehold.NewGuard(true)
+		n, err := mcpsignin.NewFlows(cfg).SweepLeftAudits(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(BeZero())
+		Expect(leftWritten(ctx)).To(BeZero())
+		Expect(pendingIn(ctx, org)).To(Equal(1))
+	})
+
+	It("audits a DCR client that the gateway stores while koinon-api gives up", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		// The store of the gateway waits on a lock of the test: it holds the flow when koinon-api stops waiting.
+		tx, err := owner.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		_, err = tx.Exec(ctx, `LOCK TABLE mcp_oauth_clients IN SHARE MODE`)
+		Expect(err).NotTo(HaveOccurred())
+		waiting := func() int {
+			return count(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+				WHERE NOT l.granted AND a.datname = current_database()`)
+		}
+		hit := make(chan struct{})
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway, hit: hit}
+		flows = mcpsignin.NewFlows(cfg)
+		started := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			_, err := flows.Start(ctx, org, admin, serverID)
+			started <- err
+		}()
+		Eventually(waiting).WithTimeout(racescale.D(10*time.Second)).Should(Equal(1), "the store holds the flow and waits")
+		close(hit)
+		Eventually(waiting).WithTimeout(racescale.D(10*time.Second)).Should(BeNumerically(">=", 2), "koinon-api, which gave up, waits for the flow")
+		Expect(tx.Commit(ctx)).To(Succeed())
+		Eventually(started).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(MatchError(mcpsignin.ErrGatewayRefused)))
+		served.Wait()
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'
+			AND actor_id = $2`, org, admin.String())).To(Equal(1), "the start that gave up wrote the event of its client")
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1`, org)).To(BeZero())
+	})
+
+	It("reads only the audit events of its own flow after a lost answer", func(ctx SpecContext) {
+		cfg := flowCfg
+		cfg.Gateway = lostAnswer{GatewayCalls: flowCfg.Gateway, hit: cut()}
+		flows = mcpsignin.NewFlows(cfg)
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		// The event of another flow, whose own callback is still running.
+		Expect(owner.Exec(ctx, `INSERT INTO mcp_sign_in_pending_audits (org_id, flow_id, target_kind, target_id, action, actor_id, after)
+			VALUES ($1, uuidv7(), 'mcp_sign_in', uuidv7(), 'mcp_sign_in.create', $2, '{}')`, org, otherAdmin)).Error().NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("failed"), "nothing of this flow was stored")
+		Eventually(func() []string {
+			as.mu.Lock()
+			defer as.mu.Unlock()
+			return append([]string(nil), as.revoked...)
+		}).WithTimeout(racescale.D(10 * time.Second)).Should(ConsistOf(refreshToken, accessToken))
+		served.Wait()
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE org_id = $1 AND actor_id = $2`, org, otherAdmin)).
+			To(Equal(1), "the event of the other flow stays for its own callback")
+		Expect(leftWritten(ctx)).To(BeZero())
 	})
 
 	It("refuses to start without an active gateway key, or while MCP sign-in is off, and keeps no flow", func(ctx SpecContext) {
