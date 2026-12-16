@@ -1375,19 +1375,20 @@ func (q *Queries) TakeMCPSignInPendingAuditsOfFlow(ctx context.Context, arg Take
 }
 
 const takeStaleMCPSignInPendingAudits = `-- name: TakeStaleMCPSignInPendingAudits :many
-DELETE FROM mcp_sign_in_pending_audits
-WHERE org_id = $1 AND created_at <= $2
-RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at
+DELETE FROM mcp_sign_in_pending_audits AS d
+WHERE d.org_id = $1::uuid AND d.id IN (
+    SELECT p.id FROM mcp_sign_in_pending_audits p
+    WHERE p.org_id = $1::uuid AND p.created_at <= now() - interval '2 minutes'
+    ORDER BY p.created_at, p.id
+    LIMIT 100)
+RETURNING d.org_id, d.id, d.flow_id, d.target_kind, d.target_id, d.action, d.actor_id, d.before, d.after, d.created_at
 `
 
-type TakeStaleMCPSignInPendingAuditsParams struct {
-	OrgID        pgtype.UUID
-	StoredBefore pgtype.Timestamptz
-}
-
-// The events that the start or the callback of their flow did not write (koinon-api stopped).
-func (q *Queries) TakeStaleMCPSignInPendingAudits(ctx context.Context, arg TakeStaleMCPSignInPendingAuditsParams) ([]McpSignInPendingAudit, error) {
-	rows, err := q.db.Query(ctx, takeStaleMCPSignInPendingAudits, arg.OrgID, arg.StoredBefore)
+// The events that the start or the callback of their flow did not write (koinon-api stopped): those older than two
+// minutes, by the clock of the database, at most 100 at a time. Of two sweeps that pick one row, the DELETE of one
+// waits for the other and then finds no row, so each event is written once.
+func (q *Queries) TakeStaleMCPSignInPendingAudits(ctx context.Context, orgID pgtype.UUID) ([]McpSignInPendingAudit, error) {
+	rows, err := q.db.Query(ctx, takeStaleMCPSignInPendingAudits, orgID)
 	if err != nil {
 		return nil, err
 	}

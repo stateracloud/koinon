@@ -1050,7 +1050,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		close(hit)
 		Eventually(waiting).WithTimeout(racescale.D(10*time.Second)).Should(BeNumerically(">=", 2), "koinon-api, which gave up, waits for the flow")
 		Expect(tx.Commit(ctx)).To(Succeed())
-		Eventually(started).WithTimeout(racescale.D(10*time.Second)).Should(Receive(MatchError(mcpsignin.ErrGatewayRefused)))
+		Eventually(started).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(MatchError(mcpsignin.ErrGatewayRefused)))
 		served.Wait()
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(Equal(1))
 		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'

@@ -200,8 +200,8 @@ type Options struct {
 	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue
 	// #1787). Nil: the connection test gives a warning that it could not test that path.
 	GatewayProbe GatewayProber
-	// SignIns runs the browser part of an MCP sign-in (ADR 0096; issue #1799). Nil: StartMcpSignIn answers
-	// Unimplemented and ListMcpSignIns an empty list.
+	// SignIns runs the browser part of an MCP sign-in (ADR 0096; issue #1799). Nil: StartSignIn answers
+	// Unimplemented, ListSignIns an empty list, and RevokeSignIn and DismissRevocationWarning NotFound.
 	SignIns *mcpsignin.Flows
 	// HostResolver looks a code host up for the text of a gateway warning. Nil is URLPolicy.Resolver, and
 	// then the system resolver.

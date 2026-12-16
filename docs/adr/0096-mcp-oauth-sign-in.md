@@ -1259,11 +1259,12 @@ sign-in (`apiassembly.Settings.MCPSignIn`, off); slice 9 turns it on.
    returns the row. Of two callbacks with the same `state`, only one gets the flow, so the gateway gets a code at
    most once from koinon-api. The flow of another person is not claimed, and it stays theirs. After the claim,
    every result deletes the flow: a refusal, a failure and a lost answer of the gateway (item 11). A successful
-   store deletes it in the store function. The claim is a column of its own (migration 00138), not a NULL
-   `code_verifier`: a NULL verifier means that `keys forget` cleared it, and `keys verify` counts such flows
-   (amendment for #1804, item 6). A claimed flow that is not deleted (koinon-api stopped) is never redeemed
-   again; it expires and is deleted with the other expired flows. `keys verify` counts a flow as pending only
-   when it is not expired and not claimed, and counts the claimed flows on their own.
+   store deletes it in the store function, which takes only a claimed flow (issue #1861). The claim is a column
+   of its own (migration 00138), not a NULL `code_verifier`: a NULL verifier means that `keys forget` cleared
+   it, and `keys verify` counts such flows (amendment for #1804, item 6). A claimed flow that is not deleted
+   (koinon-api stopped) is never redeemed again; it expires and is deleted with the other expired flows. `keys
+   verify` counts a flow as pending only when it is not expired and not claimed, and counts the claimed flows on
+   their own.
 4. **The callback.** koinon-api serves `GET /oauth/callback` outside the session middleware. It finds the person
    from the session cookie, checks that the person is still an admin of the org, claims the flow (item 3),
    checks the expiry and `iss`, then opens the PKCE verifier and hands the flow ID, the code and the verifier to
@@ -1317,8 +1318,11 @@ sign-in (`apiassembly.Settings.MCPSignIn`, off); slice 9 turns it on.
       7) or leaves the new client unused at the AS. After the delete, koinon-api writes the event of the flow
       when there is one, and shows `signed_in` for a sign-in. Else it shows `failed`, and a failed start returns
       the refusal of the gateway.
-    - An event that koinon-api did not write (it stopped, or the write failed) stays in the table. The next
-      start of a sign-in in the org writes the events that are older than two minutes.
+    - An event that koinon-api did not write (it stopped, or the write failed) stays in the table. koinon-api
+      writes the events of the org that are older than two minutes, at most 100 at a time: at each start of a
+      sign-in, before the discovery of the server, at each callback, and each time an admin lists the sign-ins
+      of the org (issue #1861). The database computes the age. The delete of the flow and the audit write after
+      a lost answer have a time limit of their own.
     From the token request (or the registration request) on, the gateway's work does not depend on the call of
     koinon-api, and the audit write does not depend on the browser.
 12. **The token type.** The gateway takes only an answer whose `token_type` is `Bearer` (RFC 6749 section 5.1

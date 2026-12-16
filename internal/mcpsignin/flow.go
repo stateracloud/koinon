@@ -211,6 +211,11 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	if err != nil {
 		return Started{}, err
 	}
+	// The sweep runs before the discovery: a server whose discovery fails leaves no event behind.
+	if err := q.DeleteExpiredMCPSignInFlows(ctx, org); err != nil {
+		return Started{}, err
+	}
+	f.auditStale(ctx, org)
 	d, err := f.disc.DiscoverServer(ctx, srv.Url)
 	if err != nil {
 		return Started{}, err
@@ -237,10 +242,6 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	if err != nil {
 		return Started{}, err
 	}
-	if err := q.DeleteExpiredMCPSignInFlows(ctx, org); err != nil {
-		return Started{}, err
-	}
-	f.auditStale(ctx, org)
 	// The flow is recorded before the client is chosen: a DCR client is stored only while the flow of its start
 	// exists (client).
 	err = q.CreateMCPSignInFlow(ctx, store.CreateMCPSignInFlowParams{
@@ -254,7 +255,9 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	}
 	defer func() {
 		if err != nil {
-			f.spend(context.WithoutCancel(ctx), org, flowID)
+			dctx, cancel := detached(ctx)
+			defer cancel()
+			f.spend(dctx, org, flowID)
 		}
 	}()
 	choice, err := f.client(ctx, org, flowID, d, redirect)
@@ -289,8 +292,9 @@ func (f *Flows) client(ctx context.Context, org, flowID pgtype.UUID, d Discovery
 	}
 	reg, err := f.cfg.Gateway.Register(ctx, signinroute.RegisterRequest{OrgID: org.String(), FlowID: flowID.String()})
 	// The gateway stores a new client with its audit event (mcp_sign_in_pending_audits); koinon-api writes the
-	// event. The write does not depend on the caller.
-	actx := context.WithoutCancel(ctx)
+	// event. The write does not depend on the caller, and has a time limit of its own.
+	actx, cancel := detached(ctx)
+	defer cancel()
 	if err != nil {
 		f.cfg.Log.WarnContext(ctx, "mcp sign-in: the gateway did not register a client", "org", org.String(), "err", err)
 		if answerLost(err) {
@@ -325,12 +329,18 @@ func (f *Flows) spend(ctx context.Context, org, flowID pgtype.UUID) {
 	}
 }
 
-// pendingAuditGrace is the age after which a pending audit event counts as left behind: its own start or callback
-// writes it once the call to the gateway ends, which takes at most signinroute.DefaultTimeout.
-const pendingAuditGrace = 2 * time.Minute
+// detachedLimit is the time limit of the delete of a flow and the audit write after the call to the gateway: they
+// do not depend on the caller. It is well under the two minutes after which a pending audit event counts as left
+// behind (TakeStaleMCPSignInPendingAudits), so the sweep does not take the event of a call that is still running.
+const detachedLimit = 30 * time.Second
+
+// detached is ctx without its cancel, with detachedLimit.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), detachedLimit)
+}
 
 // auditFlow writes the pending audit events of the flow flowID and reports whether one of them is a sign-in. An
-// event that cannot be written stays pending: a later start writes it (auditStale).
+// event that cannot be written stays pending: a later sweep writes it (auditStale).
 func (f *Flows) auditFlow(ctx context.Context, org, flowID pgtype.UUID) bool {
 	rows, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
 		return q.TakeMCPSignInPendingAuditsOfFlow(ctx, store.TakeMCPSignInPendingAuditsOfFlowParams{OrgID: org, FlowID: flowID})
@@ -343,11 +353,11 @@ func (f *Flows) auditFlow(ctx context.Context, org, flowID pgtype.UUID) bool {
 }
 
 // auditStale writes the pending audit events of the org that their own start or callback did not write, because
-// koinon-api stopped or the write failed.
+// koinon-api stopped or the write failed: those older than two minutes, at most 100 at a time. It runs at each
+// start, before the discovery, at each callback and at each list of the sign-ins of the org.
 func (f *Flows) auditStale(ctx context.Context, org pgtype.UUID) {
-	before := pgtype.Timestamptz{Time: f.cfg.Now().Add(-pendingAuditGrace), Valid: true}
 	if _, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
-		return q.TakeStaleMCPSignInPendingAudits(ctx, store.TakeStaleMCPSignInPendingAuditsParams{OrgID: org, StoredBefore: before})
+		return q.TakeStaleMCPSignInPendingAudits(ctx, org)
 	}); err != nil {
 		f.cfg.Log.ErrorContext(ctx, "mcp sign-in: audit the events that were left", "org", org.String(), "err", err)
 	}
@@ -455,6 +465,7 @@ func (f *Flows) callback(r *http.Request) Result {
 	if !p.HasRole(org, store.OrgRoleAdmin) {
 		return ResultExpired
 	}
+	f.auditStale(ctx, org)
 	db := store.New(f.cfg.DB)
 	// The claim is one statement: of two callbacks with the same state, only one gets the flow, so a code goes to a
 	// token endpoint at most once. The state is bound to the session of the person who started (A7, login CSRF):
@@ -470,7 +481,11 @@ func (f *Flows) callback(r *http.Request) Result {
 	}
 	log := f.cfg.Log.With("org", org.String(), "flow", flow.ID.String())
 	// From here the flow is spent, whatever the result: every result deletes it.
-	spend := func() { f.spend(context.WithoutCancel(ctx), org, flow.ID) }
+	spend := func() {
+		dctx, cancel := detached(ctx)
+		defer cancel()
+		f.spend(dctx, org, flow.ID)
+	}
 	if !flow.ExpiresAt.Valid || !flow.ExpiresAt.Time.After(f.cfg.Now()) || flow.CodeVerifier == nil {
 		spend()
 		return ResultExpired
@@ -503,7 +518,8 @@ func (f *Flows) callback(r *http.Request) Result {
 	// now. The delete waits for a store that holds the flow, and a store after it finds no flow (the gateway then
 	// revokes the tokens). So the audit event of a sign-in of this flow is there now, or no such sign-in is ever
 	// stored. The event names the person who started the flow.
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	spend()
 	if err != nil && !answerLost(err) {
 		return f.redeemFailed(ctx, log, err)
@@ -626,6 +642,7 @@ func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
 func (f *Flows) List(ctx context.Context, org pgtype.UUID) ([]SignIn, error) {
+	f.auditStale(ctx, org)
 	rows, err := store.New(f.cfg.DB).ListMCPSignIns(ctx, org)
 	if err != nil {
 		return nil, err

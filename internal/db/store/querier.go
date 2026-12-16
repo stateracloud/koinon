@@ -2180,8 +2180,10 @@ type Querier interface {
 	// (for example a killed agentd). The state is unchanged; the new epoch makes
 	// every later write of the old owner match no rows.
 	TakeOverExpiredRun(ctx context.Context, arg TakeOverExpiredRunParams) (Run, error)
-	// The events that the start or the callback of their flow did not write (koinon-api stopped).
-	TakeStaleMCPSignInPendingAudits(ctx context.Context, arg TakeStaleMCPSignInPendingAuditsParams) ([]McpSignInPendingAudit, error)
+	// The events that the start or the callback of their flow did not write (koinon-api stopped): those older than two
+	// minutes, by the clock of the database, at most 100 at a time. Of two sweeps that pick one row, the DELETE of one
+	// waits for the other and then finds no row, so each event is written once.
+	TakeStaleMCPSignInPendingAudits(ctx context.Context, orgID pgtype.UUID) ([]McpSignInPendingAudit, error)
 	// Whether the caller is in a transaction that holds a row lock (a locked row gives the
 	// transaction an id; outside a transaction the lock ended with the statement). The scheduler
 	// asserts it after GetTaskForUpdate. Org-scoped through the task it names.
