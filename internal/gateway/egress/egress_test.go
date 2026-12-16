@@ -687,11 +687,12 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			opener = &fakeOpener{values: map[string]string{"forge-builder": value}}
 			scrubbed = nil
 			kinds = nil
+			addr := upstream.Listener.Addr().String()
 			var err error
 			gw, err = egress.New(egress.Options{
 				Identifier: ver,
 				Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+					return (&net.Dialer{}).DialContext(ctx, network, addr)
 				},
 				RootCAs: rootsOf(upstream), Metrics: metrics, Log: slog.New(slog.NewJSONHandler(logs, nil)),
 				Credentials: opener,
