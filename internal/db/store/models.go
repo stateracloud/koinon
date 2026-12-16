@@ -2648,6 +2648,17 @@ type McpTool struct {
 	DeclarationSource         pgtype.Text
 }
 
+type McpWriteRecord struct {
+	OrgSlug      string
+	RunID        string
+	CallHash     string
+	Attempt      int64
+	StartedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+	Outcome      pgtype.Text
+	PriorOutcome pgtype.Text
+}
+
 type Model struct {
 	OrgID      pgtype.UUID
 	ID         pgtype.UUID

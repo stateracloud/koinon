@@ -176,10 +176,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	if req.Stream {
 		includeUsage := req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 		events := rep.openAIChunks(includeUsage)
-		if rep.faults.OverloadedMidStream {
-			events = midStreamError(events, sseEvent{data: mustJSON(map[string]any{"error": map[string]any{
-				"message": overloadedMessage, "type": "server_error", "param": nil, "code": "overloaded",
-			}})})
+		overloaded := sseEvent{data: mustJSON(map[string]any{"error": map[string]any{
+			"message": overloadedMessage, "type": "server_error", "param": nil, "code": "overloaded",
+		}})}
+		switch {
+		case rep.faults.OverloadedMidStream:
+			events = midStreamError(events, overloaded)
+		case s.breakToolStream(rep):
+			// Drop the finish chunk, the usage chunk and [DONE]: the stream ends after the last tool call chunk.
+			cut := len(events) - 2
+			if includeUsage {
+				cut--
+			}
+			events = append(events[:cut:cut], overloaded)
 		}
 		writeSSE(r, w, events, rep.faults, func() bool { return s.holdStream(r, rep) })
 		return

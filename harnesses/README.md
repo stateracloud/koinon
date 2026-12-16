@@ -14,6 +14,10 @@ endpoint, model, MCP URL) arrive as arguments to the entry script, the same for 
 /usr/local/bin/koinon-<harness> --model-base-url URL --model NAME --mcp-url URL
 ```
 
+The MCP URL of a run's harness carries the run's attempt mark as the query parameter `attempt` (ADR 0119,
+amendment of issue #1899). The harness sends it with every MCP request as it is: koinon-gateway refuses a write of
+a run without the mark of the run's current attempt.
+
 Exactly one layer retries a failed model request, with Koinon's policy (ADR 0056 amendment
 2026-10-31, point 3). A harness whose harness retries model requests itself sets
 `RetriesModelRequests` in its descriptor: koinon-agentd then repeats no turn for it and adds

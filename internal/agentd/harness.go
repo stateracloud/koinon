@@ -4,11 +4,13 @@ package agentd
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/prices"
@@ -89,6 +91,21 @@ func compactionTokens(p pricing.Price) int {
 func harnessRetries(f string) bool {
 	d, _ := harness.Lookup(f)
 	return d.RetriesModelRequests
+}
+
+// attemptURL is the MCP URL of one launch of a run's harness: mcpURL with the run's epoch as the attempt mark
+// (gateway.MCPAttemptParam, #1899). The value is fixed for the life of the process, so a harness that keeps running
+// after a takeover still names its own epoch, and koinon-gateway refuses its writes. The mark is not a credential.
+func attemptURL(mcpURL string, epoch int64) string {
+	u, err := url.Parse(mcpURL)
+	if err != nil {
+		// Config.check validated the URL; an invalid one gets no mark, and the gateway refuses its writes.
+		return mcpURL
+	}
+	q := u.Query()
+	q.Set(gateway.MCPAttemptParam, strconv.FormatInt(epoch, 10))
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // launchCommand is the harness's ACP launch command. Binaries are absolute paths: the

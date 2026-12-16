@@ -59,6 +59,9 @@ type Options struct {
 	// Actors checks a bearer that is not a gateway key as a Substrate actor JWT for the MCP audience
 	// (issue #1489, gateway.IdentifyActor). Nil: only gateway keys are accepted.
 	Actors gateway.ActorIdentifier
+	// Records keeps the per-run idempotency records of MCP writes (issue #1899). Nil keeps no record: each
+	// call goes to its target.
+	Records Records
 	// IdleTTL is how long an unused upstream session lives. Zero means 5 minutes.
 	IdleTTL time.Duration
 	// CallTimeout bounds one upstream call. Zero means [DefaultCallTimeout].
@@ -98,8 +101,10 @@ type Gateway struct {
 	g     failClosed     // the guard, as the gateway calls it: not loaded or panicking refuses
 	snap  atomic.Pointer[snapshot]
 
-	left  leftOutSet // the tools each list left out (#1132)
-	calls *callCap   // the tool calls in flight, per org and in total (issue 1359)
+	left leftOutSet // the tools each list left out (#1132)
+	// readOnly are the served tools that say readOnlyHint: a call of one keeps no record (#1899).
+	readOnly readOnlyTools
+	calls    *callCap // the tool calls in flight, per org and in total (issue 1359)
 
 	progress progressRoutes // the upstream calls that forward progress to an agent (#1744)
 

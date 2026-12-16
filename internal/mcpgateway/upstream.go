@@ -379,7 +379,16 @@ func (g *Gateway) evictChanged(old, cur *snapshot) {
 	for _, u := range gone {
 		u.retire()
 	}
-	_ = old
+	// The same holds for the tools that only read, also when the target has no open session: until the next list, a
+	// call of the changed target counts as a write (#1899).
+	if old == nil {
+		return
+	}
+	for n, t := range old.targets {
+		if c, ok := cur.targets[n]; !ok || !c.Same(t) {
+			g.readOnly.forget(n)
+		}
+	}
 }
 
 // Sweep closes the upstream sessions that sat idle past IdleTTL. A replica calls it on a timer.

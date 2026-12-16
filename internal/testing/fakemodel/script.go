@@ -64,6 +64,11 @@ type Faults struct {
 	// "overloaded" error event, and end the stream cleanly. A non-streaming request gets the
 	// 503 overloaded error instead.
 	OverloadedMidStream bool `yaml:"overloadedMidStream,omitempty"`
+	// BreakAfterToolCalls breaks the first N streamed chat completions to this model whose turn has tool calls: the
+	// stream sends every chunk of the tool calls, then an "overloaded" error event, with no finish_reason and no
+	// [DONE]. It is how a test sees what a harness does with tool calls it got from a stream that then failed. Chat
+	// completions streams only; other requests are answered as usual.
+	BreakAfterToolCalls int `yaml:"breakAfterToolCalls,omitempty"`
 	// StallMidStream makes a streaming response send about half of its events and then hold the
 	// stream open, sending nothing, until the client or the gateway in between closes it. It is how
 	// a test cancels a stream mid-way. A non-streaming request is answered as usual.
@@ -160,7 +165,7 @@ func (s Script) Validate() error {
 	if len(s.Turns) == 0 {
 		errs = append(errs, errors.New("at least one turn is required"))
 	}
-	if s.Faults.Unavailable < 0 || s.Faults.ProviderUnavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 {
+	if s.Faults.Unavailable < 0 || s.Faults.ProviderUnavailable < 0 || s.Faults.Delay < 0 || s.Faults.RateLimit < 0 || s.Faults.RetryAfter < 0 || s.Faults.EventInterval < 0 || s.Faults.BreakAfterToolCalls < 0 {
 		errs = append(errs, errors.New("faults must not be negative"))
 	}
 	if s.Faults.Lockstep && s.Faults.HoldAfterHead {

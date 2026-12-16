@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -458,6 +459,11 @@ func getRun(ctx context.Context, r store.Run) store.Run {
 	got, err := q.GetRun(ctx, store.GetRunParams{OrgID: r.OrgID, ID: r.ID})
 	Expect(err).NotTo(HaveOccurred())
 	return got
+}
+
+// epochOf is the run's current epoch as text: the attempt mark of its harness's MCP URL.
+func epochOf(ctx context.Context, r store.Run) string {
+	return strconv.FormatInt(getRun(ctx, r).Epoch, 10)
 }
 
 func runState(ctx context.Context, r store.Run) func() store.RunState {
