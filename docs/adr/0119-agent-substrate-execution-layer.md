@@ -396,15 +396,34 @@ This amendment restates the rule of the amendment of issue #1842 above. The rule
   whose served tool does not say `readOnlyHint`. A tool that no list has shown yet counts as a write.
 - The key is the org, the run of the actor JWT and the SHA-256 of the call: the agent, the target, the tool and the
   arguments in canonical JSON. MCP has no key that a tool gives, so there is none.
-- The first call starts the record, and the end of the call finishes it with the outcome. A repeat of the same
-  call in the same run does not reach the target. It gets an answer that names the outcome of the first call. The
-  audit row has the outcome `repeated`.
-- A repeat while the first call has no result yet is refused. When the gateway cannot read the records, the call is
-  refused (fail closed).
-- A call that may have reached the target is recorded, also when the target did not answer: a write is never sent
-  twice. A call that sent nothing to the target has no record: a refusal of the guard or of the call cap, no
-  session, a sign-in that cannot be used, or a request that the target did not handle because it did not know the
-  session, when no new session follows.
+- Each start of a run's harness is an attempt of the run. koinon-agentd puts the run's epoch (`runs.epoch`) in the
+  MCP URL of each launch of the harness as its attempt mark (the query parameter `attempt`). The mark is fixed for
+  the life of the harness process.
+- For a write of a run, the gateway reads `runs.epoch` for each call, with no cache, and compares it with the mark.
+  When they are equal, the call goes on. When the mark is lower, higher, missing or cannot be read, the call is
+  refused and nothing is sent. So once a takeover has set the new epoch, a harness of an earlier attempt starts no
+  write. A harness that
+  started before the release that adds the mark has its writes refused until its run starts the harness again.
+- The call starts the record in its attempt, and the end of the call finishes it with the outcome. The end of a
+  call changes the record only while the record is in the call's attempt.
+- In the same attempt, an identical call that has a result is sent again, also after an error, and starts the record
+  again. The record then holds the newest outcome. A repeat in the same attempt that sends nothing leaves the
+  record as it was. An identical call that has no result yet is refused.
+- In a later attempt, the first identical call does not reach the target. It gets an answer that names the
+  recorded outcome, and the audit row has the outcome `repeated`. That answer moves the record to the later
+  attempt, so the next identical call is sent. One transaction reads the attempt and decides on the record under a
+  row lock: of two identical calls at the same time, one gets the answer, and the other is sent only after that.
+- When an earlier attempt left the call without a result, the call may have reached the target. The first identical
+  call of a later attempt gets an answer that says that the outcome is unknown and that the agent must check the
+  target. That answer moves the record in the same way.
+- When the gateway cannot read the run or the records, the call is refused (fail closed).
+- A call that may have reached the target keeps its record, also when the target did not answer. A call that sent
+  nothing to the target leaves no record: a refusal of the request by the guard or by the call cap, no session, a
+  sign-in that cannot be used, or a request that the target did not handle because it did not know the session,
+  when no new session follows.
+- Limits of the rule. The attempt mark is not authenticated: it separates the attempts of a run's own harness and is
+  not an access check. A record holds one call: when an earlier attempt made an identical write two times, a later
+  attempt blocks only its first identical call.
 - A call without a run (a gateway key, or an actor without a run) has no record. Koinon's built-in targets have no
   record.
 - All gateway copies share the records in the table `mcp_write_records`. The table holds no argument, no result
@@ -419,3 +438,8 @@ This amendment restates the rule of the amendment of issue #1842 above. The rule
   the amendment of issue #1842 says, and the maintainer accepts this risk. A record for an egress write needs a
   hash of a streamed request body.
 - The approval path is not changed: an approved call runs once per approval.
+- Prior art: fencing tokens (Kleppmann, "How to do distributed locking", 2016), the producer epoch of Kafka
+  (KIP-98), and the record lifecycle of the IETF `Idempotency-Key` draft (section 2.4). The rule that a later attempt
+  blocks only the first identical call and then moves the record is Koinon's own: a harness has no key per call,
+  and in one attempt only the agent repeats a call (koinon-opencode gives a call of a model stream that failed an
+  error result and does not send it, `test/harnesses/repeat_test.go`).

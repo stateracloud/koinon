@@ -11,7 +11,7 @@ import (
 )
 
 type Querier interface {
-	// Removes a started record whose call sent nothing to the target.
+	// Removes a new record whose call sent nothing to the target.
 	AbandonMCPWriteRecord(ctx context.Context, arg AbandonMCPWriteRecordParams) error
 	// Moves the observed card to the pin and clears the finding. The caller checked, on the locked row, that
 	// the observed hash is the one the admin read.
@@ -84,7 +84,6 @@ type Querier interface {
 	AppendRunEventOnce(ctx context.Context, arg AppendRunEventOnceParams) (RunEvent, error)
 	AppendTaskEvent(ctx context.Context, arg AppendTaskEventParams) (TaskEvent, error)
 	ArchiveAgent(ctx context.Context, arg ArchiveAgentParams) (Agent, error)
-	// The per-run idempotency records of MCP writes (issue #1899). Only koinon-gateway runs these.
 	// Starts the record of a write. 0 rows: a record of the same call is there already.
 	BeginMCPWriteRecord(ctx context.Context, arg BeginMCPWriteRecordParams) (int64, error)
 	// Counts one more continuation run on a task that is not ended, only while the count is below
@@ -547,7 +546,7 @@ type Querier interface {
 	// (role member or higher: a viewer cannot answer or dismiss). Members through any source count;
 	// deleted users do not. role is the user's highest role in the org.
 	FindOrgMemberByIdent(ctx context.Context, arg FindOrgMemberByIdentParams) (FindOrgMemberByIdentRow, error)
-	// Ends a started record. A record ends once.
+	// Ends a record that is started in the attempt. A record ends once per start.
 	FinishMCPWriteRecord(ctx context.Context, arg FinishMCPWriteRecordParams) (int64, error)
 	// The owner ends the run: running -> succeeded | failed | canceled, or
 	// starting -> failed | canceled. No row: stale epoch or illegal transition.
@@ -731,7 +730,6 @@ type Querier interface {
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
 	// admin declared is what was read (ADR 0091, the ADR 0057 rule).
 	GetMCPToolForUpdate(ctx context.Context, arg GetMCPToolForUpdateParams) (McpTool, error)
-	GetMCPWriteRecord(ctx context.Context, arg GetMCPWriteRecordParams) (GetMCPWriteRecordRow, error)
 	GetModel(ctx context.Context, arg GetModelParams) (Model, error)
 	// The enabled model an agent asks for by its plain name, with its provider's type, id and URL and its
 	// wire format, for finding its price and its cache mode.
@@ -795,6 +793,9 @@ type Querier interface {
 	GetRemoteAgentForUpdate(ctx context.Context, arg GetRemoteAgentForUpdateParams) (RemoteAgent, error)
 	GetRun(ctx context.Context, arg GetRunParams) (Run, error)
 	GetRunArtifact(ctx context.Context, arg GetRunArtifactParams) (RunArtifact, error)
+	// The per-run idempotency records of MCP writes (issue #1899). Only koinon-gateway runs these.
+	// The current attempt of a run: the epoch of its current owner. The gateway reads it for each write.
+	GetRunAttempt(ctx context.Context, arg GetRunAttemptParams) (int64, error)
 	GetRunEventBySource(ctx context.Context, arg GetRunEventBySourceParams) (RunEvent, error)
 	// The leak guard's count for the run: the bytes it charged and the one over-threshold event (ADR 0091
 	// amendment 2026-11-17). No row when the guard never charged the run.
@@ -1562,6 +1563,9 @@ type Querier interface {
 	// Locks the server row until the transaction ends, so two syncs of one server run one after the other
 	// and the count of unreviewed tools a sync reads stays true until it commits (#1216).
 	LockMCPServerForToolSync(ctx context.Context, arg LockMCPServerForToolSyncParams) (McpServer, error)
+	// Reads a record and holds it until the end of the transaction, so two calls never decide on one record at the
+	// same time.
+	LockMCPWriteRecord(ctx context.Context, arg LockMCPWriteRecordParams) (LockMCPWriteRecordRow, error)
 	// Serializes the stores of several replicas for the rest of the transaction.
 	LockOpenRouterCatalog(ctx context.Context) error
 	// Serialises the changes of the extra MCP hosts of the connections of one org (#240), so that one host
@@ -1672,6 +1676,9 @@ type Querier interface {
 	// Retention step 1: an envelope that no stored revision names gets the time it was first seen so.
 	MarkUnnamedGatewaySealedEnvelopes(ctx context.Context) (int64, error)
 	MaxAgentEpoch(ctx context.Context, arg MaxAgentEpochParams) (int64, error)
+	// Moves a record to a later attempt after its first repeat there was blocked. A record that has no result gets
+	// the outcome unknown; the end of its call in the earlier attempt no longer matches it.
+	MoveMCPWriteRecord(ctx context.Context, arg MoveMCPWriteRecordParams) error
 	// The earliest next_poll_at over every org's pollers, NULL when there are none: how long the
 	// leader may sleep. A time only, no org.
 	NextCodeHostPollAt(ctx context.Context) (pgtype.Timestamptz, error)
@@ -1905,6 +1912,8 @@ type Querier interface {
 	// any more. It resumes a run whose resume a stored sign-in did not write (koinon-api stopped before the audit event).
 	// A park past its expiry is not resumed: the sweep cancels it.
 	ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error)
+	// Starts a finished record again in the same attempt. prior_outcome keeps the outcome until the new call ends.
+	RestartMCPWriteRecord(ctx context.Context, arg RestartMCPWriteRecordParams) error
 	// A crash may revert the sandbox to a snapshot that lacks the restored home. This points the next run
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
@@ -1921,6 +1930,8 @@ type Querier interface {
 	// active -> draft when a grant change is proposed (ADR 0020). The approved
 	// version stays recorded until the next activation.
 	ReturnAgentToDraft(ctx context.Context, arg ReturnAgentToDraftParams) (Agent, error)
+	// Gives a started-again record whose call sent nothing its earlier outcome back.
+	RevertMCPWriteRecord(ctx context.Context, arg RevertMCPWriteRecordParams) error
 	// Revokes the token and every token descended from it.
 	RevokeAPITokenTree(ctx context.Context, arg RevokeAPITokenTreeParams) ([]ApiToken, error)
 	RevokeAgentEnvironmentEntry(ctx context.Context, arg RevokeAgentEnvironmentEntryParams) (AgentEnvironmentEntry, error)

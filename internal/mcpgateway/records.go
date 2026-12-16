@@ -20,11 +20,21 @@ import (
 
 // Per-run idempotency records of MCP writes (ADR 0029 "Repeating turns must be safe", issue #1899).
 //
-// A resumed run may repeat the turns after its last saved turn. The gateway sends each write of a run to its target
-// once: the first call of a write starts a record, the end of the call finishes it, and a repeat of the same call in
-// the same run does not reach the target and gets a fixed answer that names the outcome of the first call. A record
-// holds no argument, no result and no token value. A write is a tool call whose served tool does
-// not say readOnlyHint. A call outside a run (a gateway key, or an actor without a run) has no record.
+// A resumed run may repeat the turns after its last saved turn. Each start of a run's harness is an attempt of the
+// run: koinon-agentd puts the run's epoch in the MCP URL of the harness as its attempt mark. For a write of a run:
+//
+//   - The gateway sends the write only when the mark is the run's current epoch (runs.epoch), read for each write.
+//     A missing, earlier, later or unreadable mark is refused, and nothing is sent.
+//   - The call starts a record, and the end of the call finishes it with the outcome.
+//   - In the same attempt, an identical call that has a result is sent again, also after an error, and starts the
+//     record again. An identical call that has no result yet is refused.
+//   - The first identical call of a later attempt does not reach the target. It gets a fixed answer that names the
+//     recorded outcome, or that says that the outcome is unknown when the earlier attempt left no result. That
+//     answer moves the record to the later attempt, so the next identical call is sent.
+//   - The end of a call finishes the record only while the record is in the call's attempt.
+//
+// A record holds no argument, no result and no token value. A write is a tool call whose served tool does not say
+// readOnlyHint. A call outside a run (a gateway key, or an actor without a run) has no record and needs no mark.
 
 // RecordKey names one write of one run: the run and a hash of the call.
 type RecordKey struct {
@@ -32,18 +42,31 @@ type RecordKey struct {
 	Run string
 	// Call is the hex SHA-256 of the agent, the target, the tool and the arguments in canonical JSON.
 	Call string
+	// Attempt is the attempt of the run that makes the call: the mark of its harness. It is not part of the
+	// record's identity.
+	Attempt int64
 }
+
+// ErrRecordMoved is the answer to Finish when the record is not started in the attempt of the key: a later
+// attempt moved it, or it ended already.
+var ErrRecordMoved = errors.New("mcpgateway: the record is not started in this attempt")
 
 // RecordState is the state of a record that Begin found.
 type RecordState int
 
 const (
-	// RecordNew means that no record was there: Begin started one, and the caller sends the call.
+	// RecordNew means that Begin started the record in the key's attempt, and the caller sends the call.
 	RecordNew RecordState = iota
-	// RecordPending means that the same call started earlier and has no result yet.
+	// RecordPending means that the same call started earlier in this attempt and has no result yet.
 	RecordPending
-	// RecordDone means that the same call ran: Record holds its result.
+	// RecordDone means that the same call ran in an earlier attempt: Record holds its newest outcome. Begin moved the
+	// record to the key's attempt.
 	RecordDone
+	// RecordUnknown means that the same call started in an earlier attempt and has no result. Begin moved the record
+	// to the key's attempt.
+	RecordUnknown
+	// RecordStale means that the key's attempt is not the run's current attempt. Begin changed nothing.
+	RecordStale
 )
 
 // Record is the end of a write: its outcome.
@@ -54,12 +77,14 @@ type Record struct {
 // Records keeps the records. All gateway copies share one store, so a run that moves to another copy is still
 // deduplicated.
 type Records interface {
-	// Begin starts the record of key, or returns the record that is there. started is when an existing record
-	// began.
+	// Begin reads the run's current attempt and decides on the record of key in one step (RecordState). Two calls
+	// never decide on one record at the same time. started is when an existing record began. An error means that
+	// the attempt or the record could not be read.
 	Begin(ctx context.Context, key RecordKey) (state RecordState, rec Record, started time.Time, err error)
-	// Finish stores the end of the record of key.
+	// Finish stores the end of the record of key, when it is started in key's attempt (else ErrRecordMoved).
 	Finish(ctx context.Context, key RecordKey, rec Record) error
-	// Abandon removes the started record of key: the call sent nothing to the target.
+	// Abandon undoes the start of the record of key in key's attempt: the call sent nothing to the target. A new
+	// record goes away; a record that was started again gets its earlier outcome back.
 	Abandon(ctx context.Context, key RecordKey) error
 }
 
@@ -93,45 +118,95 @@ func recordedResult(rec Record) *mcp.CallToolResult {
 	}}}
 }
 
-// MemoryRecords keeps the records in memory: for one gateway copy, and for specs.
+// outcomeUnknown is the outcome of a record that an earlier attempt left without a result, once a later attempt
+// moved it.
+const outcomeUnknown Outcome = "unknown"
+
+// unknownResult is the answer to the first repeat of a call that an earlier attempt left without a result.
+func unknownResult() *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{
+		Text: "this call started in an earlier attempt of this run and has no result; the gateway did not send it again; " +
+			"its outcome is unknown, so check the target before you make the call again",
+	}}}
+}
+
+// MemoryRecords keeps the records in memory: for one gateway copy, and for specs. SetAttempt sets the current
+// attempt of a run; a run with none set cannot be read.
 type MemoryRecords struct {
-	mu   sync.Mutex
-	recs map[RecordKey]memoryRecord
+	mu       sync.Mutex
+	recs     map[RecordKey]memoryRecord
+	attempts map[[2]string]int64
 }
 
 type memoryRecord struct {
+	attempt int64
 	done    bool
 	rec     Record
+	prior   *Record
 	started time.Time
 }
 
 // NewMemoryRecords returns an empty MemoryRecords.
-func NewMemoryRecords() *MemoryRecords { return &MemoryRecords{recs: map[RecordKey]memoryRecord{}} }
+func NewMemoryRecords() *MemoryRecords {
+	return &MemoryRecords{recs: map[RecordKey]memoryRecord{}, attempts: map[[2]string]int64{}}
+}
+
+// SetAttempt sets the current attempt of a run.
+func (m *MemoryRecords) SetAttempt(org, run string, attempt int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.attempts[[2]string{org, run}] = attempt
+}
+
+// id is the record's identity: the key without the attempt.
+func (k RecordKey) id() RecordKey { return RecordKey{Org: k.Org, Run: k.Run, Call: k.Call} }
 
 // Begin implements Records.
 func (m *MemoryRecords) Begin(_ context.Context, key RecordKey) (RecordState, Record, time.Time, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r, ok := m.recs[key]; ok {
-		if r.done {
-			return RecordDone, r.rec, r.started, nil
-		}
-		return RecordPending, Record{}, r.started, nil
+	current, ok := m.attempts[[2]string{key.Org, key.Run}]
+	if !ok {
+		return 0, Record{}, time.Time{}, errors.New("mcpgateway: no such run")
 	}
-	m.recs[key] = memoryRecord{started: time.Now()}
-	return RecordNew, Record{}, time.Time{}, nil
+	if key.Attempt != current {
+		return RecordStale, Record{}, time.Time{}, nil
+	}
+	r, ok := m.recs[key.id()]
+	switch {
+	case !ok:
+		m.recs[key.id()] = memoryRecord{attempt: key.Attempt, started: time.Now()}
+		return RecordNew, Record{}, time.Time{}, nil
+	case r.attempt > key.Attempt:
+		return RecordStale, Record{}, time.Time{}, nil
+	case r.attempt == key.Attempt && !r.done:
+		return RecordPending, Record{}, r.started, nil
+	case r.attempt == key.Attempt:
+		prior := r.rec
+		m.recs[key.id()] = memoryRecord{attempt: key.Attempt, prior: &prior, started: time.Now()}
+		return RecordNew, Record{}, time.Time{}, nil
+	}
+	started := r.started
+	moved := memoryRecord{attempt: key.Attempt, done: true, rec: r.rec, started: r.started}
+	if !r.done {
+		moved.rec = Record{Outcome: outcomeUnknown}
+		m.recs[key.id()] = moved
+		return RecordUnknown, Record{}, started, nil
+	}
+	m.recs[key.id()] = moved
+	return RecordDone, r.rec, started, nil
 }
 
 // Finish implements Records.
 func (m *MemoryRecords) Finish(_ context.Context, key RecordKey, rec Record) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	r, ok := m.recs[key]
-	if !ok {
-		return errors.New("mcpgateway: no record to finish")
+	r, ok := m.recs[key.id()]
+	if !ok || r.done || r.attempt != key.Attempt {
+		return ErrRecordMoved
 	}
-	r.done, r.rec = true, rec
-	m.recs[key] = r
+	r.done, r.rec, r.prior = true, rec, nil
+	m.recs[key.id()] = r
 	return nil
 }
 
@@ -139,9 +214,16 @@ func (m *MemoryRecords) Finish(_ context.Context, key RecordKey, rec Record) err
 func (m *MemoryRecords) Abandon(_ context.Context, key RecordKey) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r, ok := m.recs[key]; ok && !r.done {
-		delete(m.recs, key)
+	r, ok := m.recs[key.id()]
+	if !ok || r.done || r.attempt != key.Attempt {
+		return nil
 	}
+	if r.prior == nil {
+		delete(m.recs, key.id())
+		return nil
+	}
+	r.done, r.rec, r.prior = true, *r.prior, nil
+	m.recs[key.id()] = r
 	return nil
 }
 
@@ -177,6 +259,9 @@ func (r *readOnlyTools) has(key poolKey, tool string) bool {
 const (
 	reasonRecordsUnreadable = "refused: the gateway cannot read its records of this run's writes"
 	reasonRepeatPending     = "refused: the same call started earlier in this run and has no result yet; the gateway does not send it again"
+	reasonNoAttempt         = "refused: this harness started without the attempt mark of its run, so the gateway sends no write of it; " +
+		"the next start of the run's harness has the mark"
+	reasonStaleAttempt = "refused: this harness is not the current attempt of its run, so the gateway sends no write of it"
 )
 
 // recordWrite starts the record of a write (issue #1899). It returns the key to finish, or done with the answer
@@ -186,18 +271,26 @@ func (g *Gateway) recordWrite(ctx context.Context, agent gateway.AgentRef, targe
 	if g.o.Records == nil || run == "" || g.readOnly.has(poolKey{target: target, agent: agent}, tool) {
 		return RecordKey{}, false, nil, "", ""
 	}
+	attempt, ok := attemptOf(ctx)
+	if !ok {
+		return RecordKey{}, false, refusedResult(reasonNoAttempt), OutcomeRefusedGuard, reasonNoAttempt
+	}
 	h, err := callKey(agent, target, tool, args)
 	if err != nil {
 		return RecordKey{}, false, refusedResult(reasonRecordsUnreadable), OutcomeRefusedGuard, reasonRecordsUnreadable
 	}
-	key = RecordKey{Org: agent.Org, Run: run, Call: h}
+	key = RecordKey{Org: agent.Org, Run: run, Call: h, Attempt: attempt}
 	state, rec, _, err := g.o.Records.Begin(ctx, key)
 	switch {
 	case err != nil:
 		g.o.Logger.ErrorContext(ctx, "mcp write record not read", "error", errKind(err))
 		return RecordKey{}, false, refusedResult(reasonRecordsUnreadable), OutcomeRefusedGuard, reasonRecordsUnreadable
+	case state == RecordStale:
+		return RecordKey{}, false, refusedResult(reasonStaleAttempt), OutcomeRefusedGuard, reasonStaleAttempt
 	case state == RecordDone:
 		return RecordKey{}, false, recordedResult(rec), OutcomeRepeated, ""
+	case state == RecordUnknown:
+		return RecordKey{}, false, unknownResult(), OutcomeRepeated, ""
 	case state == RecordPending:
 		return RecordKey{}, false, refusedResult(reasonRepeatPending), OutcomeRepeated, reasonRepeatPending
 	}
@@ -215,8 +308,12 @@ func (g *Gateway) endWrite(ctx context.Context, key RecordKey, sent bool, o Outc
 		}
 		return
 	}
-	if err := g.o.Records.Finish(wctx, key, Record{Outcome: o}); err != nil {
-		// The record stays started: a repeat is refused, never sent again.
+	switch err := g.o.Records.Finish(wctx, key, Record{Outcome: o}); {
+	case errors.Is(err, ErrRecordMoved):
+		// A later attempt moved the record: the end of this call does not change it.
+		g.o.Logger.InfoContext(ctx, "mcp write record moved to a later attempt; the end of this call is not stored")
+	case err != nil:
+		// The record stays started: a repeat in this attempt is refused, and a later attempt gets "unknown".
 		g.o.Logger.ErrorContext(ctx, "mcp write record not finished", "error", errKind(err))
 	}
 }

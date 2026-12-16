@@ -2649,12 +2649,14 @@ type McpTool struct {
 }
 
 type McpWriteRecord struct {
-	OrgSlug    string
-	RunID      string
-	CallHash   string
-	StartedAt  pgtype.Timestamptz
-	FinishedAt pgtype.Timestamptz
-	Outcome    pgtype.Text
+	OrgSlug      string
+	RunID        string
+	CallHash     string
+	Attempt      int64
+	StartedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+	Outcome      pgtype.Text
+	PriorOutcome pgtype.Text
 }
 
 type Model struct {

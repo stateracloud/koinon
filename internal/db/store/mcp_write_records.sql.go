@@ -13,25 +13,31 @@ import (
 
 const abandonMCPWriteRecord = `-- name: AbandonMCPWriteRecord :exec
 DELETE FROM mcp_write_records
-WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3 AND finished_at IS NULL
+WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3 AND attempt = $4
+  AND finished_at IS NULL AND prior_outcome IS NULL
 `
 
 type AbandonMCPWriteRecordParams struct {
 	OrgSlug  string
 	RunID    string
 	CallHash string
+	Attempt  int64
 }
 
-// Removes a started record whose call sent nothing to the target.
+// Removes a new record whose call sent nothing to the target.
 func (q *Queries) AbandonMCPWriteRecord(ctx context.Context, arg AbandonMCPWriteRecordParams) error {
-	_, err := q.db.Exec(ctx, abandonMCPWriteRecord, arg.OrgSlug, arg.RunID, arg.CallHash)
+	_, err := q.db.Exec(ctx, abandonMCPWriteRecord,
+		arg.OrgSlug,
+		arg.RunID,
+		arg.CallHash,
+		arg.Attempt,
+	)
 	return err
 }
 
 const beginMCPWriteRecord = `-- name: BeginMCPWriteRecord :execrows
-
-INSERT INTO mcp_write_records (org_slug, run_id, call_hash)
-VALUES ($1, $2, $3)
+INSERT INTO mcp_write_records (org_slug, run_id, call_hash, attempt)
+VALUES ($1, $2, $3, $4)
 ON CONFLICT (org_slug, run_id, call_hash) DO NOTHING
 `
 
@@ -39,12 +45,17 @@ type BeginMCPWriteRecordParams struct {
 	OrgSlug  string
 	RunID    string
 	CallHash string
+	Attempt  int64
 }
 
-// The per-run idempotency records of MCP writes (issue #1899). Only koinon-gateway runs these.
 // Starts the record of a write. 0 rows: a record of the same call is there already.
 func (q *Queries) BeginMCPWriteRecord(ctx context.Context, arg BeginMCPWriteRecordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, beginMCPWriteRecord, arg.OrgSlug, arg.RunID, arg.CallHash)
+	result, err := q.db.Exec(ctx, beginMCPWriteRecord,
+		arg.OrgSlug,
+		arg.RunID,
+		arg.CallHash,
+		arg.Attempt,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -53,8 +64,9 @@ func (q *Queries) BeginMCPWriteRecord(ctx context.Context, arg BeginMCPWriteReco
 
 const finishMCPWriteRecord = `-- name: FinishMCPWriteRecord :execrows
 UPDATE mcp_write_records
-SET finished_at = now(), outcome = $1
-WHERE org_slug = $2 AND run_id = $3 AND call_hash = $4 AND finished_at IS NULL
+SET finished_at = now(), outcome = $1, prior_outcome = NULL
+WHERE org_slug = $2 AND run_id = $3 AND call_hash = $4 AND attempt = $5
+  AND finished_at IS NULL
 `
 
 type FinishMCPWriteRecordParams struct {
@@ -62,15 +74,17 @@ type FinishMCPWriteRecordParams struct {
 	OrgSlug  string
 	RunID    string
 	CallHash string
+	Attempt  int64
 }
 
-// Ends a started record. A record ends once.
+// Ends a record that is started in the attempt. A record ends once per start.
 func (q *Queries) FinishMCPWriteRecord(ctx context.Context, arg FinishMCPWriteRecordParams) (int64, error) {
 	result, err := q.db.Exec(ctx, finishMCPWriteRecord,
 		arg.Outcome,
 		arg.OrgSlug,
 		arg.RunID,
 		arg.CallHash,
+		arg.Attempt,
 	)
 	if err != nil {
 		return 0, err
@@ -78,29 +92,86 @@ func (q *Queries) FinishMCPWriteRecord(ctx context.Context, arg FinishMCPWriteRe
 	return result.RowsAffected(), nil
 }
 
-const getMCPWriteRecord = `-- name: GetMCPWriteRecord :one
-SELECT started_at, finished_at, outcome
-FROM mcp_write_records
-WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3
+const getRunAttempt = `-- name: GetRunAttempt :one
+
+SELECT r.epoch
+FROM runs AS r
+JOIN orgs AS o ON o.id = r.org_id
+WHERE o.slug = $1 AND r.id = $2::uuid
 `
 
-type GetMCPWriteRecordParams struct {
+type GetRunAttemptParams struct {
+	OrgSlug string
+	RunID   pgtype.UUID
+}
+
+// The per-run idempotency records of MCP writes (issue #1899). Only koinon-gateway runs these.
+// The current attempt of a run: the epoch of its current owner. The gateway reads it for each write.
+func (q *Queries) GetRunAttempt(ctx context.Context, arg GetRunAttemptParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getRunAttempt, arg.OrgSlug, arg.RunID)
+	var epoch int64
+	err := row.Scan(&epoch)
+	return epoch, err
+}
+
+const lockMCPWriteRecord = `-- name: LockMCPWriteRecord :one
+SELECT attempt, started_at, finished_at, outcome
+FROM mcp_write_records
+WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3
+FOR UPDATE
+`
+
+type LockMCPWriteRecordParams struct {
 	OrgSlug  string
 	RunID    string
 	CallHash string
 }
 
-type GetMCPWriteRecordRow struct {
+type LockMCPWriteRecordRow struct {
+	Attempt    int64
 	StartedAt  pgtype.Timestamptz
 	FinishedAt pgtype.Timestamptz
 	Outcome    pgtype.Text
 }
 
-func (q *Queries) GetMCPWriteRecord(ctx context.Context, arg GetMCPWriteRecordParams) (GetMCPWriteRecordRow, error) {
-	row := q.db.QueryRow(ctx, getMCPWriteRecord, arg.OrgSlug, arg.RunID, arg.CallHash)
-	var i GetMCPWriteRecordRow
-	err := row.Scan(&i.StartedAt, &i.FinishedAt, &i.Outcome)
+// Reads a record and holds it until the end of the transaction, so two calls never decide on one record at the
+// same time.
+func (q *Queries) LockMCPWriteRecord(ctx context.Context, arg LockMCPWriteRecordParams) (LockMCPWriteRecordRow, error) {
+	row := q.db.QueryRow(ctx, lockMCPWriteRecord, arg.OrgSlug, arg.RunID, arg.CallHash)
+	var i LockMCPWriteRecordRow
+	err := row.Scan(
+		&i.Attempt,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.Outcome,
+	)
 	return i, err
+}
+
+const moveMCPWriteRecord = `-- name: MoveMCPWriteRecord :exec
+UPDATE mcp_write_records
+SET attempt = $1, finished_at = COALESCE(finished_at, now()), outcome = COALESCE(outcome, 'unknown'),
+    prior_outcome = NULL
+WHERE org_slug = $2 AND run_id = $3 AND call_hash = $4 AND attempt < $1
+`
+
+type MoveMCPWriteRecordParams struct {
+	Attempt  int64
+	OrgSlug  string
+	RunID    string
+	CallHash string
+}
+
+// Moves a record to a later attempt after its first repeat there was blocked. A record that has no result gets
+// the outcome unknown; the end of its call in the earlier attempt no longer matches it.
+func (q *Queries) MoveMCPWriteRecord(ctx context.Context, arg MoveMCPWriteRecordParams) error {
+	_, err := q.db.Exec(ctx, moveMCPWriteRecord,
+		arg.Attempt,
+		arg.OrgSlug,
+		arg.RunID,
+		arg.CallHash,
+	)
+	return err
 }
 
 const pruneMCPWriteRecords = `-- name: PruneMCPWriteRecords :execrows
@@ -130,4 +201,47 @@ func (q *Queries) PruneMCPWriteRecords(ctx context.Context, arg PruneMCPWriteRec
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const restartMCPWriteRecord = `-- name: RestartMCPWriteRecord :exec
+UPDATE mcp_write_records
+SET started_at = now(), finished_at = NULL, prior_outcome = outcome, outcome = NULL
+WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3 AND finished_at IS NOT NULL
+`
+
+type RestartMCPWriteRecordParams struct {
+	OrgSlug  string
+	RunID    string
+	CallHash string
+}
+
+// Starts a finished record again in the same attempt. prior_outcome keeps the outcome until the new call ends.
+func (q *Queries) RestartMCPWriteRecord(ctx context.Context, arg RestartMCPWriteRecordParams) error {
+	_, err := q.db.Exec(ctx, restartMCPWriteRecord, arg.OrgSlug, arg.RunID, arg.CallHash)
+	return err
+}
+
+const revertMCPWriteRecord = `-- name: RevertMCPWriteRecord :exec
+UPDATE mcp_write_records
+SET finished_at = now(), outcome = prior_outcome, prior_outcome = NULL
+WHERE org_slug = $1 AND run_id = $2 AND call_hash = $3 AND attempt = $4
+  AND finished_at IS NULL AND prior_outcome IS NOT NULL
+`
+
+type RevertMCPWriteRecordParams struct {
+	OrgSlug  string
+	RunID    string
+	CallHash string
+	Attempt  int64
+}
+
+// Gives a started-again record whose call sent nothing its earlier outcome back.
+func (q *Queries) RevertMCPWriteRecord(ctx context.Context, arg RevertMCPWriteRecordParams) error {
+	_, err := q.db.Exec(ctx, revertMCPWriteRecord,
+		arg.OrgSlug,
+		arg.RunID,
+		arg.CallHash,
+		arg.Attempt,
+	)
+	return err
 }

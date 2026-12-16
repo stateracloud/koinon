@@ -41,7 +41,7 @@ scope for its beta. The home volume is therefore the only state that survives
 
 ## Decision
 
-_(Changed by [0119](0119-agent-substrate-execution-layer.md): the gateway records the MCP writes of a run (issue #1899). Egress writes have no record, and their repeat risk is accepted. See the amendments of 2026-12-14 in 0119.)_
+_(Changed by [0119](0119-agent-substrate-execution-layer.md): the gateway records the MCP writes of a run (issue #1899). A later attempt of the run does not send an identical write again; the same attempt does. Egress writes have no record, and their repeat risk is accepted. See the amendments of 2026-12-14 in 0119.)_
 
 - **Resume from the last saved session turn.** When a run continues after a park, a suspend or a
   crash, `agentd` reconnects to the harness and continues from the last turn the harness saved:
@@ -83,7 +83,7 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): the gateway record
     last turn index, stored with the run in Postgres and mirrored on the home volume _(inferred)_.
   - The MCP gateway and the supervisor path record idempotency keys per run: `run_id` plus a call
     hash, or a key from the tool.
-    _(Changed by [0119](0119-agent-substrate-execution-layer.md): built for MCP writes with a call hash ([#1899](https://github.com/stateracloud/koinon/issues/1899)); egress writes have no record.)_
+    _(Changed by [0119](0119-agent-substrate-execution-layer.md): built for MCP writes with a call hash and the attempt of the run ([#1899](https://github.com/stateracloud/koinon/issues/1899)); egress writes have no record.)_
   - Flavor contract test: kill the harness mid-run, resume, assert that no duplicate external write
     happens and that the session continues.
 

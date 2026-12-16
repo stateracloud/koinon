@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -89,8 +90,9 @@ var _ = Describe("Pool", func() {
 		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
 		_, _, _, args := e.harness.snapshot()
 		Expect(args).To(HaveLen(1))
-		Expect(args[0]).To(ContainElements("--model-base-url", gatewayURL+"/v1", "--mcp-url", mcpURL))
-		Expect(args[0]).NotTo(ContainElement(gatewayURL + "/mcp"))
+		// The URL carries the attempt mark: the run's epoch (#1899).
+		Expect(args[0]).To(ContainElements("--model-base-url", gatewayURL+"/v1", "--mcp-url", mcpURL+"?attempt="+epochOf(ctx, r)))
+		Expect(args[0]).NotTo(ContainElement(HavePrefix(gatewayURL + "/mcp")))
 	})
 
 	It("drives a task's first run: new session, prompt, updates, permissions, end_turn", func(ctx SpecContext) {
@@ -104,7 +106,7 @@ var _ = Describe("Pool", func() {
 		// The launch command and its endpoints, run in the session directory.
 		_, _, _, args := e.harness.snapshot()
 		Expect(args).To(Equal([][]string{{
-			"--model-base-url", gatewayURL + "/v1", "--model", model, "--mcp-url", gatewayURL + "/mcp", "--model-tries", "3", "--model-retry-backoff-ms", "1000", "--model-max-retry-after-ms", "60000", "--model-format", "openai", "--thinking", "none", "--compaction-tokens", "170000", "--no-web-tools",
+			"--model-base-url", gatewayURL + "/v1", "--model", model, "--mcp-url", gatewayURL + "/mcp?attempt=" + epochOf(ctx, r), "--model-tries", "3", "--model-retry-backoff-ms", "1000", "--model-max-retry-after-ms", "60000", "--model-format", "openai", "--thinking", "none", "--compaction-tokens", "170000", "--no-web-tools",
 		}}))
 		// The sweep, mkdir, the instruction file and its check, the git configuration and the CA
 		// file's removal (no custom host), the harness, the instruction file's check
@@ -514,6 +516,11 @@ var _ = Describe("Pool", func() {
 			"run.session", "run.prompt", "acp.agent_message_chunk", "run.summary", "run.succeeded",
 		}))
 		Expect(evs[4].Epoch).To(Equal(evs[0].Epoch + 1))
+		_, _, _, args := e.harness.snapshot()
+		Expect(args).To(HaveLen(2))
+		Expect(args[0]).To(ContainElement(gatewayURL+"/mcp?attempt="+strconv.FormatInt(evs[0].Epoch, 10)),
+			"each launch of the harness carries the attempt mark of its epoch (#1899)")
+		Expect(args[1]).To(ContainElement(gatewayURL + "/mcp?attempt=" + strconv.FormatInt(evs[4].Epoch, 10)))
 		Expect(payload(evs[3])).To(HaveKeyWithValue("exitCode", BeEquivalentTo(137)))
 		Expect(payload(evs[5])).To(HaveKeyWithValue("resumed", true))
 		Expect(chunks(evs)).To(Equal([]string{"before the crash ", "resumed"}))
@@ -630,7 +637,7 @@ var _ = Describe("Pool", func() {
 			Eventually(e.gw.Execs).WithTimeout(racescale.D(10 * time.Second)).Should(HaveLen(9))
 			execs := e.gw.Execs()
 			Expect(execs[6].Command).To(Equal([]string{
-				script, "--model-base-url", gatewayURL + "/v1", "--model", model, "--mcp-url", gatewayURL + "/mcp", "--model-tries", "3", "--model-retry-backoff-ms", "1000", "--model-max-retry-after-ms", "60000", "--model-format", "openai", "--thinking", "none", "--compaction-tokens", "170000", "--no-web-tools",
+				script, "--model-base-url", gatewayURL + "/v1", "--model", model, "--mcp-url", gatewayURL + "/mcp?attempt=" + epochOf(ctx, r), "--model-tries", "3", "--model-retry-backoff-ms", "1000", "--model-max-retry-after-ms", "60000", "--model-format", "openai", "--thinking", "none", "--compaction-tokens", "170000", "--no-web-tools",
 			}))
 			Expect(execs[6].Workdir).To(Equal("/sandbox/work"))
 		},

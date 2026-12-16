@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,29 @@ type runKey struct{}
 func runOf(ctx context.Context) string {
 	run, _ := ctx.Value(runKey{}).(string)
 	return run
+}
+
+// attemptKey carries the attempt mark of a request: the run's epoch that koinon-agentd put in the MCP URL of the
+// harness (#1899).
+type attemptKey struct{}
+
+// attemptOf is the attempt mark of the request in ctx; ok is false when the URL has no valid mark.
+func attemptOf(ctx context.Context) (int64, bool) {
+	a, ok := ctx.Value(attemptKey{}).(int64)
+	return a, ok
+}
+
+// parseAttempt reads the attempt mark of a request: one decimal value of gateway.MCPAttemptParam, 0 or more.
+func parseAttempt(r *http.Request) (int64, bool) {
+	vals := r.URL.Query()[gateway.MCPAttemptParam]
+	if len(vals) != 1 {
+		return 0, false
+	}
+	a, err := strconv.ParseInt(vals[0], 10, 64)
+	if err != nil || a < 0 {
+		return 0, false
+	}
+	return a, true
 }
 
 func (g *Gateway) snapOf(ctx context.Context) *snapshot {
@@ -132,6 +156,10 @@ func (g *Gateway) Handler() http.Handler {
 		rctx := context.WithValue(context.WithValue(r.Context(), agentKey{}, agent), reqKey{}, snap)
 		if run != "" {
 			rctx = context.WithValue(rctx, runKey{}, run)
+			// The attempt mark matters only for the writes of a run (records.go).
+			if a, ok := parseAttempt(r); ok {
+				rctx = context.WithValue(rctx, attemptKey{}, a)
+			}
 		}
 		// The logs, spans and audit rows of the request belong to the agent's org: they are scrubbed with the
 		// credential values of that org only (#1174).

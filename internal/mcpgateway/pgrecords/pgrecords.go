@@ -25,42 +25,91 @@ import (
 // the prior art (the IETF Idempotency-Key draft, Stripe, AWS Powertools: 1 to 72 hours).
 const AfterRun = 72 * time.Hour
 
-// Store implements mcpgateway.Records on a pool whose role may read and write mcp_write_records.
+// Store implements mcpgateway.Records on a pool whose role may read runs and orgs, and read and write
+// mcp_write_records.
 type Store struct {
-	q *store.Queries
+	pool *pgxpool.Pool
+	q    *store.Queries
 }
 
 var _ mcpgateway.Records = (*Store)(nil)
 
 // New returns a Store on pool.
-func New(pool *pgxpool.Pool) *Store { return &Store{q: store.New(pool)} }
+func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool, q: store.New(pool)} }
 
-// opTimeout bounds one statement.
+// opTimeout bounds one statement, or the one transaction of Begin.
 const opTimeout = 5 * time.Second
 
-// Begin implements mcpgateway.Records.
+// Begin implements mcpgateway.Records. One transaction reads the run's current attempt (runs.epoch) and decides on
+// the record under a row lock, so two calls never decide on one record at the same time.
 func (s *Store) Begin(ctx context.Context, key mcpgateway.RecordKey) (mcpgateway.RecordState, mcpgateway.Record, time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
-	n, err := s.q.BeginMCPWriteRecord(ctx, store.BeginMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call})
+	var run pgtype.UUID
+	if err := run.Scan(key.Run); err != nil {
+		return 0, mcpgateway.Record{}, time.Time{}, errors.New("pgrecords: the run ID is not a UUID")
+	}
+	var (
+		state   mcpgateway.RecordState
+		rec     mcpgateway.Record
+		started time.Time
+	)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		current, err := q.GetRunAttempt(ctx, store.GetRunAttemptParams{OrgSlug: key.Org, RunID: run})
+		if err != nil {
+			return err
+		}
+		if current != key.Attempt {
+			state = mcpgateway.RecordStale
+			return nil
+		}
+		// The insert meets a row, or starts one. A row that went away between the insert and the lock (abandoned
+		// or pruned) is inserted once more.
+		var (
+			row     store.LockMCPWriteRecordRow
+			lockErr error
+		)
+		for try := 0; ; try++ {
+			n, err := q.BeginMCPWriteRecord(ctx, store.BeginMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call, Attempt: key.Attempt})
+			if err != nil {
+				return err
+			}
+			if n == 1 {
+				state = mcpgateway.RecordNew
+				return nil
+			}
+			row, lockErr = q.LockMCPWriteRecord(ctx, store.LockMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call})
+			if !errors.Is(lockErr, pgx.ErrNoRows) || try == 1 {
+				break
+			}
+		}
+		if lockErr != nil {
+			return lockErr
+		}
+		started = row.StartedAt.Time
+		id := store.MoveMCPWriteRecordParams{Attempt: key.Attempt, OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call}
+		switch {
+		case row.Attempt > key.Attempt:
+			state = mcpgateway.RecordStale
+			return nil
+		case row.Attempt == key.Attempt && !row.FinishedAt.Valid:
+			state = mcpgateway.RecordPending
+			return nil
+		case row.Attempt == key.Attempt:
+			state = mcpgateway.RecordNew
+			return q.RestartMCPWriteRecord(ctx, store.RestartMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call})
+		case !row.FinishedAt.Valid:
+			state = mcpgateway.RecordUnknown
+		default:
+			state, rec = mcpgateway.RecordDone, mcpgateway.Record{Outcome: mcpgateway.Outcome(row.Outcome.String)}
+		}
+		return q.MoveMCPWriteRecord(ctx, id)
+	})
 	if err != nil {
 		return 0, mcpgateway.Record{}, time.Time{}, err
 	}
-	if n == 1 {
-		return mcpgateway.RecordNew, mcpgateway.Record{}, time.Time{}, nil
-	}
-	row, err := s.q.GetMCPWriteRecord(ctx, store.GetMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call})
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Abandoned or pruned between the two statements: the next call starts it again.
-		return 0, mcpgateway.Record{}, time.Time{}, errors.New("pgrecords: the record went away; try again")
-	}
-	if err != nil {
-		return 0, mcpgateway.Record{}, time.Time{}, err
-	}
-	if !row.FinishedAt.Valid {
-		return mcpgateway.RecordPending, mcpgateway.Record{}, row.StartedAt.Time, nil
-	}
-	return mcpgateway.RecordDone, mcpgateway.Record{Outcome: mcpgateway.Outcome(row.Outcome.String)}, row.StartedAt.Time, nil
+	return state, rec, started, nil
 }
 
 // Finish implements mcpgateway.Records.
@@ -68,22 +117,25 @@ func (s *Store) Finish(ctx context.Context, key mcpgateway.RecordKey, rec mcpgat
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 	n, err := s.q.FinishMCPWriteRecord(ctx, store.FinishMCPWriteRecordParams{
-		Outcome: pgtype.Text{String: string(rec.Outcome), Valid: true}, OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call,
+		Outcome: pgtype.Text{String: string(rec.Outcome), Valid: true}, OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call, Attempt: key.Attempt,
 	})
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		return errors.New("pgrecords: no started record to finish")
+		return mcpgateway.ErrRecordMoved
 	}
 	return nil
 }
 
-// Abandon implements mcpgateway.Records.
+// Abandon implements mcpgateway.Records. Of the two statements, at most one matches the record.
 func (s *Store) Abandon(ctx context.Context, key mcpgateway.RecordKey) error {
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
-	return s.q.AbandonMCPWriteRecord(ctx, store.AbandonMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call})
+	if err := s.q.AbandonMCPWriteRecord(ctx, store.AbandonMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call, Attempt: key.Attempt}); err != nil {
+		return err
+	}
+	return s.q.RevertMCPWriteRecord(ctx, store.RevertMCPWriteRecordParams{OrgSlug: key.Org, RunID: key.Run, CallHash: key.Call, Attempt: key.Attempt})
 }
 
 // pruneBatch is the most rows one prune statement deletes, so a statement stays short.
