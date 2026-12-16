@@ -165,6 +165,9 @@ type Options struct {
 	// CIMDClientID is the install's client ID metadata document client ID (mcpsignin.CIMDClientID), or "" when
 	// the install has none.
 	CIMDClientID string
+	// ClientJWKSURL is the jwks_uri of the install's private_key_jwt clients (mcpsignin.ClientJWKSURL), or "" when
+	// the install has no https public URL.
+	ClientJWKSURL string
 	// Notifier delivers the notifications that follow a commit (ADR 0066, practice B2). Nil means
 	// an inline one: best effort, no retry. koinon-api passes a DBOS-backed one with --durable.
 	Notifier *durable.Notifier
@@ -231,6 +234,7 @@ type Server struct {
 	oauthClients    *mcpsignin.Clients
 	signInDiscovery SignInDiscoverer
 	cimdClientID    string
+	clientJWKSURL   string
 	typing          typingGate
 	notifier        *durable.Notifier
 	dm              *DirectMessageQueue
@@ -292,6 +296,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
 		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
+		clientJWKSURL: opts.ClientJWKSURL,
 	}
 	if s.resolveHost == nil {
 		s.resolveHost = opts.URLPolicy.Resolver

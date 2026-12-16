@@ -208,7 +208,7 @@ test-harnesses: harnesses ## Build the harness images and run the harness contra
 
 # The suite alone, against images that are already built (ci.yml builds them with its layer cache first).
 # One -timeout for local and CI runs: Go's default of 10 minutes made the compaction spec fail for time (#980, #990).
-# hack/paths-test.sh fails when the Makefile has no -timeout here or ci.yml stops calling this target.
+# hack/internal/pathrules/repo_test.go fails when the Makefile has no -timeout here or ci.yml stops calling this target.
 .PHONY: harness-suite
 harness-suite: ## Run the harness contract suite against built images
 	KOINON_REQUIRE=$${KOINON_REQUIRE:-docker} $(GO) test -count=1 -timeout 30m ./test/harnesses/...
@@ -294,6 +294,10 @@ DEV_KIND_CLUSTER ?= koinon-dev
 .PHONY: dev
 dev: ## Run the inner loop with Tilt against the current kube context (dev-kind-up's kind, or a cluster listed in hack/dev/local.yaml)
 	tilt up
+
+.PHONY: eval-tool-search
+eval-tool-search: ## Run the recall eval of search_tools over real MCP tool lists and print recall@5 (docs/dev/tool-search-eval.md)
+	KOINON_TOOL_SEARCH_EVAL=1 $(GO) test -count=1 -v ./internal/mcpgateway -run '^TestMCPGateway$$' -ginkgo.focus 'the recall of search_tools' -ginkgo.silence-skips
 
 .PHONY: load-gateway
 load-gateway: ## Gateway load suite (issue 280): cloud only, never in CI or `make test`; see docs/dev/load-tests.md

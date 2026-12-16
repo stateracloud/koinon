@@ -4,39 +4,37 @@
 # not a Ginkgo suite, when one starts Postgres outside a BeforeSuite (the container would then be shared or
 # missing in the other processes), or when one binds a fixed local port; then checks how a run behaves.
 #
-# Parity (ADR 0118, group port #1687): the run checks go against the bash form (hack/go-test.sh) and the Go
-# form (`gates go-test`, hack/cmd/gates). Each run logs its exit code (and the stdout of --list and
-# --goflags); the two logs must agree. GO_TEST_FORMS="bash" or "go" runs one form only (no parity check
-# then). A shim in front of `go` logs the commands a run starts, so the checks read what the run does, not
-# the text of a script.
+# Runs the Go tool only (`gates go-test`, hack/cmd/gates; the bash form is gone, #1690). A shim in front of
+# `go` logs the commands a run starts, so the checks read what the run does, not the text of a script.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$root"
+src="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$src"
 form=-
 fail() { echo "FAIL ($form): $*"; exit 1; }
 
-# One EXIT trap removes every fixture dir and file this script makes. Each path is registered in
-# fixtures right after its mktemp, so an early exit (set -u or a failed check) still removes it.
+# One EXIT trap removes $tmp, which holds the copy of the module, the fixtures and the reports; an early
+# exit (set -u or a failed check) still removes it.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/go-test-test.XXXXXX")
-fixtures=("$tmp")
-cleanup_fixtures() {
-	local p
-	for p in "${fixtures[@]}"; do
-		[[ -n $p ]] && rm -rf -- "$p"
-	done
-	return 0
-}
-trap cleanup_fixtures EXIT
+trap 'rm -rf -- "$tmp"' EXIT
+
+# The runs work in a copy of the module, $root (the tracked and the untracked, not ignored files): the
+# fixtures are packages in the module and a run writes reports into a package directory, so nothing of this
+# test goes into the checkout, where a gate that reads the tree in parallel could see it (#1730).
+root=$tmp/repo
+mkdir -p "$root"
+git -C "$src" ls-files -z --cached --others --exclude-standard |
+	while IFS= read -r -d '' f; do [[ -e $src/$f || -L $src/$f ]] && printf '%s\0' "$f"; true; done |
+	tar -C "$src" --null -T - -cf - | tar -C "$root" -xf -
+cd "$root"
 
 # Offline: no machine-wide slot shared with other runs, no real Docker ping.
 KOINON_GO_SLOTS_DIR=$tmp/slots
 export KOINON_GO_SLOTS_DIR KOINON_DOCKER=koinon-no-such-docker
 
-read -ra forms <<<"${GO_TEST_FORMS:-bash go}"
 go build -o "$tmp/gates" ./hack/cmd/gates
 
 # The go shim: with GO_SHIM_LOG set, logs each go command line, and wraps the testverdict binary a run
@@ -58,25 +56,15 @@ EOF
 chmod +x "$tmp/shim/go"
 export PATH="$tmp/shim:$PATH"
 
-# gt ARG...: a run in the form under test; logs the exit code for the parity check. CASE names the call
-# in the log when its arguments hold a path of this run.
-gt() {
-	local rc=0
-	case $form in
-	bash) hack/go-test.sh "$@" || rc=$? ;;
-	go) "$tmp/gates" go-test "$@" || rc=$? ;;
-	esac
-	echo "${CASE:-$*} rc=$rc" >>"$tmp/parity.$form"
-	return "$rc"
-}
+# gt ARG...: a run of `gates go-test`.
+gt() { "$tmp/gates" go-test "$@"; }
 # newdir: a new fixture directory under $tmp, printed.
 newdir() { mktemp -d "$tmp/d.XXXXXX"; }
 # fixture VAR NAME FILE BODY: a test package in the module (the run takes module packages only); VAR gets
-# its ./path. Not in a subshell, so the EXIT trap knows the directory.
+# its ./path. The directory is in the copy of the module, so the EXIT trap removes it with $tmp.
 fixture() {
 	local fx
 	fx=$(mktemp -d "$root/internal/zz$2fixture.XXXXXX")
-	fixtures+=("$fx")
 	printf '%b' "$4" >"$fx/$3"
 	printf -v "$1" '%s' "./${fx#"$root"/}"
 }
@@ -84,7 +72,6 @@ fixture() {
 # --- Checks of the suites and the workflow (once) ---------------------------------------------------------
 suites=$("$tmp/gates" go-test --list)
 [[ -n $suites ]] || fail "go-test --list lists no parallel suites"
-[[ $suites == "$(hack/go-test.sh --list)" ]] || fail "hack/go-test.sh and gates go-test list different parallel suites"
 for s in $suites; do
 	[[ -d $s ]] || fail "$s is not a directory"
 	grep -lq 'RunSpecs(' "$s"/*_suite_test.go || fail "$s has no Ginkgo suite"
@@ -135,7 +122,7 @@ rc=0
 out=$(go run ./hack/testverdict -reports "$(newdir)" -parallel "$pf" "$pf" 2>&1) || rc=$?
 [[ $rc != 0 ]] || { echo "$out"; fail "testverdict passed a plain RequireT test in a -parallel suite"; }
 grep -q 'TestNeedsHelm' <<<"$out" || { echo "$out"; fail "the verdict does not name the plain RequireT test"; }
-grep -q 'take the package off PARALLEL_SUITES' <<<"$out" || { echo "$out"; fail "the verdict does not say how to fix it"; }
+grep -q 'take the package off parallelSuites' <<<"$out" || { echo "$out"; fail "the verdict does not say how to fix it"; }
 echo "ok: testverdict: a missing report is NOT RUN, a plain RequireT test in a -parallel suite fails"
 
 # make test-go-suite SUITE=<name> (old issue 512): one of --list, nothing free-form. The refusals do not
@@ -162,13 +149,10 @@ fixture pending pending pending_suite_test.go '// SPDX-License-Identifier: Apach
 checks() {
 	local rc out d log
 
-	# --list and --goflags print the same in both forms.
-	echo "--list out=$(gt --list | tr '\n' ' ')" >>"$tmp/parity.$form"
 	# #576: the testing tag joins the tags GOFLAGS already has (Go keeps only the last -tags), once.
 	check_goflags() {
 		local got
 		got=$(GOFLAGS="$1" gt --goflags)
-		echo "--goflags GOFLAGS=$1 out=$got" >>"$tmp/parity.$form"
 		[[ $got == "$2" ]] || fail "GOFLAGS='$1' became '$got', want '$2'"
 	}
 	check_goflags "" "-tags=testing"
@@ -292,17 +276,6 @@ checks() {
 	echo "ok ($form): a Ginkgo suite with no specs, or no spec run, fails the run"
 }
 
-for form in "${forms[@]}"; do
-	: >"$tmp/parity.$form"
-	checks
-done
+form=go
+checks
 form=-
-
-# Parity: both forms gave the same exit code (and output) on every call.
-if [[ -e $tmp/parity.bash && -e $tmp/parity.go ]]; then
-	if ! diff "$tmp/parity.bash" "$tmp/parity.go" >"$tmp/parity.diff"; then
-		cat "$tmp/parity.diff"
-		fail "the bash and the Go form differ (< bash, > go)"
-	fi
-	echo "ok: bash and Go agree on $(wc -l <"$tmp/parity.go" | tr -d ' ') calls"
-fi

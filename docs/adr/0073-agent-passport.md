@@ -613,6 +613,9 @@ claims, so the passport never travels between Koinon's processes. The signer che
    `subject_types_supported: ["public", "pairwise"]` and `id_token_signing_alg_values_supported: ["ES256"]`.
 5. **The JWK set.** `GET /.well-known/jwks.json` answers without a session with the public keys only (`kty`,
    `crv`, `x`, `y`, `kid`, `alg`, `use: sig`) and `Cache-Control: public, max-age=300`.
+   _(Changed 2026-12-14, #1806: the key table also holds the client-assertion keys of `private_key_jwt`, with the
+   purpose `client_assertion`. The JWK set and the verifier read only the keys of purpose `passport`. See the
+   [ADR 0096 amendment of 2026-12-14 for #1806](0096-mcp-oauth-sign-in.md#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806).)_
 6. **The verifier** (a package linked into koinon-gateway and koinon-api) accepts a passport only with ES256, the
    passport `typ`, the install's `iss`, exactly the one expected `aud`, a `kid` in the key set, and `exp` and `iat`
    within 60 s of skew. It takes a key only from its key set: it ignores the `jku`, `x5u` and `jwk` header

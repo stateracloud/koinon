@@ -70,6 +70,14 @@ service AgentService {
   // FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
   rpc SetAgentKeepWarm(SetAgentKeepWarmRequest) returns (SetAgentKeepWarmResponse);
 
+  // SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+  // amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+  // call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+  // the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+  // with the old and the new value. Fails with InvalidArgument on another value and with
+  // FailedPrecondition on an archived agent. Admins and owners only.
+  rpc SetAgentToolSurface(SetAgentToolSurfaceRequest) returns (SetAgentToolSurfaceResponse);
+
   // GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
   // the template's values, what the next sandbox gets, and the platform bounds an override must
   // stay inside (ADR 0083). Admins and owners only.
@@ -113,6 +121,15 @@ service AgentService {
   // at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
   // Admins and owners only.
   rpc RunAgentTrigger(RunAgentTriggerRequest) returns (RunAgentTriggerResponse);
+
+  // ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run
+  // that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).
+  // Admins and owners only.
+  rpc ListAgentTriggerHolds(ListAgentTriggerHoldsRequest) returns (ListAgentTriggerHoldsResponse);
+
+  // ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the
+  // sign-in again (ADR 0096 A3.3). Audited. Admins and owners only.
+  rpc ReleaseAgentTriggerHold(ReleaseAgentTriggerHoldRequest) returns (ReleaseAgentTriggerHoldResponse);
 
   // ArchiveAgent archives a draft or active agent and cancels its unfinished
   // runs. Admins and owners only.
@@ -238,6 +255,15 @@ message Agent {
   // The fetch hosts of the active version: the ones in effect, unless the org forbids per-agent
   // fetch hosts (OrgSettingsService.GetForbidAgentFetchHosts).
   repeated string approved_fetch_hosts = 34;
+  // The agent's MCP tool surface (SetAgentToolSurface; ADR 0132, amendment of 2026-12-14 for #1918):
+  // "full" (the default: tools/list gives every tool the agent may call) or "progressive" (tools/list
+  // gives only search_tools and call_tool).
+  string tool_surface = 35;
+  // Whether Koinon's egress controls do not protect the agent (ADR 0113 decision 6, ADR 0129 decision 9):
+  // its effective level is unrestricted (the level is "unrestricted" and the platform enabled it), or an active
+  // "*" entry of its environment is in effect. The agent can then send data to any host. Output only: the
+  // server computes it on each read.
+  bool unrestricted_network = 36;
 }
 
 // AgentReportsTo is whom an agent reports to: one agent of the same org or one org member.
@@ -556,6 +582,19 @@ message SetAgentKeepWarmResponse {
   Agent agent = 1;
 }
 
+// SetAgentToolSurfaceRequest sets the agent's MCP tool surface.
+message SetAgentToolSurfaceRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  // "full" or "progressive".
+  string tool_surface = 3;
+}
+
+// SetAgentToolSurfaceResponse holds the agent as GetAgent would return it.
+message SetAgentToolSurfaceResponse {
+  Agent agent = 1;
+}
+
 // RunAgentTriggerRequest names the trigger to fire.
 message RunAgentTriggerRequest {
   string org_id = 1;
@@ -568,6 +607,40 @@ message RunAgentTriggerRequest {
 message RunAgentTriggerResponse {
   string task_id = 1;
 }
+
+// ListAgentTriggerHoldsRequest names the agent.
+message ListAgentTriggerHoldsRequest {
+  string org_id = 1;
+  string agent_id = 2;
+}
+
+// TriggerHold is a trigger that is held until a sign-in to an MCP server (ADR 0096 A3.2).
+message TriggerHold {
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 1;
+  // The MCP server whose sign-in the trigger waits for.
+  string mcp_server_id = 2;
+  string mcp_server_name = 3;
+  google.protobuf.Timestamp held_at = 4;
+  // The due times that the hold skipped. They do not fire when the hold ends.
+  int32 skipped = 5;
+}
+
+// ListAgentTriggerHoldsResponse holds the held triggers of the agent's active version, oldest hold first.
+message ListAgentTriggerHoldsResponse {
+  repeated TriggerHold holds = 1;
+}
+
+// ReleaseAgentTriggerHoldRequest names the held trigger.
+message ReleaseAgentTriggerHoldRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 3;
+}
+
+// ReleaseAgentTriggerHoldResponse is empty.
+message ReleaseAgentTriggerHoldResponse {}
 
 // ListAgentSummariesRequest names the org and the page.
 message ListAgentSummariesRequest {
@@ -621,6 +694,8 @@ message AgentSummary {
   // The inbox items of the caller for this agent: approvals the caller may decide, questions the
   // caller may answer, the caller's tasks that wait on input, and an unhealthy agent for an admin.
   int32 waiting_on_you = 18;
+  // Whether Koinon's egress controls do not protect the agent: Agent.unrestricted_network.
+  bool unrestricted_network = 19;
 }
 
 // SetAgentPlacementRequest sets both values; an empty team and an unset reports_to clear them.

@@ -8,36 +8,36 @@
 -- Every query on an org-owned table takes @org_id and filters on it (TestQueriesAreOrgScoped).
 
 -- name: CreateAdminMCPOAuthClient :one
-INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret,
-                               client_secret_expires_at, created_by)
-VALUES (@org_id, @id, @issuer, 'admin', @client_id, @token_endpoint_auth_method, sqlc.narg(client_secret),
-        sqlc.narg(client_secret_expires_at), sqlc.narg(created_by))
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience,
+                               client_secret, client_secret_expires_at, created_by)
+VALUES (@org_id, @id, @issuer, 'admin', @client_id, @token_endpoint_auth_method, @assertion_audience,
+        sqlc.narg(client_secret), sqlc.narg(client_secret_expires_at), sqlc.narg(created_by))
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: ListMCPOAuthClients :many
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id
 ORDER BY issuer;
 
 -- name: GetMCPOAuthClientByIssuer :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND issuer = @issuer;
 
 -- name: DeleteMCPOAuthClient :one
 DELETE FROM mcp_oauth_clients
 WHERE org_id = @org_id AND id = @id
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: GetMCPOAuthClientForUpdate :one
 -- The client that a replace changes, locked until the change commits (#1827).
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND id = @id
 FOR UPDATE;
@@ -47,19 +47,20 @@ FOR UPDATE;
 -- (#1827). A NULL client_secret makes a public client. The issuer does not change.
 UPDATE mcp_oauth_clients
 SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method,
-    client_secret = sqlc.narg(client_secret), client_secret_expires_at = NULL
+    assertion_audience = @assertion_audience, client_secret = sqlc.narg(client_secret), client_secret_expires_at = NULL
 WHERE org_id = @org_id AND id = @id AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- name: ReplaceAdminMCPOAuthClientKeepSecret :one
 -- Replaces the client ID and the client authentication of a confidential client that an admin entered, and keeps
 -- its sealed secret (#1827): koinon-api cannot read the secret, so it does not write the column.
 UPDATE mcp_oauth_clients
-SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method
+SET client_id = @client_id, token_endpoint_auth_method = @token_endpoint_auth_method,
+    assertion_audience = @assertion_audience
 WHERE org_id = @org_id AND id = @id AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at;
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at;
 
 -- The sign-in flow (issue #1799, slice 3b of #237). koinon-api writes the pending flow and checks the callback; it
 -- reads a sign-in by the columns of migrations.AppSignInColumns only, never a token envelope.
@@ -102,13 +103,27 @@ WHERE org_id = @org_id AND created_at <= @stored_before
 RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at;
 
 -- name: ListMCPSignIns :many
--- The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+-- The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
+-- the person is no longer a member of the org, or their user is gone (section 4, "Deleting a server or removing a
+-- user revokes at the provider": such a sign-in is flagged, not kept in silence).
 SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
-       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email
+       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email,
+       (s.signed_in_by IS NULL OR NOT EXISTS (
+           SELECT 1 FROM org_memberships m WHERE m.org_id = s.org_id AND m.user_id = s.signed_in_by))::boolean AS signer_left
 FROM mcp_sign_ins s
 LEFT JOIN users u ON u.id = s.signed_in_by
 WHERE s.org_id = @org_id
 ORDER BY s.signed_in_at DESC;
+
+-- name: ListMCPSignInWaits :many
+-- The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
+-- waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.
+SELECT park_mcp_server_id::uuid AS mcp_server_id, count(*)::integer AS runs, min(parked_at)::timestamptz AS since
+FROM runs
+WHERE org_id = @org_id AND state = 'parked' AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND park_mcp_server_id IS NOT NULL
+GROUP BY park_mcp_server_id
+ORDER BY min(parked_at);
 
 -- The gateway's side (A6.2, A6.3). It runs as the gateway's database role: it reads the inputs of the token request
 -- of a flow (migrations.GatewaySignInFlowColumns), the client of an issuer with its sealed secret, and writes only
@@ -127,7 +142,7 @@ FROM mcp_sign_ins
 WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id;
 
 -- name: GetMCPOAuthClientForGateway :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND issuer = @issuer;
 
@@ -188,3 +203,70 @@ WHERE org_id = @org_id AND id = @id AND lease_holder = @holder;
 -- a sign-in again replaces them or koinon-api deletes the row.
 UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = @last_error, lease_holder = NULL, lease_until = NULL
 WHERE org_id = @org_id AND id = @id AND status = 'active';
+
+-- name: MarkMCPSignInRefused :execrows
+-- The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+-- A3.1): a person must sign in again, and the runs that need it park. Only the row, the version and the resource
+-- that the refused token came from change: a newer sign-in, a sign-in made again after a delete, or a sign-in for
+-- another URL stays `active`.
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = @last_error, lease_holder = NULL, lease_until = NULL
+WHERE org_id = @org_id AND id = @id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org' AND owner_id = @org_id
+  AND status = 'active' AND refresh_version = @refresh_version AND resource = @resource;
+
+-- Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
+-- to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
+-- every case.
+
+-- name: MarkMCPSignInRevoked :one
+UPDATE mcp_sign_ins SET status = 'revoked'
+WHERE org_id = @org_id AND id = @id
+RETURNING id, mcp_server_id, issuer, resource, signed_in_by, scopes, has_refresh_token;
+
+-- name: GetMCPSignInOfServer :one
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id;
+
+-- name: ListMCPSignInIDs :many
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = @org_id
+ORDER BY id;
+
+-- name: DeleteMCPSignIn :execrows
+DELETE FROM mcp_sign_ins
+WHERE org_id = @org_id AND id = @id;
+
+-- name: GetActiveMCPSignInServer :one
+-- The server of an org sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+SELECT mcp_server_id
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND id = @id AND status = 'active' AND owner_kind = 'org' AND owner_id = @org_id;
+
+-- name: GetMCPServerNameForSignIn :one
+SELECT name
+FROM mcp_servers
+WHERE org_id = @org_id AND id = @id;
+
+-- name: CreateMCPSignInRevocationWarning :one
+INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason, removed_by)
+VALUES (@org_id, @mcp_server_id, @server_name, @issuer, @reason, sqlc.narg(removed_by))
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at;
+
+-- name: ListMCPSignInRevocationWarnings :many
+SELECT org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+FROM mcp_sign_in_revocation_warnings
+WHERE org_id = @org_id
+ORDER BY created_at DESC;
+
+-- name: DeleteMCPSignInRevocationWarning :one
+DELETE FROM mcp_sign_in_revocation_warnings
+WHERE org_id = @org_id AND id = @id
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at;
+
+-- name: GetMCPSignInForRevocation :one
+-- The gateway's side of a revocation: the tokens of a `revoked` sign-in, and the issuer and client that they were
+-- issued by and to.
+SELECT id, status, issuer, client_id, access_token, refresh_token
+FROM mcp_sign_ins
+WHERE org_id = @org_id AND id = @id;

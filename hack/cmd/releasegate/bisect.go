@@ -31,7 +31,8 @@ package main
 // show up costs up to that long), CHANGES (a built hack/cmd/changes; default: built from the checkout, needs
 // the Go toolchain), MAX_CANDIDATES, POLL_SECONDS, CANDIDATE_TIMEOUT, and STORIES_RED=1 (the story suite was
 // red and the quickstart passed: the baseline is the newest nightly whose stories passed, and the
-// candidates run with stories=true).
+// candidates run with stories=true). e2e-kind.yml no longer sets it: a red story pass is the `stories issue`
+// job's (#1926). A person can still bisect a story regression with it.
 //
 // Exit codes are those of the bash form (set -e): 0 done, 2 a bad argument, and a failed git, gh or
 // dispatch call ends the run with that call's exit code. The answers of the API are read as the jq filters

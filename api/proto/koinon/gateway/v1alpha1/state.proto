@@ -255,6 +255,10 @@ message AgentModels {
 message MCPState {
   repeated MCPTarget targets = 1;
   repeated AgentTools tools = 2;
+  // progressive are the agents whose tool surface is progressive (#1920): their tools/list has only
+  // search_tools and call_tool. Every other agent has the full surface. A gateway that does not know the
+  // field serves the full surface to every agent.
+  repeated AgentRef progressive = 3;
 }
 
 // MCPTarget is an upstream MCP server. credential_file is where the target's credential is mounted in

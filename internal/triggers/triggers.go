@@ -173,6 +173,20 @@ var ErrTriggerNotFound = errors.New("the agent has no schedule trigger of that I
 // error wraps the reason.
 var ErrCannotRun = errors.New("the agent cannot take a run now")
 
+// SignInRequiredError refuses Run now on a trigger that is held for a sign-in to an MCP server that still cannot be
+// used (ADR 0096 A3.6). It matches ErrCannotRun. The hold stays, and no task is created.
+type SignInRequiredError struct {
+	ServerID, ServerName string
+}
+
+func (e *SignInRequiredError) Error() string {
+	return fmt.Sprintf("%s: authorization_required: the trigger is held until a sign-in to the MCP server %q; an org admin signs in again on the server's page",
+		ErrCannotRun, e.ServerName)
+}
+
+// Is makes the error match ErrCannotRun.
+func (e *SignInRequiredError) Is(target error) bool { return target == ErrCannotRun }
+
 // RunNow is a request to fire one schedule trigger immediately.
 type RunNow struct {
 	Org, Agent pgtype.UUID

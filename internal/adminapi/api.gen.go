@@ -173,6 +173,7 @@ func (e ErrorCode) Valid() bool {
 const (
 	ABOVECEILING          ErrorReason = "ABOVE_CEILING"
 	ADMINREQUIRED         ErrorReason = "ADMIN_REQUIRED"
+	AUTHORIZATIONREQUIRED ErrorReason = "AUTHORIZATION_REQUIRED"
 	CHANGED               ErrorReason = "CHANGED"
 	CREDENTIALTOOSHORT    ErrorReason = "CREDENTIAL_TOO_SHORT"
 	INSTALLHELD           ErrorReason = "INSTALL_HELD"
@@ -193,6 +194,8 @@ func (e ErrorReason) Valid() bool {
 	case ABOVECEILING:
 		return true
 	case ADMINREQUIRED:
+		return true
+	case AUTHORIZATIONREQUIRED:
 		return true
 	case CHANGED:
 		return true

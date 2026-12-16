@@ -719,6 +719,9 @@ type MCPState struct {
 	MCP []MCPTarget
 	// Tools are per-agent MCP allowlists. An agent without grants sees no tools.
 	Tools map[AgentRef][]ToolGrant
+	// Progressive holds the agents whose tool surface is progressive (ADR 0132, amendment of 2026-12-14 for
+	// #1918): their tools/list has only search_tools and call_tool. Every other agent has the full surface.
+	Progressive map[AgentRef]bool
 }
 
 // WithoutInvalidLimits returns s without the keys and limits of agents whose Limit fails
@@ -1137,6 +1140,10 @@ type UsageRecord struct {
 	RequestBytes, ResponseBytes int64
 	// ResponseID is the provider's response ID (an OpenRouter generation ID), empty when none.
 	ResponseID string
+	// Duration is the time of the call from its arrival at the gateway to the end of its answer (to the head of an
+	// error answer). TTFT is the time from its arrival to the first bytes of a streamed answer's body. Each is 0
+	// when not recorded; TTFT is 0 for an answer that is not a stream (#1839).
+	Duration, TTFT time.Duration
 
 	// Cut is set by the ledger, never by a driver: a response with output usage that was cut
 	// anyway, so its usage is partial, not final.

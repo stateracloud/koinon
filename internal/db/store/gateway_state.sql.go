@@ -214,8 +214,8 @@ func (q *Queries) InsertGatewayStateRevision(ctx context.Context, arg InsertGate
 }
 
 const insertMCPCallLog = `-- name: InsertMCPCallLog :exec
-INSERT INTO mcp_call_log (org_slug, agent, target, tool, outcome, verdict, credential_kind, recipient_key_id, duration_ms)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO mcp_call_log (org_slug, agent, target, tool, outcome, verdict, credential_kind, recipient_key_id, duration_ms, matches, error_kind)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertMCPCallLogParams struct {
@@ -228,9 +228,12 @@ type InsertMCPCallLogParams struct {
 	CredentialKind string
 	RecipientKeyID string
 	DurationMs     int32
+	Matches        pgtype.Int4
+	ErrorKind      string
 }
 
 // One row per tool call the gateway served. No arguments, results or token values (ADR 0097).
+// matches is the number of tools of a search_tools call, NULL for every other call.
 func (q *Queries) InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogParams) error {
 	_, err := q.db.Exec(ctx, insertMCPCallLog,
 		arg.OrgSlug,
@@ -242,6 +245,8 @@ func (q *Queries) InsertMCPCallLog(ctx context.Context, arg InsertMCPCallLogPara
 		arg.CredentialKind,
 		arg.RecipientKeyID,
 		arg.DurationMs,
+		arg.Matches,
+		arg.ErrorKind,
 	)
 	return err
 }

@@ -105,6 +105,16 @@ service McpServerService {
   rpc ListSignIns(ListSignInsRequest) returns (ListSignInsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
+  // tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
+  // authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
+  // ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in
+  // is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of
+  // AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone".
+  rpc RevokeSignIn(RevokeSignInRequest) returns (RevokeSignInResponse);
+  // DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
+  // the provider by hand. NOT_FOUND when the org has no such warning.
+  rpc DismissRevocationWarning(DismissRevocationWarningRequest) returns (DismissRevocationWarningResponse);
 }
 
 enum Tier {
@@ -353,7 +363,11 @@ message DeleteServerRequest {
   string server_id = 2;
 }
 
-message DeleteServerResponse {}
+message DeleteServerResponse {
+  // revocation_warning is set when the server had a sign-in and its authorization server did not confirm the
+  // revocation of its tokens (ADR 0096 A4.3). Koinon deleted its copy.
+  RevocationWarning revocation_warning = 1;
+}
 
 message ListToolsRequest {
   string org_id = 1;
@@ -476,6 +490,46 @@ message ListSignInsRequest {
 
 message ListSignInsResponse {
   repeated SignIn sign_ins = 1;
+  // revocation_warnings are the failed revocations that no admin dismissed yet, newest first.
+  repeated RevocationWarning revocation_warnings = 2;
+  // waits are the servers that parked runs wait for a sign-in to, the longest wait first. A server is here also
+  // when it has no sign-in row (a revoke deleted it).
+  repeated SignInWait waits = 3;
+}
+
+message RevokeSignInRequest {
+  string org_id = 1;
+  string sign_in_id = 2;
+}
+
+message RevokeSignInResponse {
+  // revocation_warning is set when the authorization server did not confirm the revocation. Koinon deleted its
+  // copy in every case.
+  RevocationWarning revocation_warning = 1;
+}
+
+message DismissRevocationWarningRequest {
+  string org_id = 1;
+  string warning_id = 2;
+}
+
+message DismissRevocationWarningResponse {}
+
+// RevocationWarning is a sign-in that Koinon deleted while its authorization server did not confirm the revocation
+// of its tokens (ADR 0096 A4.3). It names no token.
+message RevocationWarning {
+  string id = 1;
+  string server_id = 2;
+  // server_name is the name of the server when the sign-in was removed; the server can be deleted since.
+  string server_name = 3;
+  string issuer = 4;
+  string issuer_host = 5;
+  // reason is "no_endpoint", "unreachable", "error_response" or "gateway_unavailable".
+  string reason = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // text is the warning for the operator: Koinon deleted its copy, and the operator revokes Koinon's access at the
+  // provider by hand.
+  string text = 8;
 }
 
 // SignIn is the org's sign-in to one server (ADR 0096 A2). It never holds a token.
@@ -496,6 +550,32 @@ message SignIn {
   // renewable is true when the gateway holds a refresh token. Without one, the sign-in is parked when the access
   // token ends.
   bool renewable = 10;
+  // signer_left is true when the person who signed in is no longer a member of the org. Agents still call the
+  // server with that person's account until an admin revokes the sign-in.
+  bool signer_left = 11;
+}
+
+// SignInWait is an MCP server that parked runs or held triggers wait for a sign-in to (reason
+// authorization_required).
+message SignInWait {
+  string server_id = 1;
+  // runs is the number of parked runs that wait. It does not count the held triggers (held_triggers).
+  int32 runs = 2;
+  // since is the start of the first wait for the sign-in: the earliest park of a run or hold of a trigger. One "Sign in
+  // again" item stands for the runs and the held triggers of the server.
+  google.protobuf.Timestamp since = 3;
+  // held_triggers are the triggers that are held until the sign-in (ADR 0096 A3.2), oldest hold first.
+  repeated HeldTrigger held_triggers = 4;
+}
+
+// HeldTrigger is a trigger whose due times start no tasks until a sign-in to an MCP server.
+message HeldTrigger {
+  string agent_id = 1;
+  string agent_name = 2;
+  // The trigger's ID in the agent's active version.
+  string trigger_id = 3;
+  // The due times that the hold skipped. They do not fire when the hold ends.
+  int32 skipped = 4;
 }
 
 // SinkCatalog is the sink catalog built into this release.

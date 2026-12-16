@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline contract test: the entry points that CI, hack/preflight.sh and contributors on kind call by name
-# stay in place. Fails when a make target goes away, or when hack/go-test.sh (or its Go form, `go tool
-# gates go-test`) stops honouring the environment variables its callers set. Nothing here needs a
+# Offline contract test: the entry points that CI, `go tool gates preflight` and contributors on kind call by
+# name stay in place. Fails when a make target goes away, or when `go tool gates go-test` stops honouring
+# the environment variables its callers set. Nothing here needs a
 # cluster, Docker or the network.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -23,9 +23,9 @@ for t in test-go test-go-suite test-admission test-chart-smoke chart-check e2e-c
 	if make -n -s "$t" SUITE=./internal/x >/dev/null 2>&1; then ok "make -n $t"; else bad "make -n $t fails"; fi
 done
 
-# 2. hack/go-test.sh reads these variables.
+# 2. `gates go-test` reads these variables.
 for v in KOINON_RC_FILE REPORT_DIR PROCS; do
-	if grep -qE "\\$\{$v(:-|\})" hack/go-test.sh; then ok "hack/go-test.sh honours $v"; else bad "hack/go-test.sh no longer reads $v"; fi
+	if grep -qE "getenv(Or)?\\(\"$v\"" hack/cmd/gates/gotest.go; then ok "gates go-test honours $v"; else bad "gates go-test no longer reads $v"; fi
 done
 
 # 3. KOINON_RC_FILE is written on exit even when the run does no work. --list cannot be used for this:
@@ -34,29 +34,28 @@ done
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/rc.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 export KOINON_GO_SLOTS_DIR=$tmp/slots KOINON_DOCKER=koinon-no-such-docker
-REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc bash hack/go-test.sh ./internal/contract-missing-package >/dev/null 2>&1 || true
-if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "hack/go-test.sh writes the status file on exit"; else bad "hack/go-test.sh does not write KOINON_RC_FILE on exit"; fi
-# The Go form that make and CI run (go tool gates go-test, #1687) writes it too.
-rm -f "$tmp/rc"
 REPORT_DIR=$tmp/reports KOINON_RC_FILE=$tmp/rc go tool gates go-test ./internal/contract-missing-package >/dev/null 2>&1 || true
 if [[ -s $tmp/rc && $(<"$tmp/rc") =~ ^[0-9]+$ ]]; then ok "go tool gates go-test writes the status file on exit"; else bad "go tool gates go-test does not write KOINON_RC_FILE on exit"; fi
 
-# (#846) The maintainer scripts are labelled and name no org: hack/README.md lists them, each carries the
-# label in its header, and the repository and board come from hack/repo-lib.sh alone.
+# (#846) Every script that hack/README.md lists (each backticked *.sh of the first column) exists and is
+# executable (a *-lib.sh file is only sourced), and names no org in code: the repository and board come from
+# hack/repo-lib.sh alone. Three listed scripts name the org on purpose, and none of them chooses a repository:
+# ko-config.sh holds the Go module path of cmd/koinon-fakegitea; harness-apt-base.sh and its test hold the
+# ghcr.io image names and the cosign identity of the harness base image. The README is read for its names only;
+# the label `# Maintainer script (hack/README.md): ...` in the script headers is descriptive and not checked.
+org_exempt=" ko-config.sh harness-apt-base.sh harness-apt-base-test.sh "
 # shellcheck disable=SC2016 # backticks are Markdown, not a command
-listed=$(sed -n 's/^| `\([^`]*\.sh\)` |.*/\1/p' hack/README.md | sort)
-labelled=$(cd hack && grep -rl --include='*.sh' -m1 '^# Maintainer script (hack/README.md): ' . | sed 's|^\./||' | sort)
+listed=$(awk -F'|' '/^\| `/ { print $2 }' hack/README.md | grep -o '`[^`]*\.sh`' | tr -d '`' | sort -u)
 [[ -n $listed ]] || bad "hack/README.md lists no maintainer scripts"
-if [[ $listed == "$labelled" ]]; then ok "hack/README.md lists exactly the labelled maintainer scripts"; else
-	bad "hack/README.md and the 'Maintainer script' headers disagree: $(diff <(echo "$listed") <(echo "$labelled") | grep '^[<>]' | tr '\n' ' ')"
-fi
 org_ok=1
 for s in $listed; do
-	sed -n '1,8p' "hack/$s" | grep -q '^# Maintainer script (hack/README.md): ' || { bad "hack/$s: the label is not in its header"; org_ok=0; }
+	[[ -f hack/$s ]] || { bad "hack/README.md lists hack/$s, which does not exist"; org_ok=0; continue; }
+	[[ $s == *-lib.sh || -x hack/$s ]] || { bad "hack/$s is listed in hack/README.md but is not executable"; org_ok=0; }
+	[[ $org_exempt != *" $s "* ]] || continue
 	# Comment lines (indented ones too) may name the org; code may not.
 	if grep -n 'stateracloud' "hack/$s" | grep -vE '^[0-9]+:[[:space:]]*#' >/dev/null; then bad "hack/$s names the org in code; use hack/repo-lib.sh"; org_ok=0; fi
 done
-[[ $org_ok == 0 ]] || ok "maintainer scripts carry the label and name no org outside comments"
+[[ $org_ok == 0 ]] || ok "every script in hack/README.md exists and is executable; all but three name no org outside comments"
 
 # shellcheck source=hack/repo-lib.sh
 (

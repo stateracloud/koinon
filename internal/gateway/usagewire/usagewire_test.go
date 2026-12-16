@@ -66,6 +66,37 @@ var _ = Describe("the usage record on the wire", func() {
 		Expect(out[0].ServiceTier).To(Equal(pricing.UnknownServiceTier))
 	})
 
+	// issue #1839: the record carries the time of the call and the time to its first token, in whole milliseconds.
+	It("carries the duration and the time to the first token in milliseconds", func() {
+		in := record("r5")
+		in.Duration, in.TTFT = 5*time.Second, 2*time.Second
+		attrs := map[string]int64{}
+		for _, kv := range usagewire.Encode([]gateway.UsageRecord{in}).GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0].GetAttributes() {
+			attrs[kv.GetKey()] = kv.GetValue().GetIntValue()
+		}
+		Expect(attrs).To(HaveKeyWithValue("koinon.duration_ms", int64(5000)))
+		Expect(attrs).To(HaveKeyWithValue("koinon.ttft_ms", int64(2000)))
+		out, rejected, _ := usagewire.Decode(usagewire.Encode([]gateway.UsageRecord{in}))
+		Expect(rejected).To(BeZero())
+		Expect(out).To(Equal([]gateway.UsageRecord{in}))
+	})
+
+	It("rounds a time below a millisecond up, and sends no time that was not recorded", func() {
+		in := record("r6")
+		in.Duration = 300 * time.Microsecond
+		enc := usagewire.Encode([]gateway.UsageRecord{in})
+		keys := map[string]bool{}
+		for _, kv := range enc.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0].GetAttributes() {
+			keys[kv.GetKey()] = true
+		}
+		Expect(keys).To(HaveKey("koinon.duration_ms"))
+		Expect(keys).NotTo(HaveKey("koinon.ttft_ms"))
+		out, _, _ := usagewire.Decode(enc)
+		Expect(out).To(HaveLen(1))
+		Expect(out[0].Duration).To(Equal(time.Millisecond))
+		Expect(out[0].TTFT).To(BeZero())
+	})
+
 	It("keeps a failed record without usage, so the ledger estimates it", func() {
 		in := gateway.UsageRecord{
 			RequestID: "r2", KeyID: "k1", Agent: gateway.AgentRef{Org: "acme", Name: "helper"},
@@ -193,6 +224,30 @@ var _ = Describe("the exporter", func() {
 		Expect(most.Load()).To(BeNumerically("<=", 4), "at most 4 batches are in flight by default")
 		stop()
 		Eventually(e.Done()).Should(BeClosed())
+	}, SpecTimeout(20*time.Second))
+
+	// #1878: a record still queued when the last flush at shutdown ends is lost, and a lost record is a lost
+	// charge, so it counts as dropped.
+	It("counts the records still queued after the flush limit at shutdown as dropped", func(ctx SpecContext) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select { // the receiver does not answer within the flush limit
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+		}))
+		DeferCleanup(srv.Close)
+		e := usagewire.NewExporter(usagewire.ExporterOptions{
+			URL: srv.URL, Token: func() (string, error) { return "x", nil }, Interval: time.Hour,
+		})
+		for _, id := range []string{"a", "b", "c"} {
+			e.Record(record(id))
+		}
+		rctx, stop := context.WithCancel(ctx)
+		go e.Run(rctx, 200*time.Millisecond)
+		stop()
+		Eventually(e.Done(), 5*time.Second).Should(BeClosed())
+		Expect(e.Dropped()).To(Equal(int64(3)), "the records lost at shutdown are counted")
+		Expect(e.Queued()).To(BeZero(), "a record is counted once: dropped, not also queued")
 	}, SpecTimeout(20*time.Second))
 
 	It("drops the oldest record of a full queue and counts it", func() {

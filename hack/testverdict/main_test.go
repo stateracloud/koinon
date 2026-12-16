@@ -221,7 +221,7 @@ var _ = Describe("summarize, opt-in", func() {
 })
 
 // inModuleRoot runs the current spec from the module root, where loadGoTest's package directories
-// ("hack/testverdict/testdata/x") resolve, as they do when hack/go-test.sh runs the binary.
+// ("hack/testverdict/testdata/x") resolve, as they do when `gates go-test` runs the binary.
 func inModuleRoot() {
 	BeforeEach(func() {
 		wd, err := os.Getwd()
@@ -354,7 +354,7 @@ var _ = Describe("go test events (testenv.RequireT in a plain test)", func() {
 })
 
 var _ = Describe("loadGoTest", func() {
-	// Two gotestsum phases, as hack/go-test.sh writes them: the first fails, the second passes.
+	// Two gotestsum phases, as `gates go-test` writes them: the first fails, the second passes.
 	It("remembers a failing test of an earlier event file after a later file passed (old issue 512)", func() {
 		dir := GinkgoT().TempDir()
 		first := filepath.Join(dir, "plain.gotest.jsonl")
@@ -498,7 +498,7 @@ func needHelm(t *testing.T) {}
 	})
 
 	It("has none in the real parallel suites", func() {
-		out, err := exec.Command("bash", "../go-test.sh", "--list").Output()
+		out, err := exec.Command("go", "run", "../cmd/gates", "go-test", "--list").Output()
 		Expect(err).NotTo(HaveOccurred())
 		var suites []string
 		for _, line := range strings.Split(string(out), "\n") {

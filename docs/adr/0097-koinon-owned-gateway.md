@@ -8,7 +8,7 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 ---
 # 0097. A Koinon-owned gateway, in three steps
 
-- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (twelve
+- Status: Accepted (2026-11-06); amended 2026-12-08, 2026-12-09, 2026-12-10, 2026-12-11, 2026-12-13 and 2026-12-14 (thirteen
   amendments, below; one of 2026-12-10 for #1746)
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
@@ -2494,6 +2494,58 @@ nginx's `client_body_timeout` is 60 seconds by default, and it bounds the time b
 whole read ([`ngx_http_core_module.c`](https://github.com/nginx/nginx/blob/5bf4e6c248d29a0bc523eb9e15b256c2c7f1ab17/src/http/ngx_http_core_module.c)).
 The gateway bounds the whole read, as Go and Envoy do, so the time that a call holds its slot for its body has a
 fixed bound.
+
+## Amendment 2026-12-14: the cause of a failed or refused gateway request (#1840)
+
+- Status: **Proposed** (2026-12-14).
+- It adds to item 7 of the amendment of 2026-12-13 (the metrics of the model path) and to the audit row of the MCP
+  path. The labels stay fixed sets (ADR 0023): no org, agent, provider name, key or run.
+
+1. **The result of a model request.** `koinon_gateway_model_requests_total` has the labels `result` and
+   `provider_type`. `provider_type` is the type of the provider entry: `anthropic`, `openai`, `openrouter`, `other`
+   for any other type, or `none` for a request that the gateway refused before it chose a provider. The results
+   that name a failure of the provider are:
+
+   | Result | Cause |
+   |--------|-------|
+   | `provider_429` | The provider answered 429. |
+   | `provider_4xx` | The provider answered another 4xx status. |
+   | `provider_5xx` | The provider answered a 5xx status, or a status below 200. |
+   | `provider_redirect` | The provider answered a redirect. The gateway never follows it. |
+   | `connect_error` | The gateway could not connect to the provider: a refused or timed-out connection, a DNS failure, a refusal of the URL policy, or a failed TLS handshake. |
+   | `upstream_error` | The provider failed after the connection and before its answer head: for example a reset or an EOF. |
+   | `gateway_error` | A fault of the gateway itself, for example a provider key that it cannot read. The provider was not called. |
+
+   The other results (`ok`, `refused`, `failed`, `canceled`, `budget_exceeded`, `provider_unavailable`) do not
+   change. Each failure writes one Warn line `model request failed` with the result, the provider entry, its type,
+   the status or the error kind, and the client's try (from `X-Stainless-Retry-Count`, when the client sends it).
+   The line never has an error text, a header or a key.
+
+   Two cases follow from these rules. A TLS handshake that times out has the kind `timeout`, not `tls`: the
+   connection was open, so the model path counts it as `upstream_error`, not `connect_error`. A redirect answer
+   counts `provider_redirect` also when the caller cancelled the request after the answer came.
+2. **The reason of a refused model request.** `koinon_gateway_model_refusals_total{reason}` counts each request
+   that the gateway refused itself. Each one is also a request with the result `refused`. The reasons are
+   `draining`, `no_key`, `key_in_other_header`, `actor_token`, `no_agent_key`, `unknown_key`, `no_route`, `method`,
+   `body_too_large`, `not_json`, `model_not_found`, `field_not_allowed`, `request_rule`, `rewrite` and
+   `body_timeout` (a request body not read whole before its deadline, amendment of 2026-12-14 for #1836). A call
+   over a cap of the copy is no refusal: it keeps its result `busy`, with the provider type `none`. A refusal
+   writes an Info line `refused a model request` with the reason and the agent (empty before the key is known). The
+   gateway writes at most one such line per reason each minute; the next line gives the count it held back
+   (`suppressed`). A draining gateway now counts its 503.
+3. **The error kind of a failed MCP call.** The audit row of an MCP call (`mcp_call_log.error_kind`) and the log
+   line of a failed call have one error kind from a fixed set (`failkind.Kind`): `connect`, `connect_timeout` (a
+   dial that did not end in time), `dns`, `tls`, `policy`, `timeout` (an exchange that did not end in time after
+   the connect), `reset` (a connection that the upstream closed or reset before its answer was complete),
+   `http_4xx`, `http_5xx`, `too_large`, `jsonrpc`, `canceled`, or `error` for any other failure. The gateway finds
+   the kind from typed errors, not from error texts. A row with no failure has an empty kind.
+
+**Prior art.** The egress path already gives a fixed reason for each upstream failure (the amendment of
+2026-12-09, #1785). Envoy gives each failed request a fixed response flag, for example `UF` (upstream connection
+failure) and `DF` (DNS resolution failed)
+([`utility.h`](https://github.com/envoyproxy/envoy/blob/b2239adaf1fd3a69f217006e1a500f26467efb06/source/common/stream_info/utility.h#L80-L104)).
+LiteLLM labels its metric of failed proxy requests with the exception status and the exception class
+([`types/integrations/prometheus.py`](https://github.com/BerriAI/litellm/blob/main/litellm/types/integrations/prometheus.py)).
 
 ## Links
 

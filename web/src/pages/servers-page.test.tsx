@@ -13,6 +13,7 @@ import { LeakGuardService } from '@/gen/koinon/leakguard/v1alpha1/leakguard_pb'
 import {
   Health,
   McpServerService,
+  RevocationWarningSchema,
   ServerSchema,
   SignInSchema,
   SinkCatalogEntrySchema,
@@ -24,6 +25,9 @@ import {
   type AcknowledgeToolReviewRequest,
   type CreateServerRequest,
   type DeleteServerRequest,
+  type DismissRevocationWarningRequest,
+  type RevokeSignInRequest,
+  type RevocationWarning,
   type LinkServerSinkCatalogRequest,
   type SinkCatalogLink,
   type UnlinkServerSinkCatalogRequest,
@@ -130,7 +134,7 @@ const sinkCatalog = create(SinkCatalogSchema, {
   ],
 })
 
-function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[] } = {}) {
+function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatalogLink][]; failLink?: string; failReviewAll?: string; failTier?: string; failCreate?: string; failDelete?: string; failSink?: string; extraServers?: Server[]; extraTools?: Tool[]; allowed?: { serverId: string; tools: string[] }[]; signIns?: SignIn[]; warnings?: RevocationWarning[]; revokeWarning?: RevocationWarning; holdListAfterRevoke?: boolean } = {}) {
   const calls = {
     tiers: [] as SetToolTierRequest[],
     twos: [] as SetToolTwoApproversRequest[],
@@ -143,10 +147,14 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
     classes: [] as SetServerClassRequest[],
     sinks: [] as SetToolSinkRequest[],
     outward: [] as SetOutwardTargetDisabledRequest[],
+    dismisses: [] as DismissRevocationWarningRequest[],
+    revokes: [] as RevokeSignInRequest[],
     links: [] as LinkServerSinkCatalogRequest[],
     unlinks: [] as UnlinkServerSinkCatalogRequest[],
     listed: 0,
   }
+  let warnings = opts.warnings ?? []
+  let signIns = opts.signIns ?? []
   // The sink catalog link of each server, as the server keeps it (#1930).
   const linksNow = new Map<string, SinkCatalogLink>(opts.links ?? [])
   let docsNow = docs
@@ -263,7 +271,22 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
         return { tools: out, removed }
       },
       getAgentServers: () => ({ servers: opts.allowed ?? [] }),
-      listSignIns: () => ({ signIns: opts.signIns ?? [] }),
+      listSignIns: () => {
+        // A refetch that does not end: the page keeps the list it had before the revoke.
+        if (opts.holdListAfterRevoke && calls.revokes.length > 0) return new Promise<never>(() => {})
+        return { signIns, revocationWarnings: warnings }
+      },
+      revokeSignIn: (req) => {
+        calls.revokes.push(req)
+        signIns = signIns.filter((x) => x.id !== req.signInId)
+        if (opts.revokeWarning) warnings = [opts.revokeWarning, ...warnings]
+        return { revocationWarning: opts.revokeWarning }
+      },
+      dismissRevocationWarning: (req) => {
+        calls.dismisses.push(req)
+        warnings = warnings.filter((w) => w.id !== req.warningId)
+        return {}
+      },
       setAgentServers: (req) => {
         calls.allowSets.push(req)
         return { servers: req.servers }
@@ -296,6 +319,84 @@ describe('Servers page', () => {
     setup({ path: '/mcp-servers?mcp_sign_in=<script>' })
     await screen.findByRole('table', { name: 'MCP servers' })
     expect(screen.queryByText(/sign-in/)).not.toBeInTheDocument()
+  })
+
+  it('shows a failed revocation with the provider until an admin dismisses it (ADR 0096 A4.3)', async () => {
+    const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
+    const calls = setup({
+      path: '/mcp-servers',
+      warnings: [create(RevocationWarningSchema, { id: 'w-1', serverId: 's-old', serverName: 'files', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com', reason: 'no_endpoint', text })],
+    })
+    const title = await screen.findByText('The sign-in of files was removed, but auth.example.com did not confirm the revocation')
+    const alert = title.closest('[role="status"]') as HTMLElement
+    expect(alert).not.toBeNull()
+    expect(alert).toHaveTextContent(text)
+    await userEvent.click(within(alert).getByRole('button', { name: /Dismiss the warning for files/ }))
+    await waitFor(() => expect(calls.dismisses).toEqual([expect.objectContaining({ orgId: 'org-1', warningId: 'w-1' })]))
+    await waitFor(() => expect(screen.queryByText(/did not confirm the revocation/)).not.toBeInTheDocument())
+  })
+
+  it('flags a server whose signer left the org, on the list and on the server page (ADR 0096 section 4)', async () => {
+    setup({
+      path: '/mcp-servers',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true, signerLeft: true })],
+    })
+    const table = await screen.findByRole('table', { name: 'MCP servers' })
+    const row = within(within(table).getByRole('link', { name: 'docs' }).closest('tr') as HTMLElement)
+    expect(await row.findByText('Signer left the org')).toBeInTheDocument()
+    expect(within(within(table).getByRole('link', { name: 'issues' }).closest('tr') as HTMLElement).queryByText('Signer left the org')).not.toBeInTheDocument()
+    cleanup()
+    setup({
+      path: '/mcp-servers/s-docs',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true, signerLeft: true })],
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    expect(section).toHaveTextContent('Ada is no longer a member of this org. Agents still call docs with that account.')
+  })
+
+  it('revokes the sign-in of a server, and says when the provider did not confirm it (ADR 0096 A4)', async () => {
+    const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+      revokeWarning: create(RevocationWarningSchema, { id: 'w-1', serverId: 's-docs', serverName: 'docs', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com', reason: 'unreachable', text }),
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    expect(section).toHaveTextContent('Agents use it.')
+    expect(within(section).queryByText(/no longer a member/)).not.toBeInTheDocument()
+    await userEvent.click(within(section).getByRole('button', { name: /Revoke/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
+    await waitFor(() => expect(calls.revokes).toEqual([expect.objectContaining({ orgId: 'org-1', signInId: 'si-1' })]))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Sign-in' })).not.toBeInTheDocument()
+  })
+
+  it('says that a confirmed revoke went through (ADR 0096 A4)', async () => {
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    await userEvent.click(within(section).getByRole('button', { name: /Revoke/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
+    await waitFor(() => expect(calls.revokes).toHaveLength(1))
+    expect(await screen.findByText('Revoked the sign-in of docs.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Sign-in' })).not.toBeInTheDocument())
+  })
+
+  it('shows the warning of a failed revocation while the list of sign-ins loads again (ADR 0096 A4.3)', async () => {
+    const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
+    const calls = setup({
+      path: '/mcp-servers/s-docs',
+      holdListAfterRevoke: true,
+      signIns: [create(SignInSchema, { id: 'si-1', serverId: 's-docs', issuerHost: 'auth.example.com', signerName: 'Ada', signedInAt: checked, status: 'active', renewable: true })],
+      revokeWarning: create(RevocationWarningSchema, { id: 'w-1', serverId: 's-docs', serverName: 'docs', issuer: 'https://auth.example.com', issuerHost: 'auth.example.com', reason: 'unreachable', text }),
+    })
+    const section = await screen.findByRole('region', { name: 'Sign-in' })
+    await userEvent.click(within(section).getByRole('button', { name: /Revoke/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke sign-in' }))
+    await waitFor(() => expect(calls.revokes).toHaveLength(1))
+    expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
   it('lists servers in a table with state, tools waiting, source and the outward switch', async () => {

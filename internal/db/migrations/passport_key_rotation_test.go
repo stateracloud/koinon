@@ -35,7 +35,7 @@ var _ = Describe("passport signing key rotation", Ordered, func() {
 	const (
 		liveKey = "gk-00000000000000c1" // the active gateway key
 		oldKey  = "gk-00000000000000c2" // the gateway key before it, now retiring
-		rotate  = `SELECT current_kid, needs_next FROM passport_signing_key_rotate($1::text, $2::jsonb, $3::jsonb, 'v0.0.0-test')`
+		rotate  = `SELECT current_kid, needs_next FROM passport_signing_key_rotate('passport', $1::text, $2::jsonb, $3::jsonb, 'v0.0.0-test')`
 	)
 	var (
 		pool         *pgxpool.Pool
@@ -358,7 +358,7 @@ var _ = Describe("passport signing key rotation", Ordered, func() {
 		It("lists pg_temp last in the search_path of the rotate function, as 00019 does", func(ctx SpecContext) {
 			var setting string
 			Expect(pool.QueryRow(ctx, `SELECT coalesce((SELECT c FROM unnest(proconfig) c WHERE c LIKE 'search_path=%'), '')
-				FROM pg_proc WHERE oid = 'passport_signing_key_rotate(text, jsonb, jsonb, text)'::regprocedure`).Scan(&setting)).To(Succeed())
+				FROM pg_proc WHERE oid = '`+migrations.PassportKeyRotateFunction+`'::regprocedure`).Scan(&setting)).To(Succeed())
 			Expect(setting).To(Equal("search_path=pg_catalog, public, pg_temp"))
 		})
 	})

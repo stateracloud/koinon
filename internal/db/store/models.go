@@ -1829,6 +1829,7 @@ type Agent struct {
 	ReportsToUserID      pgtype.UUID
 	ArchiveForcedAt      pgtype.Timestamptz
 	EnvironmentLevel     string
+	ToolSurface          string
 }
 
 type AgentBudget struct {
@@ -2476,6 +2477,8 @@ type McpCallLog struct {
 	CredentialKind string
 	DurationMs     int32
 	RecipientKeyID string
+	Matches        pgtype.Int4
+	ErrorKind      string
 }
 
 type McpOauthClient struct {
@@ -2492,6 +2495,7 @@ type McpOauthClient struct {
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
+	AssertionAudience       string
 }
 
 type McpServer struct {
@@ -2597,6 +2601,17 @@ type McpSignInPendingAudit struct {
 	Before     []byte
 	After      []byte
 	CreatedAt  pgtype.Timestamptz
+}
+
+type McpSignInRevocationWarning struct {
+	OrgID       pgtype.UUID
+	ID          pgtype.UUID
+	McpServerID pgtype.UUID
+	ServerName  string
+	Issuer      string
+	Reason      string
+	RemovedBy   pgtype.UUID
+	CreatedAt   pgtype.Timestamptz
 }
 
 type McpTool struct {
@@ -2840,6 +2855,7 @@ type PassportSigningKey struct {
 	RetiredAt  pgtype.Timestamptz
 	RevokedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	Purpose    string
 }
 
 type PlatformAdmin struct {
@@ -3156,6 +3172,7 @@ type Run struct {
 	Traced               pgtype.Bool
 	LastTurnSeq          int32
 	ContentPurgedAt      pgtype.Timestamptz
+	ParkMcpServerID      pgtype.UUID
 }
 
 type RunArtifact struct {
@@ -3421,6 +3438,15 @@ type TraceDestination struct {
 	AdminDisabledNote      pgtype.Text
 	AdminDisabledUnderBy   pgtype.Text
 	AdminDisabledUnderNote pgtype.Text
+}
+
+type TriggerSignInHold struct {
+	OrgID       pgtype.UUID
+	TriggerID   pgtype.UUID
+	AgentID     pgtype.UUID
+	McpServerID pgtype.UUID
+	HeldAt      pgtype.Timestamptz
+	Skipped     int32
 }
 
 type User struct {

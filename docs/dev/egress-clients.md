@@ -9,14 +9,15 @@
 A Substrate guest holds no token (ADR 0120, issue #1386). A client in the guest sends a public
 placeholder, and atenet-egress, outside the guest, replaces it with the actor's JWT on the rule for the
 gateway's egress listener. The replacement happens only on a header that the request carries, and only
-on that rule. This page says which header each client carries (issue #1086).
+on that rule. This page says which header each client carries (issue #1086), and which minimum package
+age koinon-agentd sets for each client (issue #1748).
 
 | Client | How it sends the placeholder | Header at the gateway | Checked |
 | --- | --- | --- | --- |
 | git | `http.<base>/egress/.extraHeader` | `Koinon-Actor-Token` | kind e2e (`egressCloneE2E`) |
-| curl | `-H "Koinon-Actor-Token: koinon-actor-placeholder"` | `Koinon-Actor-Token` | by hand: a request capture |
+| curl | `-H "$KOINON_EGRESS_HEADER"` at `$KOINON_EGRESS_URL<host>/...` | `Koinon-Actor-Token` | kind e2e story E11 (nightly and on dispatch with `stories=true`; `test/e2e/environment_story_test.go`): curl 8.5.0 gets HTTP 200 |
 | npm | `//<host>/egress/registry.npmjs.org/:_authToken=koinon-actor-placeholder` | `Authorization: Bearer` | `internal/codehost` test with the real npm |
-| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | the URL form: `internal/agentd` spec; the header: by hand, a request capture of pip 24.0 and uv |
+| pip, uv | the placeholder as the password of the index URL (`http://__token__:koinon-actor-placeholder@<host>/egress/<host>/simple/`) | `Authorization: Bearer` (sent as `Basic`) | kind e2e stories E9 (uv 0.13.14) and E10 (pip 26.3.1), nightly and on dispatch with `stories=true`, in `test/e2e/environment_story_test.go`: an install from the fake index with only the placeholder of the index URL, and an allowed line with the agent and run in the gateway log; the URL form and the minimum age: `internal/agentd` specs; the PEP 691 JSON form of the fake index: `cmd/koinon-fakepublic` specs |
 | mise | none: it reads a host it names itself (GitHub releases) and has no base-URL setting | not served | not covered |
 
 The egress rule replaces two headers: `Koinon-Actor-Token` (no prefix) and `Authorization` (prefix
@@ -41,3 +42,35 @@ sends `KOINON_EGRESS_HEADER` by hand. Without a route the gateway refuses the re
 The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
 Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
 registry request with the reason `no_egress_listener`.
+
+The kind e2e run installs the clients of E9 to E11 in an e2e-only layer on top of the harness overlay
+(`test/e2e/kind/clients/Dockerfile`, built by `test/e2e/kind/images.sh clients`). pip and uv are pinned by the
+sha256 of their wheels. curl and its libraries come from the pinned `harness-base-fetch` image, built from the
+same Ubuntu snapshot as the harness base, so the build makes no apt call. The product image does not get these
+clients.
+
+## Minimum package age
+
+As hardening, koinon-agentd sets a minimum package age of three days for each registry that the agent can
+reach (ADR 0113 decision 8). The cut-off is taken when the run starts. The variables are in the harness
+environment and not in the replay hash of the setup.
+
+| Client | Registry the agent can reach | Variable | Value |
+| --- | --- | --- | --- |
+| pip | `pypi.org` | `PIP_UPLOADED_PRIOR_TO` | a fixed time, three days before the start (RFC 3339, UTC) |
+| uv | `pypi.org` | `UV_EXCLUDE_NEWER` | `P3D`, a span relative to the time of the command |
+| npm | `registry.npmjs.org` | `npm_config_before` | a fixed time, three days before the start |
+
+The minimum age is advisory. It is a setting of the client in the guest, so the agent can change it or
+clear it. An environment variable has a higher rank than the setting of a project (for example a
+`pyproject.toml`, `uv.toml` or `.npmrc` in the repository). Only a package proxy can enforce an age.
+To change the setting for an agent, set the variable in the agent environment: a variable of the
+environment comes after the minimum age and replaces it.
+
+- pip: an empty or unset `PIP_UPLOADED_PRIOR_TO` clears the setting. pip needs the upload time of each
+  file, and only the PEP 691 JSON form of an index gives it. On an index without upload times, pip stops
+  with `ERROR: Index <url> does not provide upload-time metadata.` Clear the setting for such an index.
+- uv: `UV_EXCLUDE_NEWER=false` clears the setting. uv excludes a file without an upload date, with a
+  warning that the file is missing an upload date. A value that is different from the value in `uv.lock`
+  makes uv resolve again, so `uv sync --locked` can say that the lock needs an update.
+- npm: an empty `npm_config_before` clears the setting.

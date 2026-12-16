@@ -82,6 +82,12 @@ const (
 	// McpServerServiceListSignInsProcedure is the procedure name of the McpServerService's ListSignIns
 	// RPC.
 	McpServerServiceListSignInsProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/ListSignIns"
+	// McpServerServiceRevokeSignInProcedure is the procedure name of the McpServerService's
+	// RevokeSignIn RPC.
+	McpServerServiceRevokeSignInProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/RevokeSignIn"
+	// McpServerServiceDismissRevocationWarningProcedure is the procedure name of the McpServerService's
+	// DismissRevocationWarning RPC.
+	McpServerServiceDismissRevocationWarningProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/DismissRevocationWarning"
 )
 
 var (
@@ -224,6 +230,20 @@ var (
 			IdempotencyLevel: connect.IdempotencyNoSideEffects,
 		}
 	})
+	mcpServerServiceRevokeSignInSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("RevokeSignIn"),
+			Procedure:  McpServerServiceRevokeSignInProcedure,
+		}
+	})
+	mcpServerServiceDismissRevocationWarningSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("DismissRevocationWarning"),
+			Procedure:  McpServerServiceDismissRevocationWarningProcedure,
+		}
+	})
 )
 
 // McpServerServiceClient is a client for the koinon.mcpserver.v1alpha1.McpServerService service.
@@ -300,6 +320,16 @@ type McpServerServiceClient interface {
 	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
 	// token.
 	ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error)
+	// RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
+	// tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
+	// authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
+	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in
+	// is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of
+	// AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone".
+	RevokeSignIn(context.Context, *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error)
+	// DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
+	// the provider by hand. NOT_FOUND when the org has no such warning.
+	DismissRevocationWarning(context.Context, *v1alpha1.DismissRevocationWarningRequest) (*v1alpha1.DismissRevocationWarningResponse, error)
 }
 
 // NewMcpServerServiceClient constructs a client for the koinon.mcpserver.v1alpha1.McpServerService
@@ -383,6 +413,16 @@ type McpServerServiceHandler interface {
 	// ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
 	// token.
 	ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error)
+	// RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its
+	// tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the
+	// authorization server did not confirm the revocation, the answer holds a warning that names the provider, and
+	// ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in
+	// is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of
+	// AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone".
+	RevokeSignIn(context.Context, *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error)
+	// DismissRevocationWarning removes a warning of a failed revocation, after an admin revoked Koinon's access at
+	// the provider by hand. NOT_FOUND when the org has no such warning.
+	DismissRevocationWarning(context.Context, *v1alpha1.DismissRevocationWarningRequest) (*v1alpha1.DismissRevocationWarningResponse, error)
 }
 
 // RegisterMcpServerServiceHandler registers svc as the koinon.mcpserver.v1alpha1.McpServerService
@@ -409,6 +449,8 @@ func RegisterMcpServerServiceHandler(server *connect.Server, svc McpServerServic
 		connect.Method{Spec: mcpServerServiceSetAgentServersSpec(), Handler: adapter.setAgentServers},
 		connect.Method{Spec: mcpServerServiceStartSignInSpec(), Handler: adapter.startSignIn},
 		connect.Method{Spec: mcpServerServiceListSignInsSpec(), Handler: adapter.listSignIns},
+		connect.Method{Spec: mcpServerServiceRevokeSignInSpec(), Handler: adapter.revokeSignIn},
+		connect.Method{Spec: mcpServerServiceDismissRevocationWarningSpec(), Handler: adapter.dismissRevocationWarning},
 	)
 }
 
@@ -489,6 +531,14 @@ func (UnimplementedMcpServerServiceHandler) StartSignIn(context.Context, *v1alph
 
 func (UnimplementedMcpServerServiceHandler) ListSignIns(context.Context, *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.ListSignIns is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) RevokeSignIn(context.Context, *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.RevokeSignIn is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) DismissRevocationWarning(context.Context, *v1alpha1.DismissRevocationWarningRequest) (*v1alpha1.DismissRevocationWarningResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.DismissRevocationWarning is not implemented")
 }
 
 type mcpServerServiceClient struct {
@@ -642,6 +692,22 @@ func (c *mcpServerServiceClient) StartSignIn(ctx context.Context, req *v1alpha1.
 func (c *mcpServerServiceClient) ListSignIns(ctx context.Context, req *v1alpha1.ListSignInsRequest) (*v1alpha1.ListSignInsResponse, error) {
 	var res v1alpha1.ListSignInsResponse
 	if err := c.client.CallUnary(ctx, mcpServerServiceListSignInsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) RevokeSignIn(ctx context.Context, req *v1alpha1.RevokeSignInRequest) (*v1alpha1.RevokeSignInResponse, error) {
+	var res v1alpha1.RevokeSignInResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceRevokeSignInSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) DismissRevocationWarning(ctx context.Context, req *v1alpha1.DismissRevocationWarningRequest) (*v1alpha1.DismissRevocationWarningResponse, error) {
+	var res v1alpha1.DismissRevocationWarningResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceDismissRevocationWarningSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -871,6 +937,30 @@ func (h mcpServerServiceHandler) listSignIns(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.ListSignIns(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) revokeSignIn(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.RevokeSignInRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RevokeSignIn(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) dismissRevocationWarning(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.DismissRevocationWarningRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DismissRevocationWarning(ctx, &req)
 	if err != nil {
 		return err
 	}

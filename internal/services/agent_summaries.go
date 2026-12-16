@@ -101,11 +101,20 @@ func (s *Server) ListAgents(ctx context.Context, req *agentv1alpha1.ListAgentsRe
 	for _, r := range rows {
 		archived[r.AgentID] = sandboxNote{ArchivedAt: r.ArchivedAt, Reason: r.Reason}
 	}
+	levels := make(map[pgtype.UUID]string, len(agents))
+	for _, a := range agents {
+		levels[a.ID] = a.EnvironmentLevel
+	}
+	marks, err := s.unrestrictedNetwork(ctx, s.q, c.org, pgtype.UUID{}, levels)
+	if err != nil {
+		return nil, s.dbError(err, "agents")
+	}
 	for _, a := range agents {
 		v, err := s.agentView(ctx, s.q, a, slugs, archived)
 		if err != nil {
 			return nil, s.dbError(err, "agent")
 		}
+		v.UnrestrictedNetwork = marks[a.ID]
 		res.Agents = append(res.Agents, v)
 	}
 	return res, nil
@@ -144,11 +153,20 @@ func (s *Server) ListAgentSummaries(ctx context.Context, req *agentv1alpha1.List
 		team := last.Team
 		res.NextPageToken = agentCursor{Team: &team, CreatedAt: last.CreatedAt.Time, ID: last.ID.String()}.token()
 	}
+	levels := make(map[pgtype.UUID]string, len(rows))
+	for _, r := range rows {
+		levels[r.ID] = r.EnvironmentLevel
+	}
+	marks, err := s.unrestrictedNetwork(ctx, s.q, c.org, pgtype.UUID{}, levels)
+	if err != nil {
+		return nil, s.dbError(err, "agents")
+	}
 	for _, r := range rows {
 		v, err := agentSummaryProto(r, now)
 		if err != nil {
 			return nil, s.dbError(err, "agent")
 		}
+		v.UnrestrictedNetwork = marks[r.ID]
 		res.Agents = append(res.Agents, v)
 	}
 	return res, nil

@@ -78,8 +78,71 @@ func (s *Server) ListSignIns(ctx context.Context, req *mcpserverv1alpha1.ListSig
 		res.SignIns = append(res.SignIns, &mcpserverv1alpha1.SignIn{
 			Id: si.ID, ServerId: si.ServerID, Issuer: si.Issuer, IssuerHost: si.IssuerHost, SignerName: si.SignerName,
 			SignedInAt: timestamppb.New(si.SignedInAt), ExpiresAt: optTime(si.ExpiresAt), Scopes: si.Scopes,
-			Status: si.Status, Renewable: si.HasRefreshToken,
+			Status: si.Status, Renewable: si.HasRefreshToken, SignerLeft: si.SignerLeft,
 		})
 	}
+	waits, err := s.signIns.Waits(ctx, c.org)
+	if err != nil {
+		return nil, s.signInError(err)
+	}
+	for _, w := range waits {
+		pw := &mcpserverv1alpha1.SignInWait{ServerId: w.ServerID, Runs: w.Runs, Since: timestamppb.New(w.Since)}
+		for _, h := range w.Held {
+			pw.HeldTriggers = append(pw.HeldTriggers, &mcpserverv1alpha1.HeldTrigger{
+				AgentId: h.AgentID, AgentName: h.AgentName, TriggerId: h.TriggerID, Skipped: h.Skipped,
+			})
+		}
+		res.Waits = append(res.Waits, pw)
+	}
+	warnings, err := s.signIns.Warnings(ctx, c.org)
+	if err != nil {
+		return nil, s.signInError(err)
+	}
+	for _, w := range warnings {
+		res.RevocationWarnings = append(res.RevocationWarnings, revocationWarningProto(w))
+	}
 	return res, nil
+}
+
+// RevokeSignIn implements McpServerService. Admins and owners. The sign-in is deleted in every case (ADR 0096 A4.2);
+// a failed revocation comes back as a warning, not as an error.
+func (s *Server) RevokeSignIn(ctx context.Context, req *mcpserverv1alpha1.RevokeSignInRequest) (*mcpserverv1alpha1.RevokeSignInResponse, error) {
+	c, err := s.mcpCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	if s.signIns == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	r, err := s.signIns.Revoke(requestCtx(ctx), c.org, c.auditActor(), req.GetSignInId())
+	if err != nil {
+		return nil, s.signInError(err)
+	}
+	res := &mcpserverv1alpha1.RevokeSignInResponse{}
+	if r.Warning != nil {
+		res.RevocationWarning = revocationWarningProto(*r.Warning)
+	}
+	return res, nil
+}
+
+// DismissRevocationWarning implements McpServerService. Admins and owners.
+func (s *Server) DismissRevocationWarning(ctx context.Context, req *mcpserverv1alpha1.DismissRevocationWarningRequest) (*mcpserverv1alpha1.DismissRevocationWarningResponse, error) {
+	c, err := s.mcpCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	if s.signIns == nil {
+		return nil, connect.NewError(connect.CodeNotFound, "not found")
+	}
+	if err := s.signIns.DismissWarning(requestCtx(ctx), c.org, c.auditActor(), req.GetWarningId()); err != nil {
+		return nil, s.signInError(err)
+	}
+	return &mcpserverv1alpha1.DismissRevocationWarningResponse{}, nil
+}
+
+func revocationWarningProto(w mcpsignin.RevocationWarning) *mcpserverv1alpha1.RevocationWarning {
+	return &mcpserverv1alpha1.RevocationWarning{
+		Id: w.ID, ServerId: w.ServerID, ServerName: w.ServerName, Issuer: w.Issuer, IssuerHost: w.IssuerHost,
+		Reason: w.Reason, CreatedAt: timestamppb.New(w.CreatedAt), Text: w.Text,
+	}
 }

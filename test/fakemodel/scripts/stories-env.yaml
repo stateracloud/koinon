@@ -17,12 +17,17 @@
 #     it reads the project page of the fake index, follows the wheel link as the page gives it, and imports the
 #     module from the wheel. The link on the fake index is an absolute https URL of the fake host, which the
 #     sandbox cannot reach: the download works only when the gateway rewrote the link to its own form.
-#     The harness image has no pip (harnesses/opencode/Dockerfile), and pip cannot send the actor token header.
+#     The script does this with Python's standard library, as a client that names no index type.
+#   - "env uv install", "env pip install": the real uv and pip (the e2e client layer of the kind run,
+#     test/e2e/kind/clients/Dockerfile) install the package from the fake index through the gateway, with the
+#     public placeholder as the password of the index URL and the minimum age that agentd sets (#1748).
+#   - "env curl page": curl fetches the page of the fake public host at KOINON_EGRESS_URL with the header
+#     KOINON_EGRESS_HEADER, and gets HTTP 200.
 # The success markers are built at run time ("..." + "..."), so a command's text never holds one.
 # A host granted during a run reaches the sandbox live, not at once: the entry change wakes the reconciler
 # (migration 00126) and one pass updates the gateway route and the actor's egress policy; atenet-egress then acts
 # on its cached policy for up to 10 s more (internal/execution/substrate/egresspolicy.go). So the commands of E5,
-# E7 and E8 try again for up to 45 s while the answer is not yet the gateway's own.
+# E7 to E11 try again for up to 45 s while the answer is not yet the gateway's own.
 model: stories-env
 turns:
   - when:
@@ -326,3 +331,212 @@ turns:
       inputTokens: 1300
       cachedInputTokens: 1200
       outputTokens: 60
+  # The real package clients through the gateway (#1748): uv and pip install the package from the fake index at
+  # <KOINON_EGRESS_URL>public.koinon-e2e.example/simple/, with the public placeholder (the value of
+  # KOINON_EGRESS_HEADER) as the password of the index URL and no other header. The index is plain http on the
+  # gateway, which PIP_TRUSTED_HOST names. agentd sets the minimum age for each reachable registry ("*" reaches
+  # pypi.org): UV_EXCLUDE_NEWER=P3D and PIP_UPLOADED_PRIOR_TO, a date three days before the start; the clients
+  # take the upload time from the fake index's PEP 691 JSON form. The success marker needs the setting and the
+  # installed module.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+      toolResult: bash
+      toolResultContains: "uv-with-min-age-koinon-e2e-pip-installed"
+    text: The package was installed with uv through the gateway.
+    usage:
+      inputTokens: 1400
+      outputTokens: 12
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+      toolResult: bash
+      toolResultContains: "without-min-age"
+    text: "Diagnosis: the sandbox has no minimum age for uv."
+    quoteLine: "uv-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+      toolResult: bash
+      toolResultContains: "exclude-newer"
+    text: "Diagnosis: uv filtered the package by its minimum age."
+    quoteLine: "uv-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+      toolResult: bash
+      toolResultContains: "401"
+    text: "Diagnosis: the gateway saw no actor token (401)."
+    quoteLine: "uv-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+      toolResult: bash
+    text: "Diagnosis: the uv install failed for another reason."
+    quoteLine: "uv-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env uv install"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            ph=${KOINON_EGRESS_HEADER#*: }
+            idx=$(printf '%s' "$KOINON_EGRESS_URL" | sed "s#://#://__token__:${ph}@#")public.koinon-e2e.example/simple/
+            min=without
+            [ "${UV_EXCLUDE_NEWER:-}" = P3D ] && min=with
+            echo "UV_EXCLUDE_NEWER=${UV_EXCLUDE_NEWER:-unset}"
+            # --default-index, not --index-url: agentd sets UV_DEFAULT_INDEX (the pypi.org route), and uv ranks
+            # the default index above --index-url, so --index-url would ask pypi.org for the package.
+            for attempt in $(seq 15); do
+              rm -rf /tmp/koinon-e2e-uv
+              uv pip install --no-cache --python python3 --target /tmp/koinon-e2e-uv --default-index "$idx" koinon-e2e-hello >/tmp/koinon-e2e-uv.log 2>&1
+              rc=$?
+              [ "$rc" -eq 0 ] && break
+              sleep 3
+            done
+            # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
+            sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-uv.log
+            [ "$rc" -eq 0 ] || echo "uv-error: exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-uv.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"
+            PYTHONPATH=/tmp/koinon-e2e-uv python3 -c 'import sys, koinon_e2e_hello as m; print("uv-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
+          description: Install a package with uv through the egress gateway
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 60
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+      toolResultContains: "pip-with-min-age-koinon-e2e-pip-installed"
+    text: The package was installed with pip through the gateway.
+    usage:
+      inputTokens: 1400
+      outputTokens: 12
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+      toolResultContains: "without-min-age"
+    text: "Diagnosis: the sandbox has no minimum age for pip."
+    quoteLine: "pip-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+      toolResultContains: "upload-time metadata"
+    text: "Diagnosis: the index gave pip no upload time."
+    quoteLine: "pip-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+      toolResultContains: "not a trusted or secure host"
+    text: "Diagnosis: pip does not trust the gateway host."
+    quoteLine: "pip-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+      toolResultContains: "401"
+    text: "Diagnosis: the gateway saw no actor token (401)."
+    quoteLine: "pip-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+      toolResult: bash
+    text: "Diagnosis: the pip install failed for another reason."
+    quoteLine: "pip-error: "
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env pip install"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            ph=${KOINON_EGRESS_HEADER#*: }
+            idx=$(printf '%s' "$KOINON_EGRESS_URL" | sed "s#://#://__token__:${ph}@#")public.koinon-e2e.example/simple/
+            min=without
+            [ -n "${PIP_UPLOADED_PRIOR_TO:-}" ] && min=with
+            echo "PIP_UPLOADED_PRIOR_TO=${PIP_UPLOADED_PRIOR_TO:-unset}"
+            for attempt in $(seq 15); do
+              rm -rf /tmp/koinon-e2e-pip
+              python3 -m pip install --disable-pip-version-check --no-cache-dir --no-input --target /tmp/koinon-e2e-pip --index-url "$idx" koinon-e2e-hello >/tmp/koinon-e2e-pip.log 2>&1
+              rc=$?
+              [ "$rc" -eq 0 ] && break
+              sleep 3
+            done
+            # The output of the last attempt, and on a failure its exit code and last line, without the placeholder.
+            sed "s#${ph}#PLACEHOLDER#g" /tmp/koinon-e2e-pip.log
+            [ "$rc" -eq 0 ] || echo "pip-error: exit=$rc after $attempt attempts: $(grep -v '^[[:space:]]*$' /tmp/koinon-e2e-pip.log | tail -n 1 | sed -e 's/^[[:space:]]*//' -e "s#${ph}#PLACEHOLDER#g")"
+            PYTHONPATH=/tmp/koinon-e2e-pip python3 -c 'import sys, koinon_e2e_hello as m; print("pip-" + sys.argv[1] + "-min-age-" + m.MARKER)' "$min" 2>&1
+          description: Install a package with pip through the egress gateway
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 60
+  # curl at KOINON_EGRESS_URL with the header KOINON_EGRESS_HEADER, as the agent's own HTTP client.
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env curl page"
+      toolResult: bash
+      toolResultContains: "curl-http-200"
+    text: curl fetched the public page through the gateway with HTTP 200.
+    usage:
+      inputTokens: 1400
+      outputTokens: 12
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env curl page"
+      toolResult: bash
+    text: "Diagnosis: curl did not get HTTP 200 with the page."
+    usage:
+      inputTokens: 1400
+      outputTokens: 10
+  - when:
+      systemContains: "# Web researcher"
+      userContains: "env curl page"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            code=none
+            for attempt in $(seq 15); do
+              code=$(curl -sS -o /tmp/koinon-e2e-page -w '%{http_code}' -H "$KOINON_EGRESS_HEADER" "${KOINON_EGRESS_URL}public.koinon-e2e.example/page" 2>&1)
+              echo "status $code"
+              [ "$code" = 200 ] && break
+              sleep 3
+            done
+            [ "$code" = 200 ] && grep -q "koinon-e2e-public" /tmp/koinon-e2e-page && echo "curl-http-$code"
+          description: Fetch a page of a public host with curl through the egress gateway
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 40

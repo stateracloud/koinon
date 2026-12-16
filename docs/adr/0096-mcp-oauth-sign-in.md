@@ -3,12 +3,12 @@ status: accepted
 date: 2026-11-06
 area: connectors-tools
 tags: [mcp, auth, credentials, encryption]
-amends: ["0057", "0066", "0072", "0097"]
-relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
+amends: ["0030", "0057", "0066", "0072", "0097"]
+relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"]
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, five times)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -19,7 +19,8 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   sign-in tokens, in their own table with a narrow gateway write grant for refresh);
   [0066](0066-triggers-and-scheduling.md) (amendment 2026-12-09: a trigger whose run waits for a sign-in is
   held); [0072](0072-agent-model-run-now-echo-check.md) (amendment 2026-12-09: "Run now" on a held trigger
-  checks the sign-in, then refuses or releases the hold and fires)
+  checks the sign-in, then refuses or releases the hold and fires); [0030](0030-run-state-machine.md) (amendment
+  2026-12-14 for #1801: a starting run parks on a sign-in)
 - Relates to: [0005](0005-agent-identity.md) (agents act as themselves; `delegated-user`),
   [0073](0073-agent-passport.md) (the token service and its delivery spike, decisions 6, 11 and 12; the
   [amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746),
@@ -27,13 +28,12 @@ relates: ["0005", "0023", "0030", "0056", "0065", "0073", "0084", "0085", "0091"
   [0056](0056-model-providers-pricing-and-budgets-per-org.md) (the KEK and envelopes),
   [0085](0085-upgrade-compatibility-and-recovery-policy.md) (`keys forget`, `keys reencrypt`, decisions 13 and 14),
   [0084](0084-leak-guard.md) and [0091](0091-leak-guard-by-destination.md) (the leak guard and sink classes),
-  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0030](0030-run-state-machine.md) (park
-  reasons), [0023](0023-observability-and-audit.md) (fixed metric labels; the org audit chain that records a failed
+  [0065](0065-work-model-tasks-inbox.md) (parks and the inbox), [0023](0023-observability-and-audit.md) (fixed metric labels; the org audit chain that records a failed
   revocation),
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
-- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendment
-  2026-12-14: #1800
+- Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
+  2026-12-14: #1800, #1803, #1806, #1801
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -172,6 +172,10 @@ A6.)_
      0073 issuer key is in koinon-api. See the amendment of 2026-12-09 below, A6.5.)_
      _(Changed: the public UI URL is the chart value `publicUrl`; CIMD is offered only when the document URL
      is HTTPS, and every callback must be HTTPS or `localhost`. See the amendment of 2026-12-09 below, A5.)_
+     _(Changed: the client metadata document stays a public client (`none`). `private_key_jwt` is for admin-entered
+     and DCR clients that ask for it, with keys of their own purpose, not the install's passport JWK set. See the
+     [amendment of 2026-12-14 for #1806](#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806)
+     below.)_
   3. DCR, when the AS has no CIMD or the install cannot publish a document. The registration is kept
      per issuer and sealed.
      _(Changed: the gateway runs the registration and seals a returned client secret and registration access token
@@ -554,6 +558,8 @@ decisions above stays as it was decided; a marker at each changed decision point
    says. The run records the sign-in (or the server, when there is no sign-in) that it waits for. The park
    reason is a new value of `run_park_reason`; `runpark.Resolve` resumes only `approval` and `input_required`
    parks today (`internal/runpark/runpark.go:27-31`), so the sign-in gets its own resume path.
+   _(Changed: which sign-in parks, the check before the sandbox, the park during a run, the notification and the
+   resume are fixed in the [amendment of 2026-12-14 for #1801](#amendment-2026-12-14-park-a-run-on-a-sign-in-and-resume-it-1801).)_
 2. **The trigger is held.** A run that a trigger started can park this way, at the check before the sandbox or
    during the run. Then Koinon also holds that trigger. A hold row names the org, the agent, the trigger, the
    sign-in or server it waits for, the time, and the number of firings it skipped. The "Sign in again" item names
@@ -626,6 +632,9 @@ decisions above stays as it was decided; a marker at each changed decision point
 4. Docker MCP Gateway keeps the local token after a failed revocation so the user can retry (A8). Koinon does
    not: a kept token is a live credential for a server that an admin removed. The access token expires soon,
    and the person who signed in can revoke the refresh token at the provider.
+
+_(Changed: the call, the result classes, the warning table and the "revoke all sign-ins" command are fixed in the
+[amendment of 2026-12-14 for #1803](#amendment-2026-12-14-revocation-and-delete-1803) below.)_
 
 ### A5. Corrections: what main and the specification have overtaken
 
@@ -723,6 +732,9 @@ decisions above stays as it was decided; a marker at each changed decision point
    holds and uses the passport signing keys ([ADR 0073 amendment of 2026-12-10](0073-agent-passport.md#amendment-2026-12-10-the-issuer-the-signing-keys-and-the-token-service-1746), P1), so the reason above
    for waiting goes away. Whether a `private_key_jwt` assertion uses that key or a key of its own stays the
    decision of its own issue.)_
+   _(Changed 2026-12-14: `private_key_jwt` is a fourth method, with client-assertion keys of their own purpose in the
+   passport key machinery. See the [amendment of 2026-12-14 for #1806](#amendment-2026-12-14-client-authentication-with-private_key_jwt-1806)
+   below.)_
 6. **What stays.** A compromised koinon-api sees the codes and verifiers of sign-ins in progress. For a public
    client (`none`, CIMD with PKCE) it could redeem such a code itself within its short life. It cannot read a
    stored token or a confidential client's secret (on a KMS backend). By design, koinon-api chooses the resource
@@ -1381,6 +1393,8 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
 7. **A 401.** The copy reads the row again. A newer token that another copy stored is used for one retry. Else the
    copy refreshes under the lease and retries once. A 401 to the retry gives the clean error, with no third request.
    The retry sends the same request body again, so it is sent only when the request can be read again.
+   _(Changed: a 401 to the retry also makes the sign-in `needs_sign_in`, and a 403 `insufficient_scope` gives the
+   clean error with no retry. See the [amendment of 2026-12-14 for #1801](#amendment-2026-12-14-park-a-run-on-a-sign-in-and-resume-it-1801).)_
 8. **Cost.** Each upstream request to an org's server with no static credential reads the small state of its
    sign-in from Postgres, also for a server with no sign-in (A1.5). The guard of an org target already needs the
    database, so an outage of the database already stops these calls.
@@ -1406,6 +1420,252 @@ point here. It changes no other decision above. An OAuth MCP server is still ref
 
 What Koinon does differently: it refreshes 5 minutes before the expiry (section 3), the lease is in Postgres so
 every copy shares it, and new tokens that a copy cannot store are revoked (A1.6).
+
+## Amendment 2026-12-14: revocation and delete (#1803)
+
+Slice 7 (issue #1803) builds A4 and the flag of a signer who left the org (section 4). It settles these points that
+A4 left open. It changes no decision above. An OAuth MCP server is still refused when it is added, until slice 9.
+
+1. **The call.** koinon-api sets the row `revoked`, then sends `POST /sign-in/revoke` (the sign-in listener of slice
+   3a) with the org and the ID of the sign-in. The gateway revokes only a row in status `revoked`. It does not take
+   the lease. It opens the stored tokens and sends an RFC 7009 request for the refresh token, then for the access
+   token, each with `token_type_hint`, as the client that the sign-in stored (the amendment for #1800, item 2), to
+   the `revocation_endpoint` of the checked metadata of the stored issuer. The request goes through the client of
+   `mcpsignin.NewHTTPClient`. It sends both requests also after a failure, because Koinon does not try again. It
+   deletes nothing. It refuses a row that is not `revoked` (409), a sign-in that does not exist (404), and a call
+   that names no sign-in (400).
+2. **The result** is one of `revoked`, `no_endpoint`, `unreachable` or `error_response`, never a token or a text of
+   the AS. `revoked` means that the AS answered 200 to each request, or that the row held no token; else the
+   result is the class of the first failure. A token that does not open, or a client that cannot be found, is `unreachable`. When
+   koinon-api gets no answer of the gateway within 90 s, or it has no sign-in listener, the result is
+   `gateway_unavailable` (A4.3). The client of the revocation call has the same 90 s limit; the other sign-in calls
+   keep theirs.
+3. **The delete.** In one transaction, koinon-api deletes the row and writes the audit event
+   `mcp_sign_in.revoke`, with the summary of the sign-in before and the result after. When the result is not
+   `revoked`, the same transaction writes `mcp_sign_in.revocation_failed` (the server, the issuer and the reason
+   class) and a warning row. When another revocation deleted the row first, this one writes nothing.
+4. **The warning.** A table `mcp_sign_in_revocation_warnings` keeps the server ID and name, the issuer, the reason
+   class, who removed the sign-in and when; no token. `ListSignIns` returns the warnings with the text of A4.3, and
+   `RevokeSignIn` and `DeleteServer` return the warning of their own revocation. The Servers page shows each
+   warning until an admin dismisses it (`DismissRevocationWarning`, audit event
+   `mcp_sign_in.revocation_warning.dismiss`).
+5. **Who removes a sign-in.** An org admin with `RevokeSignIn`, from the sign-in section of the server page. A row
+   in status `revoked` that koinon-api did not delete (it stopped) shows there too, and a second revoke removes it.
+   `DeleteServer` first checks that the server can be deleted, then revokes its sign-in, because the delete of the
+   server removes the row with it. The command `koinon-api keys revoke-sign-ins` (all orgs, or `--org`) is the
+   "revoke all sign-ins" step of the compromise runbook. It needs the database and the sign-in listener of
+   koinon-gateway. Before it changes a sign-in, it sends one call that names no sign-in and stops unless the
+   listener refuses it with 400: so a wrong URL or key changes no sign-in. It prints the provider to revoke at by
+   hand after each failure.
+6. **A signer who left the org.** `ListSignIns` sets `signer_left` when the person who signed in is no longer a
+   member of the org, or their user is gone. The Servers page and the server page flag it. The sign-in is not
+   revoked: an admin decides.
+7. **The races** (A4.1). A refresh in flight cannot store its tokens after the row is `revoked`, and it revokes them
+   (A1.6). A sign-in that completes during the revocation is refused by the store function, and the gateway revokes
+   its new tokens (the amendment for #1799, item 7). In both cases no token is left stored once the row is deleted.
+
+**Prior art.** Read on 2026-12-14 in the source repositories.
+
+- Docker MCP Gateway (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go` at `4b5180c`): RFC 7009 for the refresh token,
+  then the access token, with `token_type_hint`; it stops at the first failure and keeps the local token so that the
+  user can try again.
+- LibreChat (`packages/api/src/mcp/oauth/cleanup.ts` at `e431522`): it revokes the access token, then the refresh
+  token, always clears the local state, and logs a failure. Its strict mode reports the grants that may still be
+  valid. A server delete cleans up the tokens of every user of that server.
+- Mattermost Agents plugin (`mcp/oauth_revoke.go` at `f30bb00`): it revokes the refresh token only (RFC 7009
+  section 2.1 lets that end the access tokens), always deletes the local grant, and logs a warning.
+
+What Koinon does differently: the local copy is always deleted, as LibreChat and Mattermost do; a failed revocation
+is a durable audit event and a warning that stays on the Servers page until an admin dismisses it, where the other
+products write only a log line.
+
+## Amendment 2026-12-14: client authentication with private_key_jwt (#1806)
+
+Issue #1806 adds `private_key_jwt` (RFC 7523, OpenID Connect Core section 9) as a client authentication method of
+the token, refresh and revocation requests of the gateway. The maintainer decided items 1, 2 and 4 on 2026-12-14. It
+changes section 3 ("Client identity", item 2: the install's JWKS) and A6.5 (markers there). An OAuth MCP server is
+still refused when it is added, until slice 9.
+
+1. **Which clients.** An admin-entered client whose method is `private_key_jwt`, and a client that the gateway
+   registers by DCR when it asks for `private_key_jwt` (item 5). The client metadata document stays a public client
+   (`token_endpoint_auth_method: none`): a CIMD sign-in does not change.
+2. **The keys.** The client assertions are signed with keys of the passport key machinery of ADR 0073 P1: the same
+   table, the sealing to the gateway key, the states and the rotation, with a `purpose` column (`passport` or
+   `client_assertion`). Each purpose has its own `current` and `next` key and its own rotation; a key never changes
+   its purpose and never signs a token of the other purpose (RFC 8725 section 3.12). The passport key source and the
+   JWK set at `/.well-known/jwks.json` read only `passport` keys. The emergency rotation (ADR 0073 P1.9) revokes the
+   published keys of both purposes, because a leaked gateway key opens both.
+3. **Where the public keys are.** Not in `/.well-known/jwks.json`. koinon-api serves the published client-assertion
+   keys (`next`, `current` and `previous`) at `/oauth/client-jwks.json` under the origin of `publicUrl`, without a
+   session, only when that origin is `https`. A DCR registration names that URL as its `jwks_uri`. The OAuth clients
+   page shows the URL for an admin-entered client. For an AS that takes only an inline `jwks`, an admin copies the set
+   from that URL, and must copy it again after a rotation.
+4. **The assertion.** A compact JWS signed with ES256, with the claims `iss` and `sub` (the client ID), `aud`, `jti`
+   (128 random bits), `iat` and `exp` (60 s after `iat`). The builder takes the audience, the `typ` and the algorithm
+   as inputs.
+   - **The audience.** A DCR client sends the issuer of the AS as `aud`, one string, with the header
+     `typ: client-authentication+jwt` (RFC 10070, OpenID Connect Core, FAPI 2.0). An admin-entered client has one
+     stored setting, `mcp_oauth_clients.assertion_audience`: `issuer` (the default, as for DCR) or `token_endpoint`,
+     for servers that want the token endpoint URL. With `token_endpoint`, `aud` is the token endpoint URL, the header
+     has no `typ`, and the gateway sends no request when the token endpoint does not have the origin (scheme, host
+     and port) of the issuer. `aud` is never an array: some servers refuse one.
+   - **The algorithm.** ES256 only; the algorithm check of the key table stays. When the AS lists
+     `token_endpoint_auth_signing_alg_values_supported` and ES256 is not in the list, the sign-in does not start and a
+     request of a stored client is not sent, with a message that names the cause. An RSA algorithm is #1931.
+5. **DCR.** The gateway asks for `none` when the AS lists it, else `private_key_jwt` when the AS lists it and the
+   install has an `https` `publicUrl` (the `jwks_uri` of item 3), else `client_secret_basic`, else
+   `client_secret_post`. A key-based method comes before a shared secret: no secret is stored.
+6. **The requests.** The token request, the refresh and the RFC 7009 revocation send `client_id`,
+   `client_assertion_type` (`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and a new assertion for each
+   request. With no `current` client-assertion key, the gateway sends no request for such a client and the sign-in
+   step fails with the fixed reason `no_client`, as it does for a token endpoint on another origin and a server
+   without ES256: no request went out, so the reason does not name the AS. A refresh or a revocation checks again
+   that the AS lists `private_key_jwt`. The revocation request uses the audience and the algorithm checks of the
+   token request; Koinon does not read the `revocation_endpoint_auth_*` lists of RFC 8414. A DCR answer for
+   `private_key_jwt` that names a signing algorithm other than ES256 is refused. `golang.org/x/oauth2` has no
+   `private_key_jwt`, so the gateway adds `client_assertion_type` and `client_assertion` to the form itself.
+7. **One org for each client (maintainer decision 2026-12-15).** An OAuth client's issuer and client ID belong to one
+   org. A client registration is one org's: the authorization server gave the client ID to that org, and a sign-in
+   with it acts for that org. The constraint `mcp_oauth_clients_issuer_client_id` is unique over the issuer and the
+   client ID, for every source. An admin of another org cannot enter or replace a client with that pair: the API
+   answers `AlreadyExists` with the rule, and the OAuth clients page shows it. An org replaces its own client as
+   before. The gateway does not store a DCR client whose pair another org holds, and the sign-in step fails. The
+   client-assertion key stays one key of the install (item 2).
+
+**Prior art.** Read on 2026-12-14 in the source repositories and the specifications.
+
+- MCP TypeScript SDK (`packages/client/src/client/auth.ts` at `afbf9de`): `private_key_jwt` with an audience that each
+  client sets, the issuer by default.
+- oauth4webapi, Spring Security (`NimbusJwtClientAuthenticationParametersConverter`) and Authlib
+  (`PrivateKeyJWT`): the token endpoint URL as the audience.
+- Keycloak (the identity broker): one setting for each provider that chooses the audience of its client assertions.
+
+What Koinon does differently: the issuer is the default and the only audience of a DCR client, as RFC 10070 asks;
+the token endpoint is a setting of an admin-entered client, and only on the origin of the issuer.
+
+## Amendment 2026-12-14: park a run on a sign-in, and resume it (#1801)
+
+Slice 5 (issue #1801) builds the park of A3.1 and check 3 for Koinon's MCP path. It settles these points that A3.1
+left open; it changes the 401 rule of the amendment for #1800, item 7 (a marker there), and ADR 0030 (the
+transition starting to parked; a marker there). The trigger hold of A3.2 is slice 6. An OAuth MCP server is still
+refused when it is added, until slice 9.
+
+1. **Which sign-in parks a run.** An org sign-in row that exists and is not `active` (`needs_sign_in`, `lost` or
+   `revoked`), of a server that the agent may use (`agent_mcp_servers`) and that an admin did not disable. A server
+   with no sign-in row does not park a run yet: nothing in the schema says that a server needs a sign-in. It parks
+   once slice 9 adds that mark (maintainer decision 2026-12-14).
+2. **Before the sandbox.** koinon-agentd checks the sign-ins after the check of the code-host credential and before
+   the waits for the model and the sandbox. The run parks from `starting`; `runs_check_transition` allows starting
+   to parked.
+3. **During the run.** The MCP path does not know the run of a call made with an agent key, so the gateway does not
+   park the run itself. It makes the sign-in `needs_sign_in` when the server refuses the token for good: a 401 to
+   the token after the re-read and a refresh (item 7 of the amendment for #1800), or a 403 with the bearer error
+   `insufficient_scope` (RFC 6750 section 3.1; no retry, the fixed detail "the MCP server asked for more scope than
+   the sign-in has"). It changes only the sign-in row, refresh version and resource of the refused token, so a newer
+   sign-in, or a sign-in made again after a delete, stays `active`. koinon-agentd marks a turn in which a tool update holds the clean error
+   (`authorization_required: `). At the end of that turn, under the run's row lock, the run parks when a stored
+   sign-in of item 1 is not `active`. Both parks read the sign-ins again in the transaction of the park, with their
+   rows locked `FOR SHARE`: a sign-in that the gateway stores at the same time waits for the park, and its resume
+   (item 6) sees the run. When the sign-in was renewed between the check and the park, a starting run goes back to
+   the queue instead. The text is only a hint: the park follows the stored state, so a server that
+   sends that text does not park a run. An open approval or question parks the run first; the run meets the sign-in
+   again after it resumes.
+4. **What the park records.** `runs.park_mcp_server_id` names the server (its delete sets it NULL). The run event
+   `run.parked` and the task event name the server and the status of the sign-in. The task moves to input-required.
+   The park expires after 7 days, as an approval park: the approvals sweep cancels the run with the reason
+   `sign_in_expired` and moves the task back to To do.
+5. **"Sign in again".** The org's owners and admins get the notification `mcp.sign_in_required`, once for each
+   failure of a sign-in (deduped on the sign-in and its refresh version). `ListSignIns` gives the servers that parked
+   runs wait for, from the runs (`ListSignInsResponse.waits`: the number of runs and since when), so a server whose
+   sign-in a revoke deleted is still named; the inbox shows admins a "Sign in again" item for each, with a link to
+   the server page. The person who created the task sees the task
+   waiting, as for an approval.
+6. **Resume.** When koinon-api writes the audit event of a stored sign-in (also for an event that a lost answer left,
+   `auditStale`), it resolves the runs parked on its server in the same transaction, while the sign-in is `active`.
+   The delete of the server resolves them too. The approvals sweep also resolves a run whose server has an `active`
+   sign-in, or that an admin disabled, its Secret removed or a delete took: a resume is not lost when koinon-api
+   stopped before the audit event. A run that parked before its first prompt gets the task as its
+   prompt; a run that parked during a turn gets a note that names the server and asks the agent to call its tools
+   again. A run whose sign-in still cannot be used parks again at the check before the sandbox.
+7. **Not in this slice.** A run parked on a server that the agent then loses its grant to waits until a sign-in, the
+   delete of the server or its expiry. _(Changed: the sweep also resumes it. See the
+   [amendment of 2026-12-14 for #1802](#amendment-2026-12-14-hold-a-trigger-whose-run-parked-on-a-sign-in-1802),
+   item 4.)_ A turn whose calls were refused for several servers parks on the first of them
+   by name; the run meets the others when it resumes. The hold of the trigger that started a parked run is slice 6.
+
+**Prior art.** Read on 2026-12-14.
+
+- LibreChat (the MCP documentation, `oauthPrompt`): on a token that the server refuses during a session it refreshes
+  and reconnects once, then asks the person to sign in, at the start of a turn (`on_start`) or at the first call of
+  a tool of the server (`on_use`).
+- The MCP specification (2026-07-28, "Scope challenge handling") and the step-up write-ups of WunderGraph and Clerk:
+  a 403 `insufficient_scope` asks the client to authorize again with more scope; the token itself stays good.
+- Temporal ("Authentication is a long-running Workflow" and the human-in-the-loop cookbook): a step that waits for a
+  person is durable state with a time limit, not a failure, and a signal resumes it.
+
+What Koinon does differently: no person is in the chat of an unattended run, so the run parks with a time limit and
+the org's admins sign in; a sign-in or the delete of the server resumes it.
+
+## Amendment 2026-12-14: hold a trigger whose run parked on a sign-in (#1802)
+
+Slice 6 (issue #1802) builds the hold of A3.2, the releases of A3.3, the audit events of A3.5 and "Run now" of A3.6.
+It settles these points that A3 left open. It changes item 7 of the amendment for #1801 (a marker there); ADR 0066
+and ADR 0072 have markers from the amendment of 2026-12-09.
+
+1. **What holds a trigger.** A run that parks on a sign-in (both parks of the amendment for #1801) holds its trigger
+   in the transaction of the park, when the run's origin is `scheduled` and a trigger created its task
+   (`tasks.created_by_trigger_id`). "Run now" also starts a run of origin `scheduled`, so its park holds the trigger
+   too. A direct message is an interactive run and holds nothing (A3.4). The hold row
+   (`trigger_sign_in_holds`) names the org, the trigger (`triggers.UUID` of the agent and the trigger ID), the agent,
+   the server, when the hold began and the number of skipped due times. The org and the trigger are its key: the
+   first park holds the trigger, and a later park keeps that hold. The audit event `agent.trigger.hold` names the
+   trigger and the server.
+2. **A held due time.** `services.CreateTriggeredTask` reads the hold `FOR UPDATE` inside the `durable.Once` claim of
+   the due time. For a held trigger it adds one to the count and records the effect `held`; it creates no task and
+   no run, and returns `ErrTriggerHeld`. The fire of the schedule treats that as a permanent skip. A replay of the
+   due time finds the effect `held` again, also after a release, so a release fires nothing that the hold skipped.
+3. **Run now.** For a manual fire, `CreateTriggeredTask` reads the hold before the claim. The hold ends when the
+   sweep of item 4 would end it: the org sign-in of the server is `active`, the server is disabled or removed, or
+   the agent may not use it. Then "Run now" fires, and the audit event names the person and the reason `run_now`.
+   Otherwise "Run now" is refused with `FailedPrecondition` and creates no task, and the hold stays. The error
+   carries the refusal reason `AUTHORIZATION_REQUIRED` (a new value of `koinon.refusal.v1.Reason`, add-only) and a
+   `google.rpc.ResourceInfo` with the server's ID and name, so the UI links to the server's page ("Sign in again").
+   The REST API gives 409 with the same reason. The workflow of "Run now" carries the server as data.
+4. **Releases.** Each release writes the audit event `agent.trigger.hold_release`, with the trigger, the server, the
+   skipped count and the reason:
+   - `sign_in`: a stored sign-in to the server (the resume of the amendment for #1801, item 6).
+   - `server_deleted`: the delete of the server. The foreign key also deletes the row.
+   - `sweep`: the approvals sweep, when the sign-in is `active`, the server is disabled or removed, or the agent lost
+     its grant (`agent_mcp_servers`). The sweep also resumes a run parked on a server that the agent lost its grant
+     to.
+   - `left_version`: the activation of a version releases the holds of the agent's triggers that are not in it, in
+     its transaction. The archive of the agent releases all of its holds. The sweep does the same check as a
+     backstop. An active version whose config does not parse releases nothing. An agent that goes back to draft
+     keeps its holds; the next activation checks them.
+   - `by_hand`: `ReleaseAgentTriggerHold`, admins and owners. The next due time fires, and its run checks the
+     sign-in again.
+   - `run_now`: item 3.
+5. **What people see.** `ListAgentTriggerHolds` (admins and owners) gives the held triggers of the agent's active
+   version with the server and the skipped count; the trigger list shows each hold with a link to the server and a
+   "Release hold" button. `ListSignInsResponse.waits` also gives the servers that held triggers wait for, with the
+   agent, the trigger and the skipped count (`SignInWait.held_triggers`). The "Sign in again" item names them, also
+   when no run waits.
+6. **Not in this slice.** Event triggers do not ship yet (A3.4). The REST API has no call to release a hold. The
+   workflow ID of "Run now" names the trigger and the second, so a second press in the same second gets the result
+   of the first, also a refusal.
+
+**Prior art.** Read on 2026-12-14.
+
+- Kubernetes CronJob (`.spec.suspend`): a suspended CronJob starts no Jobs, and the runs it skips count as missed.
+  On resume without `startingDeadlineSeconds`, the missed runs start at once.
+- Temporal Schedules (pause, `catchupWindow`): a paused schedule takes no actions, but a person can still trigger
+  one by hand; missed actions inside the catch-up window can run late.
+- Apache Airflow (a paused DAG, `catchup`): with `catchup=False`, a DAG that is enabled again does not backfill the
+  missed runs, but it creates one run for the latest interval.
+
+What Koinon does differently: a hold is not a pause that a person sets. It begins when a run parks and ends with the
+sign-in, so the skipped due times never run late; the count tells a person what did not run. "Run now" checks the
+sign-in first, so a manual fire does not park another run.
 
 ## Upstream verification
 
@@ -1457,6 +1717,16 @@ every copy shares it, and new tokens that a copy cannot store are revoked (A1.6)
   `afbf9de` (`packages/client/src/client/auth.ts`, `streamableHttp.ts`); go-sdk v1.9.1 (`mcp/streamable.go`,
   `auth/authorization_code.go`); golang/oauth2 `0f01e82` (`token.go`, `oauth2.go`, `transport.go`); spring-security
   `2d74e6b` (`RefreshTokenOAuth2AuthorizedClientProvider.java`, `RemoveAuthorizedClientOAuth2AuthorizationFailureHandler.java`).
+- 2026-12-14 (amendment for #1803): Docker MCP Gateway `4b5180c` (`pkg/oauth/revoke.go`, `pkg/oauth/manager.go`);
+  LibreChat `e431522` (`packages/api/src/mcp/oauth/cleanup.ts`); mattermost-plugin-agents `f30bb00`
+  (`mcp/oauth_revoke.go`).
+- 2026-12-14 (amendment for #1801): the MCP specification repository at `8ac6f19d` (`authorization.mdx`, scope
+  challenge handling); the LibreChat MCP documentation (`oauthPrompt`); the Temporal blog post "Authentication is a
+  long-running Workflow" and its human-in-the-loop cookbook. Read as web pages, not in source repositories.
+- 2026-12-14 (amendment for #1806): MCP TypeScript SDK `afbf9de` (`packages/client/src/client/auth.ts`); go-sdk
+  v1.9.0 module cache (`oauthex/auth_meta.go`, `token_endpoint_auth_signing_alg_values_supported`);
+  golang/oauth2 `0f01e82` (`internal/token.go`, no client assertion). The audience and algorithm research of the
+  maintainer (RFC 10070, Keycloak, Duende, Cloudflare, Okta, Entra ID, Ory Hydra) is on issue #1806.
 
 ## Links
 
@@ -1474,6 +1744,10 @@ every copy shares it, and new tokens that a copy cannot store are revoked (A1.6)
   [0131](0131-sealed-columns-declared-by-owner.md)
 - Amendment 2026-12-10 (the OAuth client API): issue #1827
 - Amendment 2026-12-14 (delivery and refresh): issue #1800
+- Amendment 2026-12-14 (revocation and delete): issue #1803
+- Amendment 2026-12-14 (park a run on a sign-in): issue #1801; [0030](0030-run-state-machine.md) (starting to parked)
+- Amendment 2026-12-14 (private_key_jwt): issue #1806; RFC 7523, RFC 10070, RFC 8725 section 3.12; an RSA
+  algorithm: issue #1931
 - Amendment 2026-12-10: issue #1798; [0097](0097-koinon-owned-gateway.md) (decision 12.3 and the amendment of
   2026-12-09 for #1787, the egress probe key)
 - Amendment 2026-12-09: issue #1774; [0097](0097-koinon-owned-gateway.md) (decision 12),

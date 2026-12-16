@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -21,6 +22,8 @@ import (
 // harness's environment, and a replay that is the same for the same spec.
 var _ = Describe("the agent environment in the sandbox", func() {
 	const egress = "https://gw.koinon.svc:8443"
+	// start0 is the start of the run in the specs where its time does not matter.
+	start0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	// managers leaves out mise's URL rules and the agent's own egress base and header, which every host
 	// pattern adds.
@@ -40,6 +43,31 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		}))
 		Expect(managers(agentd.PackageEnv(egress, []string{"example.org"}))).To(BeEmpty())
 		Expect(agentd.PackageEnv(egress, nil)).To(BeEmpty())
+	})
+
+	// ADR 0113 decision 8: an advisory minimum age of three days (ADR 0079) in each manager's native setting, for
+	// each registry the agent may reach. pip and npm take a fixed cut-off, three days before the run starts;
+	// uv takes the relative window P3D, which its lock file keeps as the same span from run to run.
+	It("sets the minimum-age setting of a package manager only for a registry the agent may reach", func() {
+		start := time.Date(2026, 12, 14, 10, 30, 15, 500, time.UTC)
+		Expect(agentd.MinimumAgeEnv(egress, []string{"pypi.org"}, start)).To(ConsistOf(
+			"PIP_UPLOADED_PRIOR_TO=2026-12-11T10:30:15Z", "UV_EXCLUDE_NEWER=P3D"))
+		Expect(agentd.MinimumAgeEnv(egress, []string{"registry.npmjs.org"}, start)).To(ConsistOf(
+			"npm_config_before=2026-12-11T10:30:15Z"))
+		Expect(agentd.MinimumAgeEnv(egress, []string{"*"}, start)).To(ConsistOf(
+			"PIP_UPLOADED_PRIOR_TO=2026-12-11T10:30:15Z", "UV_EXCLUDE_NEWER=P3D", "npm_config_before=2026-12-11T10:30:15Z"))
+		Expect(agentd.MinimumAgeEnv(egress, []string{"example.org", "files.pythonhosted.org"}, start)).To(BeEmpty())
+		Expect(agentd.MinimumAgeEnv(egress, nil, start)).To(BeEmpty())
+		Expect(agentd.MinimumAgeEnv("", []string{"*"}, start)).To(BeEmpty(), "no egress URL, no registry")
+	})
+
+	It("puts the minimum age in the harness environment, before the spec's variables and outside the replay hash", func() {
+		spec := agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "UV_EXCLUDE_NEWER", Value: "false"}}}
+		a := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"pypi.org"}, spec, time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC))
+		b := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"pypi.org"}, spec, time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+		Expect(a.Vars).To(ContainElements("PIP_UPLOADED_PRIOR_TO=2026-12-11T00:00:00Z", "UV_EXCLUDE_NEWER=P3D"))
+		Expect(a.Vars[len(a.Vars)-1]).To(Equal("UV_EXCLUDE_NEWER=false"), "a variable of the spec comes last, so it wins")
+		Expect(a.Hash).To(Equal(b.Hash), "a later start does not replay the setup again")
 	})
 
 	// pip and uv send the userinfo of the index URL as a Basic header, and the egress layer outside the guest
@@ -114,28 +142,28 @@ var _ = Describe("the agent environment in the sandbox", func() {
 
 	It("gives the same hash for the same spec and another for a changed step", func() {
 		spec := agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "LANG_X", Value: "en"}}, Steps: []string{"echo a"}}
-		a := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec)
-		b := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec)
+		a := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec, start0)
+		b := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec, start0)
 		Expect(a.Hash).NotTo(BeEmpty())
 		Expect(a.Hash).To(Equal(b.Hash))
 		spec.Steps = []string{"echo b"}
-		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec).Hash).NotTo(Equal(a.Hash))
+		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, spec, start0).Hash).NotTo(Equal(a.Hash))
 	})
 
 	It("lets a variable of the spec come after a package manager default, so it wins", func() {
 		g := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"pypi.org"},
-			agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "PIP_INDEX_URL", Value: "https://x.example.org/simple"}}})
+			agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "PIP_INDEX_URL", Value: "https://x.example.org/simple"}}}, start0)
 		Expect(g.Vars[len(g.Vars)-1]).To(Equal("PIP_INDEX_URL=https://x.example.org/simple"))
 	})
 
 	It("adds nothing at the off level", func() {
-		g := agentd.BuildGuestEnvironment(agentenv.LevelOff, egress, []string{"*"}, agentenv.Spec{Steps: []string{"echo a"}})
+		g := agentd.BuildGuestEnvironment(agentenv.LevelOff, egress, []string{"*"}, agentenv.Spec{Steps: []string{"echo a"}}, start0)
 		Expect(g).To(Equal(agentd.GuestEnvironment{}))
 	})
 
 	It("replays mise when the spec has a tool or mise's hosts, and not for variables alone", func() {
-		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "A", Value: "b"}}}).Mise).To(BeFalse())
-		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"mise.jdx.dev"}, agentenv.Spec{}).Mise).To(BeTrue())
-		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, agentenv.Spec{Tools: []agentenv.ToolValue{{Name: "node", Version: "22"}}}).Mise).To(BeTrue())
+		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: "A", Value: "b"}}}, start0).Mise).To(BeFalse())
+		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"mise.jdx.dev"}, agentenv.Spec{}, start0).Mise).To(BeTrue())
+		Expect(agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, nil, agentenv.Spec{Tools: []agentenv.ToolValue{{Name: "node", Version: "22"}}}, start0).Mise).To(BeTrue())
 	})
 })

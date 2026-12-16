@@ -46,7 +46,7 @@ const (
 	PathRedeem = "/sign-in/redeem"
 	// PathRegister registers a client at an authorization server by DCR (slice 3b).
 	PathRegister = "/sign-in/register"
-	// PathRevoke revokes the tokens of a sign-in (slice 7).
+	// PathRevoke revokes the tokens of a sign-in (slice 7, #1803).
 	PathRevoke = "/sign-in/revoke"
 )
 
@@ -60,6 +60,9 @@ const (
 	// DefaultTimeout bounds one call of the Client: the gateway's own request to an authorization server
 	// and a margin.
 	DefaultTimeout = 30 * time.Second
+	// DefaultRevokeTimeout bounds a revocation call: the gateway reads the metadata of the authorization server and
+	// sends two RFC 7009 requests (ADR 0096, amendment of 2026-12-14 for #1803).
+	DefaultRevokeTimeout = 90 * time.Second
 	// maxResponseBytes bounds the answer that the Client reads.
 	maxResponseBytes = 64 << 10
 )
@@ -133,10 +136,38 @@ type RegisterResponse struct {
 	Created bool `json:"created"`
 }
 
+// RevokeRequest asks the gateway to revoke the tokens of a sign-in at its authorization server (RFC 7009, ADR 0096
+// A4.1). koinon-api sets the status of the row to `revoked` first; the gateway revokes only a `revoked` row.
+type RevokeRequest struct {
+	OrgID    string `json:"orgId"`
+	SignInID string `json:"signInId"`
+}
+
+// The results of a revocation (ADR 0096 A4.3). Every result but RevokeConfirmed is a failed revocation, by its
+// reason class. The answer never holds a token or a text of the authorization server.
+const (
+	// RevokeConfirmed: the authorization server answered 200 to the request for each token that the row held, or
+	// the row held no token.
+	RevokeConfirmed = "revoked"
+	// RevokeNoEndpoint: the metadata of the authorization server names no revocation_endpoint.
+	RevokeNoEndpoint = "no_endpoint"
+	// RevokeUnreachable: the metadata or the revocation endpoint could not be reached, or the tokens could not be
+	// opened or sent.
+	RevokeUnreachable = "unreachable"
+	// RevokeErrorResponse: the authorization server answered a revocation request with an error.
+	RevokeErrorResponse = "error_response"
+)
+
+// RevokeResponse is the result of a revocation, one of the Revoke* values.
+type RevokeResponse struct {
+	Result string `json:"result"`
+}
+
 // Backend runs the calls behind the check. The gateway's is mcpsignin.Gateway.
 type Backend interface {
 	Redeem(ctx context.Context, in RedeemRequest) (RedeemResponse, error)
 	Register(ctx context.Context, in RegisterRequest) (RegisterResponse, error)
+	Revoke(ctx context.Context, in RevokeRequest) (RevokeResponse, error)
 }
 
 // Refusal is an error of a Backend that the listener answers with Status and Reason, one of the fixed
@@ -220,8 +251,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
 		return
 	}
-	// The revocation comes in slice 7 of #237.
-	if h.cfg.Backend == nil || r.URL.Path == PathRevoke {
+	if h.cfg.Backend == nil {
 		writeJSON(w, http.StatusNotImplemented, ReasonNotImplemented)
 		return
 	}
@@ -241,6 +271,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out, err = h.cfg.Backend.Register(r.Context(), in)
+	case PathRevoke:
+		var in RevokeRequest
+		if !decodeStrict(body, &in) {
+			writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
+			return
+		}
+		out, err = h.cfg.Backend.Revoke(r.Context(), in)
 	}
 	if err != nil {
 		if ref, ok := errors.AsType[*Refusal](err); ok {
@@ -302,6 +339,8 @@ type ClientConfig struct {
 	HTTP *http.Client
 	// Timeout bounds one call (DefaultTimeout when <= 0).
 	Timeout time.Duration
+	// RevokeTimeout bounds one revocation call (DefaultRevokeTimeout when <= 0).
+	RevokeTimeout time.Duration
 }
 
 // Client is koinon-api's side of the listener.
@@ -309,6 +348,8 @@ type Client struct {
 	base    string
 	keyFile string
 	hc      *http.Client
+	// revokeHC is the client of the revocation call, with its longer time limit.
+	revokeHC *http.Client
 }
 
 // NewClient returns a Client. It reads the key file once, so a missing or bad key fails at start.
@@ -328,9 +369,15 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = DefaultTimeout
 	}
+	if cfg.RevokeTimeout <= 0 {
+		cfg.RevokeTimeout = DefaultRevokeTimeout
+	}
 	u, _ := url.Parse(cfg.URL)
 	u.Path = ""
-	return &Client{base: u.String(), keyFile: cfg.KeyFile, hc: platformkey.HTTPClient(cfg.HTTP, cfg.Timeout)}, nil
+	return &Client{
+		base: u.String(), keyFile: cfg.KeyFile, hc: platformkey.HTTPClient(cfg.HTTP, cfg.Timeout),
+		revokeHC: platformkey.HTTPClient(cfg.HTTP, cfg.RevokeTimeout),
+	}, nil
 }
 
 // CallError is a call that the gateway did not answer with 200. Reason is the gateway's reason, when it gave
@@ -376,7 +423,11 @@ func (c *Client) Call(ctx context.Context, path string, in, out any) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+k)
-	resp, err := c.hc.Do(req) //nolint:gosec // G704: the configured listener and one of Paths()
+	hc := c.hc
+	if path == PathRevoke {
+		hc = c.revokeHC
+	}
+	resp, err := hc.Do(req) //nolint:gosec // G704: the configured listener and one of Paths()
 	if err != nil {
 		// The error of net/http names the URL and the cause; the key is in a header, which it never quotes.
 		return &CallError{Err: err}
@@ -409,5 +460,12 @@ func (c *Client) Redeem(ctx context.Context, in RedeemRequest) (RedeemResponse, 
 func (c *Client) Register(ctx context.Context, in RegisterRequest) (RegisterResponse, error) {
 	var out RegisterResponse
 	err := c.Call(ctx, PathRegister, in, &out)
+	return out, err
+}
+
+// Revoke asks the gateway to revoke the tokens of a `revoked` sign-in at its authorization server (ADR 0096 A4.1).
+func (c *Client) Revoke(ctx context.Context, in RevokeRequest) (RevokeResponse, error) {
+	var out RevokeResponse
+	err := c.Call(ctx, PathRevoke, in, &out)
 	return out, err
 }

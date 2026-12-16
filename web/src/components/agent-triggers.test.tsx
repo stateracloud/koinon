@@ -1,20 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { create } from '@bufbuild/protobuf'
+import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import { AgentSchema, AgentService, AgentStatus, ModelSource, type RunAgentTriggerRequest, type SetAgentTriggersRequest } from '@/gen/koinon/agent/v1alpha1/agent_pb'
+import {
+  AgentSchema,
+  AgentService,
+  AgentStatus,
+  ModelSource,
+  TriggerHoldSchema,
+  type ReleaseAgentTriggerHoldRequest,
+  type RunAgentTriggerRequest,
+  type SetAgentTriggersRequest,
+} from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { QuestionService } from '@/gen/koinon/question/v1alpha1/question_pb'
+import { ErrorInfoSchema, ResourceInfoSchema } from '@/gen/google/rpc/error_details_pb'
 import { NotifyTargetKind, TriggerSchema, TriggerType } from '@/gen/koinon/template/v1alpha1/template_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-function setup(role: OrgRole, opts: { failRun?: string; status?: AgentStatus } = {}) {
+function setup(role: OrgRole, opts: { failRun?: string | ConnectError; status?: AgentStatus; held?: boolean } = {}) {
   const sets: SetAgentTriggersRequest[] = []
   const runs: RunAgentTriggerRequest[] = []
+  const releases: ReleaseAgentTriggerHoldRequest[] = []
   const agent = create(AgentSchema, {
     id: 'a-1',
     orgId,
@@ -40,8 +52,17 @@ function setup(role: OrgRole, opts: { failRun?: string; status?: AgentStatus } =
       getAgentModel: () => ({ effective: 'm', source: ModelSource.VERSION }),
       runAgentTrigger: (req) => {
         runs.push(req)
-        if (opts.failRun) throw new ConnectError(opts.failRun, Code.FailedPrecondition)
+        if (opts.failRun) throw typeof opts.failRun === 'string' ? new ConnectError(opts.failRun, Code.FailedPrecondition) : opts.failRun
         return { taskId: 'task-9' }
+      },
+      listAgentTriggerHolds: () => ({
+        holds: opts.held
+          ? [create(TriggerHoldSchema, { triggerId: 'daily', mcpServerId: 'srv-1', mcpServerName: 'files', skipped: 2, heldAt: timestampFromMs(1000) })]
+          : [],
+      }),
+      releaseAgentTriggerHold: (req) => {
+        releases.push(req)
+        return {}
       },
       setAgentTriggers: (req) => {
         sets.push(req)
@@ -50,7 +71,7 @@ function setup(role: OrgRole, opts: { failRun?: string; status?: AgentStatus } =
     })
   })
   renderApp(transport, '/agents/a-1?tab=settings')
-  return { sets, runs }
+  return { sets, runs, releases }
 }
 
 describe('AgentTriggers', () => {
@@ -95,6 +116,33 @@ describe('AgentTriggers', () => {
     setup(OrgRole.ADMIN, { failRun: 'the agent cannot take a run now: it is draft' })
     await userEvent.click(await screen.findByRole('button', { name: 'Run now: daily' }))
     expect(await screen.findByText(/Could not run the trigger: .*cannot take a run now/)).toBeInTheDocument()
+  })
+
+  it('links to the server when Run now is refused for a sign-in (ADR 0096 A3.6)', async () => {
+    const refused = new ConnectError('the agent cannot take a run now: authorization_required: ...', Code.FailedPrecondition, undefined, [
+      { desc: ErrorInfoSchema, value: { reason: 'AUTHORIZATION_REQUIRED', domain: 'koinon.dev' } },
+      { desc: ResourceInfoSchema, value: { resourceType: 'mcp_server', resourceName: 'srv-1', description: 'files' } },
+    ])
+    setup(OrgRole.ADMIN, { failRun: refused })
+    await userEvent.click(await screen.findByRole('button', { name: 'Run now: daily' }))
+    expect(await screen.findByText(/held until a sign-in to the MCP server files/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/mcp-servers/srv-1')
+  })
+
+  it('shows a held trigger and lets an admin release the hold (ADR 0096 A3.2, A3.3)', async () => {
+    const { releases } = setup(OrgRole.ADMIN, { held: true })
+    expect(await screen.findByText(/Held until a sign-in to/)).toBeInTheDocument()
+    expect(screen.getByText(/2 due times skipped/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'files' })).toHaveAttribute('href', '/mcp-servers/srv-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Release hold: daily' }))
+    await waitFor(() => expect(releases).toHaveLength(1))
+    expect(releases[0]).toMatchObject({ orgId, agentId: 'a-1', triggerId: 'daily' })
+  })
+
+  it('shows no hold to a member', async () => {
+    setup(OrgRole.MEMBER, { held: true })
+    expect(await screen.findByText(/0 9 \* \* \* \(UTC\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Held until a sign-in/)).not.toBeInTheDocument()
   })
 
   describe('who is asked', () => {

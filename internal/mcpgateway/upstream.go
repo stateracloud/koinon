@@ -205,6 +205,9 @@ func (g *Gateway) connect(ctx context.Context, key poolKey, t gateway.MCPTarget)
 			g.o.Logger.Warn("an upstream MCP reply went over the size limit and its call failed", "target", t.Name, "limit", maxResp)
 		}}
 	}
+	// An HTTP error answer without a JSON-RPC error becomes a typed error, so the call records its status class
+	// (issue #1840): the SDK gives it only as text.
+	hc.Transport = &statusTransport{base: hc.Transport, max: maxResp}
 	maxEvent := int(min(maxResp, int64(mcp.DefaultMaxEventSize)))
 	if maxResp < 0 {
 		maxEvent = -1 // the SDK reads a negative value as no cap; zero is its 16 MiB default

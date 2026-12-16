@@ -6,7 +6,7 @@ import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { AgentAvatar } from '@/components/agent-avatar'
 import { ConfirmAction } from '@/components/confirm-action'
-import { AgentActivityBadge, AgentStatusBadge } from '@/components/status-badge'
+import { AgentActivityBadge, AgentStatusBadge, UnrestrictedNetworkBadge } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -87,7 +87,12 @@ export function AgentsPage() {
                       </Link>
                     </span>
                   </th>
-                  <td className="px-4 py-2">{a.status === AgentStatus.DRAFT ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={agentActivity(a, now)} />}</td>
+                  <td className="px-4 py-2">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      {a.status === AgentStatus.DRAFT ? <AgentStatusBadge status={a.status} /> : <AgentActivityBadge activity={agentActivity(a, now)} />}
+                      {a.unrestrictedNetwork && <UnrestrictedNetworkBadge />}
+                    </span>
+                  </td>
                   <td className="text-muted-foreground px-4 py-2">{modelText(a.model)}</td>
                   <td className="text-muted-foreground px-4 py-2">{a.team || 'No team'}</td>
                   <td className="px-4 py-2 text-right tabular-nums">{formatUSD(a.spentTodayUsd || '0')}</td>

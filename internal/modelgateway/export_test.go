@@ -9,8 +9,17 @@ import (
 	"io"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/modelformat"
 )
+
+// LogFailure writes the failure line of a call to the provider entry "p" with the cause status and kind.
+func LogFailure(g *Gateway, result string, status int, kind failkind.Kind) {
+	(&call{g: g, provider: "p", ptype: "openai", status: status, kind: kind}).logFailure(result)
+}
+
+// TransportResult is the result label of a call that got no answer head, for the kind k.
+var TransportResult = transportResult
 
 // FailUpstream is the error reason that transportError writes on a request the upstream never answered.
 const FailUpstream = failUpstream

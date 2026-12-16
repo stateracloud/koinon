@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ErrorInfoSchema } from '@/gen/google/rpc/error_details_pb'
+import { ErrorInfoSchema, ResourceInfoSchema } from '@/gen/google/rpc/error_details_pb'
 import { Reason } from '@/gen/koinon/refusal/v1/refusal_pb'
 
 // The one place that reads an error of the API (ADR 0116 decision 5). A Connect error carries a
@@ -43,6 +43,15 @@ export function isReasonName(s: string | undefined): s is ReasonName {
 /** errorReason is the ErrorInfo reason string of an error, or undefined when it has none (a plain NOT_FOUND, say). */
 export function errorReason(err: ConnectError): string | undefined {
   return err.findDetails(ErrorInfoSchema)[0]?.reason || undefined
+}
+
+/**
+ * errorResource is the google.rpc.ResourceInfo of an error: the thing that the reason is about (the MCP server of
+ * AUTHORIZATION_REQUIRED, say), or undefined when the error names none.
+ */
+export function errorResource(e: unknown): { type: string; id: string; name: string } | undefined {
+  const r = ConnectError.from(e).findDetails(ResourceInfoSchema)[0]
+  return r ? { type: r.resourceType, id: r.resourceName, name: r.description } : undefined
 }
 
 /**

@@ -7,6 +7,8 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -318,7 +320,13 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 	}, SpecTimeout(20*time.Second))
 
 	It("serves the route on the main listener behind the key, and answers 503 held while the install is held", func(specCtx SpecContext) {
-		start := func(held bool) (string, func()) {
+		// gw is one gateway started by start: addr is its main listener, and done receives once,
+		// when run returns.
+		type gw struct {
+			addr string
+			done chan error
+		}
+		start := func(held bool) (gw, func()) {
 			cfg := config{
 				listenAddr: anyPort, healthAddr: anyPort, egressAddr: anyPort,
 				mcpPath: true, stateURL: "http://" + unservedAddr(), stateTokenFile: tokenFile, podUID: fakePodUID,
@@ -327,44 +335,74 @@ var _ = Describe("koinon-gateway's egress probe route (issue #1787)", func() {
 			}
 			holdListeners(&cfg)
 			ctx, term := context.WithCancel(context.Background())
-			done := make(chan error, 1)
-			go func() { done <- run(ctx, cfg) }()
+			g := gw{addr: cfg.listenAddr, done: make(chan error, 1)}
+			go func() { g.done <- run(ctx, cfg) }()
 			DeferCleanup(term)
-			return cfg.listenAddr, func() {
+			return g, func() {
 				term()
-				Eventually(done, racescale.D(10*time.Second)).Should(Receive(BeNil()))
+				Eventually(g.done, racescale.D(10*time.Second)).Should(Receive(BeNil()))
 			}
 		}
-		post := func(addr, key, body string) (int, string) {
-			req, err := http.NewRequestWithContext(specCtx, http.MethodPost, "http://"+addr+proberoute.Path, strings.NewReader(body))
+		// exited returns the error of run when run returned before the spec stopped it, and nil
+		// while it runs: a request to a gateway that is gone gets no answer, and the spec must say why.
+		exited := func(g gw) error {
+			select {
+			case err := <-g.done:
+				if err == nil {
+					err = errors.New("run returned nil")
+				}
+				return fmt.Errorf("the gateway stopped before the spec stopped it: %w", err)
+			default:
+				return nil
+			}
+		}
+		// post returns the transport error too: a request with no HTTP answer fails with it.
+		post := func(g gw, key, body string) (int, string, error) {
+			req, err := http.NewRequestWithContext(specCtx, http.MethodPost, "http://"+g.addr+proberoute.Path, strings.NewReader(body))
 			Expect(err).NotTo(HaveOccurred())
 			if key != "" {
 				req.Header.Set("Authorization", "Bearer "+key)
 			}
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
-				return 0, ""
+				return 0, "", err
 			}
 			defer func() { _ = resp.Body.Close() }()
-			b, _ := io.ReadAll(resp.Body)
-			return resp.StatusCode, string(b)
+			b, err := io.ReadAll(resp.Body)
+			return resp.StatusCode, string(b), err
+		}
+		// answers waits until a POST gets the status want; a failure names the last transport error.
+		answers := func(g gw, key, body string, want int) {
+			Eventually(func(o Gomega) {
+				if err := exited(g); err != nil {
+					StopTrying(err.Error()).Now()
+				}
+				code, _, err := post(g, key, body)
+				o.Expect(err).NotTo(HaveOccurred(), "POST to %s", g.addr)
+				o.Expect(code).To(Equal(want))
+			}, racescale.D(10*time.Second), 50*time.Millisecond).Should(Succeed())
+		}
+		// once is one POST that must get an HTTP answer.
+		once := func(g gw, key, body string) (int, string) {
+			Expect(exited(g)).To(Succeed())
+			code, out, err := post(g, key, body)
+			Expect(err).NotTo(HaveOccurred(), "POST to %s", g.addr)
+			return code, out
 		}
 		// A reserved host: no spec here dials it.
 		body := `{"host":"git.example.test"}`
 
-		addr, stop := start(false)
-		Eventually(func() int { c, _ := post(addr, "", body); return c }, racescale.D(10*time.Second), 50*time.Millisecond).
-			Should(Equal(http.StatusUnauthorized))
-		code, _ := post(addr, probeKey, `{"host":"*.example.test"}`)
+		g, stop := start(false)
+		answers(g, "", body, http.StatusUnauthorized)
+		code, _ := once(g, probeKey, `{"host":"*.example.test"}`)
 		Expect(code).To(Equal(http.StatusBadRequest), "the key passed and the host rule refused the pattern")
 		stop()
 
-		addr, stop = start(true)
-		Eventually(func() int { c, _ := post(addr, probeKey, body); return c }, racescale.D(10*time.Second), 50*time.Millisecond).
-			Should(Equal(http.StatusServiceUnavailable))
-		_, out := post(addr, probeKey, body)
+		g, stop = start(true)
+		answers(g, probeKey, body, http.StatusServiceUnavailable)
+		_, out := once(g, probeKey, body)
 		Expect(out).To(ContainSubstring(`"reason":"held"`))
-		code, _ = post(addr, "", body)
+		code, _ = once(g, "", body)
 		Expect(code).To(Equal(http.StatusUnauthorized), "the key comes first, also while held")
 		stop()
 	}, SpecTimeout(60*time.Second))

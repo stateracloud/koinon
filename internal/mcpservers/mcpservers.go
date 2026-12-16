@@ -56,6 +56,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpsanitize"
 	"github.com/stateracloud/koinon/internal/outward"
+	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
@@ -1056,6 +1057,24 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	return toServer(out), nil
 }
 
+// CheckDelete says whether Delete would delete the server: it exists, and a person entered it or its Secret is gone.
+// The caller runs it before work that must not happen when the delete is refused (the revocation of the server's
+// sign-in, ADR 0096 A4.1).
+func (s *Service) CheckDelete(ctx context.Context, org pgtype.UUID, id string) error {
+	sid, err := parseID(id)
+	if err != nil {
+		return err
+	}
+	cur, err := store.New(s.pool).GetMCPServer(ctx, store.GetMCPServerParams{OrgID: org, ID: sid})
+	if err != nil {
+		return mapErr(err)
+	}
+	if cur.Source != store.ConfigSourceUi && !cur.RemovedAt.Valid {
+		return readOnly(cur.ManagedBySecret.String)
+	}
+	return nil
+}
+
 // Delete removes a server entered by a person, with its tools.
 func (s *Service) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) error {
 	sid, err := parseID(id)
@@ -1071,6 +1090,11 @@ func (s *Service) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		// in its Secret.
 		if cur.Source != store.ConfigSourceUi && !cur.RemovedAt.Valid {
 			return readOnly(cur.ManagedBySecret.String)
+		}
+		// The runs that wait for a sign-in to the server resume with the delete (ADR 0096 A3.3): nothing they wait
+		// for comes back.
+		if _, err := runpark.ResolveServer(ctx, q, b, org, sid, "server_deleted"); err != nil {
+			return err
 		}
 		if _, err := q.DeleteMCPServer(ctx, store.DeleteMCPServerParams{OrgID: org, ID: sid}); err != nil {
 			return err

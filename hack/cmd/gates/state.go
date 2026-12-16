@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// Where the local gates write their tool state (#1296); the Go form of hack/gate-state-lib.sh (#1689).
+// Where the local gates write their tool state (#1296); it replaced the bash library (#1689; deleted in #1690).
 // A lane runs `gates lane` inside the Claude Code sandbox, which allows writes only to the worktree,
 // $TMPDIR and the paths the sandbox settings allow. The tools under the gates write state outside those
 // paths by default (buildx its activity file under ~/.docker/buildx, pnpm its store under ~/.local/share

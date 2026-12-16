@@ -36,7 +36,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/cli"
@@ -76,7 +76,8 @@ import (
 const mcpPath = "/mcp"
 
 // usageFlushLimit bounds the last export at shutdown. The pod's grace period is the shutdown delay,
-// the drain timeout and 30 seconds, and the flush runs after the drain, so it must fit in the 30.
+// the drain timeout and 30 seconds, and the flush runs after the drain, so it must fit in the 30, with the
+// trace flush (traceFlushLimit) after it.
 const usageFlushLimit = 20 * time.Second
 
 type config struct {
@@ -152,6 +153,11 @@ type config struct {
 	modelMaxMiB   int
 	// shutdownDelay is how long the gateway keeps serving after SIGTERM, with /readyz at 503.
 	shutdownDelay time.Duration
+
+	// tracing is the opt-in OTLP export of the gateway's spans (issue #1838); off without an endpoint.
+	tracing tracingConfig
+	// traceExporter replaces the OTLP exporter of tracing (tests only); nil in the binary.
+	traceExporter sdktrace.SpanExporter
 	// usageInterval is how often the model path sends a partial batch of usage records. No flag sets it, so
 	// it is zero (the exporter's default of 1 s) in every deployment. A spec sets it longer than the spec, so
 	// that only the last flush at shutdown can deliver a record (#1841).
@@ -235,6 +241,7 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"on SIGTERM the gateway refuses new requests, then lets calls in flight finish for up to this long; with the MCP path it must be at least "+mcpgateway.MinDrain.String()+" (the call timeout twice), with the model path at least --max-stream")
 	fs.DurationVar(&c.maxStream, "max-stream", modelgateway.MaxStream,
 		"the longest a model call may take, from its arrival to the end of its answer; at the bound the gateway ends it with an error in the API's shape")
+	c.tracing.flags(fs)
 	fs.IntVar(&c.modelMaxCalls, "model-max-calls", modelgateway.DefaultMaxCalls,
 		"the most model calls that this copy serves at the same time, open streams included; a call over it gets 503 with Retry-After, before the provider is called")
 	fs.IntVar(&c.modelMaxMiB, "model-max-mib", modelgateway.DefaultMaxBytes>>20,
@@ -328,7 +335,7 @@ func (c *config) validate() error {
 		return fmt.Errorf("--model-max-mib (%d) must be from %d to %d: one call must fit with its largest request body and buffered answer",
 			c.modelMaxMiB, modelgateway.MinMaxBytes>>20, 1<<20)
 	}
-	return nil
+	return c.tracing.validate()
 }
 
 // validateSignIn checks the flags of the sign-in listener (issue #1798): it is never served without the hash of
@@ -437,6 +444,17 @@ func run(ctx context.Context, cfg config) error {
 	if _, err := readToken(cfg.stateTokenFile); err != nil {
 		return err // fail at start, not on the first request
 	}
+	// The spans of the model and MCP paths go through the same scrub. Off (no --trace-endpoint), tr.tracer is nil
+	// and no span is made. The queued spans are flushed last, after the usage records (traceFlushLimit).
+	tr, err := newGatewayTracing(cfg.tracing, credScrub, cfg.traceExporter)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := tr.shutdown(ctx); err != nil {
+			log.Warn("the last trace export did not finish", "error", err)
+		}
+	}()
 	reg := metrics.NewRegistry()
 	// The egress keys and routes load before any listener starts: a bad key directory or route file
 	// stops the start, not a gateway that is half up.
@@ -450,7 +468,7 @@ func run(ctx context.Context, cfg config) error {
 	}
 	gopts := mcpgateway.Options{
 		Metrics: mcpgateway.NewMetrics(reg),
-		Tracer:  otel.Tracer("koinon-gateway"),
+		Tracer:  tr.tracer,
 		Audit:   logAudit{log: log},
 		Logger:  log,
 		Scrub:   credScrub,
@@ -526,7 +544,9 @@ func run(ctx context.Context, cfg config) error {
 			safego.Go(ctx, log, "signin-public-key", func(ctx context.Context) {
 				active.Run(ctx, pool, func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) })
 			})
-			delivery, err := signInDelivery(cfg, pool, keys, active, reg, log)
+			// The client-assertion keys of private_key_jwt clients (#1806): their own keeper and rotation.
+			assertionKeys := startAssertionKeys(ctx, pool, keys, log)
+			delivery, err := signInDelivery(cfg, pool, keys, active, assertionKeys, reg, log)
 			if err != nil {
 				return err
 			}
@@ -551,7 +571,7 @@ func run(ctx context.Context, cfg config) error {
 				eg.SetCredentials(egress.SealedCredentials{Keys: keys.Keyring, Envelopes: fetched, OnOpenFailure: keys.CountFailure})
 			}
 			if cfg.signInAddr != "" {
-				if signInBackend, err = signInGateway(cfg, pool, keys, active, log); err != nil {
+				if signInBackend, err = signInGateway(cfg, pool, keys, active, assertionKeys, log); err != nil {
 					return err
 				}
 			}
@@ -573,7 +593,7 @@ func run(ctx context.Context, cfg config) error {
 			Interval: cfg.usageInterval,
 		})
 		mopts := modelgateway.Options{
-			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: credScrub.Tracer(otel.Tracer("koinon-gateway")),
+			Sink: exp.Record, Metrics: modelgateway.NewMetrics(reg), Tracer: tr.tracer,
 			Logger: log,
 			// Each provider key the model path reads goes into the scrub of every log line and span (#1221).
 			Scrub: credScrub.Record,
@@ -624,9 +644,13 @@ func run(ctx context.Context, cfg config) error {
 		return err
 	}
 	scRef.Store(sc)
+	// The metrics listener serves until run returns, not only until SIGTERM (#1878): the drain and the last flush of
+	// the usage export come after it, and the records they drop are the figures an alert reads.
+	metricsCtx, stopMetrics := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopMetrics()
 	if cfg.held.metrics != nil && cfg.metricsAddr != "" {
-		metrics.ServeListener(ctx, cfg.held.metrics, reg, log)
-	} else if err := metrics.Serve(ctx, cfg.metricsAddr, reg, log); err != nil {
+		metrics.ServeListener(metricsCtx, cfg.held.metrics, reg, log)
+	} else if err := metrics.Serve(metricsCtx, cfg.metricsAddr, reg, log); err != nil {
 		return err
 	}
 
@@ -779,6 +803,7 @@ func run(ctx context.Context, cfg config) error {
 		<-exp.Done()
 	}
 	stopHealth()
+	stopMetrics()
 	log.Info("stopped koinon-gateway")
 	return nil
 }
@@ -974,13 +999,16 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 // gateway's database login, opens client secrets with the loaded keys and seals what it gets to the active gateway
 // key (active). Its OAuth requests go through the URL policy of the
 // egress routes.
-func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, log *slog.Logger) (*mcpsignin.Gateway, error) {
+func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, assertion mcpsignin.AssertionKeys,
+	log *slog.Logger,
+) (*mcpsignin.Gateway, error) {
 	return mcpsignin.NewGateway(mcpsignin.GatewayConfig{
-		DB:        pool,
-		Keys:      keys.Keyring,
-		Recipient: active,
-		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
-		Log:       log,
+		DB:            pool,
+		Keys:          keys.Keyring,
+		Recipient:     active,
+		AssertionKeys: assertion,
+		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Log:           log,
 	})
 }
 
@@ -1001,7 +1029,9 @@ func leaseHolder(host string, nonce []byte) string {
 // under the lease of the row (ADR 0096 A1.5, A1.6; issue #1800). The lease names this copy: the pod name and a
 // boot nonce, so a restarted pod does not take the lease of its earlier run for its own. Each refresh is counted by
 // its fixed outcome.
-func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, reg prometheus.Registerer, log *slog.Logger) (*mcpsignin.Delivery, error) {
+func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, assertion mcpsignin.AssertionKeys,
+	reg prometheus.Registerer, log *slog.Logger,
+) (*mcpsignin.Delivery, error) {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "koinon-gateway"
@@ -1023,13 +1053,14 @@ func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, ac
 		reg.MustRegister(refreshes)
 	}
 	return mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
-		DB:        pool,
-		Keys:      keys.Keyring,
-		Recipient: active,
-		Policy:    catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
-		Holder:    holder,
-		OnRefresh: func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
-		Log:       log,
+		DB:            pool,
+		Keys:          keys.Keyring,
+		AssertionKeys: assertion,
+		Recipient:     active,
+		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		Holder:        holder,
+		OnRefresh:     func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
+		Log:           log,
 	})
 }
 
@@ -1120,17 +1151,23 @@ func serveHealth(life, term context.Context, addr string, held net.Listener, rea
 }
 
 // logAudit writes one structured log line per tool call. It names the agent, target, tool, outcome,
-// guard reason and credential kind, and never an argument, a result or a token (ADR 0097 decision
+// guard reason, credential kind and, for an upstream failure, the error kind, and never an argument, a result or a token (ADR 0097 decision
 // 5). It is written beside the Postgres row (pgaudit) when the gateway has a database login.
 type logAudit struct{ log *slog.Logger }
 
 func (a logAudit) Record(ctx context.Context, r mcpgateway.AuditRow) error {
-	a.log.LogAttrs(ctx, slog.LevelInfo, "mcp tool call",
+	attrs := []slog.Attr{
 		slog.String("audit", "mcp_call"),
 		slog.String("org", r.Agent.Org), slog.String("agent", r.Agent.Name),
 		slog.String("target", r.Target), slog.String("tool", r.Tool),
 		slog.String("outcome", string(r.Outcome)), slog.String("verdict", r.Verdict),
-		slog.String("credential", r.CredKind), slog.Duration("duration", r.Duration))
+		slog.String("credential", r.CredKind), slog.Duration("duration", r.Duration),
+	}
+	if r.ErrorKind != "" {
+		// Why an upstream call failed: a kind from a fixed set, never the error's text (issue #1840).
+		attrs = append(attrs, slog.String("error_kind", string(r.ErrorKind)))
+	}
+	a.log.LogAttrs(ctx, slog.LevelInfo, "mcp tool call", attrs...)
 	return nil
 }
 

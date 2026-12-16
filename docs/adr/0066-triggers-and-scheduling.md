@@ -382,7 +382,7 @@ Settles the open question on where per-org concurrency is enforced (old issue 14
   it; the hold is stored state. The tick still enqueues each due time. The fire calls
   `services.CreateTriggeredTask`, which reads the hold inside the dedupe claim of the due time (`durable.Once`)
   and, for a held trigger, counts a skip instead of creating a task. See the ADR 0096 amendment of 2026-12-09,
-  A3.)_
+  A3, and the amendment of 2026-12-14 for #1802.)_
 - **Defaults (tunable in `schedule.Config`).** Pre-warm lead 2 minutes, jitter 0 to 30 s
   (millisecond resolution), tick 5 s, catch-up window 1 hour. The burst window (60 s) stays with
   TR3 and v0.2.
