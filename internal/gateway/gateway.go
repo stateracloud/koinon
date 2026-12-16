@@ -194,6 +194,11 @@ const AgentHeader = "X-Koinon-Agent"
 // uses it.
 const PassportHeader = "Koinon-Passport"
 
+// CodeNotSent is the JSON-RPC error code with which koinon-gateway answers a call that it sent nowhere and that may
+// pass on a later try, for example when it could not get an agent passport because koinon-api did not answer. It is
+// in the range of server errors of JSON-RPC 2.0.
+const CodeNotSent = -32003
+
 // Names of the agents Koinon itself runs to use MCP servers through the gateway: a prober per
 // server and an executor per org for approved calls. They hold keys like agents do, ask for no
 // model, and are not rows in the agents table.

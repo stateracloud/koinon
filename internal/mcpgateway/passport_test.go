@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
@@ -18,7 +20,9 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
+	"github.com/stateracloud/koinon/internal/mcpargs"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
+	"github.com/stateracloud/koinon/internal/mcpservers"
 )
 
 // passportSeen is one request that reached an upstream: its JSON-RPC method and its passport header.
@@ -105,6 +109,8 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		audit             *auditLog
 		logs              *bytes.Buffer
 		passports         *fakePassports
+		// exec is the org's executor key (D3): it names the org's UUID and no run.
+		exec gateway.IssuedKey
 	}
 	setup := func(ctx context.Context, actor actortoken.Actor, passports *fakePassports) *env {
 		GinkgoHelper()
@@ -124,14 +130,20 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		mux.Handle("/mcp", gw.Handler())
 		e.front = httptest.NewServer(mux)
 		DeferCleanup(func() { e.front.CloseClientConnections(); e.front.Close() })
+		e.exec = mustKey(gateway.AgentRef{Org: "acme", Name: gateway.MCPExecAgentName})
+		e.exec.OrgID = orgID
 		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+			Keys: []gateway.Key{e.exec.Key},
 			MCPState: gateway.MCPState{
 				MCP: []gateway.MCPTarget{
 					{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true},
 					{Name: "docs", Org: "acme", URL: docs.URL + "/mcp"},
 					{Name: "tools", URL: e.toolsURL},
 				},
-				Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "wiki", All: true}, {Target: "docs", All: true}, {Target: "tools", All: true}}},
+				Tools: map[gateway.AgentRef][]gateway.ToolGrant{
+					agent:        {{Target: "wiki", All: true}, {Target: "docs", All: true}, {Target: "tools", All: true}},
+					e.exec.Agent: {{Target: "wiki", All: true}},
+				},
 			},
 		})
 		Expect(err).NotTo(HaveOccurred())
@@ -153,6 +165,8 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		}
 		return out
 	}
+
+	call2 := func(ctx context.Context, e *env, tool string) *mcp.CallToolResult { return call(ctx, e, tool) }
 
 	It("sends each target that wants one its own passport on tools/list and tools/call, and none on the other messages", func(ctx SpecContext) {
 		e := setup(ctx, withRun, &fakePassports{})
@@ -203,6 +217,29 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		)))
 	})
 
+	It("refuses before the call check, so no person is asked to approve a call that cannot run", func(ctx SpecContext) {
+		e := setup(ctx, withRun, &fakePassports{refuse: &mcpgateway.PassportError{Reason: "run_ended"}})
+		checks := &callCounter{}
+		// The same gateway with a guard that counts its call checks.
+		gw := mcpgateway.New(mcpgateway.Options{
+			Guard: checks, Audit: e.audit, Actors: fakeActors{actorJWT: withRun}, Passports: e.passports,
+		})
+		DeferCleanup(gw.Drain)
+		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{MCPState: gateway.MCPState{
+			MCP:   []gateway.MCPTarget{{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true}},
+			Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "wiki", All: true}}},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		mux := http.NewServeMux()
+		mux.Handle("/mcp", gw.Handler())
+		front := httptest.NewServer(mux)
+		DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+		res, err := connect(ctx, front.URL, actorJWT).CallTool(ctx, &mcp.CallToolParams{Name: "wiki_read_item", Arguments: map[string]any{"text": "x"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Content).To(ContainElement(HaveField("Text", ContainSubstring("passport_run_ended"))))
+		Expect(checks.calls.Load()).To(BeZero())
+	})
+
 	It("refuses a caller with no run, and sends nothing upstream", func(ctx SpecContext) {
 		noRun := withRun
 		noRun.Run = ""
@@ -250,4 +287,87 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		Expect(methods(e.tools.requests(), "tools/call")).To(BeEmpty())
 		Expect(call(ctx, e, "docs_read_item").IsError).To(BeFalse())
 	})
+
+	// The approval passport (D3): the executor names its approval in _meta; the gateway reads it from the executor key
+	// only, and hashes the canonical arguments it received.
+	Describe("the executor's call", func() {
+		const approvalID = "5c2f0a4e-8d1b-4f6a-9e3c-7b2d1a0f9e8d"
+		execCall := func(ctx context.Context, e *env, key string, args json.RawMessage, meta mcp.Meta) *mcp.CallToolResult {
+			GinkgoHelper()
+			s := connect(ctx, e.front.URL, key)
+			params := &mcp.CallToolParams{Name: "wiki_read_item", Arguments: args}
+			params.Meta = meta
+			res, err := s.CallTool(ctx, params)
+			Expect(err).NotTo(HaveOccurred())
+			return res
+		}
+
+		It("asks for an approval passport with the approval and the hash of the canonical arguments, and no run", func(ctx SpecContext) {
+			e := setup(ctx, withRun, &fakePassports{})
+			res := execCall(ctx, e, e.exec.Material, json.RawMessage(`{"text":"x"}`), mcp.Meta{"dev.koinon/approval": approvalID})
+			Expect(res.IsError).To(BeFalse())
+			canonical, err := mcpargs.Canonical(json.RawMessage(`{"text":"x"}`))
+			Expect(err).NotTo(HaveOccurred())
+			// Asked before and after the call check; the cache of koinon-gateway makes it one Mint.
+			Expect(e.passports.requests()).NotTo(BeEmpty())
+			Expect(e.passports.requests()).To(HaveEach(mcpgateway.PassportRequest{
+				OrgID: orgID, Audience: e.wikiURL, Scope: "tools/call", Tool: "read_item",
+				Approval: approvalID, ArgsSHA256: mcpargs.Hash(canonical),
+			}))
+			Expect(methods(e.wiki.requests(), "tools/call")).To(HaveLen(1))
+		})
+
+		It("tells koinon-api's executor that a refusal is final and that no answer means not sent (D3.5)", func(ctx SpecContext) {
+			call := func(e *env) error {
+				_, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
+					GatewayMCPURL: e.front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+					Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
+				})
+				return err
+			}
+			e := setup(ctx, withRun, &fakePassports{refuse: &mcpgateway.PassportError{Reason: "approval_refused"}})
+			err := call(e)
+			Expect(err).To(MatchError(mcpservers.ErrRefused))
+			Expect(err).To(MatchError(ContainSubstring("passport_approval_refused")))
+
+			e = setup(ctx, withRun, &fakePassports{refuse: errors.New("koinon-api did not answer")})
+			Expect(call(e)).To(MatchError(mcpservers.ErrNotSent))
+			Expect(methods(e.wiki.requests(), "tools/call")).To(BeEmpty())
+
+			// An agent still gets a tool result that says why.
+			Expect(call2(ctx, e, "wiki_read_item").IsError).To(BeTrue())
+		})
+
+		It("refuses the executor's call that names no approval, and sends nothing upstream (D5.1)", func(ctx SpecContext) {
+			e := setup(ctx, withRun, &fakePassports{})
+			_, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
+				GatewayMCPURL: e.front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+				Arguments: json.RawMessage(`{"text":"x"}`),
+			})
+			Expect(err).To(MatchError(mcpservers.ErrRefused))
+			Expect(err).To(MatchError(ContainSubstring(mcpgateway.ReasonPassportNoRun)))
+			Expect(methods(e.wiki.requests(), "tools/call")).To(BeEmpty())
+		})
+
+		It("ignores an approval that an agent names", func(ctx SpecContext) {
+			e := setup(ctx, withRun, &fakePassports{})
+			res := execCall(ctx, e, actorJWT, json.RawMessage(`{"text":"x"}`), mcp.Meta{"dev.koinon/approval": approvalID})
+			Expect(res.IsError).To(BeFalse())
+			for _, r := range e.passports.requests() {
+				Expect(r.Approval).To(BeEmpty())
+				Expect(r.Run).To(Equal("run-1"))
+			}
+		})
+	})
 })
+
+// callCounter is a guard that counts its call checks and allows each.
+type callCounter struct {
+	recordingGuard
+	calls atomic.Int32
+}
+
+func (c *callCounter) CheckCall(context.Context, mcpgateway.Call) mcpgateway.Verdict {
+	c.calls.Add(1)
+	return mcpgateway.Verdict{}
+}

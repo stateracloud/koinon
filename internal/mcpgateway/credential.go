@@ -190,7 +190,7 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if t.target.TrustsAgentHeader() {
 		req.Header.Set(gateway.AgentHeader, t.agent.String())
 	}
-	if pass, ok := passportOf(req.Context()); ok && t.target.WantsPassport() {
+	if pass, ok := passportOf(req.Context()); ok && t.target.WantsPassport() && carriesPassport(req) {
 		// The passport goes to the target's host only. An org's server gets it over https (or loopback) only;
 		// Koinon's own tool servers take it on the in-cluster URL of the chart, which only the gateway reaches.
 		if u, perr := url.Parse(t.target.URL); perr != nil || u.Host != req.URL.Host {
@@ -306,3 +306,24 @@ func drain(resp *http.Response) {
 
 // credentialSafeURL says a credential may travel to raw (see gateway.CredentialSafeURL).
 func credentialSafeURL(raw string) bool { return gateway.CredentialSafeURL(raw) }
+
+// carriesPassport says whether req is a tools/call or a tools/list: only these carry a passport (ADR 0073 amendment
+// 2026-12-14, D4.2). A message that the SDK sends with the context of a call (notifications/cancelled) does not.
+func carriesPassport(req *http.Request) bool {
+	if req.Method != http.MethodPost || req.GetBody == nil {
+		return false
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = body.Close() }()
+	var msg struct {
+		Method string `json:"method"`
+	}
+	// GetBody gives the SDK's request body again, from memory.
+	if json.NewDecoder(body).Decode(&msg) != nil {
+		return false
+	}
+	return msg.Method == PassportScopeCall || msg.Method == PassportScopeList
+}

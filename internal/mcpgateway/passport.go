@@ -4,9 +4,11 @@ package mcpgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/mcpargs"
 )
 
 // The agent passport on the MCP path (ADR 0073 amendment 2026-12-14, #1747). A tools/call and a tools/list to a
@@ -35,6 +37,29 @@ const (
 // (the target's URL), the scope and, for a tools/call, the tool.
 type PassportRequest struct {
 	OrgID, Agent, Run, Audience, Scope, Tool string
+	// Approval and ArgsSHA256 name the approval of the executor's call and the hex SHA-256 of the canonical
+	// arguments the gateway received (D3.2). With them the request names no agent or run.
+	Approval, ArgsSHA256 string
+}
+
+// ApprovalMetaKey is the _meta key of the executor's call that names its approval (D3.1).
+const ApprovalMetaKey = "dev.koinon/approval"
+
+// approvalOf gives the approval and the hash of the arguments of the executor's call, or "", "" for every other
+// caller: the gateway reads the approval from the org's executor key only (D3.1).
+func approvalOf(agent gateway.AgentRef, meta map[string]any, args json.RawMessage) (approval, hash string) {
+	if agent.Name != gateway.MCPExecAgentName {
+		return "", ""
+	}
+	id, _ := meta[ApprovalMetaKey].(string)
+	if id == "" {
+		return "", ""
+	}
+	canonical, err := mcpargs.Canonical(args)
+	if err != nil {
+		return "", ""
+	}
+	return id, mcpargs.Hash(canonical)
 }
 
 // Passport is a signed passport: the compact JWS and its jti.
@@ -82,27 +107,31 @@ func passportOf(ctx context.Context) (string, bool) {
 	return t, ok && t != ""
 }
 
-// passport gets the passport of one request to t with scope and tool. A target that wants none gives a zero
-// Passport and "". A refusal gives the fixed reason; the request must then not go upstream.
-func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool string) (Passport, string) {
+// passport gets the passport of one request to t with scope and tool, and for the executor's call its approval and
+// the hash of its arguments. A target that wants none gives a zero Passport and "". A refusal gives the fixed reason;
+// the request must then not go upstream.
+func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool, approval, argsHash string) (Passport, string) {
 	if !t.WantsPassport() {
 		return Passport{}, ""
 	}
 	if g.o.Passports == nil {
-		// A copy that cannot sign passports. The chart refuses such an install (D6); the call stops here, and
-		// Koinon's own tool servers never fall back to the agent header alone.
+		// A copy that cannot sign passports: no gateway key (D6.1). It logged an error at start; the call stops here,
+		// and Koinon's own tool servers never fall back to the agent header alone.
 		return Passport{}, ReasonPassportUnavailable
 	}
 	c, ok := callerOf(ctx)
 	switch {
-	case !ok || c.Run == "":
+	case !ok || (c.Run == "" && approval == ""):
 		return Passport{}, ReasonPassportNoRun
 	case c.OrgID == "":
 		return Passport{}, ReasonPassportUnavailable
 	}
-	p, err := g.o.Passports.Passport(ctx, PassportRequest{
-		OrgID: c.OrgID, Agent: c.Agent.Name, Run: c.Run, Audience: t.URL, Scope: scope, Tool: tool,
-	})
+	req := PassportRequest{OrgID: c.OrgID, Agent: c.Agent.Name, Run: c.Run, Audience: t.URL, Scope: scope, Tool: tool}
+	if approval != "" {
+		// The token service reads the agent and the run from the approval row (D3.2).
+		req = PassportRequest{OrgID: c.OrgID, Audience: t.URL, Scope: scope, Tool: tool, Approval: approval, ArgsSHA256: argsHash}
+	}
+	p, err := g.o.Passports.Passport(ctx, req)
 	var pe *PassportError
 	switch {
 	case err == nil && p.Token != "":

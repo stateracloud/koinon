@@ -112,7 +112,6 @@ var _ = Describe("the ask-tier proxy behind koinon-gateway", func() {
 		upstream := httptest.NewServer(serverLog.wrap(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return orgSrv }, nil)))
 		DeferCleanup(func() { upstream.CloseClientConnections(); upstream.Close() })
 		orgURL = upstream.URL
-
 	})
 
 	// apply starts koinon-gateway with the org's server and its ask target, as the gateway plan
