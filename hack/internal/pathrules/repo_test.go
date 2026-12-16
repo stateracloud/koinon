@@ -4,6 +4,7 @@ package pathrules
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -78,22 +79,12 @@ var _ = Describe("the rules file of this repository", func() {
 
 	// Section 3.
 	Describe("the script steps of ci.yml", func() {
-		// key is the key of a command: `go tool <name> <command>` for a ported check (ADR 0118), whose first word `go`
-		// names no check of its own, else its first word (the script).
-		key := func(f []string) string {
-			if len(f) >= 4 && f[0] == "go" && f[1] == "tool" {
-				return strings.Join(f[:4], " ")
-			}
-			return f[0]
-		}
 		listed := func() (checks, skips []string) {
 			for _, c := range r.ScriptChecks() {
-				checks = append(checks, key(strings.Fields(c.Command)))
+				checks = append(checks, StepKey(c.Command))
 			}
-			for _, l := range r.Raw("script-skip", "-") {
-				if f := strings.Fields(l); len(f) > 0 {
-					skips = append(skips, key(f))
-				}
+			for _, c := range r.ScriptSkips() {
+				skips = append(skips, StepKey(c.Command))
 			}
 			return checks, skips
 		}
@@ -145,16 +136,18 @@ var _ = Describe("the rules file of this repository", func() {
 		})
 	})
 
-	// Section 3b.
-	Describe("each script-check line", func() {
-		It("names its inputs (#990): the local gate runs a line only when one of them changed", func() {
-			for _, c := range r.ScriptChecks() {
-				Expect(c.Inputs).NotTo(BeElementOf("-", ""), "script-check line has no inputs= annotation: %s", c.Command)
+	// Section 3b. A script-skip line is selected in CI like a script-check line (#1701), so it names its inputs too.
+	Describe("each script-check and script-skip line", func() {
+		lines := func() []ScriptCheck { return append(r.ScriptChecks(), r.ScriptSkips()...) }
+
+		It("names its inputs (#990, #1701): the local gate (a script-check line) and the scripts job of CI (both) run a step only when one of them changed", func() {
+			for _, c := range lines() {
+				Expect(c.Inputs).NotTo(BeElementOf("-", ""), "script line has no inputs= annotation: %s", c.Command)
 			}
 		})
 
 		It("names inputs that exist, its own script among them, and every repository path its script names", func() {
-			for _, c := range r.ScriptChecks() {
+			for _, c := range lines() {
 				if c.Inputs == "guard" {
 					continue
 				}
@@ -176,6 +169,48 @@ var _ = Describe("the rules file of this repository", func() {
 				for _, ref := range refs {
 					Expect(InputsHit(c.Inputs, ref)).To(BeTrue(), "script-check %s names %s, which is not in its inputs (add it, or mark the line inputs=guard)", sc, ref)
 				}
+			}
+		})
+
+		// The build graph of a ported check (ADR 0118): a change of a package it imports changes the check, as a change of
+		// the script it names would. The tripwire above cannot see these, as there is no script to read.
+		It("names, for a `go tool` line, every package of this module that the tool builds", func() {
+			out, err := exec.Command("go", "list", "-m").Output()
+			Expect(err).NotTo(HaveOccurred())
+			mod := strings.TrimSpace(string(out)) + "/"
+			n := 0
+			for _, c := range lines() {
+				f := strings.Fields(c.Command)
+				if c.Inputs == "guard" || len(f) < 3 || f[0] != "go" || f[1] != "tool" {
+					continue
+				}
+				out, err := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./hack/cmd/"+f[2]).Output()
+				Expect(err).NotTo(HaveOccurred(), "go list for go tool %s", f[2])
+				for _, pkg := range strings.Fields(string(out)) {
+					if dir, ok := strings.CutPrefix(pkg, mod); ok {
+						n++
+						Expect(InputsHit(c.Inputs, dir+"/x.go")).To(BeTrue(), "go tool %s builds %s, which is not among the inputs of its line", f[2], dir)
+					}
+				}
+			}
+			Expect(n).To(BeNumerically(">", 0), "no go tool line checked: the parser is stale")
+		})
+
+		It("names every Dockerfile that the Dockerfile lint reads, so a new one in a new directory fails here and not in the merge queue", func() {
+			var in string
+			for _, c := range lines() {
+				if StepKey(c.Command) == "go tool cirules dockerfile-lint" {
+					in = c.Inputs
+				}
+			}
+			Expect(in).NotTo(BeEmpty())
+			// The same pathspec as hack/dockerfile-lint.sh and `cirules dockerfile-lint`.
+			out, err := exec.Command("git", "ls-files", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*").Output()
+			Expect(err).NotTo(HaveOccurred())
+			files := strings.Fields(string(out))
+			Expect(files).NotTo(BeEmpty())
+			for _, f := range files {
+				Expect(InputsHit(in, f)).To(BeTrue(), "the Dockerfile lint reads %s, which is not among its inputs (add its directory to the three Dockerfile-lint lines)", f)
 			}
 		})
 
@@ -211,6 +246,69 @@ var _ = Describe("the rules file of this repository", func() {
 			Expect(line).NotTo(BeEmpty())
 			Expect(InputsHit(line, "docs/maintainers/agent-workflow.md")).To(BeTrue(), "inputs=%s", line)
 			Expect(section("  quick-checks:")).To(ContainSubstring("run: hack/agentsmd-lint.sh"))
+		})
+	})
+
+	// #1701: on a pull request the scripts job runs the steps whose inputs a change hits.
+	Describe("the scripts job of ci.yml", func() {
+		var steps []string // one text per step
+		BeforeEach(func() {
+			steps = nil
+			var cur []string
+			for _, l := range strings.Split(section("  scripts:"), "\n") {
+				if strings.HasPrefix(l, "      - ") && len(cur) > 0 {
+					steps = append(steps, strings.Join(cur, "\n"))
+					cur = nil
+				}
+				if strings.HasPrefix(l, "      - ") || len(cur) > 0 {
+					cur = append(cur, l)
+				}
+			}
+			if len(cur) > 0 {
+				steps = append(steps, strings.Join(cur, "\n"))
+			}
+		})
+
+		guard := regexp.MustCompile(`(?m)^ +(?:- )?if: contains\(steps\.select\.outputs\.run, ',(.+),'\)$`)
+		command := regexp.MustCompile(`(?m)^ +(?:- )?run: (go tool [a-z0-9-]+ [a-z0-9-]+|hack/[A-Za-z0-9_./-]+)|^ {10,}(hack/[A-Za-z0-9_./-]+\.sh)`)
+		always := func(step string) bool { // the steps that run whatever is selected
+			return strings.Contains(step, "uses: actions/checkout") || strings.Contains(step, "./.github/actions/setup-go-cache") || strings.Contains(step, "id: select")
+		}
+
+		It("has a guard on every step except the setup and the selection, and the guard names a key of the script lines", func() {
+			keys := map[string]bool{}
+			for _, k := range r.ScriptSteps(nil, ScriptStepOptions{}) {
+				keys[k] = true
+			}
+			Expect(len(steps)).To(BeNumerically(">=", 70), "the parser found too few steps in the scripts job (it is stale)")
+			guarded := 0
+			for _, st := range steps {
+				if always(st) {
+					continue
+				}
+				m := guard.FindStringSubmatch(st)
+				Expect(m).NotTo(BeNil(), "a step of the scripts job has no `if: contains(steps.select.outputs.run, ',<key>,')`:\n%s", st)
+				Expect(keys).To(HaveKey(m[1]), "the guard names %q, which is no key of a script-check or script-skip line", m[1])
+				// A step that runs a script with a line of its own has that line's key; a setup step (the hadolint
+				// install) runs a script of no line here, and takes the key of the step it serves.
+				if c := command.FindStringSubmatch(st); c != nil && keys[StepKey(c[1]+c[2])] {
+					Expect(StepKey(c[1]+c[2])).To(Equal(m[1]), "the step runs %s but its guard names %s", c[1]+c[2], m[1])
+				}
+				guarded++
+			}
+			Expect(guarded).To(BeNumerically(">=", 70))
+		})
+
+		It("selects every script step that it runs when the rules change, so a change of the selection is tested by all of them", func() {
+			full := r.ScriptSteps(nil, ScriptStepOptions{})
+			for _, changed := range []string{"hack/paths.rules", "hack/cmd/changes/scripts.go", "hack/internal/pathrules/pathrules.go", ".github/workflows/ci.yml"} {
+				Expect(r.ScriptSteps([]string{"docs/design.md", changed}, ScriptStepOptions{})).To(Equal(full), "a change to %s", changed)
+			}
+		})
+
+		It("reads the list of the changes job, and the changes job exports it", func() {
+			Expect(section("  changes:")).To(ContainSubstring("scripts_steps: ${{ steps.scriptsteps.outputs.scripts_steps }}"))
+			Expect(section("  scripts:")).To(ContainSubstring("SELECTED: ${{ needs.changes.outputs.scripts_steps }}"))
 		})
 	})
 

@@ -240,6 +240,65 @@ var _ = Describe("ci", func() {
 	})
 })
 
+var _ = Describe("scripts", func() {
+	const rules = "everything ci ^(ci\\.yml|hack/paths\\.rules)$\neverything - ^go\\.mod$\njob go .\n" +
+		"script-check - inputs=hack/a-test.sh,hack/a.sh hack/a-test.sh\n" +
+		"script-check - inputs=guard go tool x lint\n" +
+		"script-skip - inputs=hack/slow.sh,docs/ hack/slow-test.sh\n"
+	every := "scripts_steps=,go tool x lint,hack/a-test.sh,hack/slow-test.sh,\n"
+	withA := "scripts_steps=,go tool x lint,hack/a-test.sh,\n"
+	var env map[string]string
+	BeforeEach(func() {
+		f := filepath.Join(GinkgoT().TempDir(), "paths.rules")
+		Expect(os.WriteFile(f, []byte(rules), 0o600)).To(Succeed())
+		env = map[string]string{"HACK_PATHS_RULES": f}
+	})
+
+	DescribeTable("prints the steps a change selects, as a comma list with a comma at both ends",
+		func(stdin, want string) {
+			a, out := newApp(env, stdin, &fakeRunner{})
+			Expect(run([]string{"scripts", "--stdin"}, a)).To(Equal(0))
+			Expect(out.String()).To(Equal(want))
+		},
+		Entry("an input of a step", "hack/a.sh\n", withA),
+		Entry("an input of a skip line", "docs/x.md\n", "scripts_steps=,go tool x lint,hack/slow-test.sh,\n"),
+		Entry("no input hit: the guards only", "web/src/a.ts\n", "scripts_steps=,go tool x lint,\n"),
+		Entry("the rules file: every step", "web/src/a.ts\nhack/paths.rules\n", every),
+		Entry("no change at all (a diff that failed): every step", "\n", every),
+	)
+
+	It("runs every step with no base, or an empty one (a merge group, a push to main)", func() {
+		for _, args := range [][]string{{"scripts"}, {"scripts", ""}} {
+			a, out := newApp(env, "", &fakeRunner{})
+			Expect(run(args, a)).To(Equal(0))
+			Expect(out.String()).To(Equal(every))
+		}
+	})
+
+	It("selects from the diff against the merge base of the pull request", func() {
+		f := &fakeRunner{gh: map[string]string{"git merge-base origin/main HEAD": "mb\n", "git -c core.quotePath=false diff --name-only --no-renames mb HEAD": "hack/a.sh\nweb/x.ts\n"}}
+		a, out := newApp(env, "", f)
+		Expect(run([]string{"scripts", "origin/main"}, a)).To(Equal(0))
+		Expect(out.String()).To(Equal(withA))
+	})
+
+	It("can ignore the plumbing rule, as ci does", func() {
+		env["CI_CHANGES_IGNORE_PLUMBING"] = "1"
+		a, out := newApp(env, "ci.yml\n", &fakeRunner{})
+		Expect(run([]string{"scripts", "--stdin"}, a)).To(Equal(0))
+		Expect(out.String()).To(Equal("scripts_steps=,go tool x lint,\n"))
+	})
+
+	It("fails with exit 2, and prints no list, without a rules file or without a merge base", func() {
+		a, out := newApp(map[string]string{"HACK_PATHS_RULES": "testdata/missing.rules"}, "x\n", &fakeRunner{})
+		Expect(run([]string{"scripts", "--stdin"}, a)).To(Equal(2))
+		Expect(out.String()).To(BeEmpty())
+		a, out = newApp(env, "", &fakeRunner{})
+		Expect(run([]string{"scripts", "nobase"}, a)).To(Equal(2))
+		Expect(out.String()).To(BeEmpty())
+	})
+})
+
 type failingGo struct{}
 
 func (failingGo) run(c cmd) ([]byte, error) { return nil, errors.New("no toolchain") }

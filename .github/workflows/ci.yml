@@ -77,6 +77,7 @@ jobs:
       fuzz: ${{ steps.paths.outputs.fuzz }}
       shell: ${{ steps.paths.outputs.shell }}
       scripts: ${{ steps.paths.outputs.scripts }}
+      scripts_steps: ${{ steps.scriptsteps.outputs.scripts_steps }}
       playwright_image: ${{ steps.pin.outputs.playwright_image }}
       github_pr: ${{ steps.route.outputs.github_pr }}
     steps:
@@ -123,6 +124,15 @@ jobs:
           # No pipe: a failing step must fail the job, not leave outputs empty (empty reads as "nothing to gate").
           "$RUNNER_TEMP/changes" skip-heavy apply <"$RUNNER_TEMP/changes.txt" >"$RUNNER_TEMP/outputs.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/outputs.txt"
+      # The script steps of the `scripts` job (#1701): on a pull request, only those whose `inputs=` in hack/paths.rules a
+      # changed file hits, and all of them after a change of the CI plumbing. A merge group and a push to main pass no
+      # base, so the list holds every step. When this step fails, the output is empty and the scripts job runs every step.
+      - id: scriptsteps
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          "$RUNNER_TEMP/changes" scripts "$BASE" >"$RUNNER_TEMP/scripts.txt"
+          tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/scripts.txt"
       # Does this pull request change `.github/**`? Such a pull request may merge with --admin (ADR 0105 decision 6,
       # until ADR 0135 is accepted) and never reaches the queue, so its heavy proofs run on its head. Fails closed:
       # when the diff fails, the output is true. Always false outside a pull request.
@@ -941,106 +951,202 @@ jobs:
       # The Go toolchain and the one Go cache (go-ci, weekly key), saved by warm-caches on main; restore only here.
       - id: go
         uses: ./.github/actions/setup-go-cache
-      - run: hack/changes-e2e-test.sh
-      - run: hack/e2e-commands-check.sh
+      # Which steps run (#1701): the list of the changes job. On a pull request it holds the steps whose inputs a changed file
+      # hits; on a merge group and a push to main it holds every step. An empty list (the changes job failed) runs every step.
+      # `if:` of each step below names its key (hack/internal/pathrules repo_test.go checks the keys against hack/paths.rules).
+      - id: select
+        env:
+          SELECTED: ${{ needs.changes.outputs.scripts_steps }}
+        run: |
+          if [[ -z $SELECTED ]]; then
+            echo "::warning::the changes job gave no list of steps: running every step"
+            SELECTED=$(go run ./hack/cmd/changes scripts)
+            SELECTED=${SELECTED#scripts_steps=}
+          fi
+          echo "run=$SELECTED" >>"$GITHUB_OUTPUT"
+          echo "::group::selected steps"
+          tr ',' '\n' <<<"$SELECTED" | sed '/^$/d'
+          echo "::endgroup::"
+      - if: contains(steps.select.outputs.run, ',hack/changes-e2e-test.sh,')
+        run: hack/changes-e2e-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/e2e-commands-check.sh,')
+        run: hack/e2e-commands-check.sh
       - name: harness-tag-test (needs a UTF-8 locale with its own collation)
+        if: contains(steps.select.outputs.run, ',hack/harness-tag-test.sh,')
         run: |
           sudo locale-gen en_US.UTF-8
           hack/harness-tag-test.sh
-      - run: hack/koinon-fetch-test.sh
-      - run: hack/fetch-pinned-test.sh
-      - run: hack/e2e-parts-test.sh
-      - run: hack/e2e-follow-logs-test.sh
-      - run: hack/pinned-download-lint.sh
-      - run: hack/apt-retries-test.sh --self-test
-      - run: hack/apt-retries-test.sh
-      - run: hack/e2e-docker-test.sh
-      - run: hack/versions-check-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/koinon-fetch-test.sh,')
+        run: hack/koinon-fetch-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/fetch-pinned-test.sh,')
+        run: hack/fetch-pinned-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/e2e-parts-test.sh,')
+        run: hack/e2e-parts-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/e2e-follow-logs-test.sh,')
+        run: hack/e2e-follow-logs-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/pinned-download-lint.sh,')
+        run: hack/pinned-download-lint.sh
+      - if: contains(steps.select.outputs.run, ',hack/apt-retries-test.sh,')
+        run: hack/apt-retries-test.sh --self-test
+      - if: contains(steps.select.outputs.run, ',hack/apt-retries-test.sh,')
+        run: hack/apt-retries-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/e2e-docker-test.sh,')
+        run: hack/e2e-docker-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/versions-check-test.sh,')
+        run: hack/versions-check-test.sh
       # The Go form of hack/versions-check.sh (ADR 0118, #1696); the test above runs both forms and compares them.
-      - run: go tool depcheck versions
-      - run: hack/pr-wait-test.sh
-      - run: hack/pr-merge-test.sh
-      - run: hack/ci-fail-test.sh
-      - run: hack/ci-timing-test.sh
-      - run: hack/ci-go-gate-test.sh
-      - run: hack/ci-web-gate-test.sh
-      - run: hack/ci-required-test.sh
-      - run: hack/go-test-test.sh
-      - run: hack/go-test-host-test.sh
-      - run: hack/repo-contract-test.sh
-      - run: hack/tmp-safety-test.sh
-      - run: hack/notes-expiry-test.sh
-      - run: hack/mktemp-lint-test.sh
-      - run: hack/mktemp-lint.sh
+      - if: contains(steps.select.outputs.run, ',go tool depcheck versions,')
+        run: go tool depcheck versions
+      - if: contains(steps.select.outputs.run, ',hack/pr-wait-test.sh,')
+        run: hack/pr-wait-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/pr-merge-test.sh,')
+        run: hack/pr-merge-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-fail-test.sh,')
+        run: hack/ci-fail-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-timing-test.sh,')
+        run: hack/ci-timing-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-go-gate-test.sh,')
+        run: hack/ci-go-gate-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-web-gate-test.sh,')
+        run: hack/ci-web-gate-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-required-test.sh,')
+        run: hack/ci-required-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/go-test-test.sh,')
+        run: hack/go-test-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/go-test-host-test.sh,')
+        run: hack/go-test-host-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/repo-contract-test.sh,')
+        run: hack/repo-contract-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/tmp-safety-test.sh,')
+        run: hack/tmp-safety-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/notes-expiry-test.sh,')
+        run: hack/notes-expiry-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/mktemp-lint-test.sh,')
+        run: hack/mktemp-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/mktemp-lint.sh,')
+        run: hack/mktemp-lint.sh
       # The Dockerfile lint (#175, #1940): its parity test (bash and Go forms, a stub hadolint), then the Go form
       # on the tree with the pinned hadolint, required: without it the lint exits 3, which KOINON_REQUIRE makes a failure.
-      - run: hack/dockerfile-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/dockerfile-lint-test.sh,')
+        run: hack/dockerfile-lint-test.sh
       - name: tool versions (hack/versions.env)
+        if: contains(steps.select.outputs.run, ',go tool cirules dockerfile-lint,')
         run: hack/versions-env.sh >> "$GITHUB_ENV"
-      - uses: ./.github/actions/fetch-pinned
+      - if: contains(steps.select.outputs.run, ',go tool cirules dockerfile-lint,')
+        uses: ./.github/actions/fetch-pinned
         with:
           name: hadolint
           url: https://github.com/hadolint/hadolint/releases/download/v${{ env.HADOLINT_VERSION }}/hadolint-linux-x86_64
           sha256: ${{ env.HADOLINT_SHA256_AMD64 }}
           dest: ${{ runner.temp }}/pinned/hadolint
       - name: install hadolint
+        if: contains(steps.select.outputs.run, ',go tool cirules dockerfile-lint,')
         run: |
           install -D -m 0755 "$RUNNER_TEMP/pinned/hadolint" "$RUNNER_TEMP/lintbin/hadolint"
           echo "$RUNNER_TEMP/lintbin" >>"$GITHUB_PATH"
       - name: dockerfile lint (hadolint required)
+        if: contains(steps.select.outputs.run, ',go tool cirules dockerfile-lint,')
         env:
           KOINON_REQUIRE: hadolint
         run: go tool cirules dockerfile-lint
-      - run: hack/runner-lint-test.sh
-      - run: go tool cirules runner-lint
-      - run: hack/old-issue-refs-lint-test.sh
-      - run: hack/audit-batch-lint-test.sh
-      - run: hack/audit-batch-lint.sh
-      - run: hack/bash5-lint-test.sh
-      - run: hack/bash5-lint.sh
-      - run: hack/preflight-test.sh
-      - run: hack/golangci-lint-test.sh
-      - run: hack/preflight-stop-test.sh
-      - run: hack/changes-e2e-decide-test.sh
-      - run: hack/kind-registry-test.sh
-      - run: hack/drill-issue-test.sh
-      - run: hack/drill-sweep-test.sh
-      - run: hack/drill-run-test.sh
-      - run: hack/e2e-bisect-test.sh
-      - run: hack/agent-state-test.sh
-      - run: hack/backup-restore-mode-test.sh
-      - run: hack/release-gate-test.sh
-      - run: hack/board-test.sh
-      - run: hack/release-drill-wait-test.sh
-      - run: hack/release-test-images-test.sh
-      - run: hack/release-base-mirror-test.sh
-      - run: hack/release-harness-test.sh
-      - run: hack/route-guard-test.sh
-      - run: hack/contributor-gate-test.sh
-      - run: hack/dep-age-check-test.sh
-      - run: hack/ubuntu-snapshot-bump_test.sh
-      - run: hack/buf-breaking-against-test.sh
-      - run: hack/buf-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/runner-lint-test.sh,')
+        run: hack/runner-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',go tool cirules runner-lint,')
+        run: go tool cirules runner-lint
+      - if: contains(steps.select.outputs.run, ',hack/old-issue-refs-lint-test.sh,')
+        run: hack/old-issue-refs-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/audit-batch-lint-test.sh,')
+        run: hack/audit-batch-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/audit-batch-lint.sh,')
+        run: hack/audit-batch-lint.sh
+      - if: contains(steps.select.outputs.run, ',hack/bash5-lint-test.sh,')
+        run: hack/bash5-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/bash5-lint.sh,')
+        run: hack/bash5-lint.sh
+      - if: contains(steps.select.outputs.run, ',hack/preflight-test.sh,')
+        run: hack/preflight-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/golangci-lint-test.sh,')
+        run: hack/golangci-lint-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/preflight-stop-test.sh,')
+        run: hack/preflight-stop-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/changes-e2e-decide-test.sh,')
+        run: hack/changes-e2e-decide-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/kind-registry-test.sh,')
+        run: hack/kind-registry-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/drill-issue-test.sh,')
+        run: hack/drill-issue-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/drill-sweep-test.sh,')
+        run: hack/drill-sweep-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/drill-run-test.sh,')
+        run: hack/drill-run-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/e2e-bisect-test.sh,')
+        run: hack/e2e-bisect-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/agent-state-test.sh,')
+        run: hack/agent-state-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/backup-restore-mode-test.sh,')
+        run: hack/backup-restore-mode-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-gate-test.sh,')
+        run: hack/release-gate-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/board-test.sh,')
+        run: hack/board-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-drill-wait-test.sh,')
+        run: hack/release-drill-wait-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-test-images-test.sh,')
+        run: hack/release-test-images-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-base-mirror-test.sh,')
+        run: hack/release-base-mirror-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-harness-test.sh,')
+        run: hack/release-harness-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/route-guard-test.sh,')
+        run: hack/route-guard-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/contributor-gate-test.sh,')
+        run: hack/contributor-gate-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/dep-age-check-test.sh,')
+        run: hack/dep-age-check-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ubuntu-snapshot-bump_test.sh,')
+        run: hack/ubuntu-snapshot-bump_test.sh
+      - if: contains(steps.select.outputs.run, ',hack/buf-breaking-against-test.sh,')
+        run: hack/buf-breaking-against-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/buf-test.sh,')
+        run: hack/buf-test.sh
       # Script tests that ran only in the local preflight or nowhere (#1699).
-      - run: hack/generate-test.sh
-      - run: hack/govulncheck-test.sh
-      - run: hack/harness-apt-base-test.sh
-      - run: hack/ko-config-test.sh
-      - run: hack/release-refs-test.sh
-      - run: hack/ci-changes-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/generate-test.sh,')
+        run: hack/generate-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/govulncheck-test.sh,')
+        run: hack/govulncheck-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/harness-apt-base-test.sh,')
+        run: hack/harness-apt-base-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ko-config-test.sh,')
+        run: hack/ko-config-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/release-refs-test.sh,')
+        run: hack/release-refs-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-changes-test.sh,')
+        run: hack/ci-changes-test.sh
       # The rules against ci.yml and the Makefile (the old paths-test.sh) and the example change sets (#1690).
-      - run: hack/paths-rules-test.sh
-      - run: hack/lane-gates-test.sh
-      - run: hack/changes-skip-heavy-test.sh
-      - run: hack/ci-supersede-test.sh
-      - run: hack/ci-concurrency-test.sh
-      - run: hack/ci-merge-group-test.sh
-      - run: hack/secrets-skip-test.sh
-      - run: hack/ci-cache-test.sh
-      - run: hack/ci-playwright-image-test.sh
-      - run: hack/chart-check-test.sh
-      - run: hack/ci-rules-check-test.sh
-      - run: go tool cirules ci-rules-check
+      - if: contains(steps.select.outputs.run, ',hack/paths-rules-test.sh,')
+        run: hack/paths-rules-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/lane-gates-test.sh,')
+        run: hack/lane-gates-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/changes-skip-heavy-test.sh,')
+        run: hack/changes-skip-heavy-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-supersede-test.sh,')
+        run: hack/ci-supersede-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-concurrency-test.sh,')
+        run: hack/ci-concurrency-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-merge-group-test.sh,')
+        run: hack/ci-merge-group-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/secrets-skip-test.sh,')
+        run: hack/secrets-skip-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-cache-test.sh,')
+        run: hack/ci-cache-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-playwright-image-test.sh,')
+        run: hack/ci-playwright-image-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/chart-check-test.sh,')
+        run: hack/chart-check-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/ci-rules-check-test.sh,')
+        run: hack/ci-rules-check-test.sh
+      - if: contains(steps.select.outputs.run, ',go tool cirules ci-rules-check,')
+        run: go tool cirules ci-rules-check
 
   # Main owns every CI cache (docs/dev/ci.md#cache-ownership, old issue 147). A pull request can read
   # its own and main's caches only, and `go-test` and the other jobs now restore without saving, so

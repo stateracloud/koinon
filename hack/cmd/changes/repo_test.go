@@ -82,4 +82,49 @@ var _ = Describe("the rules of this repository", func() {
 		Entry("the CI documentation, an input of script checks", "scripts", 1, "docs/dev/ci.md"),
 		Entry("the local gate tool, a Go tool of hack/", "go scripts tidy", 1, "hack/cmd/gates/lane.go"),
 	)
+
+	// #1701: the steps of the scripts job that a pull request runs, over the real rules, on fixture diffs.
+	Describe("the script steps a change selects", func() {
+		stepsFor := func(args []string, paths ...string) []string {
+			a, out := newApp(env, strings.Join(paths, "\n")+"\n", execRunner{})
+			Expect(run(append([]string{"--root", root, "scripts"}, args...), a)).To(Equal(0))
+			list, ok := strings.CutPrefix(strings.TrimSpace(out.String()), "scripts_steps=,")
+			Expect(ok).To(BeTrue(), out.String())
+			return strings.Split(strings.TrimSuffix(list, ","), ",")
+		}
+		var full []string
+		BeforeEach(func() { full = stepsFor(nil) })
+
+		It("lists every step with no base: the merge queue and a push to main", func() {
+			Expect(len(full)).To(BeNumerically(">=", 70))
+			Expect(full).To(ContainElements("hack/ci-changes-test.sh", "hack/lane-gates-test.sh", "hack/go-test-test.sh", "go tool cirules runner-lint"))
+		})
+
+		It("selects a subset of the full set on a pull request, and the step of a hit input", func() {
+			got := stepsFor([]string{"--stdin"}, "hack/board.sh")
+			Expect(got).To(ContainElements("hack/board-test.sh", "hack/e2e-commands-check.sh")) // its own test, and a guard
+			Expect(got).NotTo(ContainElements("hack/go-test-test.sh", "hack/ci-changes-test.sh", "hack/lane-gates-test.sh"))
+			Expect(full).To(ContainElements(got))
+			Expect(len(got)).To(BeNumerically("<", len(full)/2))
+		})
+
+		It("selects a slow step that a script-skip line names, by its inputs", func() {
+			Expect(stepsFor([]string{"--stdin"}, "hack/testverdict/verdict.go")).To(ContainElement("hack/go-test-test.sh"))
+			Expect(stepsFor([]string{"--stdin"}, "hack/board.sh")).NotTo(ContainElement("hack/go-test-test.sh"))
+		})
+
+		It("selects only the guards for a change that no step reads", func() {
+			got := stepsFor([]string{"--stdin"}, "docs/adr/0001-x.md")
+			Expect(full).To(ContainElements(got))
+			Expect(got).NotTo(ContainElements("hack/go-test-test.sh", "hack/board-test.sh"))
+		})
+
+		DescribeTable("selects every step for a change to the selection itself",
+			func(path string) { Expect(stepsFor([]string{"--stdin"}, "docs/x.md", path)).To(Equal(full)) },
+			Entry("the rules", "hack/paths.rules"),
+			Entry("the change detection", "hack/cmd/changes/scripts.go"),
+			Entry("the rules reader", "hack/internal/pathrules/pathrules.go"),
+			Entry("the workflow", ".github/workflows/ci.yml"),
+		)
+	})
 })

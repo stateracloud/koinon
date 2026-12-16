@@ -208,17 +208,23 @@ func (r *Rules) Raw(kind, name string) []string {
 	return append([]string(nil), r.raw[key{kind, name}]...)
 }
 
-// ScriptCheck is one script-check line: Inputs is the comma list of `inputs=` (or "guard"), "-" when
-// the line has no annotation.
+// ScriptCheck is one script-check or script-skip line: Inputs is the comma list of `inputs=` (or
+// "guard"), "-" when the line has no annotation.
 type ScriptCheck struct {
 	Inputs  string
 	Command string
 }
 
-// ScriptChecks returns every script-check line.
-func (r *Rules) ScriptChecks() []ScriptCheck {
+// ScriptChecks returns every script-check line, the checks the local gate `scripts` runs.
+func (r *Rules) ScriptChecks() []ScriptCheck { return r.scriptLines("script-check") }
+
+// ScriptSkips returns every script-skip line: a script step that the local gate does not run, but that CI
+// runs, and that CI selects by the same `inputs=` as for a script-check line.
+func (r *Rules) ScriptSkips() []ScriptCheck { return r.scriptLines("script-skip") }
+
+func (r *Rules) scriptLines(kind string) []ScriptCheck {
 	var out []ScriptCheck
-	for _, l := range r.raw[key{"script-check", "-"}] {
+	for _, l := range r.raw[key{kind, "-"}] {
 		if l == "" {
 			continue
 		}
@@ -229,6 +235,72 @@ func (r *Rules) ScriptChecks() []ScriptCheck {
 		}
 		out = append(out, ScriptCheck{Inputs: "-", Command: l})
 	}
+	return out
+}
+
+// Selected reports whether the change selects the line: one of the changed files is among its inputs, or the
+// line is a guard. A line with no inputs also counts as selected (fail closed; repo_test.go rejects such a line).
+func (c ScriptCheck) Selected(changed []string) bool {
+	if c.Inputs == "guard" || c.Inputs == "-" || c.Inputs == "" {
+		return true
+	}
+	for _, f := range changed {
+		if InputsHit(c.Inputs, f) {
+			return true
+		}
+	}
+	return false
+}
+
+// StepKey names the step of ci.yml that a command of a script line stands for: `go tool <name> <command>` for a
+// ported check (ADR 0118), else the first word (the script). A line and the steps with the same key are one
+// unit: `hack/apt-retries-test.sh` and `hack/apt-retries-test.sh --self-test` share a key, so a change selects both.
+func StepKey(command string) string {
+	f := strings.Fields(command)
+	switch {
+	case len(f) == 0:
+		return ""
+	case len(f) >= 4 && f[0] == "go" && f[1] == "tool":
+		return strings.Join(f[:4], " ")
+	}
+	return f[0]
+}
+
+// ScriptStepOptions are the inputs of ScriptSteps besides the changed paths.
+type ScriptStepOptions struct {
+	// IgnorePlumbing drops the `everything ci` rule, as for CIOptions.
+	IgnorePlumbing bool
+}
+
+// ScriptSteps decides which script steps of CI (the `scripts` job of ci.yml) a change selects, as sorted step
+// keys (StepKey) over the script-check and script-skip lines. A line selects its key when a changed file is
+// among its inputs, or it is a guard. A change to the CI plumbing (`everything ci`: the rules, their readers
+// and ci.yml) and an empty change list select every key: a diff that failed is not "no change", and a change of
+// the selection itself cannot vouch for its result. The merge queue and a push to main want every key and pass
+// no change list.
+func (r *Rules) ScriptSteps(changed []string, opt ScriptStepOptions) []string {
+	all := true
+	for _, f := range changed {
+		if f == "" {
+			continue
+		}
+		all = false
+		if !opt.IgnorePlumbing && r.Match("everything", "ci", f) {
+			all = true
+			break
+		}
+	}
+	set := map[string]bool{}
+	for _, c := range append(r.ScriptChecks(), r.ScriptSkips()...) {
+		if k := StepKey(c.Command); k != "" && (all || c.Selected(changed)) {
+			set[k] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
 	return out
 }
 

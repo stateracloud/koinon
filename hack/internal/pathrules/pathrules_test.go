@@ -102,6 +102,76 @@ var _ = Describe("Raw and ScriptChecks", func() {
 	})
 })
 
+var _ = Describe("ScriptSkips and Selected", func() {
+	It("reads the script-skip lines as the script-check lines", func() {
+		r := mustParse(good + "script-skip - inputs=hack/a.sh,hack/d/ hack/a.sh # why\nscript-skip - hack/b.sh\n")
+		Expect(r.ScriptSkips()).To(Equal([]ScriptCheck{
+			{Inputs: "hack/a.sh,hack/d/", Command: "hack/a.sh # why"},
+			{Inputs: "-", Command: "hack/b.sh"},
+		}))
+	})
+	DescribeTable("a line is selected by",
+		func(inputs string, changed []string, want bool) {
+			Expect(ScriptCheck{Inputs: inputs, Command: "x"}.Selected(changed)).To(Equal(want))
+		},
+		Entry("a changed input", "hack/a.sh,hack/d/", []string{"docs/x.md", "hack/d/y"}, true),
+		Entry("no changed input", "hack/a.sh,hack/d/", []string{"docs/x.md", "hack/b.sh"}, false),
+		Entry("a guard, whatever changed", "guard", []string{"docs/x.md"}, true),
+		Entry("a guard, nothing changed", "guard", nil, true),
+		Entry("no inputs (fail closed)", "-", []string{"docs/x.md"}, true),
+	)
+})
+
+var _ = Describe("StepKey", func() {
+	DescribeTable("names the step of a command",
+		func(command, want string) { Expect(StepKey(command)).To(Equal(want)) },
+		Entry("a script", "hack/a.sh", "hack/a.sh"),
+		Entry("a script with arguments", "hack/a.sh --self-test", "hack/a.sh"),
+		Entry("a ported check", "go tool cirules runner-lint", "go tool cirules runner-lint"),
+		Entry("a ported check with a trailing comment", "go tool depcheck age # why", "go tool depcheck age"),
+		Entry("a ported check with an argument", "go tool depcheck age origin/main", "go tool depcheck age"),
+		Entry("nothing", "  ", ""),
+	)
+})
+
+var _ = Describe("ScriptSteps", func() {
+	rules := func() *Rules {
+		return mustParse("everything ci ^(ci\\.yml|hack/paths\\.rules)$\neverything - ^go\\.mod$\njob go .\n" +
+			"script-check - inputs=hack/a-test.sh,hack/a.sh hack/a-test.sh\n" +
+			"script-check - inputs=hack/d/ hack/b.sh --self-test\n" +
+			"script-check - inputs=guard hack/b.sh\n" + // one key, two lines: guard wins
+			"script-check - inputs=guard go tool x lint\n" +
+			"script-skip - inputs=hack/slow.sh,docs/ hack/slow-test.sh\n")
+	}
+	all := []string{"go tool x lint", "hack/a-test.sh", "hack/b.sh", "hack/slow-test.sh"}
+
+	DescribeTable("the steps a change selects",
+		func(changed []string, want []string) {
+			Expect(rules().ScriptSteps(changed, ScriptStepOptions{})).To(Equal(want))
+		},
+		Entry("an input of one step: that step and the guards", []string{"hack/a.sh"}, []string{"go tool x lint", "hack/a-test.sh", "hack/b.sh"}),
+		Entry("an input of a skip line selects its step", []string{"docs/y.md"}, []string{"go tool x lint", "hack/b.sh", "hack/slow-test.sh"}),
+		Entry("a change that no input names: the guards only", []string{"web/src/a.ts"}, []string{"go tool x lint", "hack/b.sh"}),
+		Entry("the plumbing selects every step", []string{"web/src/a.ts", "hack/paths.rules"}, all),
+		Entry("the workflow selects every step", []string{"ci.yml"}, all),
+		Entry("no change list selects every step", nil, all),
+		Entry("a list of blanks selects every step", []string{"", ""}, all),
+		Entry("a build input is not plumbing", []string{"go.mod"}, []string{"go tool x lint", "hack/b.sh"}),
+	)
+
+	It("is a subset of the full set, which is every key of the rules", func() {
+		r := rules()
+		full := r.ScriptSteps(nil, ScriptStepOptions{})
+		Expect(full).To(Equal(all))
+		Expect(full).To(ContainElements(r.ScriptSteps([]string{"hack/a.sh"}, ScriptStepOptions{})))
+	})
+
+	It("lets a caller drop the plumbing rule", func() {
+		Expect(rules().ScriptSteps([]string{"hack/paths.rules"}, ScriptStepOptions{IgnorePlumbing: true})).
+			To(Equal([]string{"go tool x lint", "hack/b.sh"}))
+	})
+})
+
 var _ = DescribeTable("InputsHit",
 	func(inputs, path string, want bool) { Expect(InputsHit(inputs, path)).To(Equal(want)) },
 	Entry("guard always", "guard", "anything", true),
