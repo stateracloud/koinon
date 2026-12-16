@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Once a week, checks the docs site (stateracloud/koinon-docs, `main`) against the newest Koinon tag
+# (prereleases included), so drift shows while it is small (#1703). The docs repository pins one release
+# in `koinon.ref` and its own checks compare the pages with that release only.
+#
+# What runs: the docs repository's `hack/commands-check.sh` and `hack/pages-check.sh`, with KOINON_SRC at
+# the tag, KOINON_MAIN_SRC at Koinon `main`, and the Go and Helm versions that tag pins
+# (`hack/koinon-pins.sh`). The runner copy of `koinon.ref` is set to the tag first, so the checks and their
+# messages name the tag; nothing is committed or pushed. The job token has `contents: read` and
+# `issues: write` only.
+#
+# On a failure it opens one issue (label `area:docs`, fixed title) or comments on the one that is open.
+# On success it does nothing. It never closes the issue and never moves `koinon.ref`: a person or a docs
+# pull request does that. Not a required check (hack/ci-required.txt lists ci.yml jobs and the external
+# contexts only).
+name: docs-drift
+
+on:
+  schedule:
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Koinon tag to check against (default: the newest tag, prereleases included)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: docs drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    env:
+      DRIFT_TITLE: "Docs site drifts from the newest Koinon tag"
+    steps:
+      - name: check out the docs site (main)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stateracloud/koinon-docs
+          ref: main
+          path: docs
+          persist-credentials: false
+      - name: check out Koinon main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stateracloud/koinon
+          ref: main
+          path: koinon-main
+          persist-credentials: false
+      - name: find the tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag=$INPUT_TAG
+          if [[ -z $tag ]]; then
+            # Version order; a suffixed version (-rc.N) sorts before the plain release.
+            tag=$(git -C koinon-main -c versionsort.suffix=- ls-remote --sort=-v:refname --tags --refs origin 'refs/tags/v[0-9]*' |
+              sed -n '1s#^.*refs/tags/##p')
+          fi
+          [[ $tag =~ ^v[0-9][0-9A-Za-z.+-]*$ ]] || { echo "::error::not a Koinon tag: '$tag'"; exit 1; }
+          echo "Checking against $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: check out Koinon at the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: stateracloud/koinon
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          path: koinon-tag
+          persist-credentials: false
+      - name: read the pins of the tag
+        id: pins
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # The checks read the release from koinon.ref; this runner copy is never committed.
+          printf '%s\n' "$TAG" > docs/koinon.ref
+          KOINON_SRC=$PWD/koinon-tag docs/hack/koinon-pins.sh >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.pins.outputs.go }}
+          cache: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ steps.pins.outputs.helm }}
+      - name: run the docs checks
+        id: checks
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -uo pipefail
+          export KOINON_SRC=$PWD/koinon-tag KOINON_MAIN_SRC=$PWD/koinon-main
+          mkdir -p "$RUNNER_TEMP/drift"
+          failed=()
+          for check in commands-check pages-check; do
+            log=$RUNNER_TEMP/drift/$check.log
+            if "docs/hack/$check.sh" >"$log" 2>&1; then
+              echo "$check passed at $TAG"
+            else
+              echo "::warning::$check failed at $TAG"
+              failed+=("$check")
+            fi
+            cat "$log"
+          done
+          echo "failed=${failed[*]}" >> "$GITHUB_OUTPUT"
+      - name: report the drift
+        if: steps.checks.outputs.failed != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          FAILED: ${{ steps.checks.outputs.failed }}
+        run: |
+          set -euo pipefail
+          docs_sha=$(git -C docs rev-parse --short=12 HEAD)
+          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          body=$RUNNER_TEMP/drift/body.md
+          {
+            echo "The docs site (stateracloud/koinon-docs \`main\` at \`$docs_sha\`) does not match the newest Koinon tag \`$TAG\`."
+            echo
+            echo "Failed: $FAILED. Run: $run_url"
+            for check in $FAILED; do
+              log=$RUNNER_TEMP/drift/$check.log
+              echo
+              echo "### $check"
+              echo
+              echo '````text'
+              # The failing lines; a check that stopped early (exit 2) has none, so show the end of its log.
+              if grep -q '^FAIL: ' "$log"; then
+                grep -E '^(FAIL: |[a-z]+-check: [0-9]+ problem)' "$log" | head -n 60
+              else
+                tail -n 20 "$log"
+              fi
+              echo '````'
+            done
+            echo
+            echo "Fix: update the pages, then move \`koinon.ref\` in koinon-docs to the new tag. This issue is not closed by the workflow; close it when the checks pass."
+          } | head -c 60000 > "$body"
+          number=$(gh issue list --state open --label area:docs --limit 100 --json number,title |
+            jq -r --arg t "$DRIFT_TITLE" '[.[] | select(.title == $t)][0].number // empty')
+          if [[ -n $number ]]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "$DRIFT_TITLE" --label area:docs --body-file "$body"
+          fi
