@@ -31,6 +31,9 @@ const (
 	// OutcomeRefusedBusy is a call refused because its org, or the gateway copy, had the most calls in
 	// flight that it allows (issue 1359). The call was refused before any message went upstream.
 	OutcomeRefusedBusy Outcome = "refused_busy"
+	// OutcomeRepeated is a write that ran earlier in the same run (issue #1899). The agent got the recorded
+	// result, or a refusal while the first call has no result, and no message went upstream.
+	OutcomeRepeated Outcome = "repeated"
 )
 
 // AuditRow is what the gateway records for one tool call. It names no argument, no result and no

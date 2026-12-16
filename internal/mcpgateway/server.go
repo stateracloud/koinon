@@ -35,7 +35,8 @@ type agentKey struct{}
 // the same configuration as its key.
 type reqKey struct{}
 
-// runKey carries the run ID of a request's key or actor, "" for none. Only the span of a tool call reads it.
+// runKey carries the run ID of a request's key or actor, "" for none. The span of a tool call and the record of a
+// write read it (#1899).
 type runKey struct{}
 
 // runOf is the run ID of the request in ctx, "" for none.
@@ -127,7 +128,7 @@ func (g *Gateway) Handler() http.Handler {
 			agent, run = key.Agent, key.Run
 		}
 		// The agent's request headers stop here: the upstream requests are built by the SDK client, so the
-		// actor JWT never goes upstream. The run ID is only for the span of each tool call.
+		// actor JWT never goes upstream. The run ID names the span of each tool call and keys the record of a write.
 		rctx := context.WithValue(context.WithValue(r.Context(), agentKey{}, agent), reqKey{}, snap)
 		if run != "" {
 			rctx = context.WithValue(rctx, runKey{}, run)
@@ -586,31 +587,45 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	if t.Builtin != "" {
 		return g.callBuiltin(ctx, agent, t, tool, p.Arguments, &row, finish)
 	}
+	// A write of a run goes to its target once (ADR 0029, issue #1899): a repeat gets the recorded result.
+	rkey, recorded, repeat, ro, rverdict := g.recordWrite(ctx, agent, target, tool, p.Arguments)
+	if repeat != nil {
+		row.Verdict = rverdict
+		finish(ro)
+		return repeat
+	}
+	// sent is whether the call may have reached the target; end is the outcome and the result the agent gets.
+	sent := false
+	end := func(o Outcome, res *mcp.CallToolResult) *mcp.CallToolResult {
+		if recorded {
+			g.endWrite(ctx, rkey, sent, o)
+		}
+		finish(o)
+		return res
+	}
 	// The upstream call has its own full limit: a long wait for a person must not shorten it.
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
 	cctx, guarded := withGuardMark(cctx)
-	res, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
+	res, sent, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
-	// check 3, not "the MCP server did not answer".
+	// check 3, not "the MCP server did not answer". The target did not run the call, so it leaves no record.
 	if se := signInErrorOf(err); se != nil {
-		return g.signInRefused(se, &row, finish)
+		sent = false
+		return g.signInRefused(se, &row, func(o Outcome) { end(o, nil) })
 	}
 	switch {
 	case err == nil && res.IsError:
-		finish(OutcomeToolError)
-		return res
+		return end(OutcomeToolError, res)
 	case err == nil:
-		finish(OutcomeOK)
-		return res
+		return end(OutcomeOK, res)
 	}
 	var je *jsonrpc.Error
 	if errors.As(err, &je) && je.Code == refusedCode && guarded.refused.Load() {
 		row.Verdict = je.Message
-		finish(OutcomeRefusedGuard)
-		return refusedResult(je.Message)
+		return end(OutcomeRefusedGuard, refusedResult(je.Message))
 	}
-	return g.upstreamFailed(ctx, &row, finish, err)
+	return g.upstreamFailed(ctx, &row, func(o Outcome) { end(o, nil) }, err)
 }
 
 // reasonNoAnswer is the answer to a call whose target did not answer with a result.
@@ -636,7 +651,10 @@ func (g *Gateway) upstreamFailed(ctx context.Context, row *AuditRow, finish func
 // twice. It happens when the Service sends the request to another replica of a stateful target
 // (#1951). Every other failure is final: a lost connection can end every call on a shared session,
 // and it does not prove that this call ran nothing.
-func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, error) {
+//
+// sent reports whether the call may have reached the target: a call on a session, except the one that the target
+// did not handle. A call with no session sent nothing (#1899).
+func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, bool, error) {
 	for attempt := 0; ; attempt++ {
 		// The size mark is for one try: a reply over the limit on a try that is sent again does not name the
 		// failure of the next try.
@@ -649,7 +667,9 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 		}
 		u, err := g.session(tctx, t, agent)
 		if err != nil {
-			return nil, sized(err)
+			// No session: this request was not sent. A request before it on another session was not handled
+			// (the target did not know that session), or there was none.
+			return nil, false, sized(err)
 		}
 		// The agent's _meta does not go upstream: it is not checked by the guard, and it can carry Koinon's own
 		// IDs. A call that asked for progress sends the gateway's own token, mapped back to the agent's (#1744).
@@ -666,17 +686,17 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 		remove()
 		if err == nil {
 			// The result is scrubbed with the values of the org as it enters (#1174).
-			return g.o.Scrub.Result(agent.Org, res), nil
+			return g.o.Scrub.Result(agent.Org, res), true, nil
 		}
 		// Only a JSON-RPC error of the target proves that the session still works. The SDK's own rejection of a
 		// message (a status error, a lost session) is no such proof (#1840).
 		var se *SignInError
 		if targetRPCError(err) || errors.As(err, &se) || cctx.Err() != nil {
-			return nil, sized(err)
+			return nil, true, sized(err)
 		}
 		g.evict(u) // a lost connection: the next call connects again
 		if attempt > 0 || !notHandled.Load() {
-			return nil, sized(err)
+			return nil, true, sized(err)
 		}
 		g.o.Logger.InfoContext(ctx, "an upstream MCP server did not know the session; the call is sent once more on a new session",
 			"target", t.Name)

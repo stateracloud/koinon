@@ -285,6 +285,7 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 			names = append(names, p.Name)
 		}
 		g.left.set(key, names, left, nil)
+		g.readOnly.set(key, out)
 		return out, left, true
 	}
 	out := make([]*mcp.Tool, 0, len(v.Serve))
@@ -310,6 +311,7 @@ func (g *Gateway) vetted(ctx context.Context, t gateway.MCPTarget, agent gateway
 	}
 	left = append(left, v.Left...)
 	g.left.set(key, names, left, v.Waiting)
+	g.readOnly.set(key, out)
 	return out, append(left, v.Waiting...), true
 }
 

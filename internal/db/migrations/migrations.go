@@ -154,6 +154,9 @@ var gatewayGrants = []string{
 	`GRANT SELECT, INSERT, UPDATE, DELETE ON leak_guard_sessions, leak_guard_fingerprints, leak_guard_runs, leak_guard_open_calls, leak_guard_decisions TO ` + GatewayRole,
 	// The call log: insert only.
 	`GRANT INSERT ON mcp_call_log TO ` + GatewayRole,
+	// The per-run idempotency records of MCP writes (#1899): the gateway's own state, which it starts, finishes,
+	// reads and prunes.
+	`GRANT SELECT, INSERT, UPDATE, DELETE ON mcp_write_records TO ` + GatewayRole,
 	// The gateway's own key (ADR 0097 12.3): the public rows it checks its private key against, the
 	// install ID that binds a KMS-wrapped key, and its report that it loaded a key. The report is an
 	// insert and a refresh of one column.

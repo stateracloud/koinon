@@ -60,6 +60,7 @@ import (
 	"github.com/stateracloud/koinon/internal/installid"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway/pgaudit"
+	"github.com/stateracloud/koinon/internal/mcpgateway/pgrecords"
 	"github.com/stateracloud/koinon/internal/mcpguard"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/memlimit"
@@ -549,6 +550,10 @@ func run(ctx context.Context, cfg config) error {
 		defer pool.Close()
 		guardLoad = guard
 		gopts.Guard, gopts.Audit = guard, multiAudit{logAudit{log: log}, audit}
+		// The per-run idempotency records of MCP writes (#1899), shared by all copies through the database.
+		records := pgrecords.New(pool)
+		gopts.Records = records
+		go records.RunPruner(ctx, time.Hour, log)
 		if cfg.recipientKeyDir != "" {
 			// The passport mint signs with the current key of the keeper (ADR 0073 P2.4).
 			var keeper *passportkeys.Keeper

@@ -11,6 +11,8 @@ import (
 )
 
 type Querier interface {
+	// Removes a started record whose call sent nothing to the target.
+	AbandonMCPWriteRecord(ctx context.Context, arg AbandonMCPWriteRecordParams) error
 	// Moves the observed card to the pin and clears the finding. The caller checked, on the locked row, that
 	// the observed hash is the one the admin read.
 	AcceptRemoteAgentCard(ctx context.Context, arg AcceptRemoteAgentCardParams) (RemoteAgent, error)
@@ -82,6 +84,9 @@ type Querier interface {
 	AppendRunEventOnce(ctx context.Context, arg AppendRunEventOnceParams) (RunEvent, error)
 	AppendTaskEvent(ctx context.Context, arg AppendTaskEventParams) (TaskEvent, error)
 	ArchiveAgent(ctx context.Context, arg ArchiveAgentParams) (Agent, error)
+	// The per-run idempotency records of MCP writes (issue #1899). Only koinon-gateway runs these.
+	// Starts the record of a write. 0 rows: a record of the same call is there already.
+	BeginMCPWriteRecord(ctx context.Context, arg BeginMCPWriteRecordParams) (int64, error)
 	// Counts one more continuation run on a task that is not ended, only while the count is below
 	// max (issue #99). No row: the limit is reached or the task has ended.
 	BumpTaskContinuation(ctx context.Context, arg BumpTaskContinuationParams) (Task, error)
@@ -542,6 +547,8 @@ type Querier interface {
 	// (role member or higher: a viewer cannot answer or dismiss). Members through any source count;
 	// deleted users do not. role is the user's highest role in the org.
 	FindOrgMemberByIdent(ctx context.Context, arg FindOrgMemberByIdentParams) (FindOrgMemberByIdentRow, error)
+	// Ends a started record. A record ends once.
+	FinishMCPWriteRecord(ctx context.Context, arg FinishMCPWriteRecordParams) (int64, error)
 	// The owner ends the run: running -> succeeded | failed | canceled, or
 	// starting -> failed | canceled. No row: stale epoch or illegal transition.
 	FinishRun(ctx context.Context, arg FinishRunParams) (Run, error)
@@ -724,6 +731,7 @@ type Querier interface {
 	// Locks the tool row until the transaction ends: a sync that republishes the tool waits, so what an
 	// admin declared is what was read (ADR 0091, the ADR 0057 rule).
 	GetMCPToolForUpdate(ctx context.Context, arg GetMCPToolForUpdateParams) (McpTool, error)
+	GetMCPWriteRecord(ctx context.Context, arg GetMCPWriteRecordParams) (GetMCPWriteRecordRow, error)
 	GetModel(ctx context.Context, arg GetModelParams) (Model, error)
 	// The enabled model an agent asks for by its plain name, with its provider's type, id and URL and its
 	// wire format, for finding its price and its cache mode.
@@ -1719,6 +1727,9 @@ type Querier interface {
 	// Keeps the newest @keep revisions and drops any older than @max_age_seconds; never the newest one.
 	// Their acks go with them.
 	PruneGatewayStateRevisions(ctx context.Context, arg PruneGatewayStateRevisionsParams) (int64, error)
+	// Removes up to @max_rows records whose run can no longer resume: the run finished before @before, or Koinon
+	// knows no such run and the record started before @before. A record of a run that has not finished stays.
+	PruneMCPWriteRecords(ctx context.Context, arg PruneMCPWriteRecordsParams) (int64, error)
 	PruneOrgSandboxCreations(ctx context.Context, orgID pgtype.UUID) error
 	// Blanks the payload of up to @batch_size content events (@kinds: messages, thoughts, tool calls)
 	// of one run (issue #69). The row stays, so the run page keeps its skeleton and seq stays gap-free;
