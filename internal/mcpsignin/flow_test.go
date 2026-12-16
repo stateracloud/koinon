@@ -1375,7 +1375,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 	})
 
 	// #1931: an admin-entered client with an RSA key, at a server that takes an uploaded key (Auth0, Entra ID).
-	It("signs in with an RSA key: PS256 by default, RS256 when the server lists RS256 and not PS256, the certificate named by x5t#S256", func(ctx SpecContext) {
+	It("signs in, refreshes and revokes with an RSA key: PS256 by default, RS256 when the server lists RS256 and not PS256, the certificate named by x5t#S256", func(ctx SpecContext) {
 		keys := map[string]*rsa.PublicKey{}
 		certs := map[string][]byte{}
 		for _, alg := range []string{jws.AlgPS256, jws.AlgRS256} {
@@ -1423,12 +1423,44 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(reqs).To(HaveLen(2))
 		check(reqs[1], jws.AlgRS256)
 
+		By("the refresh signs with the RSA key of the client")
+		_, err = owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		tok, err := d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tok.Access).To(Equal(accessToken + "-refreshed"))
+		reqs = as.tokenRequests()
+		Expect(reqs).To(HaveLen(3))
+		Expect(reqs[2].Get("grant_type")).To(Equal("refresh_token"))
+		check(reqs[2], jws.AlgRS256)
+
+		By("the delete of the server revokes each token with the RSA key of the client")
+		r, ok, err := flows.RevokeServer(ctx, org, audit.User(admin), serverID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(r.Confirmed()).To(BeTrue())
+		as.mu.Lock()
+		revokes := append([]url.Values(nil), as.revokes...)
+		as.mu.Unlock()
+		Expect(revokes).To(HaveLen(2))
+		for _, f := range revokes {
+			check(f, jws.AlgRS256)
+		}
+
 		By("a server that lists no RSA algorithm: no sign-in, and the message names the key type")
 		as.set("token_endpoint_auth_signing_alg_values_supported", []string{"ES256", "RS384"})
 		_, err = start(ctx)
 		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg))
 		Expect(err.Error()).To(ContainSubstring("RSA key"))
-		Expect(as.tokenRequests()).To(HaveLen(2))
+		Expect(as.tokenRequests()).To(HaveLen(3))
 	})
 
 	It("refuses a DCR answer for private_key_jwt whose signing algorithm is not ES256, and stores no client", func(ctx SpecContext) {
