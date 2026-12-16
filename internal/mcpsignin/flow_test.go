@@ -449,6 +449,10 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		assertion              *assertionKeys
 	)
 	BeforeEach(func(ctx SpecContext) {
+		// The fake authorization server of a spec can get the port, and so the issuer, of an earlier spec, and an
+		// OAuth client's issuer and client ID belong to one org (migration 00149). So each spec starts with no
+		// client. The suite runs its specs one after the other (it is not in the parallel list of gates go-test).
+		Expect(owner.Exec(ctx, `DELETE FROM mcp_oauth_clients`)).Error().NotTo(HaveOccurred())
 		org, admin, _ = pgtest.NewOrg(ctx, owner)
 		_, otherAdmin, _ = pgtest.NewOrg(ctx, owner)
 		_, err := owner.Exec(ctx, `INSERT INTO org_memberships (org_id, user_id, source, role) VALUES ($1, $2, 'manual', 'admin')`, org, otherAdmin)
