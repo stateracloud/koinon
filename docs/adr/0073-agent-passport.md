@@ -991,9 +991,12 @@ and the install binding (ADR 0110) of local and test installs.
   tool's content hash, and koinon-api checks that hash before the call. _(Changed 2026-12-15, #1747: an approved
   executor call re-checks the tool list of its target before it is sent – see the [amendment of 2026-12-15](#amendment-2026-12-15-the-executors-tool-list-recheck-1747).)_
 - The executor's call learns a refusal on the passport step as a JSON-RPC error: `-32600` (Invalid Request) for a
-  refusal with a fixed reason, which is final, and the gateway code `-32003` (not sent) when koinon-api or the signer
-  did not answer, so koinon-api tries the call again (D3.5). A request that koinon-api rejects (it names no actor of
-  its records) gets the fixed reason `invalid_request`, which is final.
+  final refusal, and the gateway code `-32003` (not sent) for a transient one, so koinon-api tries the call again
+  (D3.5). Each fixed reason has a class. A refusal is transient when koinon-api or the signer did not answer, the
+  signer holds no key that may sign now (`no_signing_key`, `key_expiring`), or the key table could not be read or
+  does not hold the signing key yet (`unavailable`, `unknown_key`). Every other refusal is final, also a request that
+  koinon-api rejects (it names no actor of its records, `invalid_request`).
+- The call log holds a refusal on the passport step as `refused_guard`, with the fixed reason as verdict.
 - No log line, span, audit row or `mcp_call_log` row holds a passport. They may hold its `jti`.
 - Koinon's own tool servers accept a `tools/call` or `tools/list` only with a valid passport for their audience whose
   `agent` is the agent of the agent header.

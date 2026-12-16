@@ -364,7 +364,7 @@ var _ = Describe("the agent passport on the MCP path", func() {
 				Expect(methods(e.wiki.requests(), "tools/call")).To(BeEmpty())
 			},
 			Entry("a transient refusal", &mcpgateway.PassportError{Reason: "no_signing_key", Transient: true}, mcpservers.ErrNotSent),
-			Entry("a final refusal", &mcpgateway.PassportError{Reason: "key_expiring"}, mcpservers.ErrRefused),
+			Entry("a final refusal", &mcpgateway.PassportError{Reason: "run_ended"}, mcpservers.ErrRefused),
 			Entry("no answer", errors.New("koinon-api did not answer"), mcpservers.ErrNotSent),
 		)
 

@@ -20,3 +20,6 @@ func MintRefusalReasons() []string {
 	}
 	return out
 }
+
+// ClientReasonCount is the number of reasons of client.go in Reasons.
+func ClientReasonCount() int { return len(clientReasons) }

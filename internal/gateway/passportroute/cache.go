@@ -153,7 +153,7 @@ func (c *Cache) dropOnKeyChange() {
 	_, _, c.keyChange = c.keys.Watch()
 	c.gen++
 	// Every entry goes, also one with a Mint call in flight: that call ends for the callers that already wait for it,
-	// and a caller from now on starts its own Mint call. Its passport is signed with the current key.
+	// and a caller from now on starts its own Mint call. Its passport is signed with the key that is current when it signs.
 	clear(c.entries)
 }
 

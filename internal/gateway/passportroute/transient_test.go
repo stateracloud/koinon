@@ -3,6 +3,11 @@
 package passportroute_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -22,6 +27,7 @@ var _ = Describe("the classes of the reasons of a Mint", func() {
 		Entry(nil, passportroute.NoSigningKey, true),
 		Entry(nil, passportroute.ReasonKeyExpiring, true),
 		Entry(nil, passport.Reason(passport.ErrUnavailable), true),
+		Entry(nil, passport.Reason(passport.ErrUnknownKey), true),
 		Entry(nil, passportroute.ReasonIssuer, false),
 		Entry(nil, passportroute.ReasonAudience, false),
 		Entry(nil, passportroute.ReasonLifetime, false),
@@ -33,12 +39,36 @@ var _ = Describe("the classes of the reasons of a Mint", func() {
 		Entry(nil, passport.Reason(passport.ErrAlgorithm), false),
 		Entry(nil, passport.Reason(passport.ErrType), false),
 		Entry(nil, passport.Reason(passport.ErrHeader), false),
-		Entry(nil, passport.Reason(passport.ErrUnknownKey), false),
 		Entry(nil, passport.Reason(passport.ErrSignature), false),
 		Entry(nil, passport.Reason(passport.ErrExpired), false),
 		Entry(nil, passport.Reason(passport.ErrNotYetValid), false),
 		Entry(nil, passport.Reason(passport.ErrInvalid), false),
 	)
+
+	It("lists every reason constant of client.go, and gives each reason of Mint a class", func() {
+		f, err := parser.ParseFile(token.NewFileSet(), "client.go", nil, 0)
+		Expect(err).NotTo(HaveOccurred())
+		var declared []string
+		for _, d := range f.Decls {
+			g, ok := d.(*ast.GenDecl)
+			if !ok || g.Tok != token.CONST {
+				continue
+			}
+			for _, sp := range g.Specs {
+				for _, n := range sp.(*ast.ValueSpec).Names {
+					if n.Name == "NoSigningKey" || strings.HasPrefix(n.Name, "Reason") {
+						declared = append(declared, n.Name)
+					}
+				}
+			}
+		}
+		Expect(declared).NotTo(BeEmpty())
+		Expect(passportroute.ClientReasonCount()).To(Equal(len(declared)), "client.go declares %v", declared)
+		for _, r := range passportroute.Reasons() {
+			_, known := passportroute.Transient(r)
+			Expect(known).To(BeTrue(), "the reason %q has a class", r)
+		}
+	})
 
 	It("classifies every refusal of the token service as final", func() {
 		reasons := passportroute.MintRefusalReasons()

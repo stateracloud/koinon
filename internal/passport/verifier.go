@@ -117,6 +117,21 @@ func Reason(err error) string {
 	return "invalid"
 }
 
+// Reasons are all fixed reasons that Reason gives: the reason of each refusal, "unavailable" and "invalid".
+func Reasons() []string {
+	out := make([]string, 0, len(allRefusals)+2)
+	for _, e := range allRefusals {
+		out = append(out, Reason(e))
+	}
+	return append(out, Reason(ErrUnavailable), Reason(ErrInvalid))
+}
+
+// allRefusals lists every refusal above; a spec checks that it holds each one.
+var allRefusals = []error{
+	ErrTooLong, ErrMalformed, ErrAlgorithm, ErrType, ErrHeader, ErrUnknownKey, ErrSignature, ErrIssuer, ErrAudience,
+	ErrExpired, ErrNotYetValid, ErrLifetime,
+}
+
 // formatRefusals maps the errors of the passport profile of package jws to the refusals.
 var formatRefusals = map[error]error{
 	jws.ErrTooLong:   ErrTooLong,

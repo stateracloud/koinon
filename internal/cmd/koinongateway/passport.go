@@ -135,13 +135,21 @@ func (s passportSource) Passport(ctx context.Context, r mcpgateway.PassportReque
 		Approval: r.Approval, ArgsSHA256: r.ArgsSHA256, Discovery: r.Discovery,
 	})
 	if err != nil {
-		if reason := passportroute.Reason(err); reason != "" {
-			transient, _ := passportroute.Transient(reason)
-			return mcpgateway.Passport{}, &mcpgateway.PassportError{Reason: reason, Transient: transient, Err: err}
-		}
-		return mcpgateway.Passport{}, err
+		return mcpgateway.Passport{}, passportErrorOf(err)
 	}
 	return mcpgateway.Passport{Token: p.Token, ID: p.ID}, nil
+}
+
+// passportErrorOf gives the MCP path an error of the cache: a refusal with a fixed reason becomes a
+// *mcpgateway.PassportError with the class of the reason. Any other error stays as it is: the MCP path refuses with
+// passport_unavailable, which is transient.
+func passportErrorOf(err error) error {
+	reason := passportroute.Reason(err)
+	if reason == "" {
+		return err
+	}
+	transient, _ := passportroute.Transient(reason)
+	return &mcpgateway.PassportError{Reason: reason, Transient: transient, Err: err}
 }
 
 // noteSigner logs one error when the MCP path has no passport source (ADR 0073 amendment 2026-12-14, D6): without the
