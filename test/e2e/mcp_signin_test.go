@@ -150,6 +150,13 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 	}).WithContext(ctx).WithTimeout(racescale.D(8 * time.Minute)).WithPolling(5 * time.Second).Should(Succeed())
 	setToolTierE2E(ctx, admin, srv.ID, "read_item", "auto")
 	setToolTierE2E(ctx, admin, srv.ID, "write_item", "auto")
+	// The step tests the sign-in, not the leak guard: the agent's guard session still holds both legs from the
+	// earlier steps, and an undeclared tool is external-high, which needs an approval that a call outside a task
+	// cannot get. The fake server is in the cluster, so both tools are declared internal: each call of the step then
+	// passes the guard on its class, whatever the legs (internal/mcpguard, "outside a task, in the order of quickstart
+	// step 6b").
+	setToolSinkE2E(ctx, admin, srv.ID, "read_item", `{"sinkClass":"internal","derivation":"fixed","addressArgs":[]}`)
+	setToolSinkE2E(ctx, admin, srv.ID, "write_item", `{"sinkClass":"internal","derivation":"fixed","addressArgs":[]}`)
 	// The servers that the agent may use now, each with its tools as they are: the step adds its server to them, and
 	// puts them back at the end.
 	code, body = admin(ctx, http.MethodGet, "/agents/"+agentID+"/mcp-servers")
