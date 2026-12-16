@@ -361,7 +361,7 @@ var _ = Describe("Reconciler on the Substrate driver", func() {
 		pass(ctx)
 		Expect(stateActors(ctx, agent.ID)).To(Equal([]gateway.EgressActor{{
 			Atespace: ws, Name: first.ActorName.String, UID: first.ActorUid.String,
-			Org: slug, Agent: execution.UUIDString(agent.ID.Bytes),
+			Org: slug, Agent: execution.UUIDString(agent.ID.Bytes), OrgID: execution.UUIDString(org.Bytes),
 		}}))
 
 		By("a crashed actor with no snapshot is replaced by one with a new name and a new UID")

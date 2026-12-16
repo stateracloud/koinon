@@ -403,6 +403,8 @@ var _ = Describe("Reconciler", func() {
 			Expect(agentKeys(state)).To(ConsistOf(gateway.Key{
 				ID: row.GatewayKeyID.String, Hash: row.GatewayKeyHash.String,
 				Agent: gateway.AgentRef{Org: agentKeys(state)[0].Agent.Org, Name: agentKeys(state)[0].Agent.Name},
+				// The org's UUID next to its slug (ADR 0073 amendment 2026-12-14).
+				OrgID: execution.UUIDString(org.Bytes),
 			}))
 			Expect(state.Providers).To(HaveLen(1))
 			Expect(state.Providers[0].Models).To(HaveLen(1))
