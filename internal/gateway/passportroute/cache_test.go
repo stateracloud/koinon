@@ -172,6 +172,50 @@ var _ = Describe("the passport cache", func() {
 		Expect(err).To(MatchError(ContainSubstring("connection refused")))
 	})
 
+	It("waits 10 s before it asks a koinon-api that did not answer again, and serves the cached passport meanwhile", func(ctx SpecContext) {
+		p1, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		advance(230 * time.Second)
+		mint.fail(errors.New("connection refused"))
+		_, err = cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
+		advance(9 * time.Second)
+		p2, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p2.Token).To(Equal(p1.Token))
+		Expect(mint.calls.Load()).To(BeEquivalentTo(2), "no new Mint inside the wait")
+		advance(time.Second)
+		_, err = cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mint.calls.Load()).To(BeEquivalentTo(3))
+	})
+
+	It("does not keep a passport whose Mint started before the signing key changed", func(ctx SpecContext) {
+		mint.gate = make(chan struct{})
+		done := make(chan passportroute.Passport, 1)
+		go func() {
+			defer GinkgoRecover()
+			p, err := cache.Get(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			done <- p
+		}()
+		Eventually(mint.calls.Load).Should(BeEquivalentTo(1))
+		keys.change()
+		// Another caller sees the change while the Mint is in flight; it stops waiting at its deadline.
+		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+		_, err := cache.Get(short, req)
+		stop()
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		close(mint.gate)
+		var first passportroute.Passport
+		Eventually(done).Should(Receive(&first))
+		p, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Token).NotTo(Equal(first.Token))
+		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
+	})
+
 	It("drops every passport when the signing key changes", func(ctx SpecContext) {
 		p1, err := cache.Get(ctx, req)
 		Expect(err).NotTo(HaveOccurred())

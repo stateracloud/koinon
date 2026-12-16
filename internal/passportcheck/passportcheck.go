@@ -68,18 +68,19 @@ func Handler(cfg Config, next http.Handler) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		var msg struct {
-			Method string `json:"method"`
-			Params struct {
-				Name string `json:"name"`
-			} `json:"params"`
+		// The check reads the body as the MCP SDK does: one JSON object, keys with their exact names. A body that
+		// is anything else (a batch, two values, a key twice) is refused, so the SDK never runs a call that the
+		// check read another way.
+		method, tool, ok := readCall(body)
+		if !ok {
+			refuse(w, log, ReasonBody)
+			return
 		}
-		// A body that is not one JSON-RPC object is the MCP server's to refuse; it names no method to check.
-		if json.Unmarshal(body, &msg) != nil || (msg.Method != "tools/call" && msg.Method != "tools/list") {
+		if method != "tools/call" && method != "tools/list" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if reason := cfg.check(r, msg.Method, msg.Params.Name); reason != "" {
+		if reason := cfg.check(r, method, tool); reason != "" {
 			refuse(w, log, reason)
 			return
 		}
@@ -149,4 +150,57 @@ func refuse(w http.ResponseWriter, log *slog.Logger, reason string) {
 	// The fixed reason only: never the passport.
 	log.Info("refused an MCP request: agent passport", "reason", reason)
 	http.Error(w, "refused: agent passport: "+reason, http.StatusForbidden)
+}
+
+// readCall reads the method and, for a tools/call, the tool name of one JSON-RPC message. It is false for a body that
+// is not exactly one JSON object, or that has a key twice at the top level or in params.
+func readCall(body []byte) (method, tool string, ok bool) {
+	top, ok := object(body)
+	if !ok {
+		return "", "", false
+	}
+	if raw, found := top["method"]; found && json.Unmarshal(raw, &method) != nil {
+		return "", "", false
+	}
+	if raw, found := top["params"]; found && method == "tools/call" {
+		params, ok := object(raw)
+		if !ok {
+			return "", "", false
+		}
+		if raw, found := params["name"]; found && json.Unmarshal(raw, &tool) != nil {
+			return "", "", false
+		}
+	}
+	return method, tool, true
+}
+
+// object reads raw as exactly one JSON object with no key twice, keyed by the exact key names.
+func object(raw []byte) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		key, isKey := t.(string)
+		if err != nil || !isKey {
+			return nil, false
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		if _, dup := out[key]; dup {
+			return nil, false
+		}
+		out[key] = v
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
 }

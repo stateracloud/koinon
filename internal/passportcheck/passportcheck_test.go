@@ -176,6 +176,41 @@ var _ = Describe("the passport check of Koinon's own tool servers", func() {
 		}),
 	)
 
+	DescribeTable("refuses a body it cannot read as the SDK does, and the server does not run",
+		func(body string) {
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+			req.Header.Set(gateway.AgentHeader, agent.String())
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
+			Expect(served).To(BeZero())
+		},
+		Entry("a batch", `[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_pull_request"}}]`),
+		Entry("a method key twice", `{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"ping","params":{}}`),
+		Entry("a params key twice", `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{},"params":{}}`),
+		Entry("two values", `{"jsonrpc":"2.0","id":1,"method":"ping"} {"method":"tools/call"}`),
+		Entry("not JSON", `{"jsonrpc":`),
+	)
+
+	It("reads the method and the tool with their exact names, as the SDK does", func() {
+		// The SDK reads "method" and "name" only. A key with other letter case is not the method.
+		c := claims()
+		body := `{"jsonrpc":"2.0","id":1,"Method":"ping","method":"tools/call","params":{"Name":"other","name":"create_pull_request"}}`
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+		req.Header.Set(gateway.AgentHeader, agent.String())
+		req.Header.Set(gateway.PassportHeader, sign(c))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusOK))
+
+		req = httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"Method":"tools/call","method":"tools/call","params":{"name":"merge_pull_request"}}`))
+		req.Header.Set(gateway.AgentHeader, agent.String())
+		req.Header.Set(gateway.PassportHeader, sign(c))
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "the passport is for another tool")
+	})
+
 	It("refuses every call and list without a verifier, and never falls back to the agent header (D6)", func() {
 		h = passportcheck.Handler(passportcheck.Config{
 			Audience: func(*http.Request) string { return audience },

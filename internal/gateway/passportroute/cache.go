@@ -26,13 +26,17 @@ type Cache struct {
 	mu        sync.Mutex
 	entries   map[Request]*cacheEntry
 	keyChange <-chan struct{}
-	swept     time.Time
+	// gen counts the key changes seen. A Mint that started in an older gen is not kept.
+	gen   uint64
+	swept time.Time
 }
 
 // cacheEntry is one passport, and the Mint call in flight for its request, if any.
 type cacheEntry struct {
 	p    Passport
 	held bool
+	// retryAt is when the cache may ask again after koinon-api did not answer; until then the held passport serves.
+	retryAt time.Time
 	// wait closes when the Mint call in flight ends; nil when none is in flight. res and err are its result.
 	wait chan struct{}
 	res  Passport
@@ -41,6 +45,9 @@ type cacheEntry struct {
 
 // sweepEvery is how often Get removes the expired passports.
 const sweepEvery = 30 * time.Second
+
+// retryWait is how long the cache serves a held passport before it asks a koinon-api that did not answer again.
+const retryWait = 10 * time.Second
 
 // NewCache returns a cache over mint. keys tells it when the signing key changes. now nil is time.Now.
 func NewCache(mint PassportMinter, keys Signer, now func() time.Time) *Cache {
@@ -57,7 +64,7 @@ func (c *Cache) Get(ctx context.Context, r Request) (Passport, error) {
 	c.dropOnKeyChange()
 	c.sweep(now)
 	e := c.entries[r]
-	if e != nil && e.held && fresh(e.p, now) {
+	if e != nil && e.held && (fresh(e.p, now) || (now.Before(e.retryAt) && now.Before(e.p.Expiry))) {
 		p := e.p
 		c.mu.Unlock()
 		return p, nil
@@ -70,7 +77,7 @@ func (c *Cache) Get(ctx context.Context, r Request) (Passport, error) {
 		e.wait = make(chan struct{})
 		// The Mint call does not end with the first caller: the others wait for it too. Client.Mint has its own
 		// time limit.
-		go c.fill(context.WithoutCancel(ctx), r, e)
+		go c.fill(context.WithoutCancel(ctx), r, e, c.gen)
 	}
 	wait := e.wait
 	c.mu.Unlock()
@@ -86,21 +93,23 @@ func (c *Cache) Get(ctx context.Context, r Request) (Passport, error) {
 }
 
 // fill runs one Mint call for r and records its result in e.
-func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry) {
+func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry, gen uint64) {
 	p, err := c.mint.Mint(ctx, r)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
 	switch {
 	case err == nil:
-		e.p, e.held = p, true
+		// A passport of a Mint that started before a key change goes to its callers, but is not kept (P1.9).
+		e.p, e.held, e.retryAt = p, gen == c.gen, time.Time{}
 		e.res, e.err = p, nil
 	case Reason(err) != "":
 		// A refusal with a fixed reason: the cached passport is not used again.
 		e.held = false
 		e.res, e.err = Passport{}, err
 	case e.held && now.Before(e.p.Expiry):
-		// koinon-api did not answer: the cached passport serves until its exp.
+		// koinon-api did not answer: the cached passport serves until its exp, and the cache waits before it asks again.
+		e.retryAt = now.Add(retryWait)
 		e.res, e.err = e.p, nil
 	default:
 		e.held = false
@@ -131,6 +140,7 @@ func (c *Cache) dropOnKeyChange() {
 		return
 	}
 	_, _, c.keyChange = c.keys.Watch()
+	c.gen++
 	for r, e := range c.entries {
 		// A Mint call in flight records its own result; only the held passport goes.
 		e.held = false
