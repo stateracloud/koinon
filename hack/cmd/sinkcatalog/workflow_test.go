@@ -134,7 +134,7 @@ var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 				open = s.Run
 			}
 		}
-		Expect(open).To(ContainSubstring(`jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty'`))
+		Expect(open).To(ContainSubstring(`jq -rs --arg t "$title" --arg u "$own" '[add // [] | .[] | select(.pull_request == null and .user.login == $u and .title == $t)][0].number // empty'`))
 		Expect(open).NotTo(ContainSubstring("--jq \""), "no jq program in double quotes, where the shell splices values")
 		for _, line := range strings.Split(open, "\n") {
 			if strings.Contains(line, "jq") {
@@ -153,7 +153,8 @@ var _ = Describe("the sink-catalog-watch workflow (#1929)", func() {
 				open = s.Run
 			}
 		}
-		Expect(open).To(ContainSubstring(`gh issue view "$number" --json body,comments --jq '.body, .comments[].body' > "$RUNNER_TEMP/bodies"`))
+		Expect(open).To(ContainSubstring(`gh api --paginate "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$RUNNER_TEMP/comments.json"`))
+		Expect(open).To(ContainSubstring(`} > "$RUNNER_TEMP/bodies"`))
 		Expect(open).To(ContainSubstring(`grep -qF -- "$marker" "$RUNNER_TEMP/bodies"`))
 		Expect(open).NotTo(MatchRegexp(`gh [^\n]*\|`), "with pipefail, a pipe from gh can fail when grep stops early")
 	})

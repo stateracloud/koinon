@@ -98,17 +98,25 @@ jobs:
         run: |
           set -euo pipefail
           dir=$RUNNER_TEMP/issues
+          # The job uses only its own issues: an open issue whose author is the workflow token, and the marker in
+          # the body or a comment of that author. The REST API names that author the same way for an issue and a
+          # comment.
+          own='github-actions[bot]'
           while IFS= read -r id; do
             title=$(head -n 1 "$dir/$id.title")
             marker=$(head -n 1 "$dir/$id.marker")
-            gh issue list --state open --search "\"$title\" in:title" --limit 100 --json number,title > "$RUNNER_TEMP/list.json"
-            number=$(jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty' "$RUNNER_TEMP/list.json")
+            gh api --paginate -X GET "repos/$GH_REPO/issues" -f state=open -f creator="$own" -f per_page=100 > "$RUNNER_TEMP/list.json"
+            number=$(jq -rs --arg t "$title" --arg u "$own" '[add // [] | .[] | select(.pull_request == null and .user.login == $u and .title == $t)][0].number // empty' "$RUNNER_TEMP/list.json")
             if [ -z "$number" ]; then
               gh issue create --title "$title" --body-file "$dir/$id.md"
               continue
             fi
             # The texts go to a file first: with pipefail, a pipe from gh fails when grep stops at the first match.
-            gh issue view "$number" --json body,comments --jq '.body, .comments[].body' > "$RUNNER_TEMP/bodies"
+            gh api --paginate "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$RUNNER_TEMP/comments.json"
+            {
+              jq -rs --argjson n "$number" '[add // [] | .[] | select(.number == $n)][0].body // empty' "$RUNNER_TEMP/list.json"
+              jq -rs --arg u "$own" 'add // [] | .[] | select(.user.login == $u) | .body // empty' "$RUNNER_TEMP/comments.json"
+            } > "$RUNNER_TEMP/bodies"
             if grep -qF -- "$marker" "$RUNNER_TEMP/bodies"; then
               echo "Issue $number already has this report."
               continue
