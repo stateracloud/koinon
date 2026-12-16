@@ -68,6 +68,8 @@ type MintRequest struct {
 	Audience string
 	// Scope is the scope claim, at most MaxScope bytes, or empty.
 	Scope string
+	// Tool is the called tool, on a ScopeToolsCall request only (Request.Tool).
+	Tool string
 	// ApprovalScope is the UUID of the approval scope that the call runs under, or empty.
 	ApprovalScope string
 }
@@ -98,7 +100,7 @@ func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 		return Minted{}, refuse(AgentPaused)
 	}
 
-	claims := Request{Org: r.Org, Agent: r.Agent, Audience: r.Audience, Scope: r.Scope}
+	claims := Request{Org: r.Org, Agent: r.Agent, Audience: r.Audience, Scope: r.Scope, Tool: r.Tool}
 	versionID := agent.ActiveVersionID
 	var run *store.Run
 	if r.Run != "" {

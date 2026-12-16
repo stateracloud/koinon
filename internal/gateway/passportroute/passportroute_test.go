@@ -83,7 +83,7 @@ var _ = Describe("GatewayPassportService", func() {
 		})
 	})
 	request := func() *gwv1.MintRequest {
-		return &gwv1.MintRequest{CopyId: copyID, OrgId: org, AgentId: agent, RunId: run, Audience: aud, Scope: "s", ApprovalScopeId: scope}
+		return &gwv1.MintRequest{CopyId: copyID, OrgId: org, AgentId: agent, RunId: run, Audience: aud, Scope: "tools/call", ApprovalScopeId: scope, Tool: "create_issue"}
 	}
 
 	It("returns the payload of the token service and passes the request on as it came", func(ctx SpecContext) {
@@ -92,7 +92,7 @@ var _ = Describe("GatewayPassportService", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.GetPayload()).To(Equal([]byte(`{"jti":"x"}`)))
 		Expect(res.GetRefusal()).To(Equal(gwv1.MintRefusal_MINT_REFUSAL_UNSPECIFIED))
-		Expect(f.got).To(Equal(passportmint.MintRequest{Org: org, Agent: agent, Run: run, Audience: aud, Scope: "s", ApprovalScope: scope}))
+		Expect(f.got).To(Equal(passportmint.MintRequest{Org: org, Agent: agent, Run: run, Audience: aud, Scope: "tools/call", ApprovalScope: scope, Tool: "create_issue"}))
 		Expect(testutil.ToFloat64(metrics.Calls.WithLabelValues("ok"))).To(BeNumerically("==", 1))
 	})
 

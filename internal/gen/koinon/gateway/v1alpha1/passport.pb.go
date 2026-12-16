@@ -109,8 +109,10 @@ type MintRequest struct {
 	Scope string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
 	// approval_scope_id is the UUID of the approval scope that the call runs under, or empty.
 	ApprovalScopeId string `protobuf:"bytes,7,opt,name=approval_scope_id,json=approvalScopeId,proto3" json:"approval_scope_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise.
+	Tool          string `protobuf:"bytes,8,opt,name=tool,proto3" json:"tool,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MintRequest) Reset() {
@@ -192,6 +194,13 @@ func (x *MintRequest) GetApprovalScopeId() string {
 	return ""
 }
 
+func (x *MintRequest) GetTool() string {
+	if x != nil {
+		return x.Tool
+	}
+	return ""
+}
+
 type MintResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway
@@ -251,7 +260,7 @@ var File_koinon_gateway_v1alpha1_passport_proto protoreflect.FileDescriptor
 
 const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\n" +
-	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xcd\x01\n" +
+	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xe1\x01\n" +
 	"\vMintRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x19\n" +
@@ -259,7 +268,8 @@ const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\x06run_id\x18\x04 \x01(\tR\x05runId\x12\x1a\n" +
 	"\baudience\x18\x05 \x01(\tR\baudience\x12\x14\n" +
 	"\x05scope\x18\x06 \x01(\tR\x05scope\x12*\n" +
-	"\x11approval_scope_id\x18\a \x01(\tR\x0fapprovalScopeId\"h\n" +
+	"\x11approval_scope_id\x18\a \x01(\tR\x0fapprovalScopeId\x12\x12\n" +
+	"\x04tool\x18\b \x01(\tR\x04tool\"h\n" +
 	"\fMintResponse\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12>\n" +
 	"\arefusal\x18\x02 \x01(\x0e2$.koinon.gateway.v1alpha1.MintRefusalR\arefusal*\xe8\x01\n" +

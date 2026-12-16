@@ -12525,6 +12525,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "approval_scope_id is the UUID of the approval scope that the call runs under, or empty."
+            },
+            {
+              "name": "tool",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "tool is the exact name of the called tool, at most 128 bytes, when scope is \"tools/call\"; empty otherwise."
             }
           ]
         },

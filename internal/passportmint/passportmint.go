@@ -37,6 +37,11 @@ const (
 	MaxLifetime = passport.MaxLifetime
 	// MaxScope is the longest scope claim in bytes.
 	MaxScope = 1024
+	// MaxTool is the longest tool claim in bytes: the longest tool name of the MCP specification (2025-11-25).
+	MaxTool = 128
+	// ScopeToolsCall is the scope of a passport for one tool call, the only scope that takes a tool
+	// (ADR 0073 amendment 2026-12-14, D4).
+	ScopeToolsCall = "tools/call"
 )
 
 // Errors of Claims. #1847 maps them to the fixed refusal reasons of the Mint call.
@@ -146,6 +151,8 @@ type Request struct {
 	Audience string
 	// Scope is at most MaxScope bytes, or empty.
 	Scope string
+	// Tool is the exact name of the called tool, at most MaxTool bytes, on a ScopeToolsCall passport only.
+	Tool string
 }
 
 // Minted is the payload of a passport and what the mint row records of it.
@@ -171,6 +178,9 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 	}
 	if len(r.Scope) > MaxScope {
 		return Minted{}, ErrScopeTooLong
+	}
+	if r.Tool != "" && (r.Scope != ScopeToolsCall || len(r.Tool) > MaxTool) {
+		return Minted{}, ErrInvalidRequest
 	}
 	kind, err := s.kind(ctx, r.Org, r.Audience)
 	if err != nil {
@@ -223,6 +233,7 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 		k["requested_by"] = by
 	}
 	put("scope", r.Scope)
+	put("tool", r.Tool)
 
 	payload, err := json.Marshal(map[string]any{
 		"iss": s.issuer, "sub": sub, "aud": r.Audience,

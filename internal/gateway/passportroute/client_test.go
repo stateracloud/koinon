@@ -126,7 +126,7 @@ var _ = Describe("the mint client", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return c
 	}
-	request := passportroute.Request{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "s"}
+	request := passportroute.Request{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "tools/call", Tool: "create_issue"}
 
 	BeforeEach(func() {
 		f = &minter{}
@@ -151,7 +151,7 @@ var _ = Describe("the mint client", func() {
 		f.m = passportmint.Minted{Payload: body}
 		p, err := client(signer).Mint(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(f.got).To(Equal(passportmint.MintRequest{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "s"}))
+		Expect(f.got).To(Equal(passportmint.MintRequest{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "tools/call", Tool: "create_issue"}))
 
 		parts := strings.Split(p.Token, ".")
 		Expect(parts).To(HaveLen(3))

@@ -36,6 +36,8 @@ message MintRequest {
   string scope = 6;
   // approval_scope_id is the UUID of the approval scope that the call runs under, or empty.
   string approval_scope_id = 7;
+  // tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise.
+  string tool = 8;
 }
 
 // MintRefusal is the fixed reason of a refusal (P2.2).

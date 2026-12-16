@@ -152,7 +152,7 @@ func (h rpcHandler) Mint(ctx context.Context, req *gwv1.MintRequest) (*gwv1.Mint
 	}
 	m, err := s.mint.Mint(ctx, passportmint.MintRequest{
 		Org: req.GetOrgId(), Agent: req.GetAgentId(), Run: req.GetRunId(),
-		Audience: req.GetAudience(), Scope: req.GetScope(), ApprovalScope: req.GetApprovalScopeId(),
+		Audience: req.GetAudience(), Scope: req.GetScope(), ApprovalScope: req.GetApprovalScopeId(), Tool: req.GetTool(),
 	})
 	switch reason := passportmint.Reason(err); {
 	case err == nil:

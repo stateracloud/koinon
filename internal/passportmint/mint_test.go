@@ -143,6 +143,22 @@ var _ = Describe("the token service mint", func() {
 		Expect(rowRun).To(Equal(run))
 	})
 
+	It("puts the called tool in the tool claim, for a tools/call passport only", func(ctx SpecContext) {
+		r := request(ghTools)
+		r.Scope, r.Tool = "tools/call", "create_issue"
+		m, err := svc.Mint(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		var top map[string]any
+		Expect(json.Unmarshal(m.Payload, &top)).To(Succeed())
+		Expect(top[project.Domain]).To(And(HaveKeyWithValue("scope", "tools/call"), HaveKeyWithValue("tool", "create_issue")))
+
+		r.Scope, r.Tool = "tools/list", ""
+		m, err = svc.Mint(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(json.Unmarshal(m.Payload, &top)).To(Succeed())
+		Expect(top[project.Domain]).NotTo(HaveKey("tool"))
+	})
+
 	It("mints with no run for an actor that has none, with the agent's active version", func(ctx SpecContext) {
 		r := request(ghTools)
 		r.Run = ""

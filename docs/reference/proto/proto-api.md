@@ -3021,6 +3021,7 @@ MintRequest names the actor (from the State) and one audience and scope (P2.1).
 | audience | 5 | `string` | singular |  | audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool server audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED. |
 | scope | 6 | `string` | singular |  | scope is the scope claim, at most 1 KiB, or empty. |
 | approval_scope_id | 7 | `string` | singular |  | approval_scope_id is the UUID of the approval scope that the call runs under, or empty. |
+| tool | 8 | `string` | singular |  | tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise. |
 
 ### Message MintResponse
 
