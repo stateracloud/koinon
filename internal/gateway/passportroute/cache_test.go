@@ -26,13 +26,17 @@ type fakeMint struct {
 	life  time.Duration
 	err   error
 	calls atomic.Int32
-	// gate, when set, holds each Mint until it is closed.
-	gate chan struct{}
+	// gate, when set, holds each Mint until it is closed; with gateOnly set, only the Mint call of that number.
+	gate     chan struct{}
+	gateOnly int32
+	// key names the signing key that a Mint call starts with; its passport names it.
+	key atomic.Int32
 }
 
 func (f *fakeMint) Mint(ctx context.Context, r passportroute.Request) (passportroute.Passport, error) {
 	n := f.calls.Add(1)
-	if f.gate != nil {
+	key := f.key.Load()
+	if f.gate != nil && (f.gateOnly == 0 || f.gateOnly == n) {
 		select {
 		case <-f.gate:
 		case <-ctx.Done():
@@ -46,7 +50,7 @@ func (f *fakeMint) Mint(ctx context.Context, r passportroute.Request) (passportr
 	}
 	iat := f.now()
 	return passportroute.Passport{
-		Token: fmt.Sprintf("token-%d-%s-%s-%s", n, r.Run, r.Scope, r.Tool), ID: fmt.Sprintf("jti-%d", n),
+		Token: fmt.Sprintf("token-%d-key%d-%s-%s-%s", n, key, r.Run, r.Scope, r.Tool), ID: fmt.Sprintf("jti-%d", n),
 		IssuedAt: iat, Expiry: iat.Add(f.life),
 	}, nil
 }
@@ -193,8 +197,11 @@ var _ = Describe("the passport cache", func() {
 		Expect(mint.calls.Load()).To(BeEquivalentTo(3))
 	})
 
-	It("does not keep a passport whose Mint started before the signing key changed", func(ctx SpecContext) {
-		mint.gate = make(chan struct{})
+	// A passport is always signed with the current key: a caller after a key change gets a passport of a new Mint
+	// call, and the cache keeps that one (P1.9).
+	It("gives a caller after a key change a passport of the new key, and keeps that one", func(ctx SpecContext) {
+		mint.gate, mint.gateOnly = make(chan struct{}), 1
+		mint.key.Store(1)
 		done := make(chan passportroute.Passport, 1)
 		go func() {
 			defer GinkgoRecover()
@@ -203,18 +210,25 @@ var _ = Describe("the passport cache", func() {
 			done <- p
 		}()
 		Eventually(mint.calls.Load).WithTimeout(racescale.D(5 * time.Second)).Should(BeEquivalentTo(1))
+		mint.key.Store(2)
 		keys.change()
-		// Another caller sees the change while the Mint is in flight; it stops waiting at its deadline.
-		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
-		_, err := cache.Get(short, req)
-		stop()
-		Expect(err).To(MatchError(context.DeadlineExceeded))
+
+		bounded, stop := context.WithTimeout(ctx, racescale.D(5*time.Second))
+		defer stop()
+		second, err := cache.Get(bounded, req)
+		Expect(err).NotTo(HaveOccurred(), "the caller after the change does not wait for the Mint that started before it")
+		Expect(second.Token).To(ContainSubstring("-key2-"), "the caller after the change gets a passport of the new key")
+		again, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.Token).To(Equal(second.Token), "the cache holds the passport of the new key")
+
 		close(mint.gate)
 		var first passportroute.Passport
 		Eventually(done).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(&first))
-		p, err := cache.Get(ctx, req)
+		Expect(first.Token).To(ContainSubstring("-key1-"), "the caller before the change gets the passport of its own Mint")
+		again, err = cache.Get(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(p.Token).NotTo(Equal(first.Token))
+		Expect(again.Token).To(Equal(second.Token), "the Mint that started before the change does not replace it")
 		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
 	})
 
