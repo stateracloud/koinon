@@ -958,7 +958,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			org, otherAdmin.String())).To(Equal(1), "the sign-in is the other admin's, and audited as theirs")
 	})
 
-	// left adds n audit events that a store left 3 minutes ago in org o, by otherAdmin: their own start or callback
+	// leftIn adds n audit events that a store left 3 minutes ago in org o, by otherAdmin: their own start or callback
 	// did not write them (koinon-api stopped).
 	leftIn := func(ctx context.Context, o pgtype.UUID, n int, after string) {
 		GinkgoHelper()
@@ -1018,26 +1018,30 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 	})
 
 	It("goes on with the next org when the events of one org cannot be written", func(ctx SpecContext) {
-		next, _, _ := pgtest.NewOrg(ctx, owner)
-		Expect(bytes.Compare(org.Bytes[:], next.Bytes[:])).To(BeNumerically("<", 0), "the org that fails is swept first")
-		// The audit table refuses the events of the first org, as a failed write does.
-		fn := "koinon_test_refuse_" + strings.ReplaceAll(org.String(), "-", "")
+		other, _, _ := pgtest.NewOrg(ctx, owner)
+		// The sweep takes the orgs in the order of their IDs. The org that fails is the one that comes first.
+		bad, good := org, other
+		if bytes.Compare(other.Bytes[:], org.Bytes[:]) < 0 {
+			bad, good = other, org
+		}
+		// The audit table refuses the events of that org, as a failed write does.
+		fn := "koinon_test_refuse_" + strings.ReplaceAll(bad.String(), "-", "")
 		Expect(owner.Exec(ctx, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN RAISE EXCEPTION 'koinon_test: refused'; END $$`)).Error().NotTo(HaveOccurred())
 		Expect(owner.Exec(ctx, `CREATE TRIGGER `+fn+` BEFORE INSERT ON audit_events FOR EACH ROW
-			WHEN (NEW.org_id = '`+org.String()+`') EXECUTE FUNCTION `+fn+`()`)).Error().NotTo(HaveOccurred())
+			WHEN (NEW.org_id = '`+bad.String()+`') EXECUTE FUNCTION `+fn+`()`)).Error().NotTo(HaveOccurred())
 		DeferCleanup(func(ctx context.Context) {
 			_, err := owner.Exec(ctx, `DROP TRIGGER `+fn+` ON audit_events; DROP FUNCTION `+fn+`()`)
 			Expect(err).NotTo(HaveOccurred())
 		})
-		leftIn(ctx, org, 1, `{"issuer":"https://as.example.test"}`)
-		leftIn(ctx, next, 1, `{"issuer":"https://as.example.test"}`)
+		leftIn(ctx, bad, 1, `{"issuer":"https://as.example.test"}`)
+		leftIn(ctx, good, 1, `{"issuer":"https://as.example.test"}`)
 		_, err := flows.SweepLeftAudits(ctx)
 		Expect(err).To(HaveOccurred(), "the error of the first org is returned")
-		Expect(pendingIn(ctx, org)).To(Equal(1), "the event that cannot be written stays")
-		Expect(writtenIn(ctx, next)).To(Equal(1))
-		Expect(pendingIn(ctx, next)).To(BeZero())
-		Expect(apiLogs.String()).To(ContainSubstring(org.String()), "the error names the org")
+		Expect(pendingIn(ctx, bad)).To(Equal(1), "the event that cannot be written stays")
+		Expect(writtenIn(ctx, good)).To(Equal(1))
+		Expect(pendingIn(ctx, good)).To(BeZero())
+		Expect(strings.Count(apiLogs.String(), bad.String())).To(Equal(1), "the error names the org, once")
 	})
 
 	It("writes each left audit event once when two sweeps run at one time", func(ctx SpecContext) {

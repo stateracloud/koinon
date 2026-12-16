@@ -375,19 +375,31 @@ func (f *Flows) SweepLeftAudits(ctx context.Context) (int, error) {
 		firstErr error
 	)
 	for _, org := range orgs {
-		rows, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
-			return q.TakeStaleMCPSignInPendingAudits(ctx, org)
-		})
+		rows, err := f.sweepOrg(ctx, org)
 		if err != nil {
 			f.cfg.Log.ErrorContext(ctx, "mcp sign-in: write the audit events that were left", "org", org.String(), "err", err)
 			if firstErr == nil {
-				firstErr = fmt.Errorf("mcpsignin: sweep org %s: %w", org.String(), err)
+				firstErr = fmt.Errorf("%w: %w", errOrgSweep, err)
 			}
 			continue
 		}
-		n += len(rows)
+		n += rows
 	}
 	return n, firstErr
+}
+
+// errOrgSweep marks an error of the sweep of one org, which SweepLeftAudits logs with its org.
+var errOrgSweep = errors.New("mcpsignin: the sweep of an org failed")
+
+// sweepOrg writes the left audit events of one org, with detachedLimit as its time limit, so that one org cannot
+// hold the sweep.
+func (f *Flows) sweepOrg(ctx context.Context, org pgtype.UUID) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, detachedLimit)
+	defer cancel()
+	rows, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
+		return q.TakeStaleMCPSignInPendingAudits(ctx, org)
+	})
+	return len(rows), err
 }
 
 // LeftAuditSweeper runs SweepLeftAudits every interval until ctx ends.
@@ -395,9 +407,12 @@ func (f *Flows) LeftAuditSweeper(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
-		if n, err := f.SweepLeftAudits(ctx); err != nil && ctx.Err() == nil {
+		n, err := f.SweepLeftAudits(ctx)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, errOrgSweep) {
+			// The error of an org is logged with its org already.
 			f.cfg.Log.ErrorContext(ctx, "mcp sign-in: the sweep of left audit events failed", "err", err)
-		} else if n > 0 {
+		}
+		if n > 0 {
 			f.cfg.Log.InfoContext(ctx, "mcp sign-in: wrote left audit events", "events", n)
 		}
 		select {

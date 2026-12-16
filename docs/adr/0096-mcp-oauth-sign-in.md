@@ -1593,7 +1593,7 @@ refused when it is added, until slice 9.
    the server page. The person who created the task sees the task
    waiting, as for an approval.
 6. **Resume.** When koinon-api writes the audit event of a stored sign-in (also for an event that a lost answer left,
-   `auditStale`), it resolves the runs parked on its server in the same transaction, while the sign-in is `active`.
+   in the periodic sweep), it resolves the runs parked on its server in the same transaction, while the sign-in is `active`.
    The delete of the server resolves them too. The approvals sweep also resolves a run whose server has an `active`
    sign-in, or that an admin disabled, its Secret removed or a delete took: a resume is not lost when koinon-api
    stopped before the audit event. A run that parked before its first prompt gets the task as its
