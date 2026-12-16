@@ -4,11 +4,8 @@ package passportroute
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
-
-	"github.com/stateracloud/koinon/internal/passport"
 )
 
 // PassportMinter gets one signed passport. *Client is one.
@@ -20,9 +17,9 @@ type PassportMinter interface {
 // is the whole Request, so it holds every claim that can differ between two passports: the org and the subject (the
 // agent, or the prober's discovery subject) first, then the run, the audience, the scope, the tool and the approval. A
 // cached passport serves only a request that is equal in all of them. It asks again at 75 % of a passport's lifetime. A
-// refusal with a fixed reason (Reason) removes the entry at once. A change of the signing key removes every entry, and
+// final refusal (Transient) removes the entry at once. A change of the signing key removes every entry, and
 // a Mint call that started before it serves only the callers that already wait for it. When koinon-api does not answer,
-// it gives the cached passport until its exp, and no longer. Callers of one request share one Mint call. It is safe for
+// or the refusal is transient, it gives the cached passport until its exp, and no longer. Callers of one request share one Mint call. It is safe for
 // concurrent use.
 type Cache struct {
 	mint PassportMinter
@@ -114,12 +111,12 @@ func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry, gen uint64) 
 		// A passport of a Mint that started before a key change goes to its callers, but is not kept (P1.9).
 		e.p, e.held, e.retryAt = p, gen == c.gen, time.Time{}
 		e.res, e.err = p, nil
-	case Reason(err) != "" && !transient(err):
-		// A refusal with a fixed reason: the cached passport is not used again.
+	case final(err):
+		// A final refusal: the cached passport is not used again.
 		e.held = false
 		e.res, e.err = Passport{}, err
 	case e.held && now.Before(e.p.Expiry):
-		// koinon-api did not answer: the cached passport serves until its exp, and the cache waits before it asks again.
+		// koinon-api did not answer, or the refusal is transient: the cached passport serves until its exp, and the cache waits before it asks again.
 		e.retryAt = now.Add(retryWait)
 		e.res, e.err = e.p, nil
 	default:
@@ -170,6 +167,13 @@ func (c *Cache) sweep(now time.Time) {
 	}
 }
 
-// transient says whether err is an outage that a later try can pass, not a refusal: the verifier on the key table
-// could not read its keys.
-func transient(err error) bool { return errors.Is(err, passport.ErrUnavailable) }
+// final says whether err is a refusal that a later try cannot pass (Transient). An error with no fixed reason is an
+// outage, not a refusal.
+func final(err error) bool {
+	reason := Reason(err)
+	if reason == "" {
+		return false
+	}
+	transient, _ := Transient(reason)
+	return !transient
+}

@@ -275,6 +275,30 @@ var _ = Describe("the passport cache", func() {
 		Expect(p2.Token).To(Equal(p1.Token))
 	})
 
+	It("serves the held passport until its exp after each transient refusal, and drops it after each final one", func(ctx SpecContext) {
+		for _, reason := range passportroute.Reasons() {
+			mint.fail(nil)
+			r := req
+			r.Run = "run-" + reason
+			p1, err := cache.Get(ctx, r)
+			Expect(err).NotTo(HaveOccurred())
+			advance(250 * time.Second)
+			mint.fail(passportroute.RefusalForTest(reason))
+			p2, err := cache.Get(ctx, r)
+			transient, known := passportroute.Transient(reason)
+			Expect(known).To(BeTrue(), reason)
+			if !transient {
+				Expect(passportroute.Reason(err)).To(Equal(reason))
+				continue
+			}
+			Expect(err).NotTo(HaveOccurred(), reason)
+			Expect(p2.Token).To(Equal(p1.Token), reason)
+			advance(60 * time.Second)
+			_, err = cache.Get(ctx, r)
+			Expect(passportroute.Reason(err)).To(Equal(reason), "no passport is served after its exp")
+		}
+	})
+
 	It("drops every passport when the signing key changes", func(ctx SpecContext) {
 		p1, err := cache.Get(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
