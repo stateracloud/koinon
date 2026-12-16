@@ -91,7 +91,7 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 			Name: t.GetName(), URL: t.GetUrl(), SSE: t.GetSse(), Org: t.GetOrg(),
 			CredentialHeader: t.GetCredentialHeader(), CredentialPrefix: t.GetCredentialPrefix(), CredentialFile: t.GetCredentialFile(), CAFile: t.GetCaFile(), InsecureSkipVerify: t.GetInsecureSkipVerify(),
 			Builtin: t.GetBuiltin(), HandleKeyFile: t.GetHandleKeyFile(), RemoteAgents: remoteAgentsFromProto(t.GetRemoteAgents()), Ask: t.GetAsk(),
-			OrgID: t.GetOrgId(), ServerID: t.GetServerId(),
+			OrgID: t.GetOrgId(), ServerID: t.GetServerId(), Passport: t.GetPassport(),
 		})
 	}
 	for _, at := range u.GetMcp().GetTools() {
@@ -134,7 +134,7 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 	}
 	for _, a := range u.GetEgress().GetActors() {
 		s.EgressActors = append(s.EgressActors, gateway.EgressActor{
-			Atespace: a.GetAtespace(), Name: a.GetName(), UID: a.GetUid(), Org: a.GetOrg(), Agent: a.GetAgent(), Run: a.GetRun(),
+			Atespace: a.GetAtespace(), Name: a.GetName(), UID: a.GetUid(), Org: a.GetOrg(), OrgID: a.GetOrgId(), Agent: a.GetAgent(), Run: a.GetRun(),
 		})
 	}
 	return s, errors.Join(errs...)
@@ -175,7 +175,7 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 	slices.SortFunc(out.Credentials, func(a, b *gwv1.EgressCredential) int { return cmp.Compare(a.GetName(), b.GetName()) })
 	for _, a := range e.EgressActors {
 		out.Actors = append(out.Actors, &gwv1.EgressActor{
-			Atespace: a.Atespace, Name: a.Name, Uid: a.UID, Org: a.Org, Agent: a.Agent, Run: a.Run,
+			Atespace: a.Atespace, Name: a.Name, Uid: a.UID, Org: a.Org, OrgId: a.OrgID, Agent: a.Agent, Run: a.Run,
 		})
 	}
 	slices.SortFunc(out.Actors, func(a, b *gwv1.EgressActor) int {
@@ -255,14 +255,14 @@ func keysToProto(keys []gateway.Key) []*gwv1.Key {
 	out := make([]*gwv1.Key, 0, len(keys))
 	for _, k := range keys {
 		// Named fields only: the id, the owner, the hash and the run. Never a field added to Key later.
-		out = append(out, &gwv1.Key{Id: k.ID, Agent: agentToProto(k.Agent), Hash: k.Hash, Run: k.Run})
+		out = append(out, &gwv1.Key{Id: k.ID, Agent: agentToProto(k.Agent), Hash: k.Hash, Run: k.Run, OrgId: k.OrgID})
 	}
 	slices.SortFunc(out, func(a, b *gwv1.Key) int { return cmp.Compare(a.GetId(), b.GetId()) })
 	return out
 }
 
 func keyFromProto(k *gwv1.Key) gateway.Key {
-	return gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash(), Run: k.GetRun()}
+	return gateway.Key{ID: k.GetId(), Agent: agentFromProto(k.GetAgent()), Hash: k.GetHash(), Run: k.GetRun(), OrgID: k.GetOrgId()}
 }
 
 func modelToProto(m gateway.ModelState) *gwv1.ModelState {
@@ -366,7 +366,7 @@ func mcpToProto(m gateway.MCPState) *gwv1.MCPState {
 			// The built-in target: the paths of its key and credentials, and the pin of each card.
 			Builtin: t.Builtin, HandleKeyFile: t.HandleKeyFile, RemoteAgents: remoteAgentsToProto(t.RemoteAgents), Ask: t.Ask,
 			// The IDs of the org's server, which name its sign-in (ADR 0096 A1.5).
-			OrgId: t.OrgID, ServerId: t.ServerID,
+			OrgId: t.OrgID, ServerId: t.ServerID, Passport: t.Passport,
 		})
 	}
 	slices.SortFunc(out.Targets, func(a, b *gwv1.MCPTarget) int {

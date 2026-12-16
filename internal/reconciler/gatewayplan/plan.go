@@ -363,9 +363,11 @@ func (p *Planner) Begin(in Input) *Draft {
 	)
 	for _, a := range in.Agents {
 		if a.Key.ID != "" {
-			keys = append(keys, a.Key)
+			keys = append(keys, withOrg(a.Key, a.Org))
 			if a.Active {
-				runKeys = append(runKeys, a.RunKeys...)
+				for _, k := range a.RunKeys {
+					runKeys = append(runKeys, withOrg(k, a.Org))
+				}
 			}
 		}
 		if len(a.Tools) > 0 {
@@ -385,7 +387,7 @@ func (p *Planner) Begin(in Input) *Draft {
 			if a.Actor != nil {
 				actors = append(actors, gateway.EgressActor{
 					Atespace: a.Actor.Atespace, Name: a.Actor.Name, UID: a.Actor.UID, Org: a.Ref.Org, Agent: a.Ref.Name,
-					Run: a.Actor.runIn(a),
+					Run: a.Actor.runIn(a), OrgID: orgUUID(a.Org),
 				})
 			}
 		}
@@ -988,7 +990,7 @@ func (pl *Plan) applyMCP(ctx context.Context, lk Lookups) ([]Probe, error) {
 		if err != nil {
 			return nil, err
 		}
-		state.AddKey(key)
+		state.AddKey(withOrg(key, execOrg[slug]))
 		state.GrantTools(ref, execGrants[slug]...)
 	}
 	for _, s := range pl.servers {
@@ -1002,7 +1004,7 @@ func (pl *Plan) applyMCP(ctx context.Context, lk Lookups) ([]Probe, error) {
 		if err != nil {
 			return nil, err
 		}
-		state.AddKey(key)
+		state.AddKey(withOrg(key, s.Org))
 		state.GrantTools(ref, gateway.ToolGrant{Target: s.target(), All: true})
 		probes = append(probes, Probe{
 			Org: s.Org.ID, OrgSlug: s.Org.Slug, Server: s.ID, Name: s.Name, Target: s.target(),
@@ -1010,6 +1012,20 @@ func (pl *Plan) applyMCP(ctx context.Context, lk Lookups) ([]Probe, error) {
 		})
 	}
 	return probes, nil
+}
+
+// withOrg returns k with the UUID of org, the org of its agent.
+func withOrg(k gateway.Key, org Org) gateway.Key {
+	k.OrgID = orgUUID(org)
+	return k
+}
+
+// orgUUID returns the UUID of org in its text form, "" when it has none.
+func orgUUID(org Org) string {
+	if !org.ID.Valid {
+		return ""
+	}
+	return execution.UUIDString(org.ID.Bytes)
 }
 
 // probeKey returns the prober's key for ref, issuing it on first use. The material lives in this

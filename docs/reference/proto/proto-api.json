@@ -11607,6 +11607,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "org_id",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the UUID of the org that org names (see Key.org_id)."
             }
           ]
         },
@@ -12183,6 +12192,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of\nModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage\nrecord of each request the key makes."
+            },
+            {
+              "name": "org_id",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when\nit asks for an agent passport. Empty from a copy that does not set it."
             }
           ]
         },
@@ -12426,6 +12444,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "passport",
+              "number": 18,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2).\nKoinon's own tool servers get a passport without it."
             }
           ]
         },

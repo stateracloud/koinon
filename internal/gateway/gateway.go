@@ -260,6 +260,10 @@ type Key struct {
 	// ModelState.RunKeys has one; a key of State.Keys (the agent's own key, a system or internal key)
 	// has none. Budgets stay keyed by agent, so a run key does not start a fresh budget window.
 	Run string
+	// OrgID is the UUID of the org that Agent.Org names. The MCP path names the org by it when it asks for
+	// an agent passport (ADR 0073); the slug can name a later org after a delete, the UUID never does.
+	// Empty when the State does not give it.
+	OrgID string
 }
 
 // IssuedKey is a new key with its material. Material must only be written to
@@ -650,6 +654,8 @@ type EgressState struct {
 type EgressActor struct {
 	Atespace, Name, UID string
 	Org, Agent, Run     string
+	// OrgID is the UUID of the org that Org names, empty when the State does not give it.
+	OrgID string
 }
 
 // ActorLookup returns the actors of e by their Substrate identity, for the gateway's check of an actor
@@ -668,7 +674,7 @@ func (e EgressState) ActorLookup() (map[actortoken.SubstrateActor]actortoken.Act
 			errs = append(errs, fmt.Errorf("gateway: egress actor %q of workspace %q names no workspace, name or UID: skipped", a.Name, a.Atespace))
 			continue
 		}
-		actor := actortoken.Actor{Org: a.Org, Agent: a.Agent, Run: a.Run}
+		actor := actortoken.Actor{Org: a.Org, OrgID: a.OrgID, Agent: a.Agent, Run: a.Run}
 		if err := actor.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("gateway: egress actor %s/%s: %w: skipped", a.Atespace, a.Name, err))
 			// A second claim on a complete identity makes it ambiguous, also when this row is the bad one.

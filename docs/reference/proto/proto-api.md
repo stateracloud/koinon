@@ -2828,6 +2828,7 @@ token, only names.
 | org | 4 | `string` | singular |  | org is the org slug (actortoken.Actor.Org), agent the agent ID and run the run that holds the sandbox, empty when the State does not name one. |
 | agent | 5 | `string` | singular |  |  |
 | run | 6 | `string` | singular |  |  |
+| org_id | 7 | `string` | singular |  | org_id is the UUID of the org that org names (see Key.org_id). |
 
 ### Message EgressCABundle
 
@@ -2959,6 +2960,7 @@ Key is the gateway-side record of an API key: id, owner and hash. The key itself
 | agent | 2 | `koinon.gateway.v1alpha1.AgentRef` | singular |  |  |
 | hash | 3 | `string` | singular |  | hash is "sha256:&lt;hex&gt;" of the key material. |
 | run | 4 | `string` | singular |  | run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage record of each request the key makes. |
+| org_id | 5 | `string` | singular |  | org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when it asks for an agent passport. Empty from a copy that does not set it. |
 
 ### Message Limit
 
@@ -3004,6 +3006,7 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | credential_hash | 15 | `string` | singular |  |  |
 | org_id | 16 | `string` | singular |  | org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in target. |
 | server_id | 17 | `string` | singular |  |  |
+| passport | 18 | `bool` | singular |  | passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2). Koinon's own tool servers get a passport without it. |
 
 ### Message MintRequest
 
