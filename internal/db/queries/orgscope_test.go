@@ -83,6 +83,7 @@ var crossOrgQueries = map[string]string{
 	"questions.sql:ListOrgsWithQuestionsOfFinishedRuns":     "the question sweep: finds every org that has a question whose run ended",
 	"spend.sql:ListOrgsWithDueSettlements":                  "the spend settler: finds every org with a provisional entry due for an attempt",
 	"remote_agents.sql:ListOrgIDsWithCheckableRemoteAgents": "the remote-agent health check: finds the orgs that have a remote agent to check, returning org ids only; every read and write after it is scoped by @org_id",
+	"mcp_sign_in.sql:ListOrgIDsWithLeftSignInAudits":        "the sign-in audit sweep: finds the orgs with a left pending audit event, returning org ids only; the delete and the audit write after it are scoped by @org_id",
 	"mcp.sql:SumMCPCABundleBytes":                           "the MCP CA budget: sums the CA bundle bytes of every org's servers, a byte count only, to hold the installation-wide 256 KiB cap at save time under LockMCPCABudget",
 	"cost_reconciliation.sql:ListCostReportProviders":       "the daily cost reconciliation: finds every provider with a cost API key",
 	"audit.sql:ListAuditEventsAllOrgs":                      "platform admins: reads the audit log across every org",

@@ -1405,9 +1405,9 @@ func (q *Queries) TakeMCPSignInPendingAuditsOfFlow(ctx context.Context, arg Take
 
 const takeStaleMCPSignInPendingAudits = `-- name: TakeStaleMCPSignInPendingAudits :many
 DELETE FROM mcp_sign_in_pending_audits AS d
-WHERE d.org_id = $1::uuid AND d.id IN (
+WHERE d.org_id = $1 AND d.id IN (
     SELECT p.id FROM mcp_sign_in_pending_audits p
-    WHERE p.org_id = $1::uuid AND p.created_at <= now() - interval '2 minutes'
+    WHERE p.org_id = $1 AND p.created_at <= now() - interval '2 minutes'
     ORDER BY p.created_at, p.id
     LIMIT 100)
 RETURNING d.org_id, d.id, d.flow_id, d.target_kind, d.target_id, d.action, d.actor_id, d.before, d.after, d.created_at

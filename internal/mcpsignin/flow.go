@@ -402,7 +402,9 @@ func (f *Flows) sweepOrg(ctx context.Context, org pgtype.UUID) (int, error) {
 	return len(rows), err
 }
 
-// LeftAuditSweeper runs SweepLeftAudits every interval until ctx ends.
+// LeftAuditSweeper runs SweepLeftAudits every interval until ctx ends. It also runs while MCP sign-in is off
+// (FlowConfig.Enabled): the events of the time when it was on must still reach the audit log. With no left event, a
+// pass is one query.
 func (f *Flows) LeftAuditSweeper(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()

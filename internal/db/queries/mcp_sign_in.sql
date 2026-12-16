@@ -109,9 +109,9 @@ ORDER BY org_id;
 -- minutes, by the clock of the database, at most 100 at a time. Of two sweeps that pick one row, the DELETE of one
 -- waits for the other and then finds no row, so each event is written once.
 DELETE FROM mcp_sign_in_pending_audits AS d
-WHERE d.org_id = sqlc.arg(org_id)::uuid AND d.id IN (
+WHERE d.org_id = @org_id AND d.id IN (
     SELECT p.id FROM mcp_sign_in_pending_audits p
-    WHERE p.org_id = sqlc.arg(org_id)::uuid AND p.created_at <= now() - interval '2 minutes'
+    WHERE p.org_id = @org_id AND p.created_at <= now() - interval '2 minutes'
     ORDER BY p.created_at, p.id
     LIMIT 100)
 RETURNING d.org_id, d.id, d.flow_id, d.target_kind, d.target_id, d.action, d.actor_id, d.before, d.after, d.created_at;
