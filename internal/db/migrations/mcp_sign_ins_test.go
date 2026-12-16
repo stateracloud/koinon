@@ -19,6 +19,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 var signInRoleSeq atomic.Int64
@@ -115,14 +116,14 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 		return ""
 	}
 	denied := MatchError(ContainSubstring("permission denied"))
-	// newFlow adds a pending flow for srv as the owner (koinon-api writes it in production).
+	// newFlow adds a pending flow for srv as the owner (koinon-api writes it in production), claimed by its callback.
 	newFlow := func(ctx context.Context, srv pgtype.UUID, resource string) flowRef {
 		GinkgoHelper()
 		f := flowRef{org: org, server: srv, issuer: "https://as.example.com", resource: resource}
 		Expect(pool.QueryRow(ctx, `INSERT INTO mcp_sign_in_flows (org_id, state, started_by, owner_kind, owner_id,
-			mcp_server_id, issuer, resource, redirect_uri, scopes, code_verifier)
+			mcp_server_id, issuer, resource, redirect_uri, scopes, code_verifier, claimed_at)
 			VALUES ($1, md5(random()::text), $2, 'org', $1, $3, $4, $5,
-				'https://koinon.example.com/oauth/callback', '{read}', $6::jsonb) RETURNING id`,
+				'https://koinon.example.com/oauth/callback', '{read}', $6::jsonb, now()) RETURNING id`,
 			org, signerID, srv, f.issuer, resource, v1).Scan(&f.id)).To(Succeed())
 		return f
 	}
@@ -389,6 +390,52 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			Expect(code(err)).To(Equal("P0002"))
 		})
 
+		It("stores a sign-in only from a flow that a callback claimed, and keeps an unclaimed flow", func(ctx SpecContext) {
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			Expect(owner(ctx, `UPDATE mcp_sign_in_flows SET claimed_at = NULL WHERE id = $1`, flow.id)).To(Succeed())
+			_, err := store(ctx, gateway, flow, v2(liveKey, "a"), "")
+			Expect(err).To(MatchError(ContainSubstring("not claimed")))
+			Expect(code(err)).To(Equal("P0002"))
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE id = $1`, flow.id).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(1))
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_ins`).Scan(&n)).To(Succeed())
+			Expect(n).To(BeZero())
+		})
+
+		It("orders a DCR store and a delete of its flow: a delete waits for the store, and a store after a delete finds no flow", func(ctx SpecContext) {
+			const dcrSQL = `SELECT mcp_oauth_client_store_dcr($1, $2, uuidv7(), $3, 'dcr-client', 'client_secret_basic', $4::jsonb, NULL,
+				$5::jsonb, 'https://as.example.com/register/dcr-client')`
+			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
+			c, err := pool.Acquire(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer c.Release()
+			_, err = c.Exec(ctx, `SET ROLE `+gateway)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _, _ = c.Exec(context.Background(), `RESET ROLE`) }()
+			tx, err := c.Begin(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+			_, err = tx.Exec(ctx, dcrSQL, flow.id, org, flow.issuer, v2(liveKey, "cs"), v2(liveKey, "rat"))
+			Expect(err).NotTo(HaveOccurred())
+			deleted := make(chan error, 1)
+			go func() {
+				defer GinkgoRecover()
+				deleted <- execAs(context.WithoutCancel(ctx), api, `DELETE FROM mcp_sign_in_flows WHERE org_id = $1 AND id = $2`, org, flow.id)
+			}()
+			Consistently(deleted, 300*time.Millisecond).ShouldNot(Receive(), "the delete waits for the store")
+			Expect(tx.Commit(ctx)).To(Succeed())
+			Eventually(deleted).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM mcp_sign_in_pending_audits WHERE flow_id = $1`, flow.id).Scan(&n)).To(Succeed())
+			Expect(n).To(Equal(1), "the event of the store is there once the delete returns")
+
+			late := newFlow(ctx, otherServer, "https://mcp.example.com/mcp")
+			Expect(execAs(ctx, api, `DELETE FROM mcp_sign_in_flows WHERE org_id = $1 AND id = $2`, org, late.id)).To(Succeed())
+			err = execAs(ctx, gateway, dcrSQL, late.id, org, "https://as.example.com", v2(liveKey, "cs"), v2(liveKey, "rat"))
+			Expect(code(err)).To(Equal("P0002"), "a store after the delete finds no flow")
+		})
+
 		// A1.5 relies on this: the stored resource is the one that the gateway sent to the AS.
 		It("refuses a flow whose org, server, issuer or resource is not what the gateway used, and keeps the flow", func(ctx SpecContext) {
 			flow := newFlow(ctx, server, "https://mcp.example.com/mcp")
@@ -443,6 +490,17 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 			}
 			Expect(execAs(ctx, gateway, `UPDATE mcp_sign_in_flows SET expires_at = now()`)).To(denied)
 			Expect(execAs(ctx, gateway, `DELETE FROM mcp_sign_in_flows`)).To(denied)
+		})
+
+		It("takes back an INSERT on mcp_oauth_clients that an earlier version granted", func(ctx SpecContext) {
+			Expect(owner(ctx, `GRANT INSERT ON mcp_oauth_clients TO `+migrations.GatewayRole)).To(Succeed())
+			db := stdlib.OpenDBFromPool(pool)
+			DeferCleanup(db.Close)
+			ok, err := migrations.GrantGateway(ctx, db)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeTrue())
+			Expect(execAs(ctx, gateway, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+				VALUES ($1, 'https://as.example.com', 'dcr', 'dcr-client', 'none')`, org)).To(denied)
 		})
 
 		It("lets it add its DCR registrations through the store function only, and update them", func(ctx SpecContext) {
