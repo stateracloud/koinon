@@ -7,6 +7,7 @@ import { ConfirmAction } from '@/components/confirm-action'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { InlineError, QueryError } from '@/components/ui/inline-error'
+import { SignInStart } from '@/components/sign-in-start'
 import { McpServerService, type Server, type SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { signInStatusText, signInText } from '@/lib/mcp-sign-in'
 import { toast } from '@/lib/toast'
@@ -38,18 +39,25 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
       )}
       {list.error ? (
         <QueryError error={list.error} />
+      ) : signIn ? (
+        <SignInSection
+          orgId={orgId}
+          server={server}
+          signIn={signIn}
+          onRevoke={async () => {
+            const res = await revoke.mutateAsync({ orgId, signInId: signIn.id })
+            setWarning(res.revocationWarning?.text)
+            if (!res.revocationWarning) toast(`Revoked the sign-in of ${server.name}.`)
+          }}
+        />
       ) : (
-        signIn && (
-          <SignInSection
-            orgId={orgId}
-            server={server}
-            signIn={signIn}
-            onRevoke={async () => {
-              const res = await revoke.mutateAsync({ orgId, signInId: signIn.id })
-              setWarning(res.revocationWarning?.text)
-              if (!res.revocationWarning) toast(`Revoked the sign-in of ${server.name}.`)
-            }}
-          />
+        list.data &&
+        server.signInRequired && (
+          <section aria-label="Sign-in" className="bg-card grid gap-2 rounded-md border p-4">
+            <h2 className="text-base font-semibold">Sign-in</h2>
+            <p className="text-sm">{server.name} asks each user to sign in. Nobody has signed in for the org yet: agents cannot use it.</p>
+            <SignInStart orgId={orgId} server={server} again={false} />
+          </section>
         )
       )}
     </>
@@ -57,7 +65,7 @@ export function ServerSignIn({ orgId, server }: { orgId: string; server: Server 
 }
 
 /** SignInSection is the sign-in of one server with its Revoke button. */
-function SignInSection({ server, signIn, onRevoke }: { orgId: string; server: Server; signIn: SignIn; onRevoke: () => Promise<void> }) {
+function SignInSection({ orgId, server, signIn, onRevoke }: { orgId: string; server: Server; signIn: SignIn; onRevoke: () => Promise<void> }) {
   const [error, setError] = useState<string>()
   const t = signInText(signIn, server.name)
   return (
@@ -76,6 +84,7 @@ function SignInSection({ server, signIn, onRevoke }: { orgId: string; server: Se
         </Alert>
       )}
       {t.park && <p className="text-muted-foreground text-sm">{t.park}</p>}
+      {signIn.status !== 'active' && <SignInStart orgId={orgId} server={server} again />}
       <div>
         <ConfirmAction
           label="Revoke"

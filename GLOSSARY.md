@@ -361,7 +361,7 @@ A remote tool server an org connects. Agents reach its tools only through the ga
 _Avoid_: Tool server, plugin, server (unqualified)
 
 **MCP sign-in**:
-Koinon's stored OAuth authorization to one MCP server, owned by an org or a user and made once in the browser; the gateway adds its token to each call.
+Koinon's stored OAuth authorization to one MCP server, owned by an org or a user and made once in the browser; the gateway adds its token to each call. It is off unless the install turns it on. A server that asks each user to sign in "needs sign-in" until the org has an active one: agents cannot use it, and their runs wait.
 _Avoid_: OAuth grant, grant, token, OAuth connection
 
 **Koinon tools**:

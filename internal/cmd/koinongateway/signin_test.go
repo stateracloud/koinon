@@ -62,6 +62,20 @@ var _ = Describe("koinon-gateway's sign-in listener (issue #1798)", func() {
 		})).To(Succeed())
 	})
 
+	It("takes a CA bundle for the calls to authorization servers, and refuses a file without a certificate (issue #1805)", func() {
+		args := func(extra ...string) []string {
+			return append([]string{
+				"--state-url", stateURL, "--state-token-file", tokenFile, "--pod-uid", fakePodUID,
+				"--actor-jwt-issuer", actorIssuer, "--actor-jwt-ca-file", caFile,
+			}, extra...)
+		}
+		Expect(cli.Check(NewRootCommand(), args("--signin-ca-file", caFile), nil)).To(Succeed())
+		notPEM := filepath.Join(GinkgoT().TempDir(), "not.pem")
+		Expect(os.WriteFile(notPEM, []byte("koinon_test_not-a-certificate"), 0o600)).To(Succeed())
+		Expect(cli.Check(NewRootCommand(), args("--signin-ca-file", notPEM), nil)).
+			To(MatchError(ContainSubstring("--signin-ca-file")))
+	})
+
 	It("refuses to start with a file that does not hold the hash of the key", func(ctx SpecContext) {
 		bad := filepath.Join(GinkgoT().TempDir(), "token.sha256")
 		Expect(os.WriteFile(bad, []byte(signInKey), 0o600)).To(Succeed())

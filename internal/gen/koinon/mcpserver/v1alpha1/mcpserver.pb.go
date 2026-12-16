@@ -192,8 +192,12 @@ type Server struct {
 	// show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
 	// text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
 	ShowUnreviewedTools bool `protobuf:"varint,28,opt,name=show_unreviewed_tools,json=showUnreviewedTools,proto3" json:"show_unreviewed_tools,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time
+	// check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it
+	// (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox.
+	SignInRequired bool `protobuf:"varint,29,opt,name=sign_in_required,json=signInRequired,proto3" json:"sign_in_required,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Server) Reset() {
@@ -418,6 +422,13 @@ func (x *Server) GetUnreviewedToolsCappedAt() *timestamppb.Timestamp {
 func (x *Server) GetShowUnreviewedTools() bool {
 	if x != nil {
 		return x.ShowUnreviewedTools
+	}
+	return false
+}
+
+func (x *Server) GetSignInRequired() bool {
+	if x != nil {
+		return x.SignInRequired
 	}
 	return false
 }
@@ -3914,7 +3925,7 @@ var File_koinon_mcpserver_v1alpha1_mcpserver_proto protoreflect.FileDescriptor
 
 const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\n" +
-	")koinon/mcpserver/v1alpha1/mcpserver.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a%koinon/outward/v1alpha1/outward.proto\"\x8b\n" +
+	")koinon/mcpserver/v1alpha1/mcpserver.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a%koinon/outward/v1alpha1/outward.proto\"\xb5\n" +
 	"\n" +
 	"\x06Server\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -3948,7 +3959,8 @@ const file_koinon_mcpserver_v1alpha1_mcpserver_proto_rawDesc = "" +
 	"\tca_bundle\x18\x19 \x01(\tR\bcaBundle\x120\n" +
 	"\x14insecure_skip_verify\x18\x1a \x01(\bR\x12insecureSkipVerify\x12W\n" +
 	"\x1aunreviewed_tools_capped_at\x18\x1b \x01(\v2\x1a.google.protobuf.TimestampR\x17unreviewedToolsCappedAt\x122\n" +
-	"\x15show_unreviewed_tools\x18\x1c \x01(\bR\x13showUnreviewedTools\"w\n" +
+	"\x15show_unreviewed_tools\x18\x1c \x01(\bR\x13showUnreviewedTools\x12(\n" +
+	"\x10sign_in_required\x18\x1d \x01(\bR\x0esignInRequired\"w\n" +
 	"\vServerClass\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1d\n" +
 	"\n" +

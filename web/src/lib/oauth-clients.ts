@@ -10,7 +10,7 @@ import { AssertionAudience, ClientAuthMethod, type OAuthClient } from '@/gen/koi
  * matches the whole text. A spec in internal/mcpservers/diagnose_test.go keeps the two the same.
  */
 export const oauthRefusalMessage =
-  'this server asks each user to sign in with OAuth, which Koinon does not support yet (planned for v0.2); use a server that accepts a static token or API key'
+  'this server asks each user to sign in with OAuth, and MCP sign-in is off on this install; ask the operator to turn it on (api.mcpSignIn.enabled), or use a server that accepts a static token or API key'
 
 /** clientAuthMethods are the client authentication methods that Koinon uses, in the order of the form. */
 export const clientAuthMethods = [

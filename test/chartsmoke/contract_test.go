@@ -213,7 +213,11 @@ type podContainer struct {
 // fileMounts maps a container path (a ConfigMap volume's mount point) to where the test wrote it.
 type fileMounts map[string]string
 
+// rewrite maps a path under a mount, alone or as the value of a --flag=<path> argument.
 func (m fileMounts) rewrite(v string) string {
+	if flag, path, ok := strings.Cut(v, "="); ok && strings.HasPrefix(flag, "-") {
+		return flag + "=" + m.rewrite(path)
+	}
 	for from, to := range m {
 		if v == from || strings.HasPrefix(v, from+"/") {
 			return to + strings.TrimPrefix(v, from)

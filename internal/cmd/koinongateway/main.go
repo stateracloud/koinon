@@ -133,6 +133,9 @@ type config struct {
 	// for MCP sign-in. signInKeyHashFile holds the hash of the sign-in key ("sha256:<hex>"). Both or neither.
 	signInAddr        string
 	signInKeyHashFile string
+	// signInCAFile adds a PEM bundle to the system roots of the calls to authorization servers: the code exchange,
+	// the registration, the revocation and the refresh of a sign-in (issue #1805).
+	signInCAFile string
 
 	// restoreHold holds the gateway (ADR 0107, issue #1358): it is ready without a first State revision
 	// (a held reconciler publishes none) and refuses every call on the MCP and model paths and every egress request.
@@ -229,6 +232,8 @@ func (c *config) flags(fs *pflag.FlagSet) {
 		"address of the sign-in listener, where koinon-api sends its MCP sign-in calls (code exchange, registration, revocation); needs --signin-key-hash-file. Empty disables it")
 	fs.StringVar(&c.signInKeyHashFile, "signin-key-hash-file", "",
 		"file with the hash (sha256:<hex>) of the sign-in key that koinon-api sends to the sign-in listener; the gateway never holds the key itself. Read at start and on each call")
+	fs.StringVar(&c.signInCAFile, "signin-ca-file", "",
+		"PEM bundle of extra CA roots, added to the system roots, for the calls to authorization servers of an MCP sign-in (code exchange, registration, revocation, refresh). Empty: the system roots only")
 	fs.DurationVar(&c.shutdownDelay, "shutdown-delay", 5*time.Second,
 		"on SIGTERM /readyz turns 503 at once and the gateway keeps serving for this long, so the Service and clients stop sending requests to it; then it drains")
 	fs.IntVar(&c.maxCallsPerOrg, "max-calls-per-org", mcpgateway.DefaultMaxCallsPerOrg,
@@ -341,6 +346,9 @@ func (c *config) validate() error {
 // validateSignIn checks the flags of the sign-in listener (issue #1798): it is never served without the hash of
 // its key, and it has a port of its own.
 func (c *config) validateSignIn() error {
+	if _, err := mcpsignin.TLSConfig(c.signInCAFile); err != nil {
+		return fmt.Errorf("--signin-ca-file: %w", err)
+	}
 	switch {
 	case c.signInAddr == "" && c.signInKeyHashFile == "":
 		return nil
@@ -1002,12 +1010,17 @@ func serveSignIn(ctx context.Context, cfg config, backend signinroute.Backend, l
 func signInGateway(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, active *gatewaykeys.PublicKeys, assertion mcpsignin.AssertionKeys,
 	log *slog.Logger,
 ) (*mcpsignin.Gateway, error) {
+	tlsCfg, err := mcpsignin.TLSConfig(cfg.signInCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("--signin-ca-file: %w", err)
+	}
 	return mcpsignin.NewGateway(mcpsignin.GatewayConfig{
 		DB:            pool,
 		Keys:          keys.Keyring,
 		Recipient:     active,
 		AssertionKeys: assertion,
 		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		TLS:           tlsCfg,
 		Log:           log,
 	})
 }
@@ -1052,12 +1065,17 @@ func signInDelivery(cfg config, pool *pgxpool.Pool, keys *gatewaykeys.Loader, ac
 	if reg != nil {
 		reg.MustRegister(refreshes)
 	}
+	tlsCfg, err := mcpsignin.TLSConfig(cfg.signInCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("--signin-ca-file: %w", err)
+	}
 	return mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
 		DB:            pool,
 		Keys:          keys.Keyring,
 		AssertionKeys: assertion,
 		Recipient:     active,
 		Policy:        catalog.URLPolicy{Namespace: cfg.namespace, AllowedHosts: cfg.egressAllowedHosts},
+		TLS:           tlsCfg,
 		Holder:        holder,
 		OnRefresh:     func(outcome string) { refreshes.WithLabelValues(outcome).Inc() },
 		Log:           log,

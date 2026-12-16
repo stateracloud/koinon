@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/sinkcatalog"
 	"github.com/stateracloud/koinon/internal/sinkclass"
 )
@@ -54,6 +56,10 @@ func toMcpServer(m mcpservers.Server) McpServer {
 	if m.ShowUnreviewedTools {
 		t := true
 		out.ShowUnreviewedTools = &t
+	}
+	if m.SignInRequired {
+		t := true
+		out.SignInRequired = &t
 	}
 	out.DisabledReason, out.ManagedBySecret, out.HealthReason = str(m.DisabledReason), str(m.ManagedBySecret), str(m.HealthReason)
 	if m.Removed {
@@ -208,9 +214,24 @@ func (s *Server) DeleteMcpServer(ctx context.Context, req DeleteMcpServerRequest
 		return DeleteMcpServerdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
 	p, actor := s.actor(ctx)
-	if err := s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId)); err != nil {
+	// The shared delete revokes the sign-in of the server first (ADR 0096 A4.1). A warning of a revocation that
+	// the provider did not confirm is kept, ListSignIns gives it, and the answer of the delete carries it too.
+	var warning *mcpsignin.RevocationWarning
+	var err error
+	if s.deleter != nil {
+		warning, err = s.deleter.DeleteMCPServer(ctx, p.Org, actor, uid(req.ServerId))
+	} else {
+		err = s.mcp.Delete(ctx, p.Org, actor, uid(req.ServerId))
+	}
+	if err != nil {
 		st, e := s.problem(err)
 		return DeleteMcpServerdefaultJSONResponse{Body: e, StatusCode: st}, nil
+	}
+	if warning != nil {
+		return DeleteMcpServer200JSONResponse{RevocationWarning: RevocationWarning{
+			ServerName: warning.ServerName, Issuer: warning.Issuer, IssuerHost: warning.IssuerHost,
+			Reason: RevocationWarningReason(warning.Reason), Text: warning.Text,
+		}}, nil
 	}
 	return DeleteMcpServer204Response{}, nil
 }
@@ -449,4 +470,16 @@ func (s *Server) SetMcpServerDataClass(ctx context.Context, req SetMcpServerData
 		return SetMcpServerDataClassdefaultJSONResponse{Body: e, StatusCode: st}, nil
 	}
 	return SetMcpServerDataClass200JSONResponse(toMcpServer(got)), nil
+}
+
+// ServerDeleter deletes an org's MCP server, and revokes its sign-in at the provider first (ADR 0096 A4.1):
+// services.Server.DeleteMCPServer, the same step as the delete of McpServerService.
+type ServerDeleter interface {
+	DeleteMCPServer(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) (*mcpsignin.RevocationWarning, error)
+}
+
+// WithServerDeleter sets d. Without it, a delete does not revoke the sign-in of the server.
+func (s *Server) WithServerDeleter(d ServerDeleter) *Server {
+	s.deleter = d
+	return s
 }

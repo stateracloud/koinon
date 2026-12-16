@@ -961,6 +961,6 @@ func serverOf(r store.GetServedMCPServerForGuardRow) store.McpServer {
 		AdminDisabledAt: r.AdminDisabledAt, AdminDisabledBy: r.AdminDisabledBy, AdminDisabledNote: r.AdminDisabledNote,
 		AdminDisabledUnderBy: r.AdminDisabledUnderBy, AdminDisabledUnderNote: r.AdminDisabledUnderNote,
 		CaBundle: r.CaBundle, InsecureSkipVerify: r.InsecureSkipVerify, ShowUnreviewedTools: r.ShowUnreviewedTools,
-		UnreviewedToolsCappedAt: r.UnreviewedToolsCappedAt,
+		UnreviewedToolsCappedAt: r.UnreviewedToolsCappedAt, SignInRequired: r.SignInRequired,
 	}
 }

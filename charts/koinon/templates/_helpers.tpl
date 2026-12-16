@@ -597,6 +597,15 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 - name: KOINON_PUBLIC_URL
   value: {{ . | quote }}
 {{- end }}
+{{- if .Values.api.mcpSignIn.enabled }}
+# MCP sign-in (ADR 0096, issue #1805): off unless api.mcpSignIn.enabled.
+- name: KOINON_MCP_SIGNIN
+  value: "true"
+{{- if .Values.api.mcpSignIn.caBundle }}
+- name: KOINON_MCP_SIGNIN_CA_FILE
+  value: /etc/koinon/mcp-signin-ca/ca.crt
+{{- end }}
+{{- end }}
 {{- if .Values.bootstrapAdmin.enabled }}
 - name: KOINON_BOOTSTRAP_ADMIN_USERNAME
   value: {{ .Values.bootstrapAdmin.username | quote }}
@@ -643,6 +652,11 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 
 {{- define "koinon.apiSecretVolumeMounts" -}}
 {{ include "koinon.otlpTracesTokenVolumeMount" . }}
+{{- if include "koinon.mcpSignInCA" . }}
+- name: mcp-signin-ca
+  mountPath: /etc/koinon/mcp-signin-ca
+  readOnly: true
+{{- end }}
 - name: signin-key
   mountPath: {{ include "koinon.signInKeyDir" . }}
   readOnly: true
@@ -665,6 +679,11 @@ Secrets are mounted as files (koinon.apiSecretVolumes), never put in the environ
 
 {{- define "koinon.apiSecretVolumes" -}}
 {{ include "koinon.otlpTracesTokenVolume" . }}
+{{- if include "koinon.mcpSignInCA" . }}
+- name: mcp-signin-ca
+  configMap:
+    name: {{ include "koinon.fullname" . }}-mcp-signin-ca
+{{- end }}
 # The sign-in key only, never its hash file (issue #1798).
 - name: signin-key
   secret:
@@ -2234,6 +2253,14 @@ spec:
     {{- end }}
     {{- include "koinon.dbVolume" $ | nindent 4 }}
     {{- include "koinon.kmsVolume" $ | nindent 4 }}
+{{- end }}
+
+{{/*
+koinon.mcpSignInCA is "true" when MCP sign-in is on and has a CA bundle for the calls to authorization servers
+(api.mcpSignIn, issue #1805): koinon-api and koinon-gateway mount <fullname>-mcp-signin-ca.
+*/}}
+{{- define "koinon.mcpSignInCA" -}}
+{{- if and .Values.api.mcpSignIn.enabled .Values.api.mcpSignIn.caBundle }}true{{ end }}
 {{- end }}
 
 {{/*

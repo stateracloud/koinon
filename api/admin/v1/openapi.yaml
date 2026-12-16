@@ -199,8 +199,9 @@ paths:
       tags: [mcp]
       operationId: createMcpServer
       summary: |
-        Add a remote MCP server. A server that asks each user to sign in with OAuth is refused (planned
-        for v0.2).
+        Add a remote MCP server. A server that asks each user to sign in with OAuth is refused while MCP
+        sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is added and waits for a
+        sign-in.
       requestBody:
         required: true
         content:
@@ -254,10 +255,20 @@ paths:
     delete:
       tags: [mcp]
       operationId: deleteMcpServer
-      summary: Delete a server, its tools and the agents' allowances of it. Declared servers answer 409.
+      summary: |
+        Delete a server, its tools and the agents' allowances of it. Declared servers answer 409. The delete revokes
+        the org's sign-in to the server first (ADR 0096 A4.1).
       responses:
+        "200":
+          description: |
+            Deleted. The provider did not confirm the revocation of the sign-in: Koinon deleted its copy, and the
+            warning names the provider where the operator revokes Koinon's access by hand.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/McpServerDeleted"
         "204":
-          description: Deleted.
+          description: Deleted, with no sign-in or with a revocation that the provider confirmed.
         default:
           $ref: "#/components/responses/Error"
   /mcp-servers/{serverId}/data-class:
@@ -1678,6 +1689,25 @@ components:
         costScope:
           type: string
           description: Replaces the cost scope. A cost API key needs one.
+    McpServerDeleted:
+      type: object
+      required: [revocationWarning]
+      properties:
+        revocationWarning: {$ref: "#/components/schemas/RevocationWarning"}
+    RevocationWarning:
+      type: object
+      description: A revocation of a sign-in that the provider did not confirm (ADR 0096 A4.3).
+      required: [serverName, issuer, issuerHost, reason, text]
+      properties:
+        serverName: {type: string}
+        issuer: {type: string}
+        issuerHost: {type: string}
+        reason:
+          type: string
+          enum: [no_endpoint, unreachable, error_response, gateway_unavailable]
+        text:
+          type: string
+          description: The warning for the operator. Koinon deleted its copy; the operator revokes Koinon's access at the provider by hand.
     McpServer:
       type: object
       required: [id, name, url, transport, hasCredential, source, health, kind, dataClass, createdAt, updatedAt]
@@ -1708,6 +1738,9 @@ components:
         showUnreviewedTools:
           type: boolean
           description: Present and true when agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. Absent while new tools are hidden until an admin reviews them.
+        signInRequired:
+          type: boolean
+          description: Present and true when the server asks each user to sign in with OAuth (ADR 0096). Agents use it only while the org has an active sign-in to it.
         source: {$ref: "#/components/schemas/Source"}
         managedBySecret: {type: string}
         disabledReason: {type: string}

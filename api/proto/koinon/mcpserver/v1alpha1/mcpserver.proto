@@ -21,7 +21,8 @@ service McpServerService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   // CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with
-  // INVALID_ARGUMENT (planned for v0.2).
+  // INVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is
+  // added with sign_in_required set (ADR 0096; issue #1805).
   rpc CreateServer(CreateServerRequest) returns (CreateServerResponse);
   rpc UpdateServer(UpdateServerRequest) returns (UpdateServerResponse);
   // SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it
@@ -97,8 +98,8 @@ service McpServerService {
   // /oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:
   // koinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be
   // signed in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active
-  // gateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server
-  // is refused when it is added.
+  // gateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with
+  // INVALID_ARGUMENT, as an OAuth server is refused when it is added.
   rpc StartSignIn(StartSignInRequest) returns (StartSignInResponse);
   // ListSignIns returns the org's sign-ins to its servers: who signed in, where and when. It never returns a
   // token.
@@ -193,6 +194,10 @@ message Server {
   // show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised
   // text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default.
   bool show_unreviewed_tools = 28;
+  // sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time
+  // check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it
+  // (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox.
+  bool sign_in_required = 29;
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).

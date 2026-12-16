@@ -13993,7 +13993,7 @@
             },
             {
               "name": "CreateServer",
-              "description": "CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with\nINVALID_ARGUMENT (planned for v0.2).",
+              "description": "CreateServer adds a server. A server that asks each user to sign in with OAuth is refused with\nINVALID_ARGUMENT while MCP sign-in is off on the install (api.mcpSignIn.enabled); with it on, the server is\nadded with sign_in_required set (ADR 0096; issue #1805).",
               "requestType": "koinon.mcpserver.v1alpha1.CreateServerRequest",
               "responseType": "koinon.mcpserver.v1alpha1.CreateServerResponse",
               "clientStreaming": false,
@@ -14146,7 +14146,7 @@
             },
             {
               "name": "StartSignIn",
-              "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. Until slice 9 of #237 turns MCP sign-in on, it is refused with INVALID_ARGUMENT, as an OAuth server\nis refused when it is added.",
+              "description": "StartSignIn starts an org sign-in to a server with OAuth (ADR 0096 A2.1, issue #1799). It returns the URL of\nthe authorization server to send the browser to, after the checks of A7. The browser comes back to\n/oauth/callback, which sends it on to /mcp-servers?mcp_sign_in=<result>. koinon-gateway redeems the code:\nkoinon-api never holds a token. FAILED_PRECONDITION when the server or its authorization server cannot be\nsigned in to, UNAVAILABLE when the install has no sign-in listener of koinon-gateway, no KEK or no active\ngateway key. While MCP sign-in is off on the install (api.mcpSignIn.enabled), it is refused with\nINVALID_ARGUMENT, as an OAuth server is refused when it is added.",
               "requestType": "koinon.mcpserver.v1alpha1.StartSignInRequest",
               "responseType": "koinon.mcpserver.v1alpha1.StartSignInResponse",
               "clientStreaming": false,
@@ -15682,6 +15682,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised\ntext, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default."
+            },
+            {
+              "name": "sign_in_required",
+              "number": 29,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time\ncheck found a 401 that names the protected resource metadata. Until the org has an active sign-in to it\n(ListSignIns), the UI shows \"needs sign-in\" and a run of an agent that may use it waits before its sandbox."
             }
           ]
         },

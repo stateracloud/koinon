@@ -77,7 +77,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	// keyring it refuses to start one (mcpsignin.ErrNoKEK); the callback is mounted in any case.
 	signInCfg := mcpsignin.FlowConfig{
 		DB: out.Pool, Policy: d.urlPolicy, PublicURL: set.PublicURL, Log: out.Logger, Gateway: set.GatewaySignIn,
-		Enabled: set.MCPSignIn,
+		Enabled: set.MCPSignIn, TLS: set.MCPSignInTLS,
 	}
 	if pre.Auth != nil {
 		signInCfg.Auth = pre.Auth
@@ -101,7 +101,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL), ClientJWKSURL: mcpsignin.ClientJWKSURL(set.PublicURL),
 	})
 	pool, kube := out.Pool, out.Kube
-	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithModelCheck(d.echo).
+	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithServerDeleter(svc).WithModelCheck(d.echo).
 		WithRestoreStatus(func(ctx context.Context) (any, error) {
 			opt := restorestatus.Options{AcceptImporterDeletions: set.AcceptImporterDeletions, Configured: restorestatus.ConfiguredTargets{
 				PublicURL: installbinding.Origin(set.PublicURL), OIDCIssuer: set.OIDCIssuer, OIDCRedirectURL: installbinding.Origin(set.OIDCRedirectURL),

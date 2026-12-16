@@ -17,9 +17,10 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 )
 
-// OAuthMessage is what an admin reads when a server needs per-user OAuth, which v0.1 does not do.
-const OAuthMessage = "this server asks each user to sign in with OAuth, which Koinon does not support yet (planned for v0.2); " +
-	"use a server that accepts a static token or API key"
+// OAuthMessage is what an admin reads when a server needs per-user OAuth and MCP sign-in is off on the install (the
+// chart value api.mcpSignIn.enabled; issue #1805).
+const OAuthMessage = "this server asks each user to sign in with OAuth, and MCP sign-in is off on this install; " +
+	"ask the operator to turn it on (api.mcpSignIn.enabled), or use a server that accepts a static token or API key"
 
 // Diagnosis is what a direct request to a server showed.
 type Diagnosis struct {
@@ -167,16 +168,26 @@ const PreflightUserAgent = "koinon-preflight"
 // of a sign-in (apiassembly.Settings.MCPSignIn), so both follow one switch. An unreachable server, or one that
 // rejects the credential, is not refused here: it may be declared before it runs, and the prober reports its health.
 func OAuthPreflight(policy catalog.URLPolicy, signIn bool) Preflight {
+	inspect := OAuthInspect(policy, signIn)
 	return func(ctx context.Context, p PreflightRequest) error {
+		_, err := inspect(ctx, p)
+		return err
+	}
+}
+
+// OAuthInspect is OAuthPreflight that also says what it found: with MCP sign-in on, a server that asks each user to
+// sign in is added with the mark SignInRequired (issue #1805).
+func OAuthInspect(policy catalog.URLPolicy, signIn bool) Inspect {
+	return func(ctx context.Context, p PreflightRequest) (PreflightResult, error) {
 		d := Diagnose(ctx, policy, p)
 		switch {
 		case d.NeedsOAuth && !signIn:
-			return &InvalidError{Msg: OAuthMessage}
+			return PreflightResult{}, &InvalidError{Msg: OAuthMessage}
 		case d.BadCertificate:
 			// A certificate that does not verify is the admin's to fix now (a missing CA), and a
 			// server saved this way would never connect. A server that is only down stays open.
-			return &InvalidError{Msg: CertificateMessage}
+			return PreflightResult{}, &InvalidError{Msg: CertificateMessage}
 		}
-		return nil
+		return PreflightResult{SignInRequired: d.NeedsOAuth}, nil
 	}
 }

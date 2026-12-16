@@ -182,6 +182,10 @@ spec:
             # host as agents reach it. The pod holds only the hash of the platform probe key.
             - --egress-probe-key-hash-file={{ include "koinon.egressProbeKeyDir" . }}/token.sha256
             {{- end }}
+            {{- if include "koinon.mcpSignInCA" . }}
+            # The extra CA roots of the calls to authorization servers of an MCP sign-in (api.mcpSignIn.caBundle).
+            - --signin-ca-file=/etc/koinon/mcp-signin-ca/ca.crt
+            {{- end }}
             # The sign-in listener (ADR 0096, amendment of 2026-12-10, issue #1798): only koinon-api reaches it (the
             # NetworkPolicy), and each call carries the sign-in key. The pod holds only the hash of the key.
             - --signin-addr=:{{ int $si.port }}
@@ -269,6 +273,11 @@ spec:
               readOnly: true
             {{- include "koinon.dbVolumeMount" . | nindent 12 }}
             {{- include "koinon.gatewayTokenVolumeMount" . | nindent 12 }}
+            {{- if include "koinon.mcpSignInCA" . }}
+            - name: mcp-signin-ca
+              mountPath: /etc/koinon/mcp-signin-ca
+              readOnly: true
+            {{- end }}
             {{- if $egress }}
             {{- if $eg.caBundle }}
             - name: egress-ca
@@ -322,6 +331,11 @@ spec:
         {{- end }}
         {{- include "koinon.dbVolume" . | nindent 8 }}
         {{- include "koinon.gatewayTokenVolume" . | nindent 8 }}
+        {{- if include "koinon.mcpSignInCA" . }}
+        - name: mcp-signin-ca
+          configMap:
+            name: {{ include "koinon.fullname" . }}-mcp-signin-ca
+        {{- end }}
         {{- if $egress }}
         {{- if $eg.caBundle }}
         - name: egress-ca

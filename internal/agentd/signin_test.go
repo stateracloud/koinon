@@ -32,16 +32,7 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 	// signedIn adds an MCP server that the agent may use, with an org sign-in in status. It returns the server ID.
 	signedIn := func(ctx context.Context, e *env, status string) pgtype.UUID {
 		GinkgoHelper()
-		// The database has one active gateway key at most: a spec uses the one that is there, or adds it.
-		var key string
-		if db.QueryRow(ctx, `SELECT key_id FROM gateway_recipient_keys WHERE state = 'active'`).Scan(&key) != nil {
-			b := make([]byte, 8)
-			_, _ = rand.Read(b)
-			key = "gk-" + hex.EncodeToString(b)
-			_, err := db.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
-				VALUES ($1, 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-0001-padding'::bytea, 'active', now())`, key)
-			Expect(err).NotTo(HaveOccurred())
-		}
+		key := activeGatewayKey(ctx)
 		var server pgtype.UUID
 		Expect(db.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, name, url, health) VALUES ($1, 'files', 'https://mcp.example.com/mcp', 'healthy')
 			RETURNING id`, e.org).Scan(&server)).To(Succeed())
@@ -119,6 +110,33 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 		prompts, _, _, _ = e.harness.snapshot()
 		Expect(prompts).To(HaveLen(1))
 		Expect(prompts[0]).To(ContainSubstring("read the file"), "a run that never started gets the task, not a resume note")
+	})
+
+	// A server that asks for a sign-in carries the mark of its add-time check; nobody has signed in yet (issue #1805).
+	It("parks the run before the sandbox on a server that asks for a sign-in and has none, and a sign-in resumes it", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		server := signedIn(ctx, e, "active")
+		_, err := db.Exec(ctx, `DELETE FROM mcp_sign_ins WHERE org_id = $1 AND mcp_server_id = $2`, e.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.Exec(ctx, `UPDATE mcp_servers SET sign_in_required = true WHERE org_id = $1 AND id = $2`, e.org, server)
+		Expect(err).NotTo(HaveOccurred())
+		t := e.task(ctx, "read the file")
+		r := e.enqueue(ctx, t)
+		e.pool("agentd-a")
+		expectParkedOn(ctx, e, r, t, server)
+		var status string
+		Expect(db.QueryRow(ctx, `SELECT payload->>'signInStatus' FROM run_events WHERE org_id = $1 AND run_id = $2 AND kind = 'run.parked'`, e.org, r.ID).
+			Scan(&status)).To(Succeed())
+		Expect(status).To(Equal(runoutcome.SignInMissing))
+
+		// A sign-in stores the row; its audit transaction resumes the runs parked on the server.
+		key := activeGatewayKey(ctx)
+		env := `{"fmt":2,"recipient_key_id":"` + key + `","note":"koinon_test_not-a-real-envelope"}`
+		_, err = db.Exec(ctx, `INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, access_token, status, client_id)
+			VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', $3::jsonb, 'active', 'koinon')`, e.org, server, env)
+		Expect(err).NotTo(HaveOccurred())
+		signIn(ctx, e, server)
+		Eventually(runState(ctx, r)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateSucceeded))
 	})
 
 	It("parks the run at the end of a turn whose call got the clean sign-in error, and resumes it with a note after a sign-in", func(ctx SpecContext) {
@@ -228,6 +246,22 @@ var _ = Describe("Parking on an MCP sign-in", func() {
 		Expect(getRun(ctx, r).ParkReason.Valid).To(BeFalse())
 	})
 })
+
+// activeGatewayKey is the active gateway key of the database, added when there is none: the database has one active
+// gateway key at most.
+func activeGatewayKey(ctx context.Context) string {
+	GinkgoHelper()
+	var key string
+	if db.QueryRow(ctx, `SELECT key_id FROM gateway_recipient_keys WHERE state = 'active'`).Scan(&key) != nil {
+		b := make([]byte, 8)
+		_, _ = rand.Read(b)
+		key = "gk-" + hex.EncodeToString(b)
+		_, err := db.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state, activated_at)
+			VALUES ($1, 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-0001-padding'::bytea, 'active', now())`, key)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	return key
+}
 
 // auditCount counts the audit events of action in the org for the trigger.
 func auditCount(ctx context.Context, e *env, action string, trigger pgtype.UUID) int {

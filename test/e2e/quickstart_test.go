@@ -815,6 +815,10 @@ var _ = Describe("the quickstart", Ordered, func() {
 			"the quickstart took %s from helm install, more than the plan's %s", total.Round(time.Second), quickstartBudget)
 	})
 
+	It("8. (not part of the quickstart, after its time check) an admin signs in to an MCP server that asks each user to sign in, and the gateway delivers, refreshes and ends the sign-in (stage A of MCP sign-in, #1805)", Label("mcp-sign-in"), func(ctx SpecContext) {
+		mcpSignInE2E(ctx, c, admin, org, agent.GetId())
+	})
+
 	It("8. (not part of the quickstart, after its time check) on Substrate, the actor of a run is a gVisor guest with the guest launcher's hardening on (#1428)", func(ctx SpecContext) {
 		substrateGVisorE2E(ctx, c, os.Getenv("KOINON_E2E_KUBECTL"), org, agent.GetId())
 	})

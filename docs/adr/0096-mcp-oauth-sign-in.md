@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10 and 2026-12-14 (below, five times)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14 and 2026-12-15 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -1554,6 +1554,8 @@ refused when it is added, until slice 9.
    `revoked`), of a server that the agent may use (`agent_mcp_servers`) and that an admin did not disable. A server
    with no sign-in row does not park a run yet: nothing in the schema says that a server needs a sign-in. It parks
    once slice 9 adds that mark (maintainer decision 2026-12-14).
+   _(Changed: slice 9 adds the mark `mcp_servers.sign_in_required`, and a marked server with no org sign-in parks a
+   run. See the [amendment of 2026-12-15 for #1805](#amendment-2026-12-15-stage-a-e2e-and-turn-on-1805), item 3.)_
 2. **Before the sandbox.** koinon-agentd checks the sign-ins after the check of the code-host credential and before
    the waits for the model and the sandbox. The run parks from `starting`; `runs_check_transition` allows starting
    to parked.
@@ -1666,6 +1668,63 @@ and ADR 0072 have markers from the amendment of 2026-12-09.
 What Koinon does differently: a hold is not a pause that a person sets. It begins when a run parks and ends with the
 sign-in, so the skipped due times never run late; the count tells a person what did not run. "Run now" checks the
 sign-in first, so a manual fire does not park another run.
+
+## Amendment 2026-12-15: stage A e2e and turn-on (#1805)
+
+Slices 9 and 10 (issue #1805) turn MCP sign-in on for an install that asks for it, and add the stage A e2e of A10,
+the merge gate of decision 2.4. They settle these points. Item 3 changes item 1 of the amendment for #1801 (a
+marker there); ADR 0057 items 2 and 5 have markers.
+
+1. **The switch.** MCP sign-in is off by default (maintainer decision 2026-12-15). The chart value
+   `api.mcpSignIn.enabled` sets `--mcp-signin` on koinon-api (`apiassembly.Settings.MCPSignIn`), the one switch of
+   the add of a server that asks for a sign-in and of the start and the callback of a sign-in. The render fails
+   without an https public URL (the callback is `<publicUrl>/oauth/callback`), and koinon-api refuses
+   `--mcp-signin` without the sign-in listener of koinon-gateway. While it is off, such a server is refused when it
+   is added, and the text names the chart value. A later slice can change the default.
+2. **The trust of the authorization servers.** `api.mcpSignIn.caBundle` is a PEM bundle in a ConfigMap. koinon-api
+   (`--mcp-signin-ca-file`) and koinon-gateway (`--signin-ca-file`) add it to the system roots of their calls to
+   authorization servers: discovery in koinon-api; the code exchange, the registration, the refresh and the
+   revocation in koinon-gateway. Public certificates only. The CA bundle of an MCP server stays the trust of that
+   server only (ADR 0057). A file without a certificate stops the start, and the render fails first.
+3. **The mark of a server that asks for a sign-in.** The add-time check (`mcpservers.OAuthInspect`) stores
+   `sign_in_required` when the server answers 401 with the protected resource metadata (RFC 9728), and checks it
+   again when the URL, transport or TLS trust changes. `Server.sign_in_required` gives it to the UI. A run of an
+   agent that may use a marked server with no org sign-in parks before its sandbox, as on a sign-in that is not
+   active: the status in the run event is `missing`, and the notification is sent once for the server. The query
+   locks the server rows `FOR SHARE`; a sign-in that is stored at the same time is a new row, so its resume can
+   miss the park, and the approvals sweep then resumes the run (the server has an active sign-in). A server that a
+   Secret declares is not marked: the add-time check does not run for it.
+4. **The UI.** The Servers page shows "Needs sign-in" for a marked server whose org sign-in is not active. The
+   server page has "Sign in" (or "Sign in again"): it calls `StartSignIn`, says "You are signing in at {issuer
+   host}" (A2.2), and links to the authorization URL. The browser comes back to the callback, which sends it on to
+   the Servers page with the result.
+5. **The stage A e2e** (`test/e2e/mcp_signin_test.go`, after the quickstart's time check, label `mcp-sign-in`).
+   The fake MCP server (`cmd/koinon-fakemcp`) serves `/oauth-mcp` behind the bearer tokens of a fake authorization
+   server at `/as` of the same host (`internal/testing/fakeoauth`), on the run CA, which the kind values give to
+   `api.mcpSignIn.caBundle` with an https public URL. The driver follows the authorization server as a browser
+   would and calls the callback with the session of the admin. It covers the 401 discovery at add time, a refused
+   callback with another `iss`, DCR and S256 PKCE, the code exchange in koinon-gateway, the token on the calls of
+   the prober and the agent, a refresh with rotation that runs once for five concurrent calls after the access
+   tokens end, the 403 `insufficient_scope` (the clean error, `needs_sign_in`, and a new sign-in with the larger
+   scope), and a token for another resource that the server refuses (the clean error after one refresh). The
+   delete of the server revokes the sign-in at the authorization server.
+6. **Not in this slice.** The secret-keys runbook (the compromise step, `koinon-api keys revoke-sign-ins`) and the
+   quickstart page are in the docs site (ADR 0108). During a run, a marked server with no sign-in gets no token,
+   and its 401 reaches the agent as an error of the server, not as the clean error: the check before the sandbox
+   parks such a run first.
+
+**Prior art.** Read on 2026-12-15.
+
+- Claude connectors (help center, "custom connectors"): an Owner adds a remote MCP server for the organization,
+  and each member clicks "Connect" to sign in through the OAuth flow of the server before they use it.
+- LibreChat (MCP documentation): a server that needs OAuth is saved disconnected and shows so until a person
+  authenticates once from the chat or the server panel.
+- VS Code (MCP documentation and issues): a 401 from the server starts dynamic client registration, and the
+  person is asked to authenticate and to open the URL of the authorization server.
+
+What Koinon does differently: the sign-in is for the org, not for each user, so an admin signs in once on the
+server page; until then the server shows "Needs sign-in", and the runs of agents that use it wait instead of
+failing.
 
 ## Upstream verification
 

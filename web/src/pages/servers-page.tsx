@@ -7,6 +7,7 @@ import { useMemo } from 'react'
 import { OutwardSwitch } from '@/components/outward-switch'
 import { RevocationWarnings } from '@/components/revocation-warnings'
 import { SignerLeftBadge } from '@/components/server-sign-in'
+import { NeedsSignInBadge } from '@/components/sign-in-start'
 import { RequireAdmin } from '@/components/require-admin'
 import { HealthBadge, ServerStateBadges } from '@/components/server-tools'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -28,8 +29,11 @@ import { availabilityMinutes } from '@/lib/providers'
 const route = getRouteApi('/app/org/mcp-servers')
 const col = dataTableColumns<ServerRow>()
 
-/** ServerRow is one server of the list with the tools that belong to it. */
-type ServerRow = { server: Server; tools: Tool[] | undefined; signIn: SignIn | undefined }
+/**
+ * ServerRow is one server of the list with the tools that belong to it and its sign-in. signInsLoaded is false until
+ * the list of sign-ins is loaded: until then no server is marked as needing a sign-in (issue #1805).
+ */
+type ServerRow = { server: Server; tools: Tool[] | undefined; signIn: SignIn | undefined; signInsLoaded: boolean }
 
 /** ServersPage lists the org's remote MCP servers (ADR 0057, ADR 0126 section 6). Org admins and owners only. */
 export function ServersPage() {
@@ -54,7 +58,8 @@ function ServersContent() {
   const rows = useMemo<ServerRow[]>(() => {
     const all = tools.data?.tools
     const byServer = signInsByServer(signIns.data?.signIns ?? [])
-    return (servers.data?.servers ?? []).map((server) => ({ server, tools: all && toolsOf(all, server.id), signIn: byServer.get(server.id) }))
+    const signInsLoaded = signIns.data !== undefined
+    return (servers.data?.servers ?? []).map((server) => ({ server, tools: all && toolsOf(all, server.id), signIn: byServer.get(server.id), signInsLoaded }))
   }, [servers.data, tools.data, signIns.data])
 
   const columns = useMemo<DataTableColumn<ServerRow>[]>(
@@ -78,6 +83,7 @@ function ServersContent() {
             <HealthBadge health={c.row.original.server.health} reason={c.row.original.server.healthReason} />
             <ServerStateBadges server={c.row.original.server} />
             <SignerLeftBadge signIn={c.row.original.signIn} />
+            {c.row.original.signInsLoaded && <NeedsSignInBadge server={c.row.original.server} signIn={c.row.original.signIn} />}
           </div>
         ),
       }),

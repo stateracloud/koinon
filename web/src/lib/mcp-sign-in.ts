@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
+import type { Server, SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { formatTime } from '@/lib/providers'
 
 /** The results the MCP sign-in callback sends back in ?mcp_sign_in= (internal/mcpsignin, ResultParam). */
@@ -59,4 +59,9 @@ export function signInStatusText(status: string): string {
     default:
       return ''
   }
+}
+
+/** needsSignIn says a server waits for a sign-in: it asks for one, and the org has no active sign-in to it (issue #1805). */
+export function needsSignIn(server: Server, signIn: SignIn | undefined): boolean {
+  return server.signInRequired && signIn?.status !== 'active'
 }

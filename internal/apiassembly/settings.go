@@ -4,6 +4,7 @@ package apiassembly
 
 import (
 	"context"
+	"crypto/tls"
 	"net/netip"
 	"time"
 
@@ -51,8 +52,10 @@ type Settings struct {
 	GatewaySignIn mcpsignin.GatewayCalls
 	// MCPSignIn turns MCP sign-in on (ADR 0096): the add of a server that asks each user to sign in with OAuth,
 	// and the start and the callback of a sign-in (mcpsignin.FlowConfig.Enabled). It is the one switch of both.
-	// Off (the default) until slice 9 of #237.
+	// Off by default: an operator turns it on (the chart value api.mcpSignIn.enabled; issue #1805).
 	MCPSignIn bool
+	// MCPSignInTLS is the TLS of the calls to authorization servers (mcpsignin.TLSConfig). Nil: the system roots.
+	MCPSignInTLS *tls.Config
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string
 	// WatchPoll is the backstop poll interval of WatchRun.

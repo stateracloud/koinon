@@ -526,6 +526,27 @@ var _ = Describe("Service", func() {
 			Expect(list).To(BeEmpty())
 		})
 
+		It("marks a server that asks for a sign-in, and checks the mark again when the connection changes (issue #1805)", func(ctx SpecContext) {
+			oauth := true
+			svc.WithInspect(func(context.Context, mcpservers.PreflightRequest) (mcpservers.PreflightResult, error) {
+				return mcpservers.PreflightResult{SignInRequired: oauth}, nil
+			})
+			s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "files", URL: "https://files.example.test/mcp"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.SignInRequired).To(BeTrue())
+			Expect(string(events(ctx, "mcp_server.create")[0].Summary)).To(ContainSubstring(`"signInRequired": true`))
+
+			oauth = false
+			show := true
+			s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{ShowUnreviewedTools: &show})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.SignInRequired).To(BeTrue(), "a patch that dials nothing keeps the mark")
+			u := "https://files2.example.test/mcp"
+			s, err = svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &u})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.SignInRequired).To(BeFalse(), "a new connection takes the mark of its own check")
+		})
+
 		It("keeps an envelope that a rewrap replaced while the update was in flight", func(ctx SpecContext) {
 			s := create(ctx, "wiki", "not-a-real-token")
 			id := uuidOf(s.ID)

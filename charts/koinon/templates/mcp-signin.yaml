@@ -1,0 +1,31 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- /* MCP sign-in (ADR 0096, issue #1805): the switch is api.mcpSignIn.enabled, off by default. */ -}}
+{{- $si := .Values.api.mcpSignIn }}
+{{- if and $si.caBundle (not $si.enabled) }}
+{{- fail "api.mcpSignIn.caBundle needs api.mcpSignIn.enabled: only the calls of an MCP sign-in use it" }}
+{{- end }}
+{{- if $si.enabled }}
+{{- /* The callback of the authorization server comes back to <publicUrl>/oauth/callback. koinon-api takes an https callback, or
+     an http one on loopback (mcpsignin.CallbackURL): a public URL of another form is refused here. An empty public URL means
+     https (a kubectl port-forward install, values.yaml) and renders. */ -}}
+{{- $pu := include "koinon.publicUrl" . }}
+{{- if and $pu (not (hasPrefix "https://" $pu)) (not (regexMatch `^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/|$)` $pu)) }}
+{{- fail "api.mcpSignIn.enabled needs a publicUrl that is https, or http on localhost: the authorization server sends the browser back to <publicUrl>/oauth/callback" }}
+{{- end }}
+{{- /* koinon-api and koinon-gateway refuse a CA file without a PEM certificate and do not start: fail the render instead. */ -}}
+{{- if and $si.caBundle (not (regexMatch `(?s)-----BEGIN CERTIFICATE-----\s*[A-Za-z0-9+/=]+.*?-----END CERTIFICATE-----` $si.caBundle)) }}
+{{- fail "api.mcpSignIn.caBundle holds no PEM certificate (-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----): set it to the PEM bundle of the extra CA roots, or leave it empty for the system roots only" }}
+{{- end }}
+{{- end }}
+{{- if include "koinon.mcpSignInCA" . }}
+# The extra CA roots of the calls to authorization servers of an MCP sign-in (api.mcpSignIn.caBundle). Public
+# certificates only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "koinon.fullname" . }}-mcp-signin-ca
+  labels:
+    {{- include "koinon.labels" (list . "api") | nindent 4 }}
+data:
+  ca.crt: {{ $si.caBundle | quote }}
+{{- end }}

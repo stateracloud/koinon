@@ -280,6 +280,8 @@ type Server struct {
 	// ShowUnreviewedTools is set when agents see a tool of this server that no admin reviewed, as
 	// sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden.
 	ShowUnreviewedTools bool `json:"showUnreviewedTools,omitempty"`
+	// SignInRequired is the mark of a server that asks each user to sign in with OAuth (ADR 0096; issue #1805).
+	SignInRequired bool `json:"signInRequired,omitempty"`
 	// Removed is set when the declaring Secret was deleted.
 	Removed bool `json:"removed,omitempty"`
 	// CredentialLostAt is set when the credential was lost with the KEK that encrypted it (keys
@@ -352,11 +354,11 @@ type Tool struct {
 
 // Service is the MCP server service layer.
 type Service struct {
-	pool      *pgxpool.Pool
-	log       *slog.Logger
-	policy    catalog.URLPolicy
-	preflight Preflight
-	hold      *restorehold.Guard
+	pool    *pgxpool.Pool
+	log     *slog.Logger
+	policy  catalog.URLPolicy
+	inspect Inspect
+	hold    *restorehold.Guard
 	// recipient is the public key MCP credentials are sealed to (see WithRecipient). Without it no credential
 	// can be stored.
 	recipient RecipientSource
@@ -374,6 +376,16 @@ func (s *Service) WithRestoreHold(g *restorehold.Guard) *Service {
 // Preflight inspects a server before it is saved. It returns an *InvalidError to refuse it, for
 // example because the server needs per-user OAuth.
 type Preflight func(ctx context.Context, p PreflightRequest) error
+
+// Inspect is a Preflight that also says what it found (PreflightResult).
+type Inspect func(ctx context.Context, p PreflightRequest) (PreflightResult, error)
+
+// PreflightResult is what the add-time check found about a server that it does not refuse.
+type PreflightResult struct {
+	// SignInRequired says the server asks each user to sign in with OAuth (ADR 0096): it is stored as the mark of
+	// the server (mcp_servers.sign_in_required; issue #1805).
+	SignInRequired bool
+}
 
 // PreflightRequest is what Preflight may use. The secret is not part of it: the add-time check is
 // anonymous (see Diagnose).
@@ -404,7 +416,16 @@ func (s *Service) WithURLPolicy(p catalog.URLPolicy) *Service {
 
 // WithPreflight sets the check run before a server is created or its URL or credential changes.
 func (s *Service) WithPreflight(p Preflight) *Service {
-	s.preflight = p
+	s.inspect = func(ctx context.Context, r PreflightRequest) (PreflightResult, error) {
+		return PreflightResult{}, p(ctx, r)
+	}
+	return s
+}
+
+// WithInspect is WithPreflight with a check that also says what it found: the mark of a server that asks for a
+// sign-in.
+func (s *Service) WithInspect(i Inspect) *Service {
+	s.inspect = i
 	return s
 }
 
@@ -450,7 +471,7 @@ func toServer(r store.McpServer) Server {
 		CABundle: r.CaBundle, InsecureSkipVerify: r.InsecureSkipVerify, ShowUnreviewedTools: r.ShowUnreviewedTools,
 		Removed: r.RemovedAt.Valid, CredentialLostAt: timePtr(r.CredentialLostAt), UnreviewedToolsCappedAt: timePtr(r.UnreviewedToolsCappedAt), AdminDisabled: outward.FromRow(r.AdminDisabledAt, r.AdminDisabledBy, r.AdminDisabledNote), Health: string(r.Health), HealthReason: r.HealthReason.String,
 		HealthCheckedAt: timePtr(r.HealthCheckedAt), HealthSince: timePtr(r.HealthSince), ToolsSyncedAt: timePtr(r.ToolsSyncedAt),
-		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
+		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time, SignInRequired: r.SignInRequired,
 		Kind: declarationOf(r).Kind, DataClass: declarationOf(r).Legs, CodeHostConnectionID: declarationOf(r).CodeHostConnection,
 	}
 }
@@ -487,8 +508,8 @@ func serverSummary(r store.McpServer) map[string]any {
 	return map[string]any{
 		"name": r.Name, "url": r.Url, "transport": string(r.Transport), "hasCredential": len(r.Credential) > 0,
 		"credentialHeader": r.CredentialHeader.String, "source": string(r.Source), "hasCABundle": r.CaBundle != "", "insecureSkipVerify": r.InsecureSkipVerify,
-		"showUnreviewedTools": r.ShowUnreviewedTools,
-		"kind":                declarationOf(r).Kind, "dataClass": declarationOf(r).Legs,
+		"showUnreviewedTools": r.ShowUnreviewedTools, "signInRequired": r.SignInRequired,
+		"kind": declarationOf(r).Kind, "dataClass": declarationOf(r).Legs,
 	}
 }
 
@@ -878,7 +899,8 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	if err := s.policy.CheckResolvable(ctx, in.URL); err != nil {
 		return Server{}, err
 	}
-	if err := s.runPreflight(ctx, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify); err != nil {
+	found, err := s.runPreflight(ctx, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify)
+	if err != nil {
 		return Server{}, err
 	}
 	id, err := newID()
@@ -896,7 +918,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 			OrgID: org, ID: id, Name: in.Name, Url: in.URL, Transport: store.McpTransport(in.Transport),
 			CredentialHeader: header, CredentialPrefix: prefixIf(in.CredentialPrefix, len(cred) > 0), Credential: cred,
 			Source: store.ConfigSourceUi, CreatedBy: creator, CaBundle: in.CABundle, InsecureSkipVerify: in.InsecureSkipVerify,
-			ShowUnreviewedTools: in.ShowUnreviewedTools,
+			ShowUnreviewedTools: in.ShowUnreviewedTools, SignInRequired: found.SignInRequired,
 		}
 		createClass(&p, in.Class)
 		if in.Class != nil {
@@ -933,14 +955,14 @@ func prefixIf(prefix string, has bool) string {
 	return prefix
 }
 
-func (s *Service) runPreflight(ctx context.Context, rawURL, transport, caBundle string, insecure bool) error {
+func (s *Service) runPreflight(ctx context.Context, rawURL, transport, caBundle string, insecure bool) (PreflightResult, error) {
 	if err := s.hold.Err(); err != nil {
-		return err
+		return PreflightResult{}, err
 	}
-	if s.preflight == nil {
-		return nil
+	if s.inspect == nil {
+		return PreflightResult{}, nil
 	}
-	return s.preflight(ctx, PreflightRequest{URL: rawURL, Transport: transport, CABundle: caBundle, InsecureSkipVerify: insecure})
+	return s.inspect(ctx, PreflightRequest{URL: rawURL, Transport: transport, CABundle: caBundle, InsecureSkipVerify: insecure})
 }
 
 // Update changes a server entered by a person.
@@ -1015,8 +1037,9 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 			return err
 		}
 		connChanged := u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify
+		var found PreflightResult
 		if connChanged {
-			if err := s.runPreflight(ctx, u, transport, caBundle, insecure); err != nil {
+			if found, err = s.runPreflight(ctx, u, transport, caBundle, insecure); err != nil {
 				return err
 			}
 		}
@@ -1030,6 +1053,8 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		out, err = q.UpdateMCPServer(ctx, store.UpdateMCPServerParams{
 			OrgID: org, ID: sid, Url: u, Transport: store.McpTransport(transport), CaBundle: caBundle, InsecureSkipVerify: insecure,
 			ShowUnreviewedTools: showUnreviewed,
+			// The mark of a server that asks for a sign-in follows the check of a new connection (issue #1805).
+			SetSignInRequired: connChanged, SignInRequired: found.SignInRequired,
 			// New connection settings or a new credential are unproven: health starts over. A patch of
 			// the switch alone keeps the health the prober found (ADR 0125 decision 4).
 			ResetHealth:      connChanged || patch.Credential != nil || patch.RemoveCredential,
