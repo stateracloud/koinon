@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package passportroute
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+// PassportMinter gets one signed passport. *Client is one.
+type PassportMinter interface {
+	Mint(ctx context.Context, r Request) (Passport, error)
+}
+
+// Cache keeps the passports of koinon-gateway in memory (ADR 0073 decision 5, P2.5, amendment 2026-12-14 D4.4):
+// one for each request, so one for each run, audience, scope, tool and approval. It asks again at 75 % of a
+// passport's lifetime. A refusal with a fixed reason (Reason) removes the entry at once. A change of the signing key
+// removes every entry. When koinon-api does not answer, it gives the cached passport until its exp, and no longer.
+// Callers of one request share one Mint call. It is safe for concurrent use.
+type Cache struct {
+	mint PassportMinter
+	keys Signer
+	now  func() time.Time
+
+	mu        sync.Mutex
+	entries   map[Request]*cacheEntry
+	keyChange <-chan struct{}
+	swept     time.Time
+}
+
+// cacheEntry is one passport, and the Mint call in flight for its request, if any.
+type cacheEntry struct {
+	p    Passport
+	held bool
+	// wait closes when the Mint call in flight ends; nil when none is in flight. res and err are its result.
+	wait chan struct{}
+	res  Passport
+	err  error
+}
+
+// sweepEvery is how often Get removes the expired passports.
+const sweepEvery = 30 * time.Second
+
+// NewCache returns a cache over mint. keys tells it when the signing key changes. now nil is time.Now.
+func NewCache(mint PassportMinter, keys Signer, now func() time.Time) *Cache {
+	if now == nil {
+		now = time.Now
+	}
+	return &Cache{mint: mint, keys: keys, now: now, entries: map[Request]*cacheEntry{}}
+}
+
+// Get returns a passport for r: the cached one while it is fresh, else a new one from the minter.
+func (c *Cache) Get(ctx context.Context, r Request) (Passport, error) {
+	c.mu.Lock()
+	now := c.now()
+	c.dropOnKeyChange()
+	c.sweep(now)
+	e := c.entries[r]
+	if e != nil && e.held && fresh(e.p, now) {
+		p := e.p
+		c.mu.Unlock()
+		return p, nil
+	}
+	if e == nil {
+		e = &cacheEntry{}
+		c.entries[r] = e
+	}
+	if e.wait == nil {
+		e.wait = make(chan struct{})
+		// The Mint call does not end with the first caller: the others wait for it too. Client.Mint has its own
+		// time limit.
+		go c.fill(context.WithoutCancel(ctx), r, e)
+	}
+	wait := e.wait
+	c.mu.Unlock()
+
+	select {
+	case <-wait:
+	case <-ctx.Done():
+		return Passport{}, ctx.Err()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return e.res, e.err
+}
+
+// fill runs one Mint call for r and records its result in e.
+func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry) {
+	p, err := c.mint.Mint(ctx, r)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	switch {
+	case err == nil:
+		e.p, e.held = p, true
+		e.res, e.err = p, nil
+	case Reason(err) != "":
+		// A refusal with a fixed reason: the cached passport is not used again.
+		e.held = false
+		e.res, e.err = Passport{}, err
+	case e.held && now.Before(e.p.Expiry):
+		// koinon-api did not answer: the cached passport serves until its exp.
+		e.res, e.err = e.p, nil
+	default:
+		e.held = false
+		e.res, e.err = Passport{}, err
+	}
+	if !e.held && c.entries[r] == e {
+		delete(c.entries, r)
+	}
+	close(e.wait)
+	e.wait = nil
+}
+
+// fresh says whether p is younger than 75 % of its lifetime.
+func fresh(p Passport, now time.Time) bool {
+	life := p.Expiry.Sub(p.IssuedAt)
+	return now.Before(p.IssuedAt.Add(life * 3 / 4))
+}
+
+// dropOnKeyChange removes every entry once the signing key changed since the last look. c.mu is held.
+func (c *Cache) dropOnKeyChange() {
+	if c.keyChange == nil {
+		_, _, c.keyChange = c.keys.Watch()
+		return
+	}
+	select {
+	case <-c.keyChange:
+	default:
+		return
+	}
+	_, _, c.keyChange = c.keys.Watch()
+	for r, e := range c.entries {
+		// A Mint call in flight records its own result; only the held passport goes.
+		e.held = false
+		if e.wait == nil {
+			delete(c.entries, r)
+		}
+	}
+}
+
+// sweep removes the expired entries, at most once every sweepEvery. c.mu is held.
+func (c *Cache) sweep(now time.Time) {
+	if now.Sub(c.swept) < sweepEvery {
+		return
+	}
+	c.swept = now
+	for r, e := range c.entries {
+		if e.wait == nil && (!e.held || !now.Before(e.p.Expiry)) {
+			delete(c.entries, r)
+		}
+	}
+}
