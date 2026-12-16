@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
@@ -17,6 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcptoolpin"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // mutableUpstream is an MCP server whose tool list the spec changes between calls.
@@ -276,7 +278,7 @@ var _ = Describe("pinned tool lists (#1132)", func() {
 			guard.mu.Lock()
 			defer guard.mu.Unlock()
 			return guard.asked
-		}).Should(BeNumerically(">", before), "the relist got a passport and ran the check")
+		}).WithTimeout(racescale.D(5*time.Second)).Should(BeNumerically(">", before), "the relist got a passport and ran the check")
 		lists := 0
 		for _, r := range passports.requests() {
 			if r.Scope == "tools/list" {

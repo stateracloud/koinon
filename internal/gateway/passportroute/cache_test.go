@@ -16,6 +16,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // fakeMint stands in for Client.Mint: each passport lives for life from the clock, and err, when set, is the answer.
@@ -201,7 +202,7 @@ var _ = Describe("the passport cache", func() {
 			Expect(err).NotTo(HaveOccurred())
 			done <- p
 		}()
-		Eventually(mint.calls.Load).Should(BeEquivalentTo(1))
+		Eventually(mint.calls.Load).WithTimeout(racescale.D(5 * time.Second)).Should(BeEquivalentTo(1))
 		keys.change()
 		// Another caller sees the change while the Mint is in flight; it stops waiting at its deadline.
 		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
@@ -210,7 +211,7 @@ var _ = Describe("the passport cache", func() {
 		Expect(err).To(MatchError(context.DeadlineExceeded))
 		close(mint.gate)
 		var first passportroute.Passport
-		Eventually(done).Should(Receive(&first))
+		Eventually(done).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(&first))
 		p, err := cache.Get(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Token).NotTo(Equal(first.Token))
@@ -275,13 +276,14 @@ var _ = Describe("the passport cache", func() {
 		tokens := make([]string, 8)
 		for i := range tokens {
 			wg.Go(func() {
+				defer GinkgoRecover()
 				p, err := cache.Get(ctx, req)
 				Expect(err).NotTo(HaveOccurred())
 				tokens[i] = p.Token
 			})
 		}
-		Eventually(mint.calls.Load).Should(BeEquivalentTo(1))
-		Consistently(mint.calls.Load, 50*time.Millisecond).Should(BeEquivalentTo(1))
+		Eventually(mint.calls.Load).WithTimeout(racescale.D(5 * time.Second)).Should(BeEquivalentTo(1))
+		Consistently(mint.calls.Load, racescale.D(50*time.Millisecond)).Should(BeEquivalentTo(1))
 		close(mint.gate)
 		wg.Wait()
 		for _, t := range tokens {
@@ -295,13 +297,13 @@ var _ = Describe("the passport cache", func() {
 		first, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() { _, err := cache.Get(first, req); done <- err }()
-		Eventually(mint.calls.Load).Should(BeEquivalentTo(1))
+		Eventually(mint.calls.Load).WithTimeout(racescale.D(5 * time.Second)).Should(BeEquivalentTo(1))
 		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
 		defer stop()
 		_, err := cache.Get(short, req)
 		Expect(err).To(MatchError(context.DeadlineExceeded))
 		cancel()
-		Eventually(done).Should(Receive(MatchError(context.Canceled)))
+		Eventually(done).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(MatchError(context.Canceled)))
 	})
 
 	It("removes expired passports, so the cache does not grow without end", func(ctx SpecContext) {
