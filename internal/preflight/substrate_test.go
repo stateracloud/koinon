@@ -225,6 +225,14 @@ var _ = Describe("Substrate checks", func() {
 		c = healthySubstrate()
 		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.0", nil, 1)
 		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("v1.0.0 is not the pinned release v1.1.0"))
+		// Koinon has no in-place upgrade from Substrate v1.0.1: the check names the section that moves an install.
+		c = healthySubstrate()
+		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
+		moved := find(c.run(ctx), "Agent Substrate")
+		Expect(moved.Status).To(Equal(preflight.Fail))
+		Expect(moved.Message).To(ContainSubstring("v1.0.1 is not the pinned release v1.1.0"))
+		Expect(moved.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
+		Expect(moved.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
 		c = healthySubstrate()
 		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server", nil, 1)
 		untagged := find(c.run(ctx), "Agent Substrate")
@@ -236,6 +244,28 @@ var _ = Describe("Substrate checks", func() {
 		d.Spec.Template.Spec.Containers = append([]corev1.Container{{Name: "objectstore-plugin", Image: "example.com/ate/plugin:v9"}}, d.Spec.Template.Spec.Containers...)
 		c.kube[0] = d
 		Expect(find(c.run(ctx), "Agent Substrate").Status).To(Equal(preflight.Pass))
+	})
+
+	// The installer runs the same refusal before it applies anything: it refuses only Substrate v1.0.1, and it runs
+	// again on an install of the pin and on a cluster without Substrate.
+	It("refuses an installed Substrate v1.0.1 with the same result as the chart's preflight", func(ctx SpecContext) {
+		installed := func(kube ...runtime.Object) preflight.Result {
+			checker := &preflight.Checker{Kube: fake.NewClientset(kube...), Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}}}
+			return checker.SubstrateInstalledRelease(ctx)
+		}
+		old := installed(deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1))
+		Expect(old.Status).To(Equal(preflight.Fail))
+		Expect(old.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
+		Expect(old.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
+		c := healthySubstrate()
+		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
+		chart := find(c.run(ctx), "Agent Substrate")
+		Expect([]string{chart.Message, chart.Fix}).To(Equal([]string{old.Message, old.Fix}), "one refusal for the installer and the chart's preflight")
+
+		Expect(installed(deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 1)).Status).To(Equal(preflight.Pass), "an install of the pin runs again")
+		empty := installed()
+		Expect(empty.Status).To(Equal(preflight.Pass), "a cluster without Substrate")
+		Expect(empty.Message).To(ContainSubstring("not found"))
 	})
 
 	It("fails when the router does not allow the atenet client", func(ctx SpecContext) {

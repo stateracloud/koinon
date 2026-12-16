@@ -251,6 +251,42 @@ func TestStopsBeforeInstallingWhenAPrerequisiteFails(t *testing.T) {
 	}
 }
 
+func apiServer(tag string) *appsv1.Deployment {
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "ate-api-server", Namespace: "ate-system"},
+		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{
+			Containers: []corev1.Container{{Name: "ate-api-server", Image: "ghcr.io/agent-substrate/substrate/ateapi:" + tag}},
+		}}},
+	}
+}
+
+// Koinon has no in-place upgrade from Substrate v1.0.1: the installer refuses such a cluster before it builds or
+// applies anything, and names the section that moves an install.
+func TestRefusesAnInstalledSubstrateV101BeforeItAppliesAnything(t *testing.T) {
+	g := NewWithT(t)
+	i, r, client := setup("37", true, []runtime.Object{apiServer("v1.0.1")})
+	var out strings.Builder
+	i.Out = &out
+	err := i.Install(t.Context())
+	g.Expect(err).To(MatchError(substrateinstall.ErrPrerequisites))
+	g.Expect(err.Error()).To(ContainSubstring("nothing was installed"))
+	g.Expect(out.String()).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
+	g.Expect(r.calls).To(BeEmpty(), "no build and no ate-setup")
+	nss, err := client.CoreV1().Namespaces().List(t.Context(), metav1.ListOptions{})
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(nss.Items).To(BeEmpty())
+}
+
+// The installer runs again on an install of the pin, and installs on a cluster without Substrate.
+func TestRunsSetupOnAnInstallOfThePinAndOnAnEmptyCluster(t *testing.T) {
+	g := NewWithT(t)
+	for name, kube := range map[string][]runtime.Object{"v1.1.0 installed": {apiServer("v1.1.0")}, "empty cluster": nil} {
+		i, r, _ := setup("37", true, kube)
+		_ = i.Install(t.Context()) // later steps fail: the fake has no Substrate CRDs
+		g.Expect(r.setupCalls()).To(HaveLen(1), name)
+	}
+}
+
 func TestLeavesAnExistingNamespaceAloneWhenAPrerequisiteFails(t *testing.T) {
 	g := NewWithT(t)
 	for _, name := range []string{"ate-system", preflight.DefaultSubstrateProbeNamespace} {

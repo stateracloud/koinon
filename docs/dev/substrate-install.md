@@ -161,11 +161,14 @@ server image with no tag fails the preflight. The preflight finds the api server
 (`ate-api-server`), not by position.
 
 The images are pinned by tag, not by digest. When Substrate publishes image digests with a release, they
-get pinned in `substratepin.go`. The images live at `ghcr.io/agent-substrate/substrate/<component>:v1.0.1`,
+get pinned in `substratepin.go`. The images live at `ghcr.io/agent-substrate/substrate/<component>:v1.1.0`,
 named by component (`ateapi` for the container `ate-api-server`), not by Deployment. The preflight reads the
 tag of the image of that container and never the image name.
 
-Order of the step:
+Order of the step. Before step 1, the installer checks the Substrate that the cluster runs. It refuses an install
+of Substrate v1.0.1 with the same result as the chart's preflight, and the message names
+[Move to Substrate v1.1.0](#move-to-substrate-v110). A cluster without Substrate and an install of the pinned
+release pass. When the check fails, nothing was built or created.
 
 1. Build and check `ate-setup` (above).
 2. Run the prerequisite checks that need no namespace: the Kubernetes version and whether the service-account
@@ -275,11 +278,16 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 
 - the cluster runs Kubernetes below 1.37,
 - the Substrate CRDs are missing,
-- `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release,
+- `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release (on
+  Substrate v1.0.1 the message names [Move to Substrate v1.1.0](#move-to-substrate-v110)),
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
 true.
+
+The hook Job has weight -20. Before it, Helm creates only the hook's own ServiceAccount, ClusterRole and Role
+(weight -30) and their bindings (weight -29). A failed hook stops `helm upgrade` before any other object of the
+release changes. Helm does not change the CRDs of the chart (`crds/`) on an upgrade.
 
 The hook does not run the probe pods (issuer, node devices, user namespaces, `/var/lib/ate` filesystem). These pods need a probe namespace
 with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these four checks as
@@ -287,7 +295,7 @@ warnings. `koinon-api substrate install` runs them, and `koinon-api preflight --
 again on request. The hook does not check the WorkerPools: at pre-install the chart's own pool does not exist
 yet.
 
-The ClusterRole of the hook is read-only: `get` on the three Substrate CRDs and on the Deployments
+The ClusterRole of the hook is read-only: `get` on the two Substrate CRDs and on the Deployments
 `ate-api-server` and `atenet-router` by name (a ClusterRole, because Substrate's namespace may not exist yet),
 plus the CNPG read of the chosen mode. The NetworkPolicy probe adds a Role in the release namespace only: create, get and delete pods,
 get pod logs, and create and delete NetworkPolicies.
@@ -867,6 +875,151 @@ from the control-plane namespace and Koinon's namespace), egress to `atenet-egre
 admits every port of the `atenetEgressSelector` pods), and DNS on port 53 (the chart admits it to `kube-system` only).
 The worker's pprof port (6060) is off by default and has no rule in either policy.
 
+## Move to Substrate v1.1.0
+
+The move loses the home of each agent (its files, sessions and memory), also when the agent has home checkpoints,
+unless its sandbox has a restore: an archived sandbox, or a sandbox that waits for a restore. Koinon has no in-place
+upgrade from Substrate v1.0.1. The preflight of a Koinon release that pins v1.1.0, and `koinon-api substrate
+install` of that release, fail on an install that runs v1.0.1 and name this section.
+
+What stays:
+
+- Koinon's database: the move does not touch the Koinon namespace.
+- The home checkpoints (`checkpoints.enabled`): they are in Koinon's checkpoint bucket, not in Substrate.
+- The home of an agent whose sandbox has a restore (`restore_checkpoint_id` of its row in `agent_sandboxes`). The
+  archive tier sets the restore when it archives a sandbox (phase `Archived`, `archiveAfter`), and a recreation sets
+  it before it deletes a sandbox. The row is in Koinon's database, so the restore stays when Substrate goes. The next
+  run of the agent gets a new sandbox that keeps the home generation, and it restores the newest complete home
+  checkpoint before the harness starts. The agent keeps its session.
+
+What is lost:
+
+- The home of every other agent. Its next run gets a new sandbox with an empty home and a new home generation, and
+  no restore: the agent starts a fresh session. Its home checkpoints stay in the bucket. To keep a copy, a platform
+  admin copies the home out before step 3 (below).
+- The process state of each stopped sandbox: its processes start again.
+- Substrate's database (`atepg`), with the actors and their snapshots, and the snapshot store in the
+  Substrate namespace (`rustfs-data`, on the `generic` and `kind` platforms).
+
+To copy a home out, run `koinon-agentd home export` in the `koinon-agentd` pod, with `-i` and without `-t`. It writes
+the home of the newest complete home checkpoint of the agent as a tar file (the variables are those of the steps
+below):
+
+```sh
+kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT" -n "$NS" exec -i "deploy/$FULL-agentd" -- \
+  koinon-agentd home export --org <org-uuid> --agent <agent-uuid> -o - > home-<agent-uuid>.tar
+```
+
+Steps. Run them in this order, with the kube context of the cluster on each command. The variables are those of
+the first install (`test/e2e/commands/quickstart.e1`, block `substrate-install`), plus the release, its namespace
+and the two charts:
+
+```sh
+KUBECONFIG_FILE=...   # the kubeconfig file of the cluster
+CONTEXT=...           # its context
+SUBSTRATE_SOURCE=...  # a clone of github.com/agent-substrate/substrate with the tags v1.0.1 and v1.1.0
+PROBE_IMAGE=...       # the koinon-api image of the Koinon release that pins v1.1.0
+BUCKET=...            # the snapshot bucket of the first install
+PLATFORM=...          # the platform of the first install: kind, generic or gke
+REL=koinon NS=koinon  # the Koinon release and its namespace
+FULL=$REL             # the prefix of the release's objects: <release>, or <release>-koinon when the release name
+                      # has no "koinon" in it; the fullnameOverride when you set one
+OLD_CHART=...         # the chart that the installed release came from (a directory, or the OCI reference)
+NEW_CHART=...         # the chart of the Koinon release that pins v1.1.0
+K=(kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT")
+H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$NS")
+```
+
+1. Stop the agents. Let the runs end, and start no new run until step 6. An agent that is marked keep-warm keeps
+   its sandbox running: turn keep-warm off for it. With checkpoints on, wait until each sandbox is stopped: an idle
+   stop takes a home checkpoint first. Then, before step 3, make sure that the newest home checkpoint of each agent
+   is complete. An idle stop also goes on when its checkpoint failed or is not done, and a restore and `home export`
+   read the newest complete checkpoint. With the bundled database (CNPG):
+
+   ```sh
+   sql() { "${K[@]}" -n "$NS" exec "$("${K[@]}" -n "$NS" get pod -l "cnpg.io/cluster=$FULL-pg,cnpg.io/instanceRole=primary" -o name)" -c postgres -- psql --dbname=koinon -v ON_ERROR_STOP=1 -Atq -c "$1"; }
+   # 0: no run is queued, starting, running or parked. A parked run comes back after the move, with a new home.
+   sql "SELECT count(*) FROM runs WHERE state IN ('queued', 'starting', 'running', 'parked')"
+   # One line per agent with a sandbox: agent, sandbox state, restore (t/f), status of the newest home checkpoint.
+   sql "SELECT s.agent_id, s.state, s.restore_checkpoint_id IS NOT NULL, coalesce(c.status::text, 'none') FROM agent_sandboxes s LEFT JOIN LATERAL (SELECT h.status FROM home_checkpoints h WHERE h.org_id = s.org_id AND h.agent_id = s.agent_id ORDER BY h.requested_at DESC LIMIT 1) c ON true ORDER BY s.agent_id"
+   ```
+
+   Each line must show a state other than `pending`, `starting`, `ready` and `stopping`, and the status `complete`. An
+   ephemeral agent has no home checkpoint (`none`). Copy out the homes that you want to keep now (see above).
+2. While Substrate v1.0.1 runs, add `/var/lib/atelet` to `execution.substrate.workerPolicy.nodeAgent.allowedHostPaths`
+   of the installed Koinon release. The atelet of v1.1.0 mounts this path, and the admission policy of the installed
+   release does not admit it, so step 4 would fail. This step must come before step 3: the chart's preflight hook
+   runs in this upgrade too, and without Substrate it fails ("CRDs not found ... Substrate is not installed").
+   `helm --set` replaces a whole list, so the command sets the full list: the list in force now (your own entries,
+   or the defaults of the installed chart) plus the new path. The first file keeps the values that you set, for
+   step 5.
+
+   ```sh
+   "${H[@]}" get values "$REL" -o json > koinon-values-before-move.json
+   paths=$("${H[@]}" get values "$REL" --all -o json | jq -c '.execution.substrate.workerPolicy.nodeAgent.allowedHostPaths | if any(.[]; . == "/var/lib/atelet") then . else . + ["/var/lib/atelet"] end')
+   "${H[@]}" upgrade "$REL" "$OLD_CHART" --version "$("${H[@]}" get metadata "$REL" -o json | jq -r .version)" \
+     --reuse-values --set-json "execution.substrate.workerPolicy.nodeAgent.allowedHostPaths=$paths" --wait --timeout 10m
+   ```
+
+3. Remove Substrate v1.0.1 with the `ate-setup` of the v1.0.1 tag. It deletes the Substrate namespace with its
+   database and snapshot store, and the Substrate CRDs. With the CRDs, Kubernetes deletes every WorkerPool, the pool
+   of the chart too, and the worker pods of each pool. The chart's objects in the namespaces that `ate-setup`
+   deletes (`ate-system`, `otel-system`, `podcertificate-controller-system`) go with them. Helm still records all of
+   these objects, and step 5 makes them again. The worker namespace and the chart's objects in it stay. A
+   WorkerPool that you made outside the chart is gone too: keep its manifest (the first command saves a copy of
+   each pool), and make it again after step 5, when the admission policy of the new release admits the v1.1.0 worker. Remove
+   `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp` and `status` from the copy before you
+   apply it.
+
+   ```sh
+   "${K[@]}" get workerpools.ate.dev -A -o yaml > workerpools-before-move.yaml
+   old=$(mktemp -d)
+   git -C "$SUBSTRATE_SOURCE" archive 'v1.0.1^{commit}' | tar -x -C "$old"
+   (cd "$old" && go build -trimpath -o "$old/ate-setup" ./cmd/ate-setup)
+   kind_flag=; [[ $PLATFORM == kind || $PLATFORM == generic ]] && kind_flag=--kind
+   (cd "$old" && ./ate-setup delete ate-system --no-dev-env $kind_flag --namespace=ate-system \
+     --kubeconfig="$KUBECONFIG_FILE" --context="$CONTEXT")
+   # The volumes of the deleted claims with the reclaim policy Retain stay: delete them. This deletes the PV objects
+   # only: delete the disk or host directory behind each one too, as it holds Substrate's database and snapshots.
+   "${K[@]}" get pv -o json | jq -r '.items[] | select(.spec.claimRef.namespace == "ate-system") | .metadata.name' |
+     xargs -r "${K[@]}" delete pv
+   ```
+
+   With an external snapshot bucket (`gke`), also empty the bucket.
+4. Install Substrate v1.1.0 with `koinon-api substrate install` of the Koinon release that pins v1.1.0, with the
+   options of the first install:
+
+   ```sh
+   koinon-api substrate install --substrate-source "$SUBSTRATE_SOURCE" --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT" \
+     --probe-image "$PROBE_IMAGE" --storage-bucket "$BUCKET" --platform "$PLATFORM" \
+     --koinon-namespace "$NS" --koinon-release "$REL"
+   ```
+
+5. `helm upgrade` Koinon to the release that pins v1.1.0, with the values that you set and without the defaults of
+   the installed chart: `--reset-values` and a values file from `helm get values` (only the values that you set).
+   Do not use `--reuse-values`: it keeps the defaults of the installed chart. Do not use
+   `--reset-then-reuse-values` alone: it keeps the list of step 2 as your own value. The new chart has
+   `/var/lib/atelet` in its default list, so the file drops the list of step 2. When you had set your own list
+   before step 2, the file keeps it, with the new path.
+
+   ```sh
+   "${H[@]}" get values "$REL" -o json > koinon-values-move.json
+   if jq -e '(.execution.substrate.workerPolicy.nodeAgent // {}) | has("allowedHostPaths")' koinon-values-before-move.json >/dev/null; then
+     cp koinon-values-move.json koinon-values-after-move.json
+   else
+     jq 'del(.execution.substrate.workerPolicy.nodeAgent.allowedHostPaths)' koinon-values-move.json > koinon-values-after-move.json
+   fi
+   "${H[@]}" upgrade "$REL" "$NEW_CHART" --reset-values -f koinon-values-after-move.json --wait --timeout 10m
+   ```
+
+   Its preflight passes, and the chart makes its WorkerPool and its other objects again.
+6. Start the agents: start work again. The next run of each agent makes its sandbox in the new WorkerPool. To see
+   that the pool is ready:
+
+   ```sh
+   "${K[@]}" get workerpools.ate.dev -A
+   ```
+
 ## Snapshot bucket: encryption, credential, checksums
 
 Substrate stores the snapshot of each sandbox in the snapshot bucket (`--storage-bucket`). Substrate does not
@@ -915,8 +1068,11 @@ kopia, not from the snapshots in the Substrate bucket.
 - To keep the Substrate state, the operator must back up `atepg` and the snapshot bucket, and restore
   them together. A restore of one without the other gives a mismatch between the actors and their
   snapshots. Use `pg_dump` of `atepg` or a volume snapshot of the `postgres` claim.
-- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon can still
-  restore the homes from kopia and create new sandboxes.
+- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon makes a new
+  sandbox for an agent on its next run. When the sandbox of the agent has no restore (it is not archived and does
+  not wait for a restore), the new sandbox has an empty home and a new home generation: Koinon does not restore
+  the home checkpoints of that agent ([#1991](https://github.com/stateracloud/koinon/issues/1991)). An archived
+  sandbox restores its home from the newest complete home checkpoint.
 
 ### Storage of the Substrate database
 

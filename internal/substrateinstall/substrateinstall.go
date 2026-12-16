@@ -507,6 +507,11 @@ func (i *Installer) Install(ctx context.Context) error {
 	if i.Kubeconfig == "" || i.Context == "" {
 		return errors.New("the installer needs a kubeconfig and a context: it does not act on the ambient current context")
 	}
+	// A cluster that runs a Substrate release Koinon does not upgrade in place is refused before anything is built or
+	// applied. The chart's preflight gives the same result (preflight.SubstrateInstalledRelease).
+	if failed := preflight.Write(i.Out, []preflight.Result{i.Checker.SubstrateInstalledRelease(ctx)}); failed > 0 {
+		return fmt.Errorf("%w: the installed Substrate; nothing was installed", ErrPrerequisites)
+	}
 	platform, err := i.resolvePlatform(ctx)
 	if err != nil {
 		return err

@@ -62,10 +62,14 @@ const (
 	// substrateAPIServerContainer is the container of the api server Deployment that carries the release tag.
 	substrateAPIServerContainer = "ate-api-server"
 	substrateInstallDoc         = "install the pinned Substrate with the Koinon installer step (koinon-api substrate install)"
+	// substrateNoInPlaceFrom is the Substrate release that Koinon does not upgrade in place to the pin: an install
+	// that runs it moves with the steps of substrateMoveDoc.
+	substrateNoInPlaceFrom = "v1.0.1"
+	substrateMoveDoc       = `follow "Move to Substrate v1.1.0" in docs/dev/substrate-install.md`
 )
 
 // SubstrateRouterSPIFFEID is the identity the router flag must allow: the atenet client service account
-// in Substrate's namespace (Substrate v1.0.1 docs/get-started/quickstart.md).
+// in Substrate's namespace (Substrate v1.1.0 docs/get-started/quickstart.md).
 func SubstrateRouterSPIFFEID(namespace string) string {
 	return "spiffe://cluster.local/ns/" + namespace + "/sa/atenet-client"
 }
@@ -393,13 +397,11 @@ func (c *Checker) checkSubstrate(ctx context.Context) Result {
 			Fix:     "check the pods and logs in namespace " + sub.Namespace,
 		}
 	}
-	var image string
-	for _, ctr := range deploy.Spec.Template.Spec.Containers {
-		if ctr.Name == substrateAPIServerContainer {
-			image = ctr.Image
-		}
-	}
+	image := apiServerImage(deploy)
 	tag := imageTag(image)
+	if r, refused := refuseInPlaceUpgrade(check, tag); refused {
+		return r
+	}
 	switch {
 	case tag == "":
 		return Result{
@@ -415,6 +417,54 @@ func (c *Checker) checkSubstrate(ctx context.Context) Result {
 		}
 	}
 	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("CRDs present; api server %s ready", tag)}
+}
+
+// apiServerImage is the image of the api server container, found by name and not by position.
+func apiServerImage(deploy *appsv1.Deployment) string {
+	var image string
+	for _, ctr := range deploy.Spec.Template.Spec.Containers {
+		if ctr.Name == substrateAPIServerContainer {
+			image = ctr.Image
+		}
+	}
+	return image
+}
+
+// refuseInPlaceUpgrade is the one refusal of an install that runs substrateNoInPlaceFrom: the chart's preflight
+// (checkSubstrate) and the installer (SubstrateInstalledRelease) give the same result.
+func refuseInPlaceUpgrade(check, tag string) (Result, bool) {
+	if tag != substrateNoInPlaceFrom {
+		return Result{}, false
+	}
+	return Result{
+		Check: check, Status: Fail,
+		Message: fmt.Sprintf("api server version %s is not the pinned release %s, and Koinon has no in-place upgrade from %s", tag, SubstratePinnedVersion, tag),
+		Fix:     substrateMoveDoc,
+	}, true
+}
+
+// SubstrateInstalledRelease is the installer's check of the Substrate that a cluster already runs, before the
+// installer builds or applies anything. It fails only on a release that Koinon does not upgrade in place
+// (refuseInPlaceUpgrade). A cluster without the api server Deployment and an install of any other release pass: the
+// installer installs, or runs again on the same install.
+func (c *Checker) SubstrateInstalledRelease(ctx context.Context) Result {
+	const check = "Installed Substrate"
+	c.defaultSubstrate()
+	sub := c.Config.Substrate
+	dctx, cancel := c.callCtx(ctx)
+	defer cancel()
+	deploy, err := c.Kube.AppsV1().Deployments(sub.Namespace).Get(dctx, sub.APIServerDeployment, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return Result{Check: check, Status: Pass, Message: fmt.Sprintf("Deployment %s/%s not found: a new install", sub.Namespace, sub.APIServerDeployment)}
+	case err != nil:
+		return apiFailure(check, fmt.Sprintf("Deployment %s/%s", sub.Namespace, sub.APIServerDeployment), err)
+	}
+	tag := imageTag(apiServerImage(deploy))
+	if r, refused := refuseInPlaceUpgrade(check, tag); refused {
+		return r
+	}
+	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("api server %q in %s: the installer applies the pinned release %s", tag, sub.Namespace, SubstratePinnedVersion)}
 }
 
 func (c *Checker) checkSubstrateRouter(ctx context.Context) Result {
