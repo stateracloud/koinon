@@ -20,7 +20,9 @@ const (
 	OutcomeToolError Outcome = "tool_error"
 	// OutcomeRefusedGrant is a call to a tool the agent has no grant for, or to a target it cannot see.
 	OutcomeRefusedGrant Outcome = "refused_grant"
-	// OutcomeRefusedGuard is a call the guard refused, on the request or on the result.
+	// OutcomeRefusedGuard is a call the guard refused, on the request or on the result, or a call that a check of the
+	// gateway refused before it was sent: the tool list check, or the passport step (ADR 0073 amendment 2026-12-14).
+	// The verdict holds the fixed reason.
 	OutcomeRefusedGuard Outcome = "refused_guard"
 	// OutcomeUpstreamError is a call that failed before a result: the target is down or the
 	// credential failed.

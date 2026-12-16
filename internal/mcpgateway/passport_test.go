@@ -215,6 +215,8 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		Expect(e.logs.String()).NotTo(ContainSubstring("koinon_test_not-a-real-passport"))
 	})
 
+	// A refusal on the passport step is a refusal of the gateway before anything is sent: the call log holds it as
+	// refused_guard, with the fixed reason as verdict.
 	It("refuses a call with the fixed reason of the token service, and sends nothing upstream", func(ctx SpecContext) {
 		e := setup(ctx, withRun, &fakePassports{refuse: &mcpgateway.PassportError{Reason: "run_ended"}})
 		res := call(ctx, e, "wiki_read_item")
@@ -224,7 +226,7 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		e.audit.mu.Lock()
 		defer e.audit.mu.Unlock()
 		Expect(e.audit.rows).To(ContainElement(And(
-			HaveField("Tool", "read_item"), HaveField("Outcome", mcpgateway.OutcomeUpstreamError), HaveField("Verdict", "passport_run_ended"),
+			HaveField("Tool", "read_item"), HaveField("Outcome", mcpgateway.OutcomeRefusedGuard), HaveField("Verdict", "passport_run_ended"),
 		)))
 	})
 

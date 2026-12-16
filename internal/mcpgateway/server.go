@@ -767,15 +767,16 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 	}
 }
 
-// refusePassport ends a call that got no passport: nothing went upstream. The executor's call (D3.5) gets a JSON-RPC
-// error that koinon-api reads: gateway.CodeNotSent for a transient refusal (the token service or the signer did not
-// answer, or the signer holds no key that may sign now), so it tries the call again, and Invalid Request for every
-// other refusal, which is final.
+// refusePassport ends a call that got no passport: nothing went upstream, and the call log holds it as
+// OutcomeRefusedGuard with the fixed reason as verdict. The executor's call (D3.5) gets a JSON-RPC error that koinon-
+// api reads: gateway.CodeNotSent for a transient refusal (the token service or the signer did not answer, or the signer
+// holds no key that may sign now), so it tries the call again, and Invalid Request for every other refusal, which is
+// final.
 func (g *Gateway) refusePassport(ctx context.Context, agent gateway.AgentRef, target string, refusal *PassportError, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
 	reason := refusal.Reason
 	g.o.Logger.InfoContext(scrubCtx(ctx, agent), "mcp tool call refused: no agent passport", "target", target, "reason", reason)
 	row.Verdict = reason
-	finish(OutcomeUpstreamError)
+	finish(OutcomeRefusedGuard)
 	if hold, ok := ctx.Value(rpcErrKey{}).(*rpcErrHold); ok && agent.Name == gateway.MCPExecAgentName {
 		code := int64(jsonrpc.CodeInvalidRequest)
 		if refusal.Transient {
