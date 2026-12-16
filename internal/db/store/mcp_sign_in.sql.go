@@ -946,6 +946,35 @@ func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]List
 	return items, nil
 }
 
+const listOrgIDsWithLeftSignInAudits = `-- name: ListOrgIDsWithLeftSignInAudits :many
+SELECT DISTINCT org_id FROM mcp_sign_in_pending_audits
+WHERE created_at <= now() - interval '2 minutes'
+ORDER BY org_id
+`
+
+// The orgs with an audit event that the start or the callback of its flow did not write (older than two minutes, by
+// the clock of the database), for the periodic sweep of koinon-api (#1861). Its cost follows the orgs with such
+// events. TakeStaleMCPSignInPendingAudits checks the age again.
+func (q *Queries) ListOrgIDsWithLeftSignInAudits(ctx context.Context) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listOrgIDsWithLeftSignInAudits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var org_id pgtype.UUID
+		if err := rows.Scan(&org_id); err != nil {
+			return nil, err
+		}
+		items = append(items, org_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markMCPSignInNeedsSignIn = `-- name: MarkMCPSignInNeedsSignIn :execrows
 UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = $1, lease_holder = NULL, lease_until = NULL
 WHERE org_id = $2 AND id = $3 AND status = 'active'

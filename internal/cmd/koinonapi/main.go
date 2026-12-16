@@ -851,6 +851,8 @@ func serve(ctx context.Context, cfg config) error {
 	svc := asm.Server
 	if !cfg.restoreHold {
 		safego.GoOrStop(bgCtx, slog.Default(), "approval-sweeper", stop, func(ctx context.Context) { asm.Approvals.Sweeper(ctx, cfg.sweepInterval) })
+		// The audit events of MCP sign-in that a start or a callback left (issue #1861), in every org.
+		safego.GoOrStop(bgCtx, slog.Default(), "sign-in-audit-sweeper", stop, func(ctx context.Context) { asm.SignIns.LeftAuditSweeper(ctx, cfg.sweepInterval) })
 		// The periodic refresh and the services' on-change readings share the scope module's queue (Syncer.Request); svc.Drain drains it at shutdown.
 		safego.GoOrStop(bgCtx, slog.Default(), "code-host-scope", stop, func(ctx context.Context) { asm.Scope.Run(ctx, scopesync.DefaultInterval) })
 		// The notification of an opened question (the park that opens it commits in koinon-agentd).

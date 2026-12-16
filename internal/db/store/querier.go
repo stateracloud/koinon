@@ -1310,6 +1310,10 @@ type Querier interface {
 	// The orgs that have a poller, returning org ids only; the sync and the claim after it are scoped
 	// by @org_id.
 	ListOrgIDsWithCodeHostPollers(ctx context.Context) ([]pgtype.UUID, error)
+	// The orgs with an audit event that the start or the callback of its flow did not write (older than two minutes, by
+	// the clock of the database), for the periodic sweep of koinon-api (#1861). Its cost follows the orgs with such
+	// events. TakeStaleMCPSignInPendingAudits checks the age again.
+	ListOrgIDsWithLeftSignInAudits(ctx context.Context) ([]pgtype.UUID, error)
 	// The live orgs with a probe to claim (due, unanswered, not expired) or a row to delete (expired
 	// for longer than @grace_seconds). agentd polls this every checkpoint poll, so its cost follows the
 	// orgs with probes, not every org that ever existed (as ListOrgIDsWithRunWork, koinon issue 378).

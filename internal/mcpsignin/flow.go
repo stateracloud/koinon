@@ -29,6 +29,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
+	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runpark"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
@@ -113,6 +114,9 @@ type FlowConfig struct {
 	TLS    *tls.Config
 	// Gateway redeems the code and registers a client. Nil: Start refuses with ErrNoGateway.
 	Gateway GatewayCalls
+	// RestoreHold is the install's restore-hold guard (issue #462). While it is held, SweepLeftAudits writes
+	// nothing. Nil means not held.
+	RestoreHold *restorehold.Guard
 	// Recipient is the active gateway key. Start refuses with ErrNoGatewayKey when none is active (A1.1): the
 	// gateway could not seal the tokens of the sign-in. Nil refuses every start.
 	Recipient RecipientSource
@@ -211,11 +215,9 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	if err != nil {
 		return Started{}, err
 	}
-	// The sweep runs before the discovery, so a failed discovery does not stop it.
 	if err := q.DeleteExpiredMCPSignInFlows(ctx, org); err != nil {
 		return Started{}, err
 	}
-	f.auditStale(ctx, org)
 	d, err := f.disc.DiscoverServer(ctx, srv.Url)
 	if err != nil {
 		return Started{}, err
@@ -340,7 +342,7 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // auditFlow writes the pending audit events of the flow flowID and reports whether one of them is a sign-in. An
-// event that cannot be written stays pending: a later sweep writes it (auditStale).
+// event that cannot be written stays pending: the periodic sweep writes it (SweepLeftAudits).
 func (f *Flows) auditFlow(ctx context.Context, org, flowID pgtype.UUID) bool {
 	ctx, cancel := detached(ctx)
 	defer cancel()
@@ -354,14 +356,55 @@ func (f *Flows) auditFlow(ctx context.Context, org, flowID pgtype.UUID) bool {
 	return slices.ContainsFunc(rows, func(r store.McpSignInPendingAudit) bool { return r.TargetKind == "mcp_sign_in" })
 }
 
-// auditStale writes the pending audit events of the org that their own start or callback did not write, because
-// koinon-api stopped or the write failed: those older than two minutes, at most 100 at a time. It runs at each
-// start, before the discovery, at each callback and at each list of the sign-ins of the org.
-func (f *Flows) auditStale(ctx context.Context, org pgtype.UUID) {
-	if _, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
-		return q.TakeStaleMCPSignInPendingAudits(ctx, org)
-	}); err != nil {
-		f.cfg.Log.ErrorContext(ctx, "mcp sign-in: audit the events that were left", "org", org.String(), "err", err)
+// SweepLeftAudits writes the pending audit events that their own start or callback did not write, because
+// koinon-api stopped or the write failed (ADR 0096, amendment for #1799, item 11): in every org with such events,
+// those older than two minutes, at most 100 for each org and pass. Each org is one transaction. An error in one
+// org is logged and the sweep goes on with the next org; the first error is returned. Two sweeps at one time (more
+// than one replica) write each event once: the DELETE of the second waits for the first and then finds no row.
+// While the install is in restore-hold it writes nothing. It returns the number of events written.
+func (f *Flows) SweepLeftAudits(ctx context.Context) (int, error) {
+	if f.cfg.RestoreHold.Held() {
+		return 0, nil
+	}
+	orgs, err := store.New(f.cfg.DB).ListOrgIDsWithLeftSignInAudits(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("mcpsignin: list the orgs with left audit events: %w", err)
+	}
+	var (
+		n        int
+		firstErr error
+	)
+	for _, org := range orgs {
+		rows, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
+			return q.TakeStaleMCPSignInPendingAudits(ctx, org)
+		})
+		if err != nil {
+			f.cfg.Log.ErrorContext(ctx, "mcp sign-in: write the audit events that were left", "org", org.String(), "err", err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("mcpsignin: sweep org %s: %w", org.String(), err)
+			}
+			continue
+		}
+		n += len(rows)
+	}
+	return n, firstErr
+}
+
+// LeftAuditSweeper runs SweepLeftAudits every interval until ctx ends.
+func (f *Flows) LeftAuditSweeper(ctx context.Context, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if n, err := f.SweepLeftAudits(ctx); err != nil && ctx.Err() == nil {
+			f.cfg.Log.ErrorContext(ctx, "mcp sign-in: the sweep of left audit events failed", "err", err)
+		} else if n > 0 {
+			f.cfg.Log.InfoContext(ctx, "mcp sign-in: wrote left audit events", "events", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 
@@ -467,7 +510,6 @@ func (f *Flows) callback(r *http.Request) Result {
 	if !p.HasRole(org, store.OrgRoleAdmin) {
 		return ResultExpired
 	}
-	f.auditStale(ctx, org)
 	db := store.New(f.cfg.DB)
 	// The claim is one statement: of two callbacks with the same state, only one gets the flow, so a code goes to a
 	// token endpoint at most once. The state is bound to the session of the person who started (A7, login CSRF):
@@ -639,7 +681,6 @@ func (f *Flows) Waits(ctx context.Context, org pgtype.UUID) ([]SignInWait, error
 
 // List returns the org's sign-ins with the name of the person who signed in (A2.2).
 func (f *Flows) List(ctx context.Context, org pgtype.UUID) ([]SignIn, error) {
-	f.auditStale(ctx, org)
 	rows, err := store.New(f.cfg.DB).ListMCPSignIns(ctx, org)
 	if err != nil {
 		return nil, err

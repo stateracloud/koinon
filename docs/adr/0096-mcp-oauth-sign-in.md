@@ -1318,11 +1318,14 @@ sign-in (`apiassembly.Settings.MCPSignIn`, off); slice 9 turns it on.
       7) or leaves the new client unused at the AS. After the delete, koinon-api writes the event of the flow
       when there is one, and shows `signed_in` for a sign-in. Else it shows `failed`, and a failed start returns
       the refusal of the gateway.
-    - An event that koinon-api did not write (it stopped, or the write failed) stays in the table. koinon-api
-      writes the events of the org that are older than two minutes, at most 100 at a time: at each start of a
-      sign-in, before the discovery of the server, at each callback, and each time an admin lists the sign-ins
-      of the org (issue #1861). The database computes the age. The delete of the flow and the audit write after
-      a call to the gateway each have their own time limit, longer than the time limit of a store.
+    - An event that koinon-api did not write (it stopped, or the write failed) stays in the table. A periodic
+      sweep of koinon-api writes these events, as the other sweepers do (the approval sweeper is the pattern),
+      at the same interval (issue #1861). Each pass writes the events of every org that are older than two
+      minutes, at most 100 for each org, each org in its own transaction. The database computes the age. An
+      error in one org is logged, and the sweep goes on with the next org. Two sweeps at one time (more than
+      one replica) write each event once. The sweep does not run in restore-hold. A start, a callback and a
+      list write no left event. The delete of the flow and the audit write after a call to the gateway each
+      have their own time limit, longer than the time limit of a store.
     From the token request (or the registration request) on, the gateway's work does not depend on the call of
     koinon-api, and the audit write does not depend on the browser.
 12. **The token type.** The gateway takes only an answer whose `token_type` is `Bearer` (RFC 6749 section 5.1

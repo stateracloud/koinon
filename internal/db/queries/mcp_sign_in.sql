@@ -96,6 +96,14 @@ DELETE FROM mcp_sign_in_pending_audits
 WHERE org_id = @org_id AND flow_id = @flow_id
 RETURNING org_id, id, flow_id, target_kind, target_id, action, actor_id, before, after, created_at;
 
+-- name: ListOrgIDsWithLeftSignInAudits :many
+-- The orgs with an audit event that the start or the callback of its flow did not write (older than two minutes, by
+-- the clock of the database), for the periodic sweep of koinon-api (#1861). Its cost follows the orgs with such
+-- events. TakeStaleMCPSignInPendingAudits checks the age again.
+SELECT DISTINCT org_id FROM mcp_sign_in_pending_audits
+WHERE created_at <= now() - interval '2 minutes'
+ORDER BY org_id;
+
 -- name: TakeStaleMCPSignInPendingAudits :many
 -- The events that the start or the callback of their flow did not write (koinon-api stopped): those older than two
 -- minutes, by the clock of the database, at most 100 at a time. Of two sweeps that pick one row, the DELETE of one
