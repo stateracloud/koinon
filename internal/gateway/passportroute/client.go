@@ -43,6 +43,9 @@ const (
 	ReasonTooLong = "too_long"
 	// ReasonUnknown: koinon-api refused with a code that this build does not know.
 	ReasonUnknown = "unknown"
+	// ReasonInvalidRequest: koinon-api rejected the request (it names no actor of koinon-api's records). The request
+	// does not pass on a later try.
+	ReasonInvalidRequest = "invalid_request"
 )
 
 // The errors of Client.Mint. Reason gives the fixed reason of each.
@@ -227,6 +230,9 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 		Audience: r.Audience, Scope: r.Scope, ApprovalScopeId: r.ApprovalScope, Tool: r.Tool,
 		ApprovalId: r.Approval, ArgsSha256: r.ArgsSHA256, Discovery: r.Discovery,
 	})
+	if connect.CodeOf(err) == connect.CodeInvalidArgument {
+		return Passport{}, &reasoned{ErrRefused, ReasonInvalidRequest}
+	}
 	if err != nil {
 		return Passport{}, fmt.Errorf("passportroute: mint: %w", err)
 	}

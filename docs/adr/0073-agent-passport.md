@@ -992,7 +992,8 @@ and the install binding (ADR 0110) of local and test installs.
   executor call re-checks the tool list of its target before it is sent – see the [amendment of 2026-12-15](#amendment-2026-12-15-the-executors-tool-list-recheck-1747).)_
 - The executor's call learns a refusal on the passport step as a JSON-RPC error: `-32600` (Invalid Request) for a
   refusal with a fixed reason, which is final, and the gateway code `-32003` (not sent) when koinon-api or the signer
-  did not answer, so koinon-api tries the call again (D3.5).
+  did not answer, so koinon-api tries the call again (D3.5). A request that koinon-api rejects (it names no actor of
+  its records) gets the fixed reason `invalid_request`, which is final.
 - No log line, span, audit row or `mcp_call_log` row holds a passport. They may hold its `jti`.
 - Koinon's own tool servers accept a `tools/call` or `tools/list` only with a valid passport for their audience whose
   `agent` is the agent of the agent header.
