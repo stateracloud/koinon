@@ -63,6 +63,7 @@ type entry struct {
 	limited int // 429s sent, for Faults.RateLimit
 	paused  int // provider_unavailable answers sent, for Faults.ProviderUnavailable
 	refused int // refusals sent, for Faults.Refuse
+	broken  int // streams broken after their tool calls, for Faults.BreakAfterToolCalls
 	// gate holds one token per released response in lockstep mode.
 	gate    chan struct{}
 	waiting int // requests held by the gate
@@ -472,6 +473,22 @@ func writeBody(w http.ResponseWriter, v any, truncate bool) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b[:len(b)/2])
 	abort(w)
+}
+
+// breakToolStream reports whether the stream of rep ends after its tool calls (Faults.BreakAfterToolCalls), and
+// counts it.
+func (s *Server) breakToolStream(rep reply) bool {
+	if len(rep.turn.ToolCalls) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.scripts[rep.model]
+	if !ok || e.broken >= e.script.Faults.BreakAfterToolCalls {
+		return false
+	}
+	e.broken++
+	return true
 }
 
 // midStreamError keeps about half of events and ends them with errEvent, so the client sees the

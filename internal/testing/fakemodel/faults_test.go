@@ -161,6 +161,33 @@ var _ = Describe("Faults", func() {
 		}
 	})
 
+	It("breaks the first N OpenAI streams with tool calls after the calls, then streams in full", func(ctx SpecContext) {
+		_, ts := start(fakemodel.Script{Model: "faulty", Faults: fakemodel.Faults{BreakAfterToolCalls: 1}, Turns: []fakemodel.Turn{
+			{ToolCalls: []fakemodel.ToolCall{{Name: "post_comment", Arguments: map[string]any{"text": "hi"}}}},
+		}})
+		read := func() []string {
+			GinkgoHelper()
+			resp := openAI(ctx, ts.URL, true)
+			DeferCleanup(resp.Body.Close)
+			Expect(resp.StatusCode).To(Equal(http.StatusOK))
+			events, err := readSSE(resp.Body)
+			Expect(err).NotTo(HaveOccurred())
+			data := []string{}
+			for _, e := range events {
+				data = append(data, e.data)
+			}
+			return data
+		}
+		broken := read()
+		Expect(broken).To(ContainElement(ContainSubstring(`hi\"}`)), "every chunk of the call came, the last fragment too")
+		Expect(broken[len(broken)-1]).To(ContainSubstring(`"code":"overloaded"`))
+		Expect(broken).NotTo(ContainElement(ContainSubstring(`"finish_reason":"tool_calls"`)))
+		Expect(broken).NotTo(ContainElement("[DONE]"))
+		whole := read()
+		Expect(whole).To(ContainElement(ContainSubstring(`"finish_reason":"tool_calls"`)))
+		Expect(whole[len(whole)-1]).To(Equal("[DONE]"))
+	})
+
 	It("truncates an Anthropic stream before message_stop", func(ctx SpecContext) {
 		_, ts := start(faulty(fakemodel.Faults{Truncate: true}))
 		resp := post(ctx, ts.URL+"/v1/messages", map[string]any{
