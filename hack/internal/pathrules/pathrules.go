@@ -405,10 +405,13 @@ func ScriptRefs(file string) ([]string, error) {
 		rel := d + "/" + t
 		switch {
 		case strings.Contains(t, "/"):
-			if exists(t) {
-				add(t)
-			} else if exists(rel) {
-				add(rel)
+			// `"$repo/hack/x.tsv"` reads as the token `repo/hack/x.tsv`: the variable is not part of the path. A host
+			// first (`github.com/org/x`: a URL or a Go import path) is no variable: only the whole name counts.
+			if host, _, _ := strings.Cut(t, "/"); strings.Contains(host, ".") && !exists(t) && !exists(rel) {
+				continue
+			}
+			if p, ok := ResolveRef(t, d, func(p string) bool { return p != "." && p != ".git" && !strings.HasPrefix(p, ".git/") && exists(p) }); ok {
+				add(p)
 			}
 		case strings.Contains(t, "."):
 			st, err := os.Stat(filepath.FromSlash(rel)) //nolint:gosec // only tests whether a repository path exists
@@ -418,6 +421,32 @@ func ScriptRefs(file string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// ResolveRef finds the repository path that a word of a script names. It tries the word whole and then each
+// tail after a slash (`$repo/hack/x.tsv` read as `repo/hack/x.tsv` finds `hack/x.tsv`), each from the repository
+// root and from dir, the script's directory, and returns the first the accept function takes (a cleaned path).
+// A last name alone is tried only with an extension.
+func ResolveRef(word, dir string, accept func(p string) bool) (string, bool) {
+	for rest := word; rest != ""; {
+		if rest != word && !strings.Contains(rest, "/") && !strings.Contains(rest, ".") {
+			break // `$tmp/lib`: a bare last name is a directory or file only when it has an extension
+		}
+		for _, cand := range []string{rest, dir + "/" + rest} {
+			if c := path.Clean(cand); accept(c) {
+				return c, true
+			}
+		}
+		i := strings.IndexByte(rest, '/')
+		if i < 0 {
+			break
+		}
+		rest = strings.TrimPrefix(rest[i+1:], "./")
+		if rest == "." {
+			break
+		}
+	}
+	return "", false
 }
 
 func exists(p string) bool {

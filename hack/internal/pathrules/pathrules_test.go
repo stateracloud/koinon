@@ -281,6 +281,22 @@ var _ = Describe("ScriptRefs", func() {
 		Expect(err2).NotTo(HaveOccurred())
 		Expect(refs).To(Equal([]string{"hack/lib/", "hack/lib/x.env", "hack/lib/x.env", "hack/near.env"}))
 	})
+
+	It("finds a path behind a variable: the variable is not part of the token", func() {
+		dir := GinkgoT().TempDir()
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(dir)).To(Succeed())
+		DeferCleanup(os.Chdir, wd)
+		Expect(os.MkdirAll("hack/lib", 0o755)).To(Succeed())
+		Expect(os.WriteFile("hack/t.tsv", nil, 0o644)).To(Succeed())
+		Expect(os.WriteFile("hack/lib/x.sh", nil, 0o644)).To(Succeed())
+		body := `read <"$repo/hack/t.tsv"; "$here/lib/x.sh"; "$nowhere/gone.tsv"`
+		Expect(os.WriteFile("hack/s.sh", []byte(body), 0o644)).To(Succeed())
+		refs, err2 := ScriptRefs("hack/s.sh")
+		Expect(err2).NotTo(HaveOccurred())
+		Expect(refs).To(Equal([]string{"hack/lib/x.sh", "hack/t.tsv"}))
+	})
 })
 
 var _ = Describe("patterns that POSIX ERE and RE2 read differently", func() {

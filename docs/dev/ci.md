@@ -695,8 +695,8 @@ that file and nowhere else.
   `inputs=guard` (a check of the whole tree or of the commit range: it always runs). The gate runs a
   line only when a changed file is one of its inputs, four at a time. The specs of `hack/internal/pathrules/repo_test.go` fail on a
   line without `inputs=`, on an input that does not exist, and on a repository path the script names
-  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from a
-  variable is invisible to it, so add such an input by hand). A
+  that is not among its inputs (a tripwire for a script that gains a `source`; a path built from
+  several variables is invisible to it, so add such an input by hand). A
   step that preflight skips (slow, covered by another gate, fails on a Mac) is a `script-skip` line,
   and it has `inputs=` too; the same specs fail when a `run: hack/...` or a one-line `run: go tool <name> <command>` step of `ci.yml`
   is in neither list (a ported check is keyed on its tool and command, not on `go`). For a `go tool` line the specs also
@@ -716,9 +716,10 @@ that file and nowhere else.
   `.github/**` may merge with `--admin` and then skips the merge queue (ADR 0105 decision 6), so it runs every step
   itself. Other pull requests have a safety net: a script that reads a file that is not among its inputs does not run
   on a pull request that changes the file, but the merge queue runs every step, so a miss fails in the queue and
-  never on main. The tripwire of `repo_test.go` finds the paths a script names, the libraries it sources
-  (transitively), the paths those libraries name, and the packages of every `go tool` it runs; a path built from
-  a variable, or named only by a script that the script runs (not sourced), is invisible to it, so add such an input by hand.
+  never on main. The tripwire of `repo_test.go` finds the paths a script names (also behind a variable:
+  `"$repo/hack/x.tsv"` finds `hack/x.tsv`), the libraries it sources (transitively), the paths those libraries name,
+  the data files of the hack scripts it only runs (one level; not their `*.md` files or `hack/**/*.sh` scripts), and
+  the packages of every `go tool` it runs; a path built from several variables is invisible to it, so add such an input by hand.
   To add a step: add its `run:` with the `if:`, and its line with `inputs=`; `hack/internal/pathrules/repo_test.go` fails for a step with no `if:` or a key with no line.
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change

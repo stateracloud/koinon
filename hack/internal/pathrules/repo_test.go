@@ -176,10 +176,11 @@ var _ = Describe("the rules file of this repository", func() {
 
 		// Second-hand reads (#1701). The tripwire above sees only the paths a script names itself. A script also reads
 		// what the scripts it runs read: the libraries they source (transitively), the Go tools they run (`go tool
-		// <name>` builds the packages the tool imports), and what those libraries name. So for a line's script and for
-		// every hack/*.sh or hack/lib/*.sh file it names, the inputs must hold the libraries it sources, their own
-		// names, and the build graph of every `go tool` it runs. (Following every name transitively would pull in the
-		// whole of hack/: the scripts name each other in comments, usage lines and example lists.)
+		// <name>` builds the packages the tool imports), what those libraries name, and the data files that a script it
+		// only runs names (not its docs or sibling scripts). So for a line's script and for every hack/*.sh or
+		// hack/lib/*.sh file it names, the inputs must hold the libraries it sources, their own names, the data files of
+		// the scripts it runs, and the build graph of every `go tool` it runs. (Following every name transitively would
+		// pull in the whole of hack/: the scripts name each other in comments, usage lines and example lists.)
 		It("names what the scripts it runs source, and the packages of the Go tools they run", func() {
 			out, err := exec.Command("go", "list", "-m").Output()
 			Expect(err).NotTo(HaveOccurred())
@@ -194,29 +195,17 @@ var _ = Describe("the rules file of this repository", func() {
 				return string(b)
 			}
 			// sourced: the hack scripts that file sources, as `. "$here/lib/x.sh"` or `source x.sh`: a word of the line
-			// is tried whole and by each tail after a slash, from the repository root and from the script's directory.
+			// is tried by ResolveRef (whole and by each tail after a slash, from the root and the script's directory).
 			sourced := func(file string) []string {
 				var out []string
-				dir := path.Dir(file)
 				for _, m := range sourceLine.FindAllStringSubmatch(read(file), -1) {
 					for _, w := range word.FindAllString(m[1], -1) {
-						for rest := strings.TrimPrefix(w, "./"); rest != ""; {
-							hit := ""
-							for _, cand := range []string{rest, dir + "/" + rest} {
-								if st, err := os.Stat(cand); err == nil && st.Mode().IsRegular() && shScript.MatchString(path.Clean(cand)) {
-									hit = path.Clean(cand)
-									break
-								}
-							}
-							if hit != "" {
-								out = append(out, hit)
-								break
-							}
-							i := strings.IndexByte(rest, '/')
-							if i < 0 {
-								break
-							}
-							rest = rest[i+1:]
+						hit, ok := ResolveRef(strings.TrimPrefix(w, "./"), path.Dir(file), func(p string) bool {
+							st, err := os.Stat(p)
+							return err == nil && st.Mode().IsRegular() && shScript.MatchString(p)
+						})
+						if ok {
+							out = append(out, hit)
 						}
 					}
 				}
@@ -268,6 +257,17 @@ var _ = Describe("the rules file of this repository", func() {
 					for _, ref := range refs {
 						if shScript.MatchString(ref) {
 							files = append(files, ref)
+							// A script that is only run (not sourced) reads its own files: one level, not transitive. The
+							// docs and the sibling scripts it names in comments and usage lines are noise; the data files
+							// (tables, Dockerfiles, charts, tool sources) are real reads.
+							named, err := ScriptRefs(ref)
+							Expect(err).NotTo(HaveOccurred())
+							for _, n := range named {
+								if strings.HasSuffix(n, ".md") || (strings.HasPrefix(n, "hack/") && strings.HasSuffix(n, ".sh")) {
+									continue
+								}
+								need(n, "named by "+ref+", run by "+f[0])
+							}
 						}
 					}
 				}
