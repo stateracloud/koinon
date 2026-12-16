@@ -251,6 +251,8 @@ gate audit ^internal/db/queries/.*\.sql$
 gate audit ^hack/audit-batch-lint
 gate versions ^(hack/versions|hack/e2e-toolchain/|CONTRIBUTING\.md$|\.github/workflows/[^/]*\.yml$|hack/chart-check\.sh$|hack/[^/]*\.sh$|test/e2e/.*\.sh$)
 gate versions ^hack/cmd/depcheck/
+# The e2e client layer holds the uv wheels that depcheck versions compares with hack/versions.env (#1932).
+gate versions ^test/e2e/kind/clients/Dockerfile$
 # --- script checks: what `preflight` runs of the `quick checks`, `lint-shell` and `scripts` jobs -------
 # Checks that take seconds (measured 2026-11-09 on a Mac: at most 15 s each). The gates adr,
 # migrate, mktemp, pinned, bash5, audit, versions, shell, actionlint and zizmor run their own.
@@ -273,7 +275,7 @@ script-check - inputs=hack/e2e-parts-test.sh,test/e2e/kind/parts.sh hack/e2e-par
 script-check - inputs=hack/e2e-follow-logs-test.sh,test/e2e/kind/follow-logs.sh,test/e2e/run.sh,charts/koinon/templates/,internal/ hack/e2e-follow-logs-test.sh
 script-check - inputs=hack/apt-retries-test.sh hack/apt-retries-test.sh --self-test
 script-check - inputs=guard hack/apt-retries-test.sh
-script-check - inputs=hack/e2e-docker-test.sh,hack/e2e-docker.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh,.github/workflows/,go.mod,hack/base-images/Dockerfile,hack/cmd/changes/,hack/cmd/depcheck/,hack/e2e-toolchain/ hack/e2e-docker-test.sh
+script-check - inputs=hack/e2e-docker-test.sh,hack/e2e-docker.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh,.github/workflows/,go.mod,hack/base-images/Dockerfile,hack/cmd/changes/,hack/cmd/depcheck/,hack/e2e-toolchain/,test/e2e/kind/clients/Dockerfile hack/e2e-docker-test.sh
 script-check - inputs=go.mod,hack/ci-fail-classes.tsv,hack/ci-fail-test.sh,hack/ci-fail.sh,hack/repo-lib.sh,hack/testdata/ci-fail/,internal/project/ hack/ci-fail-test.sh
 script-check - inputs=go.mod,hack/ci-timing-test.sh,hack/ci-timing.sh,hack/paths.rules,hack/repo-lib.sh,hack/testdata/ci-timing/gh/,hack/testdata/ci-timing/records.json,internal/project/ hack/ci-timing-test.sh
 script-check - inputs=.github/,go.mod,hack/ci-go-gate-test.sh,hack/ci-required.txt,hack/govulncheck.sh,hack/tools/buf/,hack/versions.env hack/ci-go-gate-test.sh

@@ -142,6 +142,8 @@ policy of the sandbox allows only Koinon's gateway listeners
    with a pointer to `environment_request`. A fault of the sandbox itself (the exec fails) still fails the run.
    A refusal of a host without a route (`Koinon-Egress-Refusal: no_route`) names the tool `environment_request`
    and no host, so the agent can ask and learns nothing about the routes of others.
+   _(Changed 2026-12-15, issue #1932: uv gets `UV_INDEX_URL` in place of `UV_DEFAULT_INDEX`, so a `--index-url`
+   flag of the agent wins. See `docs/dev/egress-clients.md`.)_
 8. **Applied live.** An approved pattern becomes a route of that agent in the State stream and the gateway
    applies it without a sandbox restart. The actor egress policy does not change, because it already allows the
    gateway. A route that fails to compile closes the org routes, as before (ADR 0120 section 2 item 2).

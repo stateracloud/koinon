@@ -152,8 +152,12 @@ func packageEnv(egressURL string, hosts []string) []string {
 	}
 	if reaches(hosts, "pypi.org") {
 		// No variable is better than an index URL without the token: the client would get 401 with no hint.
+		// uv gets UV_INDEX_URL, the variable of its --index-url flag, and not UV_DEFAULT_INDEX (issue #1932): uv
+		// uses the first default index in its list, and UV_DEFAULT_INDEX comes before --index-url there, so the
+		// variable would win over the agent's flag. A flag replaces its own variable, and --default-index comes
+		// before it, so both flags win, as --index-url wins over PIP_INDEX_URL for pip (docs/dev/egress-clients.md).
 		if idx, host, err := pypiIndex(base + "pypi.org/simple"); err == nil {
-			out = append(out, "PIP_INDEX_URL="+idx, "UV_DEFAULT_INDEX="+idx, "PIP_TRUSTED_HOST="+host)
+			out = append(out, "PIP_INDEX_URL="+idx, "UV_INDEX_URL="+idx, "PIP_TRUSTED_HOST="+host)
 		}
 	}
 	if reaches(hosts, "registry.npmjs.org") {

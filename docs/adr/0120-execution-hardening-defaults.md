@@ -1239,6 +1239,8 @@ fallback (keep it off and warn) is not taken.
   password of the index URL, and `PIP_TRUSTED_HOST` with the gateway host, because pip ignores a plain-http index
   on a host that is not trusted. A capture with pip 24.0 shows the placeholder in the `Basic` header. The egress rule replaces the `Authorization` header that this userinfo makes (the
   #1086 amendment above), so the gateway sees the agent's identity.
+  _(Changed 2026-12-15, issue #1932: uv gets `UV_INDEX_URL` in place of `UV_DEFAULT_INDEX`, with the same URL.
+  See `docs/dev/egress-clients.md`.)_
 
 ## Correction (2026-12-14, #1902): lab run labels removed
 

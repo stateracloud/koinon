@@ -86,6 +86,7 @@ var toolRepo = map[string]string{
 	"ATE_ENV":     "agent-substrate/env",       // a commit pin: dated by the commit's date
 	"GVISOR":      "google/gvisor",             // tag release-<version> (issue 1157)
 	"CARGO_ABOUT": "EmbarkStudios/cargo-about", // #63
+	"UV":          "astral-sh/uv",              // #1932: the wheels on PyPI come from this release
 }
 
 // upPins are the ADR 0077 platform pins of test/e2e/kind/up.sh.
@@ -246,6 +247,8 @@ func (s *scanner) toolVersions() {
 			prefix = "release-"
 		case "CARGO_ABOUT":
 			prefix = "" // cargo-about tags its releases "0.9.3", not "v0.9.3" (#63)
+		case "UV":
+			prefix = "" // uv tags its releases "0.13.14" (#1932)
 		}
 		if s.once("pin " + repo + " " + prefix + ver) {
 			s.checkGithub(repo, prefix+ver)

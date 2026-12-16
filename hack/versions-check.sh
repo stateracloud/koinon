@@ -11,6 +11,7 @@
 #   - every `version:` input of azure/setup-helm (HELM_VERSION) and golangci-lint-action
 #     (GOLANGCI_LINT_VERSION) in .github/workflows
 #   - the tool table in CONTRIBUTING.md
+#   - test/e2e/kind/clients/Dockerfile: the uv wheels (UV_VERSION, UV_SHA256_AMD64/ARM64; #1932)
 #   - mise.toml and mise.lock (ADR 0124): the five lint tools, their versions and linux-x64 checksums
 #   - hack/base-images/Dockerfile (#1224, #1579): the one source of the Go base images, each a digest pin; no
 #     .ko.yaml and no digest in .goreleaser.yaml (a copy would fail every Dependabot update); every `ko build`
@@ -222,6 +223,45 @@ else
 	while IFS= read -r f; do
 		grep -qE 'ko_base_setup|ko-config\.sh' "$f" || fail "$f runs 'ko build' without ko_base_setup (hack/ko-base-lib.sh): ko would build on its unpinned default base"
 	done < <({ grep -rlE '^[^#]*(^|[^[:alnum:]_.-])(ko|"\$\{KO:-ko\}") build[[:space:]]+(-|\./)' --include='*.sh' hack test; grep -lE "ko build[[:space:]]+--" Tiltfile; } 2>/dev/null | grep -vE '(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh|versions-check\.sh)$' || true)
+fi
+
+# 8. uv (#1932): the e2e client layer adds uv's PyPI wheels by URL and sha256 (an ADD --checksum line, then the URL
+# line), and checks the version in its RUN step. The go-test job reads the same pin from this file.
+clients=test/e2e/kind/clients/Dockerfile
+if [[ ! -f $clients ]]; then
+	fail "$clients is missing: it holds the uv pin that UV_VERSION and UV_SHA256_* in $env_file describe"
+else
+	uv_want=$(val UV_VERSION)
+	# The Dockerfile's instructions, one per line, as Docker reads them: a line whose first non-blank character is
+	# '#' is a comment (also inside a continuation), and a line that ends with '\' continues on the next one. The Go
+	# form has the same rule (dockerInstructions).
+	uv_instrs=$(awk '
+		/^[ \t]*#/ { next }
+		{ cur = (cur == "" ? "" : cur " ") $0 }
+		cur ~ /\\[ \t]*$/ { sub(/\\[ \t]*$/, "", cur); next }
+		{ print cur; cur = "" }
+		END { if (cur != "") print cur }
+	' "$clients")
+	# A pin is "<sha256> <wheel>", both from one ADD instruction; an ADD without a checksum pins nothing.
+	uv_pins=$(awk '
+		toupper($1) == "ADD" && match($0, /--checksum=sha256:[0-9a-f]+/) {
+			sum = substr($0, RSTART + 18, RLENGTH - 18)
+			if (match($0, /\/uv-[^\/ ]+\.whl/)) print sum, substr($0, RSTART + 1, RLENGTH - 1)
+		}
+	' <<<"$uv_instrs")
+	for a in AMD64 ARM64; do
+		case $a in AMD64) plat=x86_64 ;; ARM64) plat=aarch64 ;; esac
+		pin=$(awk -v p="$plat" 'index($2, p) { print; exit }' <<<"$uv_pins")
+		[[ $pin == "$(val "UV_SHA256_$a") uv-$uv_want-"* ]] ||
+			fail "$clients: the $plat uv wheel is '${pin:-none}', $env_file has UV_VERSION=$uv_want and UV_SHA256_$a=$(val "UV_SHA256_$a")"
+	done
+	uv_runs=0
+	while IFS= read -r v; do
+		uv_runs=$((uv_runs + 1))
+		[[ $v == "$uv_want" ]] || fail "$clients: uv version '$v' in its RUN step, $env_file has UV_VERSION=$uv_want"
+	done < <(awk 'toupper($1) == "RUN"' <<<"$uv_instrs" | grep -oE "(uv-|\"uv )[0-9]+\.[0-9]+\.[0-9]+(\.data| )" | sed -E 's/^(uv-|"uv )//; s/(\.data| )$//')
+	# No version at all would check nothing: the RUN step must name the version it unpacks and checks.
+	((uv_runs > 0)) || fail "$clients: no uv version in its RUN step, $env_file has UV_VERSION=$uv_want"
 fi
 
 if ((fails > 0)); then

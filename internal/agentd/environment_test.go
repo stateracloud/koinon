@@ -74,10 +74,20 @@ var _ = Describe("the agent environment in the sandbox", func() {
 	// replaces the Authorization header with the actor's token (docs/dev/egress-clients.md). Without the
 	// userinfo no header is sent and the gateway answers no_token (401). pip also ignores a plain-http index on
 	// a host it does not trust, so PIP_TRUSTED_HOST names the gateway host (host only, no port).
+	//
+	// uv gets UV_INDEX_URL, the variable of --index-url, and not UV_DEFAULT_INDEX (issue #1932): uv uses the first
+	// default index of its list, and UV_DEFAULT_INDEX comes before --index-url there, so the variable would win over
+	// the flag. A flag replaces its own variable, and --default-index comes before it (uvindex_test.go runs uv).
 	It("gives the pip and uv index URL the public placeholder as its password, and pip the gateway as a trusted host", func() {
 		want := "https://__token__:" + actortoken.Placeholder + "@gw.koinon.svc:8443/egress/pypi.org/simple"
 		got := managers(agentd.PackageEnv(egress, []string{"pypi.org"}))
-		Expect(got).To(ConsistOf("PIP_INDEX_URL="+want, "UV_DEFAULT_INDEX="+want, "PIP_TRUSTED_HOST=gw.koinon.svc"))
+		Expect(got).To(ConsistOf("PIP_INDEX_URL="+want, "UV_INDEX_URL="+want, "PIP_TRUSTED_HOST=gw.koinon.svc"))
+	})
+
+	It("sets no uv default index, so a --index-url flag of the agent wins (issue #1932)", func() {
+		g := agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"*"}, agentenv.Spec{}, start0)
+		Expect(g.Vars).NotTo(ContainElement(HavePrefix("UV_DEFAULT_INDEX=")))
+		Expect(g.Vars).To(ContainElement(HavePrefix("UV_INDEX_URL=")))
 	})
 
 	It("sets no index variable when the egress URL cannot carry the token", func() {
