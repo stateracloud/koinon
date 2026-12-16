@@ -2262,3 +2262,20 @@ koinon.mcpSignInCA is "true" when MCP sign-in is on and has a CA bundle for the 
 {{- define "koinon.mcpSignInCA" -}}
 {{- if and .Values.api.mcpSignIn.enabled .Values.api.mcpSignIn.caBundle }}true{{ end }}
 {{- end }}
+
+{{/*
+The URLs of Koinon's own tool servers as koinon-gateway reaches them. koinon-reconciler gives them to koinon-gateway
+(config.yaml), and koinon-api's passport token service accepts them as Koinon's own audiences (ADR 0073 P2.3), so
+both read them from these helpers and the strings match exactly.
+*/}}
+{{- define "koinon.mcpAskURL" -}}
+http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-ask
+{{- end -}}
+
+{{- define "koinon.koinonToolsURL" -}}
+http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp-koinon
+{{- end -}}
+
+{{- define "koinon.githubToolsURL" -}}
+http://{{ include "koinon.componentName" (list . "api-tools") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.toolsPort }}/mcp
+{{- end -}}

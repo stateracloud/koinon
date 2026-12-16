@@ -75,6 +75,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
 	"github.com/stateracloud/koinon/internal/gateway/environmentroute"
+	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/proberoute"
 	"github.com/stateracloud/koinon/internal/gateway/signinroute"
@@ -97,6 +98,8 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/otlpauth"
 	"github.com/stateracloud/koinon/internal/outward"
+	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/pricefetch"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/project"
@@ -157,6 +160,9 @@ type config struct {
 	trustedProxyHeader string
 
 	publicURL string
+	// passportAudiences are Koinon's own tool server audiences of the passport token service (ADR 0073 P2.3):
+	// the URLs that koinon-reconciler gives koinon-gateway for these servers.
+	passportAudiences passportmint.Audiences
 
 	bootstrapLogin        bool
 	bootstrapUsername     string
@@ -295,6 +301,16 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&c.publicURL, "public-url", "",
 		"URL browsers reach Koinon at, e.g. https://koinon.example.com; an http:// URL drops the "+
 			"cookies' Secure attribute (for installs without TLS); default https")
+
+	fs.StringVar(&c.passportAudiences.GitHubTools, "github-tools-url", "",
+		"URL of the GitHub tools MCP server as koinon-gateway reaches it (koinon-reconciler's setting of the same name); "+
+			"the passport token service accepts it as one of Koinon's own audiences; empty accepts none")
+	fs.StringVar(&c.passportAudiences.KoinonTools, "koinon-tools-url", "",
+		"URL of Koinon's own agent tools (ask_user) MCP server as koinon-gateway reaches it (koinon-reconciler's setting of the "+
+			"same name); the passport token service accepts it as one of Koinon's own audiences; empty accepts none")
+	fs.StringVar(&c.passportAudiences.MCPAsk, "mcp-ask-url", "",
+		"base URL of the approval-gated MCP proxy as koinon-gateway reaches it (koinon-reconciler's setting of the same name); "+
+			"the passport token service accepts <url>/<server name> for the server's own org; empty accepts none")
 
 	fs.BoolVar(&c.bootstrapLogin, "bootstrap-login", true,
 		"allow the bootstrap admin to log in with a password; disable once OIDC works")
@@ -1040,9 +1056,28 @@ func serve(ctx context.Context, cfg config) error {
 		if err != nil {
 			return err
 		}
+		// The passport token service (ADR 0073, amendment of 2026-12-10, P2): a gateway copy asks here for the payload
+		// of a passport and signs it. Same listener and token; each call binds its copy id to the pod of the token.
+		// Without a --public-url there is no issuer, and the route answers no call.
+		mounts := []func(http.Handler) http.Handler{gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()}
+		if issuer := passport.IssuerOf(cfg.publicURL); issuer != "" {
+			mintSvc, err := passportmint.New(passportmint.Config{DB: pool, Keys: keyring, Issuer: issuer, Audiences: cfg.passportAudiences})
+			if err != nil {
+				return err
+			}
+			passportSrv, err := passportroute.NewServer(passportroute.ServerConfig{
+				Mint: mintSvc, Auth: gwAuth, Metrics: passportroute.NewMetrics(reg), Log: slog.Default(),
+			})
+			if err != nil {
+				return err
+			}
+			mounts = append(mounts, passportSrv.Mount())
+		} else {
+			slog.Warn("no --public-url: the passport token service is off")
+		}
 		safego.GoOrStop(ctx, slog.Default(), "ledger-otlp", stop, func(context.Context) {
 			slog.Info("starting the internal OTLP receiver", "addr", cfg.otlpAddr)
-			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: ledgerPrices}, slog.Default(), gwAuth, stateSrv.Mount(), credSrv.Mount(), approvalSrv.Mount(), envSrv.Mount(), traceRouter.Mount()); err != nil {
+			if err := usagewire.Serve(bgCtx, cfg.otlpAddr, &ledger.Ingester{DB: pool, Metrics: ledger.NewMetrics(reg), Prices: ledgerPrices}, slog.Default(), mounts...); err != nil {
 				slog.Error("spend ledger OTLP receiver failed", "err", err)
 				stop()
 			}
