@@ -3024,6 +3024,7 @@ MintRequest names the actor (from the State) and one audience and scope (P2.1).
 | tool | 8 | `string` | singular |  | tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise. |
 | approval_id | 9 | `string` | singular |  | approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty. With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval. |
 | args_sha256 | 10 | `string` | singular |  | args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only. |
+| discovery | 11 | `bool` | singular |  | discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id, run_id, tool or approval, scope "tools/list", and an audience that is an MCP server of the org. |
 
 ### Message MintResponse
 

@@ -132,7 +132,7 @@ func newPassportSource(c *passportroute.Client, keeper *passportkeys.Keeper) pas
 func (s passportSource) Passport(ctx context.Context, r mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
 	p, err := s.cache.Get(ctx, passportroute.Request{
 		Org: r.OrgID, Agent: r.Agent, Run: r.Run, Audience: r.Audience, Scope: r.Scope, Tool: r.Tool,
-		Approval: r.Approval, ArgsSHA256: r.ArgsSHA256,
+		Approval: r.Approval, ArgsSHA256: r.ArgsSHA256, Discovery: r.Discovery,
 	})
 	if err != nil {
 		if reason := passportroute.Reason(err); reason != "" {

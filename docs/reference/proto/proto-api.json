@@ -12552,6 +12552,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only."
+            },
+            {
+              "name": "discovery",
+              "number": 11,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id,\nrun_id, tool or approval, scope \"tools/list\", and an audience that is an MCP server of the org."
             }
           ]
         },

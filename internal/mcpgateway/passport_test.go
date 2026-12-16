@@ -111,6 +111,8 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		passports         *fakePassports
 		// exec is the org's executor key (D3): it names the org's UUID and no run.
 		exec gateway.IssuedKey
+		// probe is the prober's key of the org's server wiki (D5.2).
+		probe gateway.IssuedKey
 	}
 	setup := func(ctx context.Context, actor actortoken.Actor, passports *fakePassports) *env {
 		GinkgoHelper()
@@ -132,8 +134,10 @@ var _ = Describe("the agent passport on the MCP path", func() {
 		DeferCleanup(func() { e.front.CloseClientConnections(); e.front.Close() })
 		e.exec = mustKey(gateway.AgentRef{Org: "acme", Name: gateway.MCPExecAgentName})
 		e.exec.OrgID = orgID
+		e.probe = mustKey(gateway.AgentRef{Org: "acme", Name: gateway.MCPProbeAgentPrefix + "wiki"})
+		e.probe.OrgID = orgID
 		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
-			Keys: []gateway.Key{e.exec.Key},
+			Keys: []gateway.Key{e.exec.Key, e.probe.Key},
 			MCPState: gateway.MCPState{
 				MCP: []gateway.MCPTarget{
 					{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true},
@@ -141,8 +145,9 @@ var _ = Describe("the agent passport on the MCP path", func() {
 					{Name: "tools", URL: e.toolsURL},
 				},
 				Tools: map[gateway.AgentRef][]gateway.ToolGrant{
-					agent:        {{Target: "wiki", All: true}, {Target: "docs", All: true}, {Target: "tools", All: true}},
-					e.exec.Agent: {{Target: "wiki", All: true}},
+					agent:         {{Target: "wiki", All: true}, {Target: "docs", All: true}, {Target: "tools", All: true}},
+					e.exec.Agent:  {{Target: "wiki", All: true}},
+					e.probe.Agent: {{Target: "wiki", All: true}, {Target: "tools", All: true}},
 				},
 			},
 		})
@@ -358,6 +363,28 @@ var _ = Describe("the agent passport on the MCP path", func() {
 				Expect(r.Run).To(Equal("run-1"))
 			}
 		})
+	})
+
+	// The prober lists an org's server with a discovery passport (D5.2).
+	It("gives the prober a discovery passport for the list of an org's server, and nothing else", func(ctx SpecContext) {
+		e := setup(ctx, withRun, &fakePassports{})
+		s := connect(ctx, e.front.URL, e.probe.Material)
+		list, err := s.ListTools(ctx, nil)
+		Expect(err).NotTo(HaveOccurred())
+		names := []string{}
+		for _, t := range list.Tools {
+			names = append(names, t.Name)
+		}
+		Expect(names).To(ContainElement("wiki_read_item"))
+		Expect(names).NotTo(ContainElement("tools_read_item"), "Koinon's own tool server gets no discovery passport")
+		Expect(e.passports.requests()).To(ConsistOf(mcpgateway.PassportRequest{
+			OrgID: orgID, Audience: e.wikiURL, Scope: "tools/list", Discovery: true,
+		}))
+		Expect(methods(e.wiki.requests(), "tools/list")).To(ConsistOf(passportSeen{"tools/list", passportToken(mcpgateway.PassportRequest{Audience: e.wikiURL, Scope: "tools/list"})}))
+
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "wiki_read_item", Arguments: map[string]any{"text": "x"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Content).To(ContainElement(HaveField("Text", ContainSubstring(mcpgateway.ReasonPassportNoRun))))
 	})
 })
 

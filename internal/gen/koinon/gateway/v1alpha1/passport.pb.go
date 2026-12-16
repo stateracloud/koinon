@@ -120,7 +120,10 @@ type MintRequest struct {
 	// With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval.
 	ApprovalId string `protobuf:"bytes,9,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
 	// args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
-	ArgsSha256    string `protobuf:"bytes,10,opt,name=args_sha256,json=argsSha256,proto3" json:"args_sha256,omitempty"`
+	ArgsSha256 string `protobuf:"bytes,10,opt,name=args_sha256,json=argsSha256,proto3" json:"args_sha256,omitempty"`
+	// discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id,
+	// run_id, tool or approval, scope "tools/list", and an audience that is an MCP server of the org.
+	Discovery     bool `protobuf:"varint,11,opt,name=discovery,proto3" json:"discovery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -225,6 +228,13 @@ func (x *MintRequest) GetArgsSha256() string {
 	return ""
 }
 
+func (x *MintRequest) GetDiscovery() bool {
+	if x != nil {
+		return x.Discovery
+	}
+	return false
+}
+
 type MintResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// payload is the JSON claims of the passport, set only when refusal is MINT_REFUSAL_UNSPECIFIED. The gateway
@@ -284,7 +294,7 @@ var File_koinon_gateway_v1alpha1_passport_proto protoreflect.FileDescriptor
 
 const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"\n" +
-	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xa3\x02\n" +
+	"&koinon/gateway/v1alpha1/passport.proto\x12\x17koinon.gateway.v1alpha1\"\xc1\x02\n" +
 	"\vMintRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12\x19\n" +
@@ -298,7 +308,8 @@ const file_koinon_gateway_v1alpha1_passport_proto_rawDesc = "" +
 	"approvalId\x12\x1f\n" +
 	"\vargs_sha256\x18\n" +
 	" \x01(\tR\n" +
-	"argsSha256\"h\n" +
+	"argsSha256\x12\x1c\n" +
+	"\tdiscovery\x18\v \x01(\bR\tdiscovery\"h\n" +
 	"\fMintResponse\x12\x18\n" +
 	"\apayload\x18\x01 \x01(\fR\apayload\x12>\n" +
 	"\arefusal\x18\x02 \x01(\x0e2$.koinon.gateway.v1alpha1.MintRefusalR\arefusal*\x8b\x02\n" +

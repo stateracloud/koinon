@@ -43,6 +43,9 @@ message MintRequest {
   string approval_id = 9;
   // args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
   string args_sha256 = 10;
+  // discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id,
+  // run_id, tool or approval, scope "tools/list", and an audience that is an MCP server of the org.
+  bool discovery = 11;
 }
 
 // MintRefusal is the fixed reason of a refusal (P2.2).

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/mcpargs"
@@ -40,6 +41,8 @@ type PassportRequest struct {
 	// Approval and ArgsSHA256 name the approval of the executor's call and the hex SHA-256 of the canonical
 	// arguments the gateway received (D3.2). With them the request names no agent or run.
 	Approval, ArgsSHA256 string
+	// Discovery asks for the prober's discovery passport (D5.2): the request names no agent and no run.
+	Discovery bool
 }
 
 // ApprovalMetaKey is the _meta key of the executor's call that names its approval (D3.1).
@@ -120,16 +123,22 @@ func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool
 		return Passport{}, ReasonPassportUnavailable
 	}
 	c, ok := callerOf(ctx)
+	// The prober lists an org's server with a discovery passport (D5.2).
+	discovery := ok && c.Run == "" && scope == PassportScopeList && strings.HasPrefix(c.Agent.Name, gateway.MCPProbeAgentPrefix) &&
+		t.Org != "" && !t.Ask
 	switch {
-	case !ok || (c.Run == "" && approval == ""):
+	case !ok || (c.Run == "" && approval == "" && !discovery):
 		return Passport{}, ReasonPassportNoRun
 	case c.OrgID == "":
 		return Passport{}, ReasonPassportUnavailable
 	}
 	req := PassportRequest{OrgID: c.OrgID, Agent: c.Agent.Name, Run: c.Run, Audience: t.URL, Scope: scope, Tool: tool}
-	if approval != "" {
+	switch {
+	case approval != "":
 		// The token service reads the agent and the run from the approval row (D3.2).
 		req = PassportRequest{OrgID: c.OrgID, Audience: t.URL, Scope: scope, Tool: tool, Approval: approval, ArgsSHA256: argsHash}
+	case discovery:
+		req = PassportRequest{OrgID: c.OrgID, Audience: t.URL, Scope: scope, Discovery: true}
 	}
 	p, err := g.o.Passports.Passport(ctx, req)
 	var pe *PassportError

@@ -81,7 +81,13 @@ type MintRequest struct {
 	// Agent, Run or ApprovalScope: the token service reads them from the approval row. ArgsSHA256 is then the hex
 	// SHA-256 of the canonical arguments of the call that the gateway received.
 	Approval, ArgsSHA256 string
+	// Discovery asks for the discovery passport of the prober (D5.2): no Agent, Run, Tool, Approval or
+	// ApprovalScope, Scope tools/list, and an audience that is an org's server of Org.
+	Discovery bool
 }
+
+// ProberSubject is the fixed subject name of the prober's discovery passport (D5.2).
+const ProberSubject = "mcp-probe"
 
 // ExecutorName is the fixed name of Koinon's executor of approved calls, the subject in act (D3.6).
 const ExecutorName = "mcp-exec"
@@ -92,6 +98,9 @@ const ExecutorName = "mcp-exec"
 // gives no payload and writes no row.
 func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 	q := store.New(s.db)
+	if r.Discovery {
+		return s.discovery(ctx, q, r)
+	}
 	var approval *store.ApprovalRequest
 	if r.Approval != "" {
 		row, err := s.approval(ctx, q, r)
@@ -331,4 +340,31 @@ func (s *Service) approvalClaims(ctx context.Context, q *store.Queries, row stor
 	}
 	c.Act, c.Approval = ExecutorName, a
 	return nil
+}
+
+// discovery mints the prober's discovery passport (D5.2): the fixed subject, the org and scope tools/list, for an
+// org's server of the org only. Its mint row names no agent and no run.
+func (s *Service) discovery(ctx context.Context, q *store.Queries, r MintRequest) (Minted, error) {
+	org, ok := parseUUID(r.Org)
+	if !ok || r.Agent != "" || r.Run != "" || r.Tool != "" || r.Approval != "" || r.ApprovalScope != "" || r.Scope != ScopeList {
+		return Minted{}, ErrInvalidRequest
+	}
+	m, err := s.Claims(ctx, Request{Org: r.Org, Audience: r.Audience, Scope: r.Scope, Discovery: true})
+	switch {
+	case errors.Is(err, ErrAudienceRefused):
+		return Minted{}, refuse(AudienceRefused)
+	case err != nil:
+		return Minted{}, err
+	}
+	if m.Kind != OrgServer {
+		return Minted{}, refuse(AudienceRefused)
+	}
+	if err := q.InsertPassportMint(ctx, store.InsertPassportMintParams{
+		Jti: m.ID, OrgID: org, Audience: r.Audience,
+		IssuedAt:  pgtype.Timestamptz{Time: m.IssuedAt, Valid: true},
+		ExpiresAt: pgtype.Timestamptz{Time: m.Expiry, Valid: true},
+	}); err != nil {
+		return Minted{}, fmt.Errorf("passportmint: write the mint row: %w", err)
+	}
+	return m, nil
 }
