@@ -71,11 +71,15 @@ func (p *passportUpstream) requests() []passportSeen {
 
 // fakePassports stands in for the passport cache: each passport names its request, and refuse, when set, is the
 // answer to every request. refuseDiscovery, when set, is the answer to a request for a discovery passport only.
+// refuseCall, when set, is the answer to each tools/call request after the first callsBefore of them.
 type fakePassports struct {
 	mu              sync.Mutex
 	asked           []mcpgateway.PassportRequest
 	refuse          error
 	refuseDiscovery error
+	refuseCall      error
+	callsBefore     int
+	calls           int
 }
 
 func (f *fakePassports) Passport(_ context.Context, r mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
@@ -87,6 +91,12 @@ func (f *fakePassports) Passport(_ context.Context, r mcpgateway.PassportRequest
 	}
 	if r.Discovery && f.refuseDiscovery != nil {
 		return mcpgateway.Passport{}, f.refuseDiscovery
+	}
+	if r.Scope == mcpgateway.PassportScopeCall {
+		f.calls++
+		if f.refuseCall != nil && f.calls > f.callsBefore {
+			return mcpgateway.Passport{}, f.refuseCall
+		}
 	}
 	return mcpgateway.Passport{Token: passportToken(r), ID: "jti-" + r.Scope}, nil
 }
