@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	connect "connectrpc.com/connect/v2"
@@ -267,6 +268,22 @@ var _ = Describe("the mint client", func() {
 		_, err := client(signer).Mint(ctx, request)
 		Expect(err).To(MatchError(passportroute.ErrRefused))
 		Expect(passportroute.Reason(err)).To(Equal(passportroute.ReasonUnknown))
+	})
+
+	It("sends its request to koinon-api only and follows no redirect", func(ctx SpecContext) {
+		f.m = passportmint.Minted{Payload: payload(issuer, aud, now, now.Add(time.Minute))}
+		var other atomic.Int32
+		elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			other.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		DeferCleanup(elsewhere.Close)
+		hs := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusTemporaryRedirect))
+		DeferCleanup(hs.Close)
+		srvURL = hs.URL
+		_, err := client(signer).Mint(ctx, request)
+		Expect(err).To(HaveOccurred())
+		Expect(other.Load()).To(BeZero(), "no request goes to the host of the redirect")
 	})
 
 	It("refuses with no_signing_key when it holds no current key", func(ctx SpecContext) {

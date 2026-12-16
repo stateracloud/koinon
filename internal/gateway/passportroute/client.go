@@ -151,6 +151,8 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if cfg.HTTP != nil {
 		*hc = *cfg.HTTP
 	}
+	// The token goes to koinon-api only: never follow a redirect to another host.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	base := hc.Transport
 	if base == nil {
 		base = http.DefaultTransport
