@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,6 +16,10 @@ import (
 )
 
 func TestSinkcatalogTool(t *testing.T) {
+	if mode := os.Getenv(fakeServerEnv); mode != "" {
+		fakeServer(mode)
+		os.Exit(0)
+	}
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "sinkcatalog")
 }

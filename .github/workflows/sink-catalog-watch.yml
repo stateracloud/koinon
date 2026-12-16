@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Once a week, checks the newest upstream release of each sink catalog entry (#1929, ADR 0092 amendment of
+# 2026-12-14, docs/dev/sink-catalog.md). For each entry whose newest release changes or drops a reviewed tool, it
+# opens one issue, or comments on the open issue of that entry. An entry it cannot record gets a fixed issue of its
+# own, and a run whose record job fails gets one fixed issue. An unchanged catalog opens nothing.
+#
+# The check runs upstream code (the MCP servers), so it is split in two jobs:
+# - record: runs the servers. It has no token permissions and no secrets, uses no cache, and writes only a text
+#   report, uploaded as an artifact. Each server runs in a container (hack/cmd/sinkcatalog, ContainerCommand) as an
+#   unprivileged user, with no capabilities, no access to the runner and no credential.
+# - issue: never runs upstream code. It reads the report as untrusted data with the Go command of its own checkout,
+#   built before the download (strict line formats, every name checked against the catalog, a size and line cap),
+#   and writes each issue from fixed text and the accepted fields. Only this job can write issues.
+# No ${{ }} expression is used inside a run script: values reach the scripts through env.
+name: sink-catalog-watch
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  record:
+    name: record the newest releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: {}
+    concurrency:
+      group: sink-catalog-watch-record
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: record and compare
+        run: |
+          set -euo pipefail
+          # Build first: the servers run after, and the tool they could change is already built.
+          go build -o "$RUNNER_TEMP/sinkcatalog" ./hack/cmd/sinkcatalog
+          mkdir "$RUNNER_TEMP/report"
+          "$RUNNER_TEMP/sinkcatalog" watch -out "$RUNNER_TEMP/report/report.txt"
+          wc -l "$RUNNER_TEMP/report/report.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sink-catalog-report
+          path: ${{ runner.temp }}/report/report.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  issue:
+    name: open or update the issues
+    needs: record
+    if: always() && needs.record.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: sink-catalog-watch-issue
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: build the reader
+        run: go build -o "$RUNNER_TEMP/sinkcatalog" ./hack/cmd/sinkcatalog
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.record.result == 'success'
+        with:
+          name: sink-catalog-report
+          path: ${{ runner.temp }}/artifact
+      - name: read the report
+        if: needs.record.result == 'success'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/sinkcatalog" issues -in "$RUNNER_TEMP/artifact/report.txt" -out "$RUNNER_TEMP/issues"
+      - name: the record job failed
+        if: needs.record.result != 'success'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/sinkcatalog" issues -failed -out "$RUNNER_TEMP/issues"
+      - name: open or update the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          dir=$RUNNER_TEMP/issues
+          # The job uses only its own issues: an open issue whose author is the workflow token, and the marker in
+          # the body or a comment of that author. The REST API names that author the same way for an issue and a
+          # comment.
+          own='github-actions[bot]'
+          while IFS= read -r id; do
+            title=$(head -n 1 "$dir/$id.title")
+            marker=$(head -n 1 "$dir/$id.marker")
+            gh api --paginate -X GET "repos/$GH_REPO/issues" -f state=open -f creator="$own" -f per_page=100 > "$RUNNER_TEMP/list.json"
+            number=$(jq -rs --arg t "$title" --arg u "$own" '[add // [] | .[] | select(.pull_request == null and .user.login == $u and .title == $t)][0].number // empty' "$RUNNER_TEMP/list.json")
+            if [ -z "$number" ]; then
+              gh issue create --title "$title" --body-file "$dir/$id.md"
+              continue
+            fi
+            # The texts go to a file first: with pipefail, a pipe from gh fails when grep stops at the first match.
+            gh api --paginate "repos/$GH_REPO/issues/$number/comments?per_page=100" > "$RUNNER_TEMP/comments.json"
+            {
+              jq -rs --argjson n "$number" '[add // [] | .[] | select(.number == $n)][0].body // empty' "$RUNNER_TEMP/list.json"
+              jq -rs --arg u "$own" 'add // [] | .[] | select(.user.login == $u) | .body // empty' "$RUNNER_TEMP/comments.json"
+            } > "$RUNNER_TEMP/bodies"
+            if grep -qF -- "$marker" "$RUNNER_TEMP/bodies"; then
+              echo "Issue $number already has this report."
+              continue
+            fi
+            gh issue comment "$number" --body-file "$dir/$id.md"
+          done < "$dir/index"
