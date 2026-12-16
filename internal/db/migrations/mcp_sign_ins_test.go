@@ -423,7 +423,7 @@ var _ = Describe("MCP sign-ins", Ordered, func() {
 				defer GinkgoRecover()
 				deleted <- execAs(context.WithoutCancel(ctx), api, `DELETE FROM mcp_sign_in_flows WHERE org_id = $1 AND id = $2`, org, flow.id)
 			}()
-			Consistently(deleted, 300*time.Millisecond).ShouldNot(Receive(), "the delete waits for the store")
+			Consistently(deleted, racescale.D(300*time.Millisecond)).ShouldNot(Receive(), "the delete waits for the store")
 			Expect(tx.Commit(ctx)).To(Succeed())
 			Eventually(deleted).WithTimeout(racescale.D(10 * time.Second)).Should(Receive(BeNil()))
 			var n int

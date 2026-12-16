@@ -1322,7 +1322,7 @@ sign-in (`apiassembly.Settings.MCPSignIn`, off); slice 9 turns it on.
       writes the events of the org that are older than two minutes, at most 100 at a time: at each start of a
       sign-in, before the discovery of the server, at each callback, and each time an admin lists the sign-ins
       of the org (issue #1861). The database computes the age. The delete of the flow and the audit write after
-      a lost answer have a time limit of their own.
+      a call to the gateway each have their own time limit, longer than the time limit of a store.
     From the token request (or the registration request) on, the gateway's work does not depend on the call of
     koinon-api, and the audit write does not depend on the browser.
 12. **The token type.** The gateway takes only an answer whose `token_type` is `Bearer` (RFC 6749 section 5.1

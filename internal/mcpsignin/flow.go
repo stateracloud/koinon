@@ -211,7 +211,7 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	if err != nil {
 		return Started{}, err
 	}
-	// The sweep runs before the discovery: a server whose discovery fails leaves no event behind.
+	// The sweep runs before the discovery, so a failed discovery does not stop it.
 	if err := q.DeleteExpiredMCPSignInFlows(ctx, org); err != nil {
 		return Started{}, err
 	}
@@ -255,9 +255,7 @@ func (f *Flows) Start(ctx context.Context, org pgtype.UUID, person pgtype.UUID, 
 	}
 	defer func() {
 		if err != nil {
-			dctx, cancel := detached(ctx)
-			defer cancel()
-			f.spend(dctx, org, flowID)
+			f.spend(ctx, org, flowID)
 		}
 	}()
 	choice, err := f.client(ctx, org, flowID, d, redirect)
@@ -292,21 +290,19 @@ func (f *Flows) client(ctx context.Context, org, flowID pgtype.UUID, d Discovery
 	}
 	reg, err := f.cfg.Gateway.Register(ctx, signinroute.RegisterRequest{OrgID: org.String(), FlowID: flowID.String()})
 	// The gateway stores a new client with its audit event (mcp_sign_in_pending_audits); koinon-api writes the
-	// event. The write does not depend on the caller, and has a time limit of its own.
-	actx, cancel := detached(ctx)
-	defer cancel()
+	// event. The delete of the flow and the write do not depend on the caller.
 	if err != nil {
 		f.cfg.Log.WarnContext(ctx, "mcp sign-in: the gateway did not register a client", "org", org.String(), "err", err)
 		if answerLost(err) {
 			// The gateway may have stored a client before the answer was lost. The flow goes first: the delete
 			// waits for a store that holds it, and a store after it finds no flow. So the event of a client of this
 			// start is there now, or no such client is ever stored.
-			f.spend(actx, org, flowID)
-			f.auditFlow(actx, org, flowID)
+			f.spend(ctx, org, flowID)
+			f.auditFlow(ctx, org, flowID)
 		}
 		return ClientChoice{}, ErrGatewayRefused
 	}
-	f.auditFlow(actx, org, flowID)
+	f.auditFlow(ctx, org, flowID)
 	return ClientChoice{Kind: ClientStored, ClientID: reg.ClientID, AuthMethod: reg.AuthMethod}, nil
 }
 
@@ -322,17 +318,21 @@ func answerLost(err error) bool {
 }
 
 // spend deletes a flow. The delete waits for a store function that holds the flow (it locks the flow row), and a
-// store function after it finds no flow.
+// store function after it finds no flow. The delete does not depend on the caller and has its own time limit.
 func (f *Flows) spend(ctx context.Context, org, flowID pgtype.UUID) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	if err := store.New(f.cfg.DB).DeleteMCPSignInFlow(ctx, store.DeleteMCPSignInFlowParams{OrgID: org, ID: flowID}); err != nil {
 		f.cfg.Log.WarnContext(ctx, "mcp sign-in: delete the flow", "org", org.String(), "flow", flowID.String(), "err", err)
 	}
 }
 
-// detachedLimit is the time limit of the delete of a flow and the audit write after the call to the gateway: they
-// do not depend on the caller. It is well under the two minutes after which a pending audit event counts as left
-// behind (TakeStaleMCPSignInPendingAudits), so the sweep does not take the event of a call that is still running.
-const detachedLimit = 30 * time.Second
+// detachedLimit is the time limit of the delete of a flow (spend) and, on its own, of the audit write of the flow
+// (auditFlow): they do not depend on the caller. The delete waits for a store function that holds the flow, so the
+// limit is above the store limit of the gateway (storeLimit). Each limit is well under the two minutes after which
+// a pending audit event counts as left behind (TakeStaleMCPSignInPendingAudits), so the sweep does not take the
+// event of a call that is still running.
+var detachedLimit = storeLimit + 15*time.Second
 
 // detached is ctx without its cancel, with detachedLimit.
 func detached(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -342,6 +342,8 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 // auditFlow writes the pending audit events of the flow flowID and reports whether one of them is a sign-in. An
 // event that cannot be written stays pending: a later sweep writes it (auditStale).
 func (f *Flows) auditFlow(ctx context.Context, org, flowID pgtype.UUID) bool {
+	ctx, cancel := detached(ctx)
+	defer cancel()
 	rows, err := f.audit(ctx, func(q *store.Queries) ([]store.McpSignInPendingAudit, error) {
 		return q.TakeMCPSignInPendingAuditsOfFlow(ctx, store.TakeMCPSignInPendingAuditsOfFlowParams{OrgID: org, FlowID: flowID})
 	})
@@ -481,11 +483,7 @@ func (f *Flows) callback(r *http.Request) Result {
 	}
 	log := f.cfg.Log.With("org", org.String(), "flow", flow.ID.String())
 	// From here the flow is spent, whatever the result: every result deletes it.
-	spend := func() {
-		dctx, cancel := detached(ctx)
-		defer cancel()
-		f.spend(dctx, org, flow.ID)
-	}
+	spend := func() { f.spend(ctx, org, flow.ID) }
 	if !flow.ExpiresAt.Valid || !flow.ExpiresAt.Time.After(f.cfg.Now()) || flow.CodeVerifier == nil {
 		spend()
 		return ResultExpired
@@ -518,8 +516,7 @@ func (f *Flows) callback(r *http.Request) Result {
 	// now. The delete waits for a store that holds the flow, and a store after it finds no flow (the gateway then
 	// revokes the tokens). So the audit event of a sign-in of this flow is there now, or no such sign-in is ever
 	// stored. The event names the person who started the flow.
-	ctx, cancel := detached(ctx)
-	defer cancel()
+	ctx = context.WithoutCancel(ctx)
 	spend()
 	if err != nil && !answerLost(err) {
 		return f.redeemFailed(ctx, log, err)
