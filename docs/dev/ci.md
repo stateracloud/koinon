@@ -652,7 +652,7 @@ that file and nowhere else.
   own rule (`job tidy`: `.go` files, `go.mod`, `go.sum`, the lint config), and `lint-shell` has `job shell`
   (`.sh` files, `.github/`, the tool pins); a docs-only or web-only pull request runs neither (#572).
 - **A docs-only change is fast.** The doc lints (adr-lint, doc-meta-lint, agentsmd-lint, old-issue-refs-lint)
-  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 20 minutes on a merge group; a pull request runs only the steps its files feed) skips
+  are steps of `quick checks`, which always runs and takes a few minutes. The `scripts` job (about 9 minutes on a merge group; a pull request runs only the steps its files feed) skips
   `docs/` and Markdown. Only the files that a script test reads bring it back: `docs/dev/ci.md`, the ADR template
   `docs/adr/0000-template.md`, `docs/metadata/areas.txt` and `docs/metadata/tags.txt`, the `AGENTS.md` and `CLAUDE.md`
   files, `CONTRIBUTING.md`, `docs/agents/agents-md.md` and `hack/README.md`. A normal ADR or research change runs no `scripts` job.
@@ -709,13 +709,17 @@ that file and nowhere else.
   reads it and logs it, and each other step has an `if: contains(steps.select.outputs.run, ',<key>,')`. The key is the
   script, or `go tool <name> <command>`; a step that runs `hack/x.sh --self-test` and one that runs `hack/x.sh`
   share the key `hack/x.sh`. A skipped step shows as skipped in the job log, and the required check `scripts` still reports
-  success. Four cases select every step: the merge queue and a push to main (no base), a change to the CI plumbing
-  (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule), a failed
-  `changes` job (an empty list: the `select` step asks `go run ./hack/cmd/changes scripts` for every step) and a
-  change list that is empty. The risk: a script that reads a file that is not among its inputs does not run on a
-  pull request that changes the file. The tripwire above finds the files a script names; the merge queue runs every step,
-  so a miss fails in the queue and never on main. To add a step: add its `run:` with the `if:`, and its line
-  with `inputs=`; `hack/internal/pathrules/repo_test.go` fails for a step with no `if:` or a key with no line.
+  success. The job runs every step in these cases: the merge queue and a push to main (no base); a change to the CI
+  plumbing (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule);
+  a change to any file under `.github/`; a failed `changes` job (an empty list: the `select` step asks
+  `go run ./hack/cmd/changes scripts` for every step); and a change list that is empty. A pull request that changes
+  `.github/**` may merge with `--admin` and then skips the merge queue (ADR 0105 decision 6), so it runs every step
+  itself. Other pull requests have a safety net: a script that reads a file that is not among its inputs does not run
+  on a pull request that changes the file, but the merge queue runs every step, so a miss fails in the queue and
+  never on main. The tripwire of `repo_test.go` finds the paths a script names, the libraries it sources
+  (transitively), the paths those libraries name, and the packages of every `go tool` it runs; a path built from
+  a variable, or named only by a script that the script runs (not sourced), is invisible to it, so add such an input by hand.
+  To add a step: add its `run:` with the `if:`, and its line with `inputs=`; `hack/internal/pathrules/repo_test.go` fails for a step with no `if:` or a key with no line.
 - **Tests.** `hack/internal/pathrules/repo_test.go` (jobs against `ci.yml`, script steps, inputs and tripwire,
   the harness timeout, the `vuln` and `fuzz` rules; the `scripts` job runs it), `hack/cmd/changes/repo_test.go` (example change
   sets through `changes ci` and `changes e2e`, and fixture diffs through `changes scripts`), `hack/ci-changes-test.sh` (table and the inputs derived from

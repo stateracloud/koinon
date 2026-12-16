@@ -120,11 +120,12 @@ var _ = Describe("the rules of this repository", func() {
 		})
 
 		DescribeTable("selects every step for a change to the selection itself",
-			func(path string) { Expect(stepsFor([]string{"--stdin"}, "docs/x.md", path)).To(Equal(full)) },
+			func(path string) { Expect(stepsFor([]string{"--stdin"}, "hack/board.sh", path)).To(Equal(full)) },
 			Entry("the rules", "hack/paths.rules"),
 			Entry("the change detection", "hack/cmd/changes/scripts.go"),
 			Entry("the rules reader", "hack/internal/pathrules/pathrules.go"),
 			Entry("the workflow", ".github/workflows/ci.yml"),
+			Entry("another workflow: the pull request may merge with --admin and skip the queue", ".github/workflows/e2e-kind.yml"),
 		)
 	})
 })

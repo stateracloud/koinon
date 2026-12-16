@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -276,8 +277,9 @@ type ScriptStepOptions struct {
 // keys (StepKey) over the script-check and script-skip lines. A line selects its key when a changed file is
 // among its inputs, or it is a guard. A change to the CI plumbing (`everything ci`: the rules, their readers
 // and ci.yml) and an empty change list select every key: a diff that failed is not "no change", and a change of
-// the selection itself cannot vouch for its result. The merge queue and a push to main want every key and pass
-// no change list.
+// the selection itself cannot vouch for its result. A change under `.github/` selects every key too: such a
+// pull request may merge with --admin and never reach the merge queue, the safety net of the selection. The
+// merge queue and a push to main want every key and pass no change list.
 func (r *Rules) ScriptSteps(changed []string, opt ScriptStepOptions) []string {
 	all := true
 	for _, f := range changed {
@@ -285,7 +287,9 @@ func (r *Rules) ScriptSteps(changed []string, opt ScriptStepOptions) []string {
 			continue
 		}
 		all = false
-		if !opt.IgnorePlumbing && r.Match("everything", "ci", f) {
+		// A pull request that changes `.github/**` may merge with --admin and skip the merge queue (ADR 0105
+		// decision 6), so nothing would run the steps it skipped: it runs every step.
+		if strings.HasPrefix(f, ".github/") || (!opt.IgnorePlumbing && r.Match("everything", "ci", f)) {
 			all = true
 			break
 		}
@@ -383,6 +387,15 @@ func ScriptRefs(file string) ([]string, error) {
 	}
 	for _, t := range toks {
 		t = strings.TrimPrefix(t, "./")
+		// `"$here/../.github/CODEOWNERS"` reads as the token `here/../.github/CODEOWNERS` (a variable for the
+		// script's directory, then a way up): the path is relative to the script's directory.
+		if i := strings.Index(t, "/../"); i > 0 && !strings.ContainsAny(t[:i], "./") {
+			up := path.Clean(d + "/../" + t[i+4:])
+			if !strings.HasPrefix(up, "../") && exists(up) {
+				add(up)
+			}
+			continue
+		}
 		if t == "" || strings.HasPrefix(t, "/") || strings.Contains(t, "..") || strings.HasSuffix(t, "/") {
 			continue
 		}
