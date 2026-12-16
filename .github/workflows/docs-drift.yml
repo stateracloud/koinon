@@ -74,7 +74,7 @@ jobs:
             tag=$(git -C koinon-main -c versionsort.suffix=- ls-remote --sort=-v:refname --tags --refs origin 'refs/tags/v[0-9]*' |
               sed -n '1s#^.*refs/tags/##p')
           fi
-          [[ $tag =~ ^v[0-9][0-9A-Za-z.+-]*$ ]] || { echo "::error::not a Koinon tag: '$tag'"; exit 1; }
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a Koinon tag: '$tag'"; exit 1; }
           echo "Checking against $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: check out Koinon at the tag
@@ -92,6 +92,9 @@ jobs:
           set -euo pipefail
           # The checks read the release from koinon.ref; this runner copy is never committed.
           old=$(tr -d '[:space:]' < docs/koinon.ref)
+          # Tags and pins hold only [0-9A-Za-z.-] (checked here and in the tag step), so after the dots are
+          # escaped they are safe in the ERE and in the s#...# replacement below.
+          [[ $old =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::koinon.ref holds no Koinon tag: '$old'"; exit 1; }
           printf '%s\n' "$TAG" > docs/koinon.ref
           # Links to the old pin follow the tag (pages-check check 5 accepts main and the tag only).
           if [[ $old != "$TAG" ]]; then
@@ -103,13 +106,15 @@ jobs:
             fi
           fi
           KOINON_SRC=$PWD/koinon-tag docs/hack/koinon-pins.sh >> "$GITHUB_OUTPUT"
+          # setup-helm reads the version from env.HELM_VERSION, the form hack/versions-check.sh accepts.
+          sed -n 's/^helm=/HELM_VERSION=/p' "$GITHUB_OUTPUT" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ steps.pins.outputs.go }}
           cache: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: ${{ steps.pins.outputs.helm }}
+          version: ${{ env.HELM_VERSION }}
       - name: run the docs checks
         id: checks
         env:
