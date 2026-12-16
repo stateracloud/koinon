@@ -217,6 +217,27 @@ var _ = Describe("the passport cache", func() {
 		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
 	})
 
+	It("gives two orgs with one server URL each its own passport, for the probe and for the call (D4.4)", func(ctx SpecContext) {
+		const url = "https://mcp.example.com/mcp"
+		probe := func(org string) passportroute.Request {
+			return passportroute.Request{Org: org, Audience: url, Scope: "tools/list", Discovery: true}
+		}
+		call := func(org, agent string) passportroute.Request {
+			return passportroute.Request{Org: org, Agent: agent, Run: "r", Audience: url, Scope: "tools/call", Tool: "create_issue"}
+		}
+		seen := map[string]passportroute.Request{}
+		for _, r := range []passportroute.Request{probe("org-a"), probe("org-b"), call("org-a", "a"), call("org-b", "a")} {
+			p, err := cache.Get(ctx, r)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(seen).NotTo(HaveKey(p.Token), "%+v got the passport of %+v", r, seen[p.Token])
+			seen[p.Token] = r
+			again, err := cache.Get(ctx, r)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again.Token).To(Equal(p.Token), "a request with an equal key reuses its passport")
+		}
+		Expect(mint.calls.Load()).To(BeEquivalentTo(4))
+	})
+
 	It("never keeps an approval passport, so the token service sees each call of an approval (D3.3)", func(ctx SpecContext) {
 		r := req
 		r.Approval, r.ArgsSHA256 = "ap-1", "ab12"

@@ -16,8 +16,10 @@ type PassportMinter interface {
 	Mint(ctx context.Context, r Request) (Passport, error)
 }
 
-// Cache keeps the passports of koinon-gateway in memory (ADR 0073 decision 5, P2.5, amendment 2026-12-14 D4.4):
-// one for each request, so one for each run, audience, scope, tool and approval. It asks again at 75 % of a
+// Cache keeps the passports of koinon-gateway in memory (ADR 0073 decision 5, P2.5, amendment 2026-12-14 D4.4). Its
+// key is the whole Request, so it holds every claim that can differ between two passports: the org and the subject
+// (the agent, or the prober's discovery subject) first, then the run, the audience, the scope, the tool and the
+// approval. A cached passport serves only a request that is equal in all of them. It asks again at 75 % of a
 // passport's lifetime. A refusal with a fixed reason (Reason) removes the entry at once. A change of the signing key
 // removes every entry. When koinon-api does not answer, it gives the cached passport until its exp, and no longer.
 // Callers of one request share one Mint call. It is safe for concurrent use.
