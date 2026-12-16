@@ -27,6 +27,8 @@ import (
 type countingTarget struct {
 	mu    sync.Mutex
 	calls map[string]int
+	// noHint serves get_status with no readOnlyHint, so it counts as a write.
+	noHint bool
 }
 
 func (c *countingTarget) count(tool string) int {
@@ -59,7 +61,7 @@ func (c *countingTarget) handler(stateless bool) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		s := mcp.NewServer(&mcp.Implementation{Name: "tracker", Version: "0"}, nil)
 		add(s, &mcp.Tool{Name: "post_comment", Description: "posts a comment"})
-		add(s, &mcp.Tool{Name: "get_status", Description: "reads the status", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}})
+		add(s, &mcp.Tool{Name: "get_status", Description: "reads the status", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: !c.noHint}})
 		return s
 	}, &mcp.StreamableHTTPOptions{Stateless: stateless, JSONResponse: true})
 }
@@ -103,6 +105,15 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		run2JWT = "koinon_test_not-a-real-run2-jwt"
 	)
 
+	// gw is the gateway of the last setupWith.
+	var gw *mcpgateway.Gateway
+	// config serves the target at url to the agent.
+	config := func(url string) gateway.MCPConfig {
+		return gateway.MCPConfig{MCPState: gateway.MCPState{
+			MCP:   []gateway.MCPTarget{{Name: "tracker", Org: agent.Org, URL: url + "/mcp"}},
+			Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "tracker", Tools: []string{"post_comment", "get_status"}}}},
+		}}
+	}
 	setupWith := func(ctx context.Context, records mcpgateway.Records, guard mcpgateway.Guard) (*httptest.Server, *countingTarget) {
 		GinkgoHelper()
 		target := &countingTarget{}
@@ -112,16 +123,13 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 			run1JWT: {Org: agent.Org, Agent: agent.Name, Run: "run-1"},
 			run2JWT: {Org: agent.Org, Agent: agent.Name, Run: "run-2"},
 		}
-		gw := mcpgateway.New(mcpgateway.Options{Audit: &auditLog{}, Guard: guard, Actors: actors, Records: records})
+		gw = mcpgateway.New(mcpgateway.Options{Audit: &auditLog{}, Guard: guard, Actors: actors, Records: records})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
 		front := httptest.NewServer(mux)
 		DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
-		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{MCPState: gateway.MCPState{
-			MCP:   []gateway.MCPTarget{{Name: "tracker", Org: agent.Org, URL: up.URL + "/mcp"}},
-			Tools: map[gateway.AgentRef][]gateway.ToolGrant{agent: {{Target: "tracker", Tools: []string{"post_comment", "get_status"}}}},
-		}})
+		_, err := gw.ApplyMCP(ctx, config(up.URL))
 		Expect(err).NotTo(HaveOccurred())
 		return front, target
 	}
@@ -304,6 +312,26 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		second := call(ctx, s, "get_status", "x")
 		Expect(target.count("get_status")).To(Equal(2))
 		Expect(text(second)).To(HaveSuffix("#2"), "a read gets a fresh result")
+	})
+
+	It("forgets which tools only read when the config of their target changes", func(ctx SpecContext) {
+		records := memRecords()
+		front, _ := setup(ctx, records)
+		s := connectAt(ctx, front.URL, run1JWT, "1")
+		toolNames(ctx, s)
+		call(ctx, s, "get_status", "x")
+
+		By("the target moves to a server whose get_status does not say that it only reads")
+		moved := &countingTarget{noHint: true}
+		up := moved.serve()
+		DeferCleanup(up.Close)
+		_, err := gw.ApplyMCP(ctx, config(up.URL))
+		Expect(err).NotTo(HaveOccurred())
+		call(ctx, s, "get_status", "x")
+		records.SetAttempt(agent.Org, "run-1", 2)
+		again := call(ctx, connectAt(ctx, front.URL, run1JWT, "2"), "get_status", "x")
+		Expect(moved.count("get_status")).To(Equal(1), "with no list of the new target yet, the call has a record")
+		Expect(text(again)).To(ContainSubstring("already ran in this run"))
 	})
 
 	It("keeps no record of a write that the target did not handle and that found no new session", func(ctx SpecContext) {

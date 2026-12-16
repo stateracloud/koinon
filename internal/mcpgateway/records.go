@@ -249,6 +249,17 @@ func (r *readOnlyTools) set(key poolKey, served []*mcp.Tool) {
 	r.tools[key] = m
 }
 
+// forget drops what the lists of target said: its config changed, or it is gone.
+func (r *readOnlyTools) forget(target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k := range r.tools {
+		if k.target == target {
+			delete(r.tools, k)
+		}
+	}
+}
+
 func (r *readOnlyTools) has(key poolKey, tool string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
