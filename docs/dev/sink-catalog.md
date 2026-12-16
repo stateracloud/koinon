@@ -102,5 +102,63 @@ the server no longer lists, and `unlisted` for a tool the entry does not name. I
 list, and add the new hash next to the old one (orgs that run the old release keep matching). If it
 does not, change the declaration or leave the tool out.
 
-A scheduled job that records the upstream lists and opens an issue on a change is a follow-up
-(#1929).
+### The watch workflow
+
+The workflow `sink-catalog-watch` (`.github/workflows/sink-catalog-watch.yml`) runs every Monday and
+on a manual run. Each entry has an `upstream` block: the registry (`npm` or `pypi`), the package, the
+command that starts the stdio server and the environment it needs. The package and the command are
+names only (no version, no option, no path), and the environment cannot set a runner or toolchain
+variable: a name that starts with `PATH`, `HOME`, `LD`, `DYLD`, `NODE`, `NPM`, `PYTHON`, `UV`, `PIP`, `XDG`,
+`GH`, `GITHUB`, `ACTIONS` or `RUNNER` is refused (for example `PYTHONPATH`, `NODE_PATH` and `LD_PRELOAD`).
+
+The workflow has two jobs:
+
+1. `record` has no token permissions, no secrets and no cache. For each entry it reads the latest
+   release from the registry and records `tools/list` of exactly that version. The upstream server
+   runs in a container as an unprivileged user, with no capabilities, no access to the runner and no
+   credential: `docker run` of a Node or Python image pinned by digest, as user `65534`, with
+   `--cap-drop ALL`, `no-new-privileges`, a read-only root, small `tmpfs` mounts for `/home` and
+   `/tmp`, no volume and only the entry's environment. npm packages run with
+   `npx --yes --package=<pkg>@<version>`; PyPI packages are installed with `pip` into a new virtual
+   environment in `/tmp`. The server runs in its own process group; on a timeout and at the end the
+   group is killed and the container is removed. It writes a report and uploads it as an artifact.
+   An entry that it cannot record gets an `error` line, and the other entries are still checked.
+2. `issue` has `contents: read` and `issues: write`. It does not run upstream code. It builds
+   `sinkcatalog` before it downloads the artifact into a new directory, and reads the report with
+   `sinkcatalog issues`, which accepts at most 64 KiB and 500 lines in a strict format, and only
+   entries and reviewed tools of the catalog. It runs when `record` fails too (not when the run is
+   cancelled): then `sinkcatalog issues -failed` writes one fixed issue,
+   `Sink catalog: the scheduled check failed`.
+
+For each entry in the report, `issue` opens an issue or comments on the open issue with the same
+title: `Sink catalog: <id> changed upstream` for a change, `Sink catalog: <id> could not be recorded`
+for an `error` line. The text is fixed. A marker in the text names the report; the job adds no comment
+when the body or a comment of the open issue has the marker. It reads the comments that `gh issue view`
+returns (the first 100). An `error` issue and the failed-run issue have a fixed marker, so they get no
+second comment while they are open: the open issue already says that the entry cannot be recorded, also when a
+run in between recorded it. A person closes it when a later run records the entry again. A closed issue is not reopened: the next change opens a new one.
+
+The report has one block per changed entry and one line per entry that could not be recorded:
+
+```text
+entry <id> <version> <digest>
+changed <tool> <hash>
+gone <tool>
+error <id>
+```
+
+The digest is the `sha512` npm integrity, or a wheel `sha256` digest that the registry lists for the release, or
+`-` when the registry lists none. A digest in another form fails the entry: its issue says that it could not be
+recorded.
+Review the change as above; the issue lists the reviewed hashes and the new ones. The same steps run
+by hand (Docker is necessary for `record` and `watch`):
+
+```sh
+go run ./hack/cmd/sinkcatalog latest -entry <id>
+go run ./hack/cmd/sinkcatalog record -entry <id> -version <version> -out <new list>.json
+go run ./hack/cmd/sinkcatalog watch -out report.txt
+go run ./hack/cmd/sinkcatalog issues -in report.txt -out <new dir>
+```
+
+To change an image, re-pin it with `docker buildx imagetools inspect <name:tag>` and change
+`nodeImage` or `pythonImage` in `hack/cmd/sinkcatalog/upstream.go`.

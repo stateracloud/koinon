@@ -6,7 +6,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -121,7 +124,7 @@ var _ = Describe("a client assertion", func() {
 
 		It("sends the issuer as one string, with the typ client-authentication+jwt, by default", func() {
 			for _, mode := range []string{mcpsignin.AudienceIssuer, ""} {
-				token, err := mcpsignin.ClientAssertionFor(signer, "koinon-client", mode, meta(), now)
+				token, err := mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mode, meta(), now)
 				Expect(err).NotTo(HaveOccurred())
 				hdr, claims := parts(token)
 				Expect(hdr).To(HaveKeyWithValue("typ", jws.TypeClientAssertion))
@@ -130,7 +133,7 @@ var _ = Describe("a client assertion", func() {
 		})
 
 		It("sends the token endpoint with no typ in the token_endpoint mode", func() {
-			token, err := mcpsignin.ClientAssertionFor(signer, "koinon-client", mcpsignin.AudienceTokenEndpoint, meta(), now)
+			token, err := mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mcpsignin.AudienceTokenEndpoint, meta(), now)
 			Expect(err).NotTo(HaveOccurred())
 			hdr, claims := parts(token)
 			Expect(hdr).NotTo(HaveKey("typ"))
@@ -141,7 +144,7 @@ var _ = Describe("a client assertion", func() {
 			func(endpoint string) {
 				m := meta()
 				m.TokenEndpoint = endpoint
-				_, err := mcpsignin.ClientAssertionFor(signer, "koinon-client", mcpsignin.AudienceTokenEndpoint, m, now)
+				_, err := mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mcpsignin.AudienceTokenEndpoint, m, now)
 				Expect(err).To(MatchError(mcpsignin.ErrAudienceOrigin))
 			},
 			Entry("another host", "https://login.example.com/token"),
@@ -152,17 +155,17 @@ var _ = Describe("a client assertion", func() {
 		It("takes the default port of the scheme as that port", func() {
 			m := meta()
 			m.TokenEndpoint = "https://as.example.com:443/token"
-			_, err := mcpsignin.ClientAssertionFor(signer, "koinon-client", mcpsignin.AudienceTokenEndpoint, m, now)
+			_, err := mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mcpsignin.AudienceTokenEndpoint, m, now)
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("refuses a server whose signing algorithms do not include ES256, and takes a server that lists none", func() {
 			m := meta()
 			m.TokenEndpointAuthSigningAlgValuesSupported = []string{"RS256", "PS256"}
-			_, err := mcpsignin.ClientAssertionFor(signer, "koinon-client", mcpsignin.AudienceIssuer, m, now)
+			_, err := mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mcpsignin.AudienceIssuer, m, now)
 			Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg))
 			m.TokenEndpointAuthSigningAlgValuesSupported = []string{"RS256", "ES256"}
-			_, err = mcpsignin.ClientAssertionFor(signer, "koinon-client", mcpsignin.AudienceIssuer, m, now)
+			_, err = mcpsignin.ClientAssertionFor(signers{jws.AlgES256: signer}, mcpsignin.AssertionKeyEC, "koinon-client", mcpsignin.AudienceIssuer, m, now)
 			Expect(err).NotTo(HaveOccurred())
 		})
 	})
@@ -172,3 +175,73 @@ var _ = Describe("a client assertion", func() {
 		Expect(err).To(MatchError(mcpsignin.ErrNoAssertionKey))
 	})
 })
+
+// signers is a fixed set of client-assertion keys by algorithm (mcpsignin.AssertionKeys).
+type signers map[string]jws.AssertionSigner
+
+func (s signers) Signer(alg string) jws.AssertionSigner { return s[alg] }
+
+// The algorithm of a client assertion for the key type of the client (ADR 0096, amendment of 2026-12-15 for #1931).
+var _ = Describe("the algorithm of a client assertion", func() {
+	meta := func(algs ...string) *oauthex.AuthServerMeta {
+		return &oauthex.AuthServerMeta{
+			Issuer: "https://as.example.com", TokenEndpoint: "https://as.example.com/token", TokenEndpointAuthSigningAlgValuesSupported: algs,
+		}
+	}
+
+	DescribeTable("chooses PS256 for an RSA key, RS256 only when the server lists RS256 and not PS256, and ES256 for an EC key",
+		func(keyType string, algs []string, want string) {
+			alg, err := mcpsignin.AssertionAlgFor(meta(algs...), keyType)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(alg).To(Equal(want))
+		},
+		Entry("RSA, no list: PS256", mcpsignin.AssertionKeyRSA, nil, jws.AlgPS256),
+		Entry("RSA, the list of Auth0: PS256", mcpsignin.AssertionKeyRSA, []string{"RS256", "RS384", "PS256"}, jws.AlgPS256),
+		Entry("RSA, PS256 and RS256: PS256", mcpsignin.AssertionKeyRSA, []string{"PS256", "RS256"}, jws.AlgPS256),
+		Entry("RSA, RS256 and not PS256: RS256", mcpsignin.AssertionKeyRSA, []string{"RS256", "ES256"}, jws.AlgRS256),
+		Entry("EC, no list: ES256", mcpsignin.AssertionKeyEC, nil, jws.AlgES256),
+		Entry("an unset key type is EC", "", []string{"ES256", "PS256"}, jws.AlgES256),
+	)
+
+	DescribeTable("refuses, with a message that names the key type, a list with no algorithm of the key",
+		func(keyType string, algs []string, names string) {
+			_, err := mcpsignin.AssertionAlgFor(meta(algs...), keyType)
+			Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg))
+			Expect(err.Error()).To(ContainSubstring(names))
+		},
+		Entry("RSA at a server of ES256 and RS384 only", mcpsignin.AssertionKeyRSA, []string{"ES256", "RS384"}, "RSA key (PS256 or RS256)"),
+		Entry("EC at a server of RSA algorithms only", mcpsignin.AssertionKeyEC, []string{"RS256", "PS256"}, "EC key (ES256)"),
+	)
+
+	It("signs with the current key of the chosen algorithm, and refuses when that key is not there yet", func() {
+		key, cert := testRSAKey()
+		ps, err := jws.NewRSAClientAssertionSigner(key, jws.AlgPS256, cert)
+		Expect(err).NotTo(HaveOccurred())
+		token, err := mcpsignin.ClientAssertionFor(signers{jws.AlgPS256: ps}, mcpsignin.AssertionKeyRSA, "koinon-client",
+			mcpsignin.AudienceTokenEndpoint, meta("RS256", "PS256"), time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		hdr := strings.Split(token, ".")[0]
+		raw, err := base64.RawURLEncoding.DecodeString(hdr)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(raw)).To(ContainSubstring(`"alg":"PS256"`))
+		Expect(string(raw)).To(ContainSubstring(`"x5t#S256":"` + jws.X5tS256(cert) + `"`))
+
+		_, err = mcpsignin.ClientAssertionFor(signers{jws.AlgPS256: ps}, mcpsignin.AssertionKeyRSA, "koinon-client",
+			mcpsignin.AudienceTokenEndpoint, meta("RS256"), time.Now())
+		Expect(err).To(MatchError(mcpsignin.ErrNoAssertionKey), "the server takes RS256 only, and no RS256 key is current")
+	})
+})
+
+// testRSAKey is a new RSA key of 2048 bits and a self-signed certificate of it.
+func testRSAKey() (*rsa.PrivateKey, []byte) {
+	GinkgoHelper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	Expect(err).NotTo(HaveOccurred())
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "koinon-test"}, NotBefore: time.Now().Add(-time.Minute),
+		NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	Expect(err).NotTo(HaveOccurred())
+	return k, der
+}

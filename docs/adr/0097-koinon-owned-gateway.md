@@ -2497,7 +2497,7 @@ fixed bound.
 
 ## Amendment 2026-12-14: the cause of a failed or refused gateway request (#1840)
 
-- Status: **Proposed** (2026-12-14).
+- Status: **Accepted** (2026-12-16).
 - It adds to item 7 of the amendment of 2026-12-13 (the metrics of the model path) and to the audit row of the MCP
   path. The labels stay fixed sets (ADR 0023): no org, agent, provider name, key or run.
 

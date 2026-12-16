@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -28,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	gojose "github.com/go-jose/go-jose/v4"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -232,10 +234,24 @@ func (a *fakeAS) tokenRequests() []url.Values {
 
 // assertionKeys holds the current client-assertion key of the gateway in a spec, as the keeper does.
 type assertionKeys struct {
-	s atomic.Pointer[jws.PassportSigner]
+	s   atomic.Pointer[jws.PassportSigner]
+	rsa sync.Map // the RSA keys by algorithm: *jws.RSAAssertionSigner
 }
 
 func (k *assertionKeys) Current() *jws.PassportSigner { return k.s.Load() }
+
+func (k *assertionKeys) Signer(alg string) jws.AssertionSigner {
+	if alg == jws.AlgES256 {
+		if p := k.s.Load(); p != nil {
+			return p
+		}
+		return nil
+	}
+	if v, ok := k.rsa.Load(alg); ok {
+		return v.(*jws.RSAAssertionSigner)
+	}
+	return nil
+}
 
 // principals authenticates a browser request by the test header X-Test-User.
 type principals map[string]*auth.Principal
@@ -1356,6 +1372,95 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		_, err := start(ctx)
 		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg), "the message names the cause")
 		Expect(as.tokenRequests()).To(BeEmpty())
+	})
+
+	// #1931: an admin-entered client with an RSA key, at a server that takes an uploaded key (Auth0, Entra ID).
+	It("signs in, refreshes and revokes with an RSA key: PS256 by default, RS256 when the server lists RS256 and not PS256, the certificate named by x5t#S256", func(ctx SpecContext) {
+		keys := map[string]*rsa.PublicKey{}
+		certs := map[string][]byte{}
+		for _, alg := range []string{jws.AlgPS256, jws.AlgRS256} {
+			k, err := rsa.GenerateKey(rand.Reader, 2048)
+			Expect(err).NotTo(HaveOccurred())
+			tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+			der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+			Expect(err).NotTo(HaveOccurred())
+			s, err := jws.NewRSAClientAssertionSigner(k, alg, der)
+			Expect(err).NotTo(HaveOccurred())
+			assertion.rsa.Store(alg, s)
+			keys[alg], certs[alg] = &k.PublicKey, der
+		}
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"private_key_jwt"})
+		cl, err := mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-rsa", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionAudience: mcpsignin.AudienceTokenEndpoint,
+			AssertionKey: mcpsignin.AssertionKeyRSA,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cl.AssertionKey).To(Equal(mcpsignin.AssertionKeyRSA))
+		check := func(form url.Values, alg string) {
+			GinkgoHelper()
+			Expect(form.Get("client_id")).To(Equal("koinon-rsa"))
+			parsed, err := gojose.ParseSignedCompact(form.Get("client_assertion"), []gojose.SignatureAlgorithm{gojose.SignatureAlgorithm(alg)})
+			Expect(err).NotTo(HaveOccurred(), "signed with "+alg+" only")
+			_, err = parsed.Verify(keys[alg])
+			Expect(err).NotTo(HaveOccurred())
+			sum := sha256.Sum256(certs[alg])
+			Expect(parsed.Signatures[0].Protected.ExtraHeaders).To(HaveKeyWithValue(gojose.HeaderKey("x5t#S256"), base64.RawURLEncoding.EncodeToString(sum[:])))
+		}
+
+		By("a server that lists no signing algorithm: PS256")
+		signedIn(ctx)
+		reqs := as.tokenRequests()
+		Expect(reqs).To(HaveLen(1))
+		check(reqs[0], jws.AlgPS256)
+
+		By("a server that lists RS256 and not PS256: RS256")
+		as.set("token_endpoint_auth_signing_alg_values_supported", []string{"RS256", "ES256"})
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(callback("admin", answer(q))).To(Equal("signed_in"))
+		reqs = as.tokenRequests()
+		Expect(reqs).To(HaveLen(2))
+		check(reqs[1], jws.AlgRS256)
+
+		By("the refresh signs with the RSA key of the client")
+		_, err = owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		tok, err := d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tok.Access).To(Equal(accessToken + "-refreshed"))
+		reqs = as.tokenRequests()
+		Expect(reqs).To(HaveLen(3))
+		Expect(reqs[2].Get("grant_type")).To(Equal("refresh_token"))
+		check(reqs[2], jws.AlgRS256)
+
+		By("the delete of the server revokes each token with the RSA key of the client")
+		r, ok, err := flows.RevokeServer(ctx, org, audit.User(admin), serverID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(r.Confirmed()).To(BeTrue())
+		as.mu.Lock()
+		revokes := append([]url.Values(nil), as.revokes...)
+		as.mu.Unlock()
+		Expect(revokes).To(HaveLen(2))
+		for _, f := range revokes {
+			check(f, jws.AlgRS256)
+		}
+
+		By("a server that lists no RSA algorithm: no sign-in, and the message names the key type")
+		as.set("token_endpoint_auth_signing_alg_values_supported", []string{"ES256", "RS384"})
+		_, err = start(ctx)
+		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg))
+		Expect(err.Error()).To(ContainSubstring("RSA key"))
+		Expect(as.tokenRequests()).To(HaveLen(3))
 	})
 
 	It("refuses a DCR answer for private_key_jwt whose signing algorithm is not ES256, and stores no client", func(ctx SpecContext) {

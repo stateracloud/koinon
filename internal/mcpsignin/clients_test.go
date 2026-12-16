@@ -164,6 +164,23 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		Expect(c.SecretSet).To(BeTrue())
 	})
 
+	It("keeps the RSA key that the admin chose for private_key_jwt, and the EC key by default (#1931)", func(ctx SpecContext) {
+		c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{
+			Issuer: issuer, ClientID: "rsa", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: mcpsignin.AssertionKeyRSA,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.AssertionKey).To(Equal(mcpsignin.AssertionKeyRSA))
+		got, err := clients().ForIssuer(ctx, org, issuer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.AssertionKey).To(Equal(mcpsignin.AssertionKeyRSA))
+
+		ec, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{
+			Issuer: "https://other-" + org.String() + ".example.com", ClientID: "ec", AuthMethod: mcpsignin.AuthPrivateKeyJWT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ec.AssertionKey).To(Equal(mcpsignin.AssertionKeyEC))
+	})
+
 	Describe("a replaced client (#1827)", func() {
 		// sealed reads the stored envelope as the owner: koinon-api's role cannot.
 		sealed := func(ctx SpecContext, id string) []byte {
@@ -263,5 +280,9 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", ClientSecret: secret, AssertionAudience: mcpsignin.AudienceTokenEndpoint}),
 		Entry("an unknown audience (#1806)",
 			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionAudience: "both"}),
+		Entry("an RSA key for a client that is not private_key_jwt (#1931)",
+			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", ClientSecret: secret, AssertionKey: mcpsignin.AssertionKeyRSA}),
+		Entry("an unknown key type (#1931)",
+			mcpsignin.ClientInput{Issuer: issuer, ClientID: "c", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: "dsa"}),
 	)
 })

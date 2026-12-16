@@ -139,6 +139,61 @@ func (AssertionAudience) EnumDescriptor() ([]byte, []int) {
 	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{1}
 }
 
+// AssertionKey is the key type of the client assertions of a PRIVATE_KEY_JWT client (ADR 0096, amendment of
+// 2026-12-15 for #1931).
+type AssertionKey int32
+
+const (
+	AssertionKey_ASSERTION_KEY_UNSPECIFIED AssertionKey = 0
+	// EC: an ES256 key. The default. The authorization server reads its public keys at client_jwks_url.
+	AssertionKey_ASSERTION_KEY_EC AssertionKey = 1
+	// RSA: a PS256 key, or an RS256 key when the authorization server lists RS256 and not PS256. For servers that
+	// take a public key or a certificate that the admin uploads (Auth0, Microsoft Entra ID): see
+	// ListOAuthClientsResponse.rsa_keys.
+	AssertionKey_ASSERTION_KEY_RSA AssertionKey = 2
+)
+
+// Enum value maps for AssertionKey.
+var (
+	AssertionKey_name = map[int32]string{
+		0: "ASSERTION_KEY_UNSPECIFIED",
+		1: "ASSERTION_KEY_EC",
+		2: "ASSERTION_KEY_RSA",
+	}
+	AssertionKey_value = map[string]int32{
+		"ASSERTION_KEY_UNSPECIFIED": 0,
+		"ASSERTION_KEY_EC":          1,
+		"ASSERTION_KEY_RSA":         2,
+	}
+)
+
+func (x AssertionKey) Enum() *AssertionKey {
+	p := new(AssertionKey)
+	*p = x
+	return p
+}
+
+func (x AssertionKey) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AssertionKey) Descriptor() protoreflect.EnumDescriptor {
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[2].Descriptor()
+}
+
+func (AssertionKey) Type() protoreflect.EnumType {
+	return &file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[2]
+}
+
+func (x AssertionKey) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AssertionKey.Descriptor instead.
+func (AssertionKey) EnumDescriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{2}
+}
+
 // SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the
 // MCP specification ("Client Registration").
 type SignInClientIdentity int32
@@ -194,11 +249,11 @@ func (x SignInClientIdentity) String() string {
 }
 
 func (SignInClientIdentity) Descriptor() protoreflect.EnumDescriptor {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[2].Descriptor()
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[3].Descriptor()
 }
 
 func (SignInClientIdentity) Type() protoreflect.EnumType {
-	return &file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[2]
+	return &file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes[3]
 }
 
 func (x SignInClientIdentity) Number() protoreflect.EnumNumber {
@@ -207,7 +262,110 @@ func (x SignInClientIdentity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SignInClientIdentity.Descriptor instead.
 func (SignInClientIdentity) EnumDescriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{2}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{3}
+}
+
+// RSAKey is a published RSA client-assertion key of the install, in the forms that an admin uploads to an
+// authorization server. It holds no private key: the private key never leaves koinon-gateway.
+type RSAKey struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// kid is the RFC 7638 thumbprint of the public key.
+	Kid string `protobuf:"bytes,1,opt,name=kid,proto3" json:"kid,omitempty"`
+	// alg is the one algorithm of the key: "PS256" or "RS256".
+	Alg string `protobuf:"bytes,2,opt,name=alg,proto3" json:"alg,omitempty"`
+	// state is "next" (it signs after the next rotation: upload it before then), "current" (it signs now) or
+	// "previous" (it signed before the last rotation).
+	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
+	// public_key_pem is the public key, a PEM "PUBLIC KEY" block: for Auth0.
+	PublicKeyPem string `protobuf:"bytes,4,opt,name=public_key_pem,json=publicKeyPem,proto3" json:"public_key_pem,omitempty"`
+	// certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID.
+	CertificatePem string `protobuf:"bytes,5,opt,name=certificate_pem,json=certificatePem,proto3" json:"certificate_pem,omitempty"`
+	// x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its
+	// x5t#S256 header.
+	X5TS256 string `protobuf:"bytes,6,opt,name=x5t_s256,json=x5tS256,proto3" json:"x5t_s256,omitempty"`
+	// not_after is the end of the validity of the certificate.
+	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RSAKey) Reset() {
+	*x = RSAKey{}
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RSAKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RSAKey) ProtoMessage() {}
+
+func (x *RSAKey) ProtoReflect() protoreflect.Message {
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RSAKey.ProtoReflect.Descriptor instead.
+func (*RSAKey) Descriptor() ([]byte, []int) {
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *RSAKey) GetKid() string {
+	if x != nil {
+		return x.Kid
+	}
+	return ""
+}
+
+func (x *RSAKey) GetAlg() string {
+	if x != nil {
+		return x.Alg
+	}
+	return ""
+}
+
+func (x *RSAKey) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *RSAKey) GetPublicKeyPem() string {
+	if x != nil {
+		return x.PublicKeyPem
+	}
+	return ""
+}
+
+func (x *RSAKey) GetCertificatePem() string {
+	if x != nil {
+		return x.CertificatePem
+	}
+	return ""
+}
+
+func (x *RSAKey) GetX5TS256() string {
+	if x != nil {
+		return x.X5TS256
+	}
+	return ""
+}
+
+func (x *RSAKey) GetNotAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NotAfter
+	}
+	return nil
 }
 
 // OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
@@ -227,13 +385,15 @@ type OAuthClient struct {
 	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	// assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others.
 	AssertionAudience AssertionAudience `protobuf:"varint,9,opt,name=assertion_audience,json=assertionAudience,proto3,enum=koinon.mcpserver.v1alpha1.AssertionAudience" json:"assertion_audience,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others.
+	AssertionKey  AssertionKey `protobuf:"varint,10,opt,name=assertion_key,json=assertionKey,proto3,enum=koinon.mcpserver.v1alpha1.AssertionKey" json:"assertion_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OAuthClient) Reset() {
 	*x = OAuthClient{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[0]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -245,7 +405,7 @@ func (x *OAuthClient) String() string {
 func (*OAuthClient) ProtoMessage() {}
 
 func (x *OAuthClient) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[0]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -258,7 +418,7 @@ func (x *OAuthClient) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OAuthClient.ProtoReflect.Descriptor instead.
 func (*OAuthClient) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{0}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *OAuthClient) GetId() string {
@@ -324,6 +484,13 @@ func (x *OAuthClient) GetAssertionAudience() AssertionAudience {
 	return AssertionAudience_ASSERTION_AUDIENCE_UNSPECIFIED
 }
 
+func (x *OAuthClient) GetAssertionKey() AssertionKey {
+	if x != nil {
+		return x.AssertionKey
+	}
+	return AssertionKey_ASSERTION_KEY_UNSPECIFIED
+}
+
 type ListOAuthClientsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	OrgId         string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
@@ -333,7 +500,7 @@ type ListOAuthClientsRequest struct {
 
 func (x *ListOAuthClientsRequest) Reset() {
 	*x = ListOAuthClientsRequest{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[1]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -345,7 +512,7 @@ func (x *ListOAuthClientsRequest) String() string {
 func (*ListOAuthClientsRequest) ProtoMessage() {}
 
 func (x *ListOAuthClientsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[1]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -358,7 +525,7 @@ func (x *ListOAuthClientsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOAuthClientsRequest.ProtoReflect.Descriptor instead.
 func (*ListOAuthClientsRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{1}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListOAuthClientsRequest) GetOrgId() string {
@@ -374,13 +541,16 @@ type ListOAuthClientsResponse struct {
 	// client_jwks_url is the URL of the public keys of the PRIVATE_KEY_JWT clients, to register at the
 	// authorization server as the jwks_uri. Empty when the install has no https public URL.
 	ClientJwksUrl string `protobuf:"bytes,2,opt,name=client_jwks_url,json=clientJwksUrl,proto3" json:"client_jwks_url,omitempty"`
+	// rsa_keys are the published RSA client-assertion keys, for the clients whose assertion_key is RSA: the admin
+	// uploads the current and the next key of the algorithm that the authorization server takes.
+	RsaKeys       []*RSAKey `protobuf:"bytes,3,rep,name=rsa_keys,json=rsaKeys,proto3" json:"rsa_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListOAuthClientsResponse) Reset() {
 	*x = ListOAuthClientsResponse{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[2]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -392,7 +562,7 @@ func (x *ListOAuthClientsResponse) String() string {
 func (*ListOAuthClientsResponse) ProtoMessage() {}
 
 func (x *ListOAuthClientsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[2]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -405,7 +575,7 @@ func (x *ListOAuthClientsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOAuthClientsResponse.ProtoReflect.Descriptor instead.
 func (*ListOAuthClientsResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{2}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListOAuthClientsResponse) GetClients() []*OAuthClient {
@@ -422,6 +592,13 @@ func (x *ListOAuthClientsResponse) GetClientJwksUrl() string {
 	return ""
 }
 
+func (x *ListOAuthClientsResponse) GetRsaKeys() []*RSAKey {
+	if x != nil {
+		return x.RsaKeys
+	}
+	return nil
+}
+
 type CreateOAuthClientRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	OrgId string                 `protobuf:"bytes,1,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
@@ -436,13 +613,15 @@ type CreateOAuthClientRequest struct {
 	ClientSecret string `protobuf:"bytes,5,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
 	// assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER.
 	AssertionAudience AssertionAudience `protobuf:"varint,6,opt,name=assertion_audience,json=assertionAudience,proto3,enum=koinon.mcpserver.v1alpha1.AssertionAudience" json:"assertion_audience,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC.
+	AssertionKey  AssertionKey `protobuf:"varint,7,opt,name=assertion_key,json=assertionKey,proto3,enum=koinon.mcpserver.v1alpha1.AssertionKey" json:"assertion_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateOAuthClientRequest) Reset() {
 	*x = CreateOAuthClientRequest{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[3]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +633,7 @@ func (x *CreateOAuthClientRequest) String() string {
 func (*CreateOAuthClientRequest) ProtoMessage() {}
 
 func (x *CreateOAuthClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[3]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +646,7 @@ func (x *CreateOAuthClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateOAuthClientRequest.ProtoReflect.Descriptor instead.
 func (*CreateOAuthClientRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{3}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CreateOAuthClientRequest) GetOrgId() string {
@@ -512,6 +691,13 @@ func (x *CreateOAuthClientRequest) GetAssertionAudience() AssertionAudience {
 	return AssertionAudience_ASSERTION_AUDIENCE_UNSPECIFIED
 }
 
+func (x *CreateOAuthClientRequest) GetAssertionKey() AssertionKey {
+	if x != nil {
+		return x.AssertionKey
+	}
+	return AssertionKey_ASSERTION_KEY_UNSPECIFIED
+}
+
 type CreateOAuthClientResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Client        *OAuthClient           `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
@@ -521,7 +707,7 @@ type CreateOAuthClientResponse struct {
 
 func (x *CreateOAuthClientResponse) Reset() {
 	*x = CreateOAuthClientResponse{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[4]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -533,7 +719,7 @@ func (x *CreateOAuthClientResponse) String() string {
 func (*CreateOAuthClientResponse) ProtoMessage() {}
 
 func (x *CreateOAuthClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[4]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -546,7 +732,7 @@ func (x *CreateOAuthClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateOAuthClientResponse.ProtoReflect.Descriptor instead.
 func (*CreateOAuthClientResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{4}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateOAuthClientResponse) GetClient() *OAuthClient {
@@ -569,13 +755,16 @@ type ReplaceOAuthClientRequest struct {
 	ClientSecret string `protobuf:"bytes,5,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
 	// assertion_audience is for PRIVATE_KEY_JWT only. Unspecified is ISSUER.
 	AssertionAudience AssertionAudience `protobuf:"varint,6,opt,name=assertion_audience,json=assertionAudience,proto3,enum=koinon.mcpserver.v1alpha1.AssertionAudience" json:"assertion_audience,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// assertion_key is for PRIVATE_KEY_JWT only. Unspecified is EC. A replace is a full replacement, as for
+	// assertion_audience: an unspecified value sets EC, also for a client that signs with RSA, so send RSA to keep it.
+	AssertionKey  AssertionKey `protobuf:"varint,7,opt,name=assertion_key,json=assertionKey,proto3,enum=koinon.mcpserver.v1alpha1.AssertionKey" json:"assertion_key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReplaceOAuthClientRequest) Reset() {
 	*x = ReplaceOAuthClientRequest{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[5]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -587,7 +776,7 @@ func (x *ReplaceOAuthClientRequest) String() string {
 func (*ReplaceOAuthClientRequest) ProtoMessage() {}
 
 func (x *ReplaceOAuthClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[5]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -600,7 +789,7 @@ func (x *ReplaceOAuthClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceOAuthClientRequest.ProtoReflect.Descriptor instead.
 func (*ReplaceOAuthClientRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{5}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ReplaceOAuthClientRequest) GetOrgId() string {
@@ -645,6 +834,13 @@ func (x *ReplaceOAuthClientRequest) GetAssertionAudience() AssertionAudience {
 	return AssertionAudience_ASSERTION_AUDIENCE_UNSPECIFIED
 }
 
+func (x *ReplaceOAuthClientRequest) GetAssertionKey() AssertionKey {
+	if x != nil {
+		return x.AssertionKey
+	}
+	return AssertionKey_ASSERTION_KEY_UNSPECIFIED
+}
+
 type ReplaceOAuthClientResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Client        *OAuthClient           `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
@@ -654,7 +850,7 @@ type ReplaceOAuthClientResponse struct {
 
 func (x *ReplaceOAuthClientResponse) Reset() {
 	*x = ReplaceOAuthClientResponse{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[6]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +862,7 @@ func (x *ReplaceOAuthClientResponse) String() string {
 func (*ReplaceOAuthClientResponse) ProtoMessage() {}
 
 func (x *ReplaceOAuthClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[6]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +875,7 @@ func (x *ReplaceOAuthClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceOAuthClientResponse.ProtoReflect.Descriptor instead.
 func (*ReplaceOAuthClientResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{6}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReplaceOAuthClientResponse) GetClient() *OAuthClient {
@@ -699,7 +895,7 @@ type DeleteOAuthClientRequest struct {
 
 func (x *DeleteOAuthClientRequest) Reset() {
 	*x = DeleteOAuthClientRequest{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[7]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -711,7 +907,7 @@ func (x *DeleteOAuthClientRequest) String() string {
 func (*DeleteOAuthClientRequest) ProtoMessage() {}
 
 func (x *DeleteOAuthClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[7]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -724,7 +920,7 @@ func (x *DeleteOAuthClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteOAuthClientRequest.ProtoReflect.Descriptor instead.
 func (*DeleteOAuthClientRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{7}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DeleteOAuthClientRequest) GetOrgId() string {
@@ -749,7 +945,7 @@ type DeleteOAuthClientResponse struct {
 
 func (x *DeleteOAuthClientResponse) Reset() {
 	*x = DeleteOAuthClientResponse{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[8]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -761,7 +957,7 @@ func (x *DeleteOAuthClientResponse) String() string {
 func (*DeleteOAuthClientResponse) ProtoMessage() {}
 
 func (x *DeleteOAuthClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[8]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -774,7 +970,7 @@ func (x *DeleteOAuthClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteOAuthClientResponse.ProtoReflect.Descriptor instead.
 func (*DeleteOAuthClientResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{8}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{9}
 }
 
 type DiscoverOAuthClientRequest struct {
@@ -788,7 +984,7 @@ type DiscoverOAuthClientRequest struct {
 
 func (x *DiscoverOAuthClientRequest) Reset() {
 	*x = DiscoverOAuthClientRequest{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[9]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -800,7 +996,7 @@ func (x *DiscoverOAuthClientRequest) String() string {
 func (*DiscoverOAuthClientRequest) ProtoMessage() {}
 
 func (x *DiscoverOAuthClientRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[9]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -813,7 +1009,7 @@ func (x *DiscoverOAuthClientRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoverOAuthClientRequest.ProtoReflect.Descriptor instead.
 func (*DiscoverOAuthClientRequest) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{9}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DiscoverOAuthClientRequest) GetOrgId() string {
@@ -845,7 +1041,7 @@ type DiscoverOAuthClientResponse struct {
 
 func (x *DiscoverOAuthClientResponse) Reset() {
 	*x = DiscoverOAuthClientResponse{}
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[10]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -857,7 +1053,7 @@ func (x *DiscoverOAuthClientResponse) String() string {
 func (*DiscoverOAuthClientResponse) ProtoMessage() {}
 
 func (x *DiscoverOAuthClientResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[10]
+	mi := &file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -870,7 +1066,7 @@ func (x *DiscoverOAuthClientResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscoverOAuthClientResponse.ProtoReflect.Descriptor instead.
 func (*DiscoverOAuthClientResponse) Descriptor() ([]byte, []int) {
-	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{10}
+	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *DiscoverOAuthClientResponse) GetIssuer() string {
@@ -905,7 +1101,15 @@ var File_koinon_mcpserver_v1alpha1_oauth_client_proto protoreflect.FileDescripto
 
 const file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc = "" +
 	"\n" +
-	",koinon/mcpserver/v1alpha1/oauth_client.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9d\x03\n" +
+	",koinon/mcpserver/v1alpha1/oauth_client.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe5\x01\n" +
+	"\x06RSAKey\x12\x10\n" +
+	"\x03kid\x18\x01 \x01(\tR\x03kid\x12\x10\n" +
+	"\x03alg\x18\x02 \x01(\tR\x03alg\x12\x14\n" +
+	"\x05state\x18\x03 \x01(\tR\x05state\x12$\n" +
+	"\x0epublic_key_pem\x18\x04 \x01(\tR\fpublicKeyPem\x12'\n" +
+	"\x0fcertificate_pem\x18\x05 \x01(\tR\x0ecertificatePem\x12\x19\n" +
+	"\bx5t_s256\x18\x06 \x01(\tR\ax5tS256\x127\n" +
+	"\tnot_after\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\"\xeb\x03\n" +
 	"\vOAuthClient\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x16\n" +
@@ -918,28 +1122,33 @@ const file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc = "" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12[\n" +
-	"\x12assertion_audience\x18\t \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\"0\n" +
+	"\x12assertion_audience\x18\t \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\x12L\n" +
+	"\rassertion_key\x18\n" +
+	" \x01(\x0e2'.koinon.mcpserver.v1alpha1.AssertionKeyR\fassertionKey\"0\n" +
 	"\x17ListOAuthClientsRequest\x12\x15\n" +
-	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"\x84\x01\n" +
+	"\x06org_id\x18\x01 \x01(\tR\x05orgId\"\xc2\x01\n" +
 	"\x18ListOAuthClientsResponse\x12@\n" +
 	"\aclients\x18\x01 \x03(\v2&.koinon.mcpserver.v1alpha1.OAuthClientR\aclients\x12&\n" +
-	"\x0fclient_jwks_url\x18\x02 \x01(\tR\rclientJwksUrl\"\xae\x02\n" +
+	"\x0fclient_jwks_url\x18\x02 \x01(\tR\rclientJwksUrl\x12<\n" +
+	"\brsa_keys\x18\x03 \x03(\v2!.koinon.mcpserver.v1alpha1.RSAKeyR\arsaKeys\"\xfc\x02\n" +
 	"\x18CreateOAuthClientRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12?\n" +
 	"\x04auth\x18\x04 \x01(\x0e2+.koinon.mcpserver.v1alpha1.ClientAuthMethodR\x04auth\x12(\n" +
 	"\rclient_secret\x18\x05 \x01(\tB\x03\x80\x01\x01R\fclientSecret\x12[\n" +
-	"\x12assertion_audience\x18\x06 \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\"[\n" +
+	"\x12assertion_audience\x18\x06 \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\x12L\n" +
+	"\rassertion_key\x18\a \x01(\x0e2'.koinon.mcpserver.v1alpha1.AssertionKeyR\fassertionKey\"[\n" +
 	"\x19CreateOAuthClientResponse\x12>\n" +
-	"\x06client\x18\x01 \x01(\v2&.koinon.mcpserver.v1alpha1.OAuthClientR\x06client\"\xa7\x02\n" +
+	"\x06client\x18\x01 \x01(\v2&.koinon.mcpserver.v1alpha1.OAuthClientR\x06client\"\xf5\x02\n" +
 	"\x19ReplaceOAuthClientRequest\x12\x15\n" +
 	"\x06org_id\x18\x01 \x01(\tR\x05orgId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12?\n" +
 	"\x04auth\x18\x04 \x01(\x0e2+.koinon.mcpserver.v1alpha1.ClientAuthMethodR\x04auth\x12(\n" +
 	"\rclient_secret\x18\x05 \x01(\tB\x03\x80\x01\x01R\fclientSecret\x12[\n" +
-	"\x12assertion_audience\x18\x06 \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\"\\\n" +
+	"\x12assertion_audience\x18\x06 \x01(\x0e2,.koinon.mcpserver.v1alpha1.AssertionAudienceR\x11assertionAudience\x12L\n" +
+	"\rassertion_key\x18\a \x01(\x0e2'.koinon.mcpserver.v1alpha1.AssertionKeyR\fassertionKey\"\\\n" +
 	"\x1aReplaceOAuthClientResponse\x12>\n" +
 	"\x06client\x18\x01 \x01(\v2&.koinon.mcpserver.v1alpha1.OAuthClientR\x06client\"A\n" +
 	"\x18DeleteOAuthClientRequest\x12\x15\n" +
@@ -964,7 +1173,11 @@ const file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc = "" +
 	"\x11AssertionAudience\x12\"\n" +
 	"\x1eASSERTION_AUDIENCE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19ASSERTION_AUDIENCE_ISSUER\x10\x01\x12%\n" +
-	"!ASSERTION_AUDIENCE_TOKEN_ENDPOINT\x10\x02*\xa2\x02\n" +
+	"!ASSERTION_AUDIENCE_TOKEN_ENDPOINT\x10\x02*Z\n" +
+	"\fAssertionKey\x12\x1d\n" +
+	"\x19ASSERTION_KEY_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10ASSERTION_KEY_EC\x10\x01\x12\x15\n" +
+	"\x11ASSERTION_KEY_RSA\x10\x02*\xa2\x02\n" +
 	"\x14SignInClientIdentity\x12'\n" +
 	"#SIGN_IN_CLIENT_IDENTITY_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fSIGN_IN_CLIENT_IDENTITY_ENTERED\x10\x01\x12 \n" +
@@ -992,54 +1205,61 @@ func file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescGZIP() []byte {
 	return file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDescData
 }
 
-var file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_koinon_mcpserver_v1alpha1_oauth_client_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_koinon_mcpserver_v1alpha1_oauth_client_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_koinon_mcpserver_v1alpha1_oauth_client_proto_goTypes = []any{
 	(ClientAuthMethod)(0),               // 0: koinon.mcpserver.v1alpha1.ClientAuthMethod
 	(AssertionAudience)(0),              // 1: koinon.mcpserver.v1alpha1.AssertionAudience
-	(SignInClientIdentity)(0),           // 2: koinon.mcpserver.v1alpha1.SignInClientIdentity
-	(*OAuthClient)(nil),                 // 3: koinon.mcpserver.v1alpha1.OAuthClient
-	(*ListOAuthClientsRequest)(nil),     // 4: koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
-	(*ListOAuthClientsResponse)(nil),    // 5: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
-	(*CreateOAuthClientRequest)(nil),    // 6: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
-	(*CreateOAuthClientResponse)(nil),   // 7: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
-	(*ReplaceOAuthClientRequest)(nil),   // 8: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
-	(*ReplaceOAuthClientResponse)(nil),  // 9: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
-	(*DeleteOAuthClientRequest)(nil),    // 10: koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
-	(*DeleteOAuthClientResponse)(nil),   // 11: koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
-	(*DiscoverOAuthClientRequest)(nil),  // 12: koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
-	(*DiscoverOAuthClientResponse)(nil), // 13: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
-	(*timestamppb.Timestamp)(nil),       // 14: google.protobuf.Timestamp
+	(AssertionKey)(0),                   // 2: koinon.mcpserver.v1alpha1.AssertionKey
+	(SignInClientIdentity)(0),           // 3: koinon.mcpserver.v1alpha1.SignInClientIdentity
+	(*RSAKey)(nil),                      // 4: koinon.mcpserver.v1alpha1.RSAKey
+	(*OAuthClient)(nil),                 // 5: koinon.mcpserver.v1alpha1.OAuthClient
+	(*ListOAuthClientsRequest)(nil),     // 6: koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
+	(*ListOAuthClientsResponse)(nil),    // 7: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
+	(*CreateOAuthClientRequest)(nil),    // 8: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
+	(*CreateOAuthClientResponse)(nil),   // 9: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
+	(*ReplaceOAuthClientRequest)(nil),   // 10: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
+	(*ReplaceOAuthClientResponse)(nil),  // 11: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
+	(*DeleteOAuthClientRequest)(nil),    // 12: koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
+	(*DeleteOAuthClientResponse)(nil),   // 13: koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
+	(*DiscoverOAuthClientRequest)(nil),  // 14: koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
+	(*DiscoverOAuthClientResponse)(nil), // 15: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
+	(*timestamppb.Timestamp)(nil),       // 16: google.protobuf.Timestamp
 }
 var file_koinon_mcpserver_v1alpha1_oauth_client_proto_depIdxs = []int32{
-	0,  // 0: koinon.mcpserver.v1alpha1.OAuthClient.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	14, // 1: koinon.mcpserver.v1alpha1.OAuthClient.created_at:type_name -> google.protobuf.Timestamp
-	14, // 2: koinon.mcpserver.v1alpha1.OAuthClient.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 3: koinon.mcpserver.v1alpha1.OAuthClient.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	3,  // 4: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.clients:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	0,  // 5: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	1,  // 6: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	3,  // 7: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	0,  // 8: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	1,  // 9: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	3,  // 10: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	2,  // 11: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.identity:type_name -> koinon.mcpserver.v1alpha1.SignInClientIdentity
-	3,  // 12: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	4,  // 13: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:input_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
-	6,  // 14: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:input_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
-	8,  // 15: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:input_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
-	10, // 16: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
-	12, // 17: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
-	5,  // 18: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:output_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
-	7,  // 19: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:output_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
-	9,  // 20: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:output_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
-	11, // 21: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
-	13, // 22: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
-	18, // [18:23] is the sub-list for method output_type
-	13, // [13:18] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	16, // 0: koinon.mcpserver.v1alpha1.RSAKey.not_after:type_name -> google.protobuf.Timestamp
+	0,  // 1: koinon.mcpserver.v1alpha1.OAuthClient.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	16, // 2: koinon.mcpserver.v1alpha1.OAuthClient.created_at:type_name -> google.protobuf.Timestamp
+	16, // 3: koinon.mcpserver.v1alpha1.OAuthClient.updated_at:type_name -> google.protobuf.Timestamp
+	1,  // 4: koinon.mcpserver.v1alpha1.OAuthClient.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 5: koinon.mcpserver.v1alpha1.OAuthClient.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	5,  // 6: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.clients:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	4,  // 7: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.rsa_keys:type_name -> koinon.mcpserver.v1alpha1.RSAKey
+	0,  // 8: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	1,  // 9: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 10: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	5,  // 11: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	0,  // 12: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	1,  // 13: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 14: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	5,  // 15: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	3,  // 16: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.identity:type_name -> koinon.mcpserver.v1alpha1.SignInClientIdentity
+	5,  // 17: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	6,  // 18: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:input_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
+	8,  // 19: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:input_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
+	10, // 20: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:input_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
+	12, // 21: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
+	14, // 22: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
+	7,  // 23: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:output_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
+	9,  // 24: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:output_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
+	11, // 25: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:output_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
+	13, // 26: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
+	15, // 27: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
+	23, // [23:28] is the sub-list for method output_type
+	18, // [18:23] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_koinon_mcpserver_v1alpha1_oauth_client_proto_init() }
@@ -1052,8 +1272,8 @@ func file_koinon_mcpserver_v1alpha1_oauth_client_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc), len(file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   11,
+			NumEnums:      4,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

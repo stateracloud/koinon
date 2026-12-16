@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
+	"github.com/stateracloud/koinon/internal/jws"
 )
 
 // ClientAssertionType is the client_assertion_type of private_key_jwt (RFC 7523 section 2.2).
@@ -30,7 +32,8 @@ const (
 // of a private_key_jwt client is refused.
 var ErrNoAssertionKey = errors.New("no client assertion key is current")
 
-// AssertionSigner signs a client assertion. A *jws.PassportSigner made by jws.NewClientAssertionSigner is one.
+// AssertionSigner signs a client assertion. Each jws.AssertionSigner is one: a *jws.PassportSigner made by
+// jws.NewClientAssertionSigner (ES256), or a *jws.RSAAssertionSigner (PS256 or RS256).
 type AssertionSigner interface {
 	Alg() string
 	// Sign signs with the typ client-authentication+jwt; SignUntyped with no typ.
@@ -95,9 +98,10 @@ func BuildClientAssertion(s AssertionSigner, in ClientAssertionInput) (string, e
 	return s.Sign(payload)
 }
 
-// ErrAssertionAlg: the authorization server lists its signing algorithms of private_key_jwt, and ES256 is not one.
-var ErrAssertionAlg = errors.New("the authorization server does not list ES256 in token_endpoint_auth_signing_alg_values_supported; " +
-	"Koinon signs client assertions with ES256 only")
+// ErrAssertionAlg: the authorization server lists its signing algorithms of private_key_jwt, and none of them is an
+// algorithm of the client-assertion key of the client (AssertionAlgFor). The wrapping error names the key type.
+var ErrAssertionAlg = errors.New("the authorization server lists no algorithm in token_endpoint_auth_signing_alg_values_supported " +
+	"that the client-assertion key of this client signs")
 
 // ErrAudienceOrigin: the client sends the token endpoint as the audience, and the token endpoint is not on the origin
 // of the issuer.
@@ -105,18 +109,28 @@ var ErrAudienceOrigin = errors.New("the token endpoint does not have the origin 
 	"so Koinon does not send it as the audience of a client assertion")
 
 // ClientAssertionFor makes the client assertion of the client clientID at the authorization server meta, with the
-// audience mode of the client (AudienceIssuer or AudienceTokenEndpoint; ADR 0096, amendment of 2026-12-14, item 4):
+// current key of keys for the algorithm that AssertionAlgFor chooses for the key type of the client (ADR 0096,
+// amendment of 2026-12-15 for #1931), and with the audience mode of the client (AudienceIssuer or
+// AudienceTokenEndpoint; ADR 0096, amendment of 2026-12-14, item 4):
 //
 //   - AudienceIssuer: aud is the issuer, one string, and the typ is client-authentication+jwt.
 //   - AudienceTokenEndpoint: aud is the token endpoint URL and the header has no typ. The token endpoint must have
 //     the origin of the issuer.
 //
-// When the server lists token_endpoint_auth_signing_alg_values_supported without ES256, it is ErrAssertionAlg.
-func ClientAssertionFor(s AssertionSigner, clientID, audience string, meta *oauthex.AuthServerMeta, now time.Time) (string, error) {
-	if algs := meta.TokenEndpointAuthSigningAlgValuesSupported; len(algs) > 0 && !slices.Contains(algs, AssertionAlg) {
-		return "", ErrAssertionAlg
+// When the server lists no algorithm of the key type, it is ErrAssertionAlg; with no current key of the algorithm,
+// ErrNoAssertionKey.
+func ClientAssertionFor(keys AssertionKeys, keyType, clientID, audience string, meta *oauthex.AuthServerMeta, now time.Time) (string, error) {
+	alg, err := AssertionAlgFor(meta, keyType)
+	if err != nil {
+		return "", err
 	}
-	in := ClientAssertionInput{ClientID: clientID, Audience: meta.Issuer, Alg: AssertionAlg, Now: now}
+	var s AssertionSigner
+	if keys != nil {
+		if signer := keys.Signer(alg); signer != nil {
+			s = signer
+		}
+	}
+	in := ClientAssertionInput{ClientID: clientID, Audience: meta.Issuer, Alg: alg, Now: now}
 	switch audience {
 	case AudienceIssuer, "":
 	case AudienceTokenEndpoint:
@@ -128,6 +142,35 @@ func ClientAssertionFor(s AssertionSigner, clientID, audience string, meta *oaut
 		return "", fmt.Errorf("unknown audience mode %q of a client assertion", audience)
 	}
 	return BuildClientAssertion(s, in)
+}
+
+// AssertionAlgFor chooses the algorithm of the client assertions of a client with the key type keyType at the
+// authorization server as (ADR 0096, amendment of 2026-12-15 for #1931). It reads
+// token_endpoint_auth_signing_alg_values_supported (RFC 8414 section 2), where a missing list limits nothing:
+//
+//   - AssertionKeyEC (also when empty): ES256.
+//   - AssertionKeyRSA: PS256; RS256 only when the server lists RS256 and not PS256. With no list it is PS256, the
+//     algorithm that Microsoft Entra ID asks for.
+//
+// When the list has no algorithm of the key type, it is ErrAssertionAlg, with a message that names the key type.
+func AssertionAlgFor(as *oauthex.AuthServerMeta, keyType string) (string, error) {
+	algs := as.TokenEndpointAuthSigningAlgValuesSupported
+	switch keyType {
+	case AssertionKeyEC, "":
+		if len(algs) == 0 || slices.Contains(algs, jws.AlgES256) {
+			return jws.AlgES256, nil
+		}
+		return "", fmt.Errorf("%w: the client signs with an EC key (ES256); an RSA key signs PS256 or RS256", ErrAssertionAlg)
+	case AssertionKeyRSA:
+		switch {
+		case len(algs) == 0 || slices.Contains(algs, jws.AlgPS256):
+			return jws.AlgPS256, nil
+		case slices.Contains(algs, jws.AlgRS256):
+			return jws.AlgRS256, nil
+		}
+		return "", fmt.Errorf("%w: the client signs with an RSA key (PS256 or RS256); an EC key signs ES256", ErrAssertionAlg)
+	}
+	return "", fmt.Errorf("unknown key type %q of a client assertion", keyType)
 }
 
 // sameOrigin says a and b are URLs of the same origin: scheme, host and port, with the default port of the scheme

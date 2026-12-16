@@ -6,10 +6,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
-import { AssertionAudience, ClientAuthMethod, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { AssertionAudience, AssertionKey, ClientAuthMethod, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 import type { OAuthClientActions } from '@/hooks/use-oauth-client-actions'
 import { describeError } from '@/lib/api-error'
-import { assertionAudiences, clientAuthMethods, clientFormErrors, initialClientForm, keepsSecret, usesSecret } from '@/lib/oauth-clients'
+import { assertionAudiences, assertionKeys, clientAuthMethods, clientFormErrors, initialClientForm, keepsSecret, usesSecret } from '@/lib/oauth-clients'
 
 export type OAuthClientFormProps = {
   /** Set to replace that client; unset to enter a new one. */
@@ -54,6 +54,7 @@ export function OAuthClientForm({ client, issuer, jwksUrl, actions, onDone, onSa
       auth: f.auth,
       clientSecret: hasSecret ? typed : '',
       assertionAudience: isKey ? f.audience : AssertionAudience.ISSUER,
+      assertionKey: isKey ? f.key : AssertionKey.EC,
     }
     try {
       const res = client ? await actions.replaceClient(client.id, input) : await actions.createClient(f.issuer.trim(), input)
@@ -145,12 +146,27 @@ export function OAuthClientForm({ client, issuer, jwksUrl, actions, onDone, onSa
             Koinon signs each request with a key of its own and has no client secret. Most authorization servers take the issuer. Choose the token endpoint only when the authorization server asks for it; its token
             endpoint must be on the origin of the issuer.
           </p>
-          {jwksUrl ? (
-            <p className="text-xs">
+          <Label htmlFor="oauth-key">Key of the client assertion</Label>
+          <NativeSelect id="oauth-key" value={f.key} onChange={(e) => set({ key: Number(e.target.value) as AssertionKey })} aria-describedby="oauth-key-help">
+            {assertionKeys.map((k) => (
+              <option key={k.value} value={k.value}>
+                {k.label}
+              </option>
+            ))}
+          </NativeSelect>
+          {f.key === AssertionKey.RSA ? (
+            <p id="oauth-key-help" className="text-xs">
+              Upload an RSA key of Koinon to the authorization server: the public key (Auth0) or the certificate (Microsoft Entra ID), from the list of RSA keys on this page. Koinon signs with PS256, or with RS256 when the
+              authorization server lists RS256 and not PS256. Upload the current key and the next key. Koinon changes its keys about every 30 days.
+            </p>
+          ) : jwksUrl ? (
+            <p id="oauth-key-help" className="text-xs">
               Register this URL of the public keys at the authorization server (jwks_uri): <span className="font-mono break-all">{jwksUrl}</span>
             </p>
           ) : (
-            <p className="text-destructive text-xs">This install has no https public URL, so the authorization server cannot read the public keys of Koinon.</p>
+            <p id="oauth-key-help" className="text-destructive text-xs">
+              This install has no https public URL, so the authorization server cannot read the public keys of Koinon.
+            </p>
           )}
         </div>
       )}

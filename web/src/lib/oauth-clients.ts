@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { AssertionAudience, ClientAuthMethod, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { AssertionAudience, AssertionKey, ClientAuthMethod, type OAuthClient, type RSAKey } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 
 // The OAuth clients that an org admin enters for MCP sign-in (#1827; ADR 0096 A6.3 and A6.5).
 
@@ -25,6 +25,22 @@ export const assertionAudiences = [
   { value: AssertionAudience.ISSUER, label: 'The issuer (the default)' },
   { value: AssertionAudience.TOKEN_ENDPOINT, label: 'The token endpoint (for example Okta, Entra ID, Ory Hydra)' },
 ] as const
+
+/** assertionKeys are the key types of the client assertions of a private_key_jwt client (#1931). */
+export const assertionKeys = [
+  { value: AssertionKey.EC, label: 'An EC key, ES256 (the default)' },
+  { value: AssertionKey.RSA, label: 'An RSA key, PS256 or RS256 (for example Auth0, Microsoft Entra ID)' },
+] as const
+
+/** assertionKeyLabel is the name of the key type of a private_key_jwt client. */
+export function assertionKeyLabel(k: AssertionKey): string {
+  return k === AssertionKey.RSA ? 'RSA (PS256 or RS256)' : 'EC (ES256)'
+}
+
+/** rsaKeyFileName is the file name of the public key ('pem') or the certificate ('crt') of an RSA key. */
+export function rsaKeyFileName(k: RSAKey, kind: 'pem' | 'crt'): string {
+  return `koinon-${k.alg.toLowerCase()}-${k.kid.slice(0, 12)}.${kind}`
+}
 
 /** assertionAudienceLabel is the name of the audience of a private_key_jwt client. */
 export function assertionAudienceLabel(a: AssertionAudience): string {
@@ -53,14 +69,21 @@ export function clientAuthLabel(m: ClientAuthMethod): string {
 }
 
 /** OAuthClientForm is the state of the client form. secret is write-only: it is never filled from the server. */
-export type OAuthClientForm = { issuer: string; clientId: string; auth: ClientAuthMethod; secret: string; audience: AssertionAudience }
+export type OAuthClientForm = { issuer: string; clientId: string; auth: ClientAuthMethod; secret: string; audience: AssertionAudience; key: AssertionKey }
 
 /** initialClientForm is an empty form for a new client of issuer, or the form of client to replace. */
 export function initialClientForm(client?: OAuthClient, issuer = ''): OAuthClientForm {
   if (client) {
-    return { issuer: client.issuer, clientId: client.clientId, auth: client.auth, secret: '', audience: client.assertionAudience || AssertionAudience.ISSUER }
+    return {
+      issuer: client.issuer,
+      clientId: client.clientId,
+      auth: client.auth,
+      secret: '',
+      audience: client.assertionAudience || AssertionAudience.ISSUER,
+      key: client.assertionKey || AssertionKey.EC,
+    }
   }
-  return { issuer, clientId: '', auth: ClientAuthMethod.CLIENT_SECRET_BASIC, secret: '', audience: AssertionAudience.ISSUER }
+  return { issuer, clientId: '', auth: ClientAuthMethod.CLIENT_SECRET_BASIC, secret: '', audience: AssertionAudience.ISSUER, key: AssertionKey.EC }
 }
 
 /** keepsSecret says an empty secret field keeps the stored secret of client: it has one and keeps a secret method. */
