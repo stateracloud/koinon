@@ -162,9 +162,10 @@ var _ = Describe("Faults", func() {
 	})
 
 	It("breaks the first N OpenAI streams with tool calls after the calls, then streams in full", func(ctx SpecContext) {
-		_, ts := start(fakemodel.Script{Model: "faulty", Faults: fakemodel.Faults{BreakAfterToolCalls: 1}, Turns: []fakemodel.Turn{
+		script := fakemodel.Script{Model: "faulty", Faults: fakemodel.Faults{BreakAfterToolCalls: 1}, Turns: []fakemodel.Turn{
 			{ToolCalls: []fakemodel.ToolCall{{Name: "post_comment", Arguments: map[string]any{"text": "hi"}}}},
-		}})
+		}}
+		srv, ts := start(script)
 		read := func() []string {
 			GinkgoHelper()
 			resp := openAI(ctx, ts.URL, true)
@@ -186,6 +187,10 @@ var _ = Describe("Faults", func() {
 		whole := read()
 		Expect(whole).To(ContainElement(ContainSubstring(`"finish_reason":"tool_calls"`)))
 		Expect(whole[len(whole)-1]).To(Equal("[DONE]"))
+
+		By("a script that is registered again breaks its first streams again")
+		Expect(srv.Register(script)).To(Succeed())
+		Expect(read()).NotTo(ContainElement("[DONE]"))
 	})
 
 	It("truncates an Anthropic stream before message_stop", func(ctx SpecContext) {

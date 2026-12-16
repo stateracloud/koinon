@@ -149,7 +149,7 @@ func (s *Server) Register(sc Script) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, ok := s.scripts[sc.Model]; ok {
-		e.script, e.served, e.limited, e.paused = sc, 0, 0, 0
+		e.script, e.served, e.limited, e.paused, e.broken = sc, 0, 0, 0, 0
 		return nil
 	}
 	s.scripts[sc.Model] = &entry{script: sc, gate: make(chan struct{}, gateCapacity)}
