@@ -3402,6 +3402,7 @@ be set here. Credentials are write-only; they are never returned.
 | RevokeSignIn | `koinon.mcpserver.v1alpha1.RevokeSignInRequest` | `koinon.mcpserver.v1alpha1.RevokeSignInResponse` | - | RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the authorization server did not confirm the revocation, the answer holds a warning that names the provider, and ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone". |
 | SetAgentServers | `koinon.mcpserver.v1alpha1.SetAgentServersRequest` | `koinon.mcpserver.v1alpha1.SetAgentServersResponse` | - | SetAgentServers replaces the servers an agent may use. |
 | SetServerClass | `koinon.mcpserver.v1alpha1.SetServerClassRequest` | `koinon.mcpserver.v1alpha1.SetServerClassResponse` | - | SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it carries. It works for declared servers too, which the declaring Secret does not describe. Audited as mcp_server.data_class.set. |
+| SetServerPassport | `koinon.mcpserver.v1alpha1.SetServerPassportRequest` | `koinon.mcpserver.v1alpha1.SetServerPassportResponse` | - | SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every server that an org registers. Admins and owners only. Audited as mcp_server.passport.set. |
 | SetToolSink | `koinon.mcpserver.v1alpha1.SetToolSinkRequest` | `koinon.mcpserver.v1alpha1.SetToolSinkResponse` | - | SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The request names the content hash of the tool the admin reviewed; if the server republished the tool since, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as mcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to the default, audited as mcp_tool.declaration.reset. |
 | SetToolTier | `koinon.mcpserver.v1alpha1.SetToolTierRequest` | `koinon.mcpserver.v1alpha1.SetToolTierResponse` | - | SetToolTier moves a tool to a tier and clears its review flag. |
 | SetToolTwoApprovers | `koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest` | `koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse` | - | SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs two approvers: distinct admins or owners, neither the ticket's creator. Off by default. |
@@ -3769,6 +3770,7 @@ Server is a remote MCP server of the org. It never holds the credential.
 | unreviewed_tools_capped_at | 27 | `google.protobuf.Timestamp` | singular |  | unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room. Unset otherwise. |
 | show_unreviewed_tools | 28 | `bool` | singular |  | show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default. |
 | sign_in_required | 29 | `bool` | singular |  | sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox. |
+| passport | 30 | `bool` | singular |  | passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8). It is off until an org admin turns it on. |
 
 ### Message ServerClass
 
@@ -3803,6 +3805,20 @@ ServerClass is what a server declares it exposes (ADR 0084 decision 8).
 | class | 3 | `koinon.mcpserver.v1alpha1.ServerClass` | singular |  |  |
 
 ### Message SetServerClassResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| server | 1 | `koinon.mcpserver.v1alpha1.Server` | singular |  |  |
+
+### Message SetServerPassportRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+| passport | 3 | `bool` | singular |  |  |
+
+### Message SetServerPassportResponse
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |

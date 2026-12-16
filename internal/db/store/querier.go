@@ -2052,6 +2052,9 @@ type Querier interface {
 	// What the server exposes (ADR 0084 decision 8). Allowed for every source: a declared server's
 	// Secret does not carry it, and UpdateDeclaredMCPServer leaves it alone.
 	SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDataClassParams) (McpServer, error)
+	// The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+	// carry it, and UpdateDeclaredMCPServer leaves it alone.
+	SetMCPServerPassport(ctx context.Context, arg SetMCPServerPassportParams) (McpServer, error)
 	// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
 	// admin declared the tool: the admin's declaration wins.
 	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)

@@ -560,6 +560,25 @@ var _ = Describe("MCP servers", func() {
 		Expect(other).To(BeFalse(), "another target keeps verifying")
 	})
 
+	It("sends a passport to an org's server only when its setting is on, and to the ask proxy always (ADR 0073 decision 8)", func() {
+		wants := func(in gatewayplan.Input) map[string]bool {
+			p := newPlanner(time.Minute)
+			pl := settle(p.Begin(in), nil, nil, lk)
+			out := map[string]bool{}
+			for _, t := range pl.State.MCP {
+				out[t.Name] = t.WantsPassport()
+			}
+			return out
+		}
+		in := mcpInput()
+		in.Allowances = allow
+		Expect(wants(in)).To(HaveKeyWithValue("acme-wiki", false), "off for a server that an org registers")
+		in = mcpInput()
+		in.Allowances = allow
+		in.MCP[0].Passport = true
+		Expect(wants(in)).To(HaveKeyWithValue("acme-wiki", true))
+	})
+
 	It("leaves a server out while its new CA bundle settles, and serves it with the previous bundle", func() {
 		withCA := func(file string) gatewayplan.Input {
 			in := mcpInput()

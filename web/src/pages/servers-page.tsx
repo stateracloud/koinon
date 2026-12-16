@@ -111,6 +111,7 @@ function ServersContent() {
         },
       }),
       col.accessor((r) => sourceLabel(r.server), { id: 'source', header: 'Source', sortFn: 'text' }),
+      col.accessor((r) => (r.server.passport ? 'On' : 'Off'), { id: 'passport', header: 'Agent passport', sortFn: 'text' }),
       col.display({
         id: 'outward',
         header: 'Outward calls',

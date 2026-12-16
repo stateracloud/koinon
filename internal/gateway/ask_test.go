@@ -9,6 +9,17 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway"
 )
 
+// ADR 0073 decision 8 (issue #1747, point 2): Koinon's own tool servers always get a passport; an org's server
+// only when an org admin turned its setting on; a built-in target, which runs in the gateway, never.
+var _ = DescribeTable("the passport rule of an MCP target",
+	func(t gateway.MCPTarget, want bool) { Expect(t.WantsPassport()).To(Equal(want)) },
+	Entry("a platform target with an upstream (the GitHub or Koinon tools)", gateway.MCPTarget{Name: "koinon-tools", URL: "http://tools/mcp"}, true),
+	Entry("the ask proxy of an org's server", gateway.MCPTarget{Name: "acme-wiki-ask", URL: "http://koinon-api:8080/mcp-ask/wiki", Org: "acme", Ask: true}, true),
+	Entry("an org's server with the setting off", gateway.MCPTarget{Name: "acme-wiki", URL: "https://wiki.example.com/mcp", Org: "acme"}, false),
+	Entry("an org's server with the setting on", gateway.MCPTarget{Name: "acme-wiki", URL: "https://wiki.example.com/mcp", Org: "acme", Passport: true}, true),
+	Entry("a built-in target", gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment}, false),
+)
+
 // Issue #1315: an ask target is Koinon's mcpask proxy for the ask-tier tools of one org's server. It
 // gets the agent header; an org's own server never does (ADR 0097 decision 5).
 var _ = Describe("an ask MCP target", func() {

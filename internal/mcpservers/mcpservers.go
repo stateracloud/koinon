@@ -293,6 +293,9 @@ type Server struct {
 	UnreviewedToolsCappedAt *time.Time `json:"unreviewedToolsCappedAt,omitempty"`
 	// AdminDisabled is set while an admin holds the target off (the outward switch, ADR 0110 decision 5).
 	AdminDisabled *outward.Disabled `json:"adminDisabled,omitempty"`
+	// Passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8).
+	// It is off until an org admin turns it on.
+	Passport bool `json:"passport"`
 	// Kind and DataClass are what the server declares it exposes (ADR 0084 decision 8): its kind and
 	// the legs it carries, in the order of Legs. A server nobody classified is DefaultDeclaration.
 	Kind      string   `json:"kind"`
@@ -473,6 +476,7 @@ func toServer(r store.McpServer) Server {
 		HealthCheckedAt: timePtr(r.HealthCheckedAt), HealthSince: timePtr(r.HealthSince), ToolsSyncedAt: timePtr(r.ToolsSyncedAt),
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time, SignInRequired: r.SignInRequired,
 		Kind: declarationOf(r).Kind, DataClass: declarationOf(r).Legs, CodeHostConnectionID: declarationOf(r).CodeHostConnection,
+		Passport: r.Passport,
 	}
 }
 

@@ -7,6 +7,7 @@ import { ConfirmAction } from '@/components/confirm-action'
 import { OutwardSwitch } from '@/components/outward-switch'
 import { RequireAdmin } from '@/components/require-admin'
 import { ServerClass } from '@/components/server-class'
+import { ServerPassport } from '@/components/server-passport'
 import { ServerForm } from '@/components/server-form'
 import { ServerSignIn } from '@/components/server-sign-in'
 import { ServerSinkCatalog } from '@/components/server-sink-catalog'
@@ -158,6 +159,14 @@ function ServerContent() {
       {!s.removed && (
         <Section title="Sink catalog">
           <ServerSinkCatalog server={s} orgId={orgId} actions={actions} />
+        </Section>
+      )}
+      {!s.removed && (
+        <Section title="Agent passport">
+          <p className="text-muted-foreground text-sm">
+            With it on, the gateway sends this server a signed passport with each call: it names the agent, its run and who asked for the work, so the server can check who calls. It is off for every server you connect. Each change is in the audit log.
+          </p>
+          <ServerPassport server={s} actions={actions} />
         </Section>
       )}
       {/* Without the tool list, "No tools yet" would be wrong: the error above says why it is missing. */}

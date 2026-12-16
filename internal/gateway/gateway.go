@@ -517,6 +517,9 @@ type MCPTarget struct {
 	// tool pins apply as to the server), it carries no credential or TLS trust of its own, and the
 	// gateway sends it AgentHeader (see [MCPTarget.TrustsAgentHeader]).
 	Ask bool
+	// Passport is the passport setting of an org's server (ADR 0073 decision 8): an org admin turned it on.
+	// It is never set on Koinon's own targets, which get a passport anyway (see [MCPTarget.WantsPassport]).
+	Passport bool `json:",omitempty"`
 	// HandleKeyFile is the path, inside the gateway, of the secret that signs the task handles of a
 	// [BuiltinA2A] target (ADR 0123 decision 10). All replicas read the same file. It is a secret:
 	// only the path is public.
@@ -533,6 +536,17 @@ type MCPTarget struct {
 // the ask targets ([MCPTarget.Ask]). An org's own server never gets the header: it trusts nothing of
 // Koinon's and needs no agent ID (ADR 0097 decision 5).
 func (t MCPTarget) TrustsAgentHeader() bool { return t.Org == "" || t.Ask }
+
+// WantsPassport says the gateway sends t an agent passport (ADR 0073 decision 8). Koinon's own tool servers always
+// get one: the platform targets with an upstream URL (Org "") and the ask targets ([MCPTarget.Ask]). An org's server
+// gets one only when an org admin turned its setting on ([MCPTarget.Passport]): it is off for every server that an
+// org registers. A built-in target runs in the gateway itself and gets none.
+func (t MCPTarget) WantsPassport() bool {
+	if t.Builtin != "" {
+		return false
+	}
+	return t.Org == "" || t.Ask || t.Passport
+}
 
 // Same reports whether t and o are the same config. MCPTarget is not comparable with == since a
 // built-in target holds a list.

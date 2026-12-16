@@ -30,6 +30,13 @@ SET kind = @kind, exposes_untrusted_input = @exposes_untrusted_input,
 WHERE org_id = @org_id AND id = @id
 RETURNING *;
 
+-- name: SetMCPServerPassport :one
+-- The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+-- carry it, and UpdateDeclaredMCPServer leaves it alone.
+UPDATE mcp_servers SET passport = @passport
+WHERE org_id = @org_id AND id = @id
+RETURNING *;
+
 -- name: GetMCPServer :one
 SELECT * FROM mcp_servers
 WHERE org_id = @org_id AND id = @id;

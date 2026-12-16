@@ -2537,6 +2537,7 @@ type McpServer struct {
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
 	SignInRequired          bool
+	Passport                bool
 }
 
 type McpServerSinkCatalog struct {

@@ -173,7 +173,9 @@ type MCPServer struct {
 	CAFile string
 	// InsecureSkipVerify turns the server's certificate check off (https only, never with a CAFile).
 	InsecureSkipVerify bool
-	Tools              []MCPTool
+	// Passport is the server's passport setting: the gateway sends it an agent passport (ADR 0073 decision 8).
+	Passport bool
+	Tools    []MCPTool
 }
 
 // Allowed is one agent's allowance of an MCP server.
@@ -886,6 +888,7 @@ func (p *Planner) mcpTarget(s *MCPServer) gateway.MCPTarget {
 		t.CAFile = path.Join(p.mcpKeyDir(), s.CAFile)
 	}
 	t.InsecureSkipVerify = s.InsecureSkipVerify
+	t.Passport = s.Passport
 	return t
 }
 

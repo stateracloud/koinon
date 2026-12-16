@@ -14118,6 +14118,15 @@
               "deprecated": false
             },
             {
+              "name": "SetServerPassport",
+              "description": "SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every\nserver that an org registers. Admins and owners only. Audited as mcp_server.passport.set.",
+              "requestType": "koinon.mcpserver.v1alpha1.SetServerPassportRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.SetServerPassportResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
               "name": "SetToolSink",
               "description": "SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The\nrequest names the content hash of the tool the admin reviewed; if the server republished the tool\nsince, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as\nmcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to\nthe default, audited as mcp_tool.declaration.reset.",
               "requestType": "koinon.mcpserver.v1alpha1.SetToolSinkRequest",
@@ -15799,6 +15808,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time\ncheck found a 401 that names the protected resource metadata. Until the org has an active sign-in to it\n(ListSignIns), the UI shows \"needs sign-in\" and a run of an agent that may use it waits before its sandbox."
+            },
+            {
+              "name": "passport",
+              "number": 30,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8). It is\noff until an org admin turns it on."
             }
           ]
         },
@@ -15931,6 +15949,60 @@
         {
           "name": "SetServerClassResponse",
           "fullName": "koinon.mcpserver.v1alpha1.SetServerClassResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.Server",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetServerPassportRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.SetServerPassportRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "passport",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetServerPassportResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.SetServerPassportResponse",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
           "description": "",
           "deprecated": false,
