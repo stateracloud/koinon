@@ -44,7 +44,9 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 	fake := strings.TrimRight(os.Getenv("KOINON_E2E_FAKEMCP_URL"), "/")
 	kubectl := os.Getenv("KOINON_E2E_KUBECTL")
 	Expect(fake).NotTo(BeEmpty(), "KOINON_E2E_FAKEMCP_URL")
-	control := func(body string) fakeoauth.Stats {
+	// controlIn sets and reads the fake authorization server with the context of its caller: a cleanup passes its own,
+	// as the context of the step is done when the cleanup runs.
+	controlIn := func(ctx context.Context, body string) fakeoauth.Stats {
 		GinkgoHelper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fake+fakeoauth.ControlPath, strings.NewReader(body))
 		Expect(err).NotTo(HaveOccurred())
@@ -55,6 +57,10 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		var st fakeoauth.Stats
 		Expect(json.NewDecoder(res.Body).Decode(&st)).To(Succeed())
 		return st
+	}
+	control := func(body string) fakeoauth.Stats {
+		GinkgoHelper()
+		return controlIn(ctx, body)
 	}
 	control(`{"reset":true,"codeExpiresIn":3600,"refreshExpiresIn":3600,"tokenResource":"-","scope":"-"}`)
 
@@ -183,7 +189,12 @@ func mcpSignInE2E(ctx context.Context, c *e2eclient.Client, admin func(context.C
 		Expect(code).To(Equal(http.StatusOK), string(body))
 		code, body = admin(ctx, http.MethodDelete, "/mcp-servers/"+srv.ID)
 		Expect(code).To(BeElementOf(http.StatusOK, http.StatusNoContent), string(body))
-		Expect(control(`{}`).Revocations).To(BeNumerically(">=", 1), "the delete revoked the tokens at the authorization server")
+		st := controlIn(ctx, `{}`)
+		Expect(st.Revocations).To(BeNumerically(">=", 1),
+			"the delete revoked the tokens at the authorization server: the delete answered %d %s; the fake authorization server: %+v",
+			code, body, st)
+		// A 200 carries the warning of a revocation that the provider did not confirm (ADR 0096 A4.3).
+		Expect(code).To(Equal(http.StatusNoContent), "the provider confirmed the revocation: %s", body)
 	})
 
 	By("the agent's call reaches the server with the token of the sign-in")
