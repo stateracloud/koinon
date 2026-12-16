@@ -5,11 +5,15 @@ package koinongateway
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/safego"
@@ -60,4 +64,58 @@ func startAssertionKeys(ctx context.Context, pool *pgxpool.Pool, keys *gatewayke
 		out[alg] = k
 	}
 	return out
+}
+
+// signerReady is the gauge koinon_gateway_passport_signer_ready: 1 while this copy can sign passports, that is it
+// has a passport issuer and its keeper holds a current key; 0 otherwise. It is registered in every setup of the
+// gateway, so an alert on 0 also sees a copy that runs no keeper.
+type signerReady struct {
+	issuer string
+	keeper atomic.Pointer[passportkeys.Keeper]
+}
+
+// newSignerReady registers the gauge with reg (nil: not registered).
+func newSignerReady(issuer string, reg prometheus.Registerer) *signerReady {
+	r := &signerReady{issuer: issuer}
+	g := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "koinon_gateway_passport_signer_ready",
+		Help: "1 while this copy can sign passports: it has a passport issuer and a current passport signing key.",
+	}, r.value)
+	if reg != nil {
+		reg.MustRegister(g)
+	}
+	return r
+}
+
+func (r *signerReady) value() float64 {
+	if k := r.keeper.Load(); r.issuer != "" && k != nil && k.Current() != nil {
+		return 1
+	}
+	return 0
+}
+
+// newPassportMinter builds the passport mint client of this copy (ADR 0073, amendment of 2026-12-10, P2.4): it asks
+// koinon-api for each payload on the internal listener, checks it, signs it with the keeper's current key, and
+// gives the passport out only when the verifier on the key table accepts it. The verifier reads the published keys
+// with the gateway's own database role (P3.6). Without --passport-issuer it builds no client. The MCP path calls the
+// client (#1747).
+func newPassportMinter(cfg config, copyID string, pool *pgxpool.Pool, keeper *passportkeys.Keeper, log *slog.Logger) (*passportroute.Client, error) {
+	if cfg.passportIssuer == "" || keeper == nil {
+		log.Info("the passport signer is off: no --passport-issuer or no passport signing keys")
+		return nil, nil
+	}
+	// The base verifier's audience is never used: each check names its audience (Verifier.WithAudience).
+	verifier, err := passport.NewVerifier(passport.Config{Issuer: cfg.passportIssuer, Audience: cfg.passportIssuer, Keys: passportkeys.Table{DB: pool}})
+	if err != nil {
+		return nil, err
+	}
+	c, err := passportroute.NewClient(passportroute.ClientConfig{
+		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, CopyID: copyID,
+		Issuer: cfg.passportIssuer, Keys: keeper, Verifier: verifier,
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Info("the passport signer is configured; it signs while it holds a current passport signing key (koinon_gateway_passport_signer_ready)", "issuer", cfg.passportIssuer)
+	return c, nil
 }

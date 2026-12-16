@@ -149,6 +149,9 @@ spec:
             - --metrics-addr=:15020
             - --state-url=http://{{ include "koinon.componentName" (list . "api") }}.{{ .Release.Namespace }}.svc:{{ .Values.api.otlpPort }}
             - --state-token-file={{ include "koinon.gatewayTokenDir" . }}/token
+            {{- with include "koinon.passportIssuer" . }}
+            - --passport-issuer={{ . }}
+            {{- end }}
             - --database-url-file={{ $dbDir }}/url
             - --shutdown-delay={{ $delay }}s
             - --drain-timeout={{ $drain }}s

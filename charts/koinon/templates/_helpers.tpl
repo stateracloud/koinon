@@ -535,6 +535,20 @@ HTTPRoute's first hostname, else empty (which koinon-api takes as https).
 {{- end -}}
 {{- end }}
 
+{{/*
+The install's passport issuer (ADR 0073 P2.4, P3.4): the origin (scheme and host) of the public URL, which koinon-api
+derives from its --public-url by the same rule (passport.IssuerOf). Empty when the public URL is not an http or https
+URL with a host. koinon-gateway signs only a payload with this iss.
+*/}}
+{{- define "koinon.passportIssuer" -}}
+{{- with include "koinon.publicUrl" . -}}
+{{- $u := urlParse . -}}
+{{- if and (has $u.scheme (list "http" "https")) $u.host (not $u.userinfo) -}}
+{{- printf "%s://%s" $u.scheme $u.host -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
 {{/* The Secret holding the bootstrap admin's one-time password (key `password`). */}}
 {{- define "koinon.bootstrapSecretName" -}}
 {{- .Values.bootstrapAdmin.existingSecret | default (include "koinon.componentName" (list . "bootstrap-admin")) -}}

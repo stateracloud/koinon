@@ -4,7 +4,10 @@ package koinongateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"time"
@@ -18,17 +21,70 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/gateway/passportroute"
+	"github.com/stateracloud/koinon/internal/gateway/podauth"
+	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/passportkeys"
+	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
+	"github.com/stateracloud/koinon/internal/tokenreview"
 )
 
 // The gateway's start-up path with its key mount (ADR 0073 P1.1, P1.5, P1.9): the copy loads its gateway keys,
 // makes the first passport key and its next key with them, as its own database role, and reads the key table every
 // 10 s. A change of the current key raises the "current key changed" signal.
+// stubMinter stands in for koinon-api's token service, whose checks the specs of package passportmint cover.
+type stubMinter struct{ m passportmint.Minted }
+
+func (s *stubMinter) Mint(context.Context, passportmint.MintRequest) (passportmint.Minted, error) {
+	return s.m, nil
+}
+
+// gaugeValue returns the value of the gauge name in reg.
+func gaugeValue(reg *prometheus.Registry, name string) float64 {
+	GinkgoHelper()
+	mfs, err := reg.Gather()
+	Expect(err).NotTo(HaveOccurred())
+	for _, mf := range mfs {
+		if mf.GetName() == name {
+			return mf.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	Fail("no metric " + name)
+	return 0
+}
+
+var _ = Describe("the passport signer without an issuer", func() {
+	It("builds no client", func() {
+		c, err := newPassportMinter(config{}, "gw-a-0123456789abcdef", nil, nil, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c).To(BeNil())
+	})
+
+	It("reports not ready with no issuer, with no keeper, and with a keeper that holds no current key", func() {
+		reg := prometheus.NewRegistry()
+		newSignerReady("", reg)
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no issuer")
+		reg = prometheus.NewRegistry()
+		r := newSignerReady("https://koinon.example.com", reg)
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no keeper")
+		r.keeper.Store(passportkeys.NewKeeper(passportkeys.Gateway{}, slog.New(slog.NewTextHandler(GinkgoWriter, nil))))
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a keeper with no current key")
+	})
+
+	It("refuses a --passport-issuer that is not an origin", func() {
+		for _, bad := range []string{"https://koinon.example.com/", "https://koinon.example.com/path", "koinon.example.com", "ftp://koinon.example.com"} {
+			c := config{stateURL: "http://koinon-api.koinon.svc:4318", stateTokenFile: "/t", podUID: "gw-a", passportIssuer: bad}
+			Expect(c.validate()).To(MatchError(ContainSubstring("--passport-issuer")), bad)
+		}
+	})
+})
+
 var _ = Describe("startRecipientKeys", func() {
 	It("loads the active gateway key, makes the current passport key and signals a change of it", func(ctx SpecContext) {
 		owner := pgtest.Start(ctx)
@@ -83,6 +139,43 @@ var _ = Describe("startRecipientKeys", func() {
 		Eventually(published).WithTimeout(racescale.D(2 * passportkeys.Interval)).WithPolling(100 * time.Millisecond).Should(Equal(2))
 		Eventually(passports.Current).WithTimeout(racescale.D(2 * passportkeys.Interval)).ShouldNot(BeNil())
 		first := passports.Current().KeyID()
+
+		By("the mint client signs with the current key, checked against the key table on the gateway's own role")
+		const issuer, aud = "https://koinon.example.com", "https://mcp.example.com/mcp"
+		tm := &stubMinter{}
+		auth := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(podauth.WithIdentity(r.Context(), tokenreview.Identity{PodUID: "gw-a"})))
+			})
+		}
+		route, err := passportroute.NewServer(passportroute.ServerConfig{Mint: tm, Auth: auth})
+		Expect(err).NotTo(HaveOccurred())
+		api := httptest.NewServer(route.Mount()(http.NotFoundHandler()))
+		DeferCleanup(api.Close)
+		tokenFile := filepath.Join(GinkgoT().TempDir(), "token")
+		Expect(os.WriteFile(tokenFile, []byte("koinon_test_not-a-real-token\n"), 0o600)).To(Succeed())
+		copyID, err := stateclient.NewCopyID("gw-a")
+		Expect(err).NotTo(HaveOccurred())
+		reg := prometheus.NewRegistry()
+		mcfg := cfg
+		mcfg.passportIssuer, mcfg.stateURL, mcfg.stateTokenFile = issuer, api.URL, tokenFile
+		ready := newSignerReady(issuer, reg)
+		ready.keeper.Store(passports)
+		minter, err := newPassportMinter(mcfg, copyID, pool, passports, log)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(minter).NotTo(BeNil())
+		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 1))
+		noIssuer := prometheus.NewRegistry()
+		newSignerReady("", noIssuer).keeper.Store(passports)
+		Expect(gaugeValue(noIssuer, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a current key but no issuer")
+		now := time.Now()
+		tm.m = passportmint.Minted{Payload: fmt.Appendf(nil, `{"iss":%q,"sub":"koinon:o:a","aud":%q,"iat":%d,"exp":%d,"jti":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+			issuer, aud, now.Unix(), now.Add(5*time.Minute).Unix())}
+		p, err := minter.Mint(ctx, passportroute.Request{Org: "o", Agent: "a", Audience: aud})
+		Expect(err).NotTo(HaveOccurred())
+		parsed, err := jws.ParsePassport(p.Token)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed.KeyID()).To(Equal(first), "signed with the current kid")
 
 		By("an emergency rotation revokes every published key; the next read signals it and signs with a new key")
 		_, _, changed := passports.Watch()

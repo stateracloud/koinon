@@ -439,6 +439,9 @@ the JWT in the State. So the run key is delivered through the State, and nothing
    while a read still hangs: a timer then drops the key and raises the signal of item 9, because by then the key
    may be revoked or retired. `passportkeys.Keeper.Watch` returns that time with the key. The mint of a later
    slice of #1746 caps the `exp` of each passport at that time.)_
+   _(Changed 2026-12-14, #1848: the cap is a check, not a change of the payload. koinon-gateway signs the payload
+   unchanged (P2.4), so it refuses a payload whose `exp` is after the hold time of its `current` key with
+   `key_expiring`. It never changes `exp`.)_
 6. **The states.** `next` (published, signs nothing), `current` (published, signs), `previous` (published, signs
    nothing), `retired` and `revoked` (not published, envelope deleted). The JWK set holds the keys in `next`,
    `current` and `previous`. `koinon_app` may update only the state column, so it cannot delete an envelope
@@ -576,6 +579,8 @@ leak.
    payload when `iss` is not the install's issuer, `aud` is not the audience it asked for, `exp - iat` is more than
    900 s, or `iat` is more than 60 s from its own clock. With no `current` key it refuses with `no_signing_key`. The
    passport exists only in koinon-gateway and at the receiver. koinon-api never sees it.
+   _(Added 2026-12-14, #1848: it also refuses a payload whose `exp` is after the time until which its `current`
+   key may sign (P1.5), with `key_expiring`. It never changes `exp`.)_
 5. **The cache** (decision 5). koinon-gateway keeps a passport for each (run, audience, scope) in memory and asks
    again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
    which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
