@@ -15,6 +15,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/passport"
 )
 
 // fakeMint stands in for Client.Mint: each passport lives for life from the clock, and err, when set, is the answer.
@@ -214,6 +215,28 @@ var _ = Describe("the passport cache", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Token).NotTo(Equal(first.Token))
 		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
+	})
+
+	It("never keeps an approval passport, so the token service sees each call of an approval (D3.3)", func(ctx SpecContext) {
+		r := req
+		r.Approval, r.ArgsSHA256 = "ap-1", "ab12"
+		p1, err := cache.Get(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		p2, err := cache.Get(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p2.Token).NotTo(Equal(p1.Token))
+		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
+		Expect(passportroute.CacheLen(cache)).To(BeZero())
+	})
+
+	It("serves the held passport while the verifier's keys are unavailable, as when koinon-api does not answer", func(ctx SpecContext) {
+		p1, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		advance(250 * time.Second)
+		mint.fail(fmt.Errorf("verify: %w", passport.ErrUnavailable))
+		p2, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p2.Token).To(Equal(p1.Token))
 	})
 
 	It("drops every passport when the signing key changes", func(ctx SpecContext) {

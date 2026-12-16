@@ -343,6 +343,32 @@ var _ = Describe("the agent passport on the MCP path", func() {
 			Expect(call2(ctx, e, "wiki_read_item").IsError).To(BeTrue())
 		})
 
+		It("sends the approved call under a guard that checks tool lists: the approval bound the tool, so no list is read", func(ctx SpecContext) {
+			e := setup(ctx, withRun, &fakePassports{})
+			lists := &listGuard{}
+			gw := mcpgateway.New(mcpgateway.Options{Guard: lists, Audit: e.audit, Passports: e.passports})
+			DeferCleanup(gw.Drain)
+			_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+				Keys: []gateway.Key{e.exec.Key},
+				MCPState: gateway.MCPState{
+					MCP:   []gateway.MCPTarget{{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true}},
+					Tools: map[gateway.AgentRef][]gateway.ToolGrant{e.exec.Agent: {{Target: "wiki", All: true}}},
+				},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			mux := http.NewServeMux()
+			mux.Handle("/mcp", gw.Handler())
+			front := httptest.NewServer(mux)
+			DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+			res, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
+				GatewayMCPURL: front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+				Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res["isError"]).To(BeFalse())
+			Expect(methods(e.wiki.requests(), "tools/call")).To(HaveLen(1))
+		})
+
 		It("refuses the executor's call that names no approval, and sends nothing upstream (D5.1)", func(ctx SpecContext) {
 			e := setup(ctx, withRun, &fakePassports{})
 			_, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
@@ -397,4 +423,11 @@ type callCounter struct {
 func (c *callCounter) CheckCall(context.Context, mcpgateway.Call) mcpgateway.Verdict {
 	c.calls.Add(1)
 	return mcpgateway.Verdict{}
+}
+
+// listGuard is a guard that checks tool lists and serves every tool as the target sent it.
+type listGuard struct{ recordingGuard }
+
+func (*listGuard) CheckToolList(context.Context, mcpgateway.ToolList) mcpgateway.ToolListVerdict {
+	return mcpgateway.ToolListVerdict{Passthrough: true}
 }

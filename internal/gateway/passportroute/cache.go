@@ -4,8 +4,11 @@ package passportroute
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
+
+	"github.com/stateracloud/koinon/internal/passport"
 )
 
 // PassportMinter gets one signed passport. *Client is one.
@@ -57,8 +60,13 @@ func NewCache(mint PassportMinter, keys Signer, now func() time.Time) *Cache {
 	return &Cache{mint: mint, keys: keys, now: now, entries: map[Request]*cacheEntry{}}
 }
 
-// Get returns a passport for r: the cached one while it is fresh, else a new one from the minter.
+// Get returns a passport for r: the cached one while it is fresh, else a new one from the minter. An approval
+// passport is never kept: the token service checks each call of an approval, so a call that already ran gets no
+// passport (ADR 0073 amendment 2026-12-14, D3.3).
 func (c *Cache) Get(ctx context.Context, r Request) (Passport, error) {
+	if r.Approval != "" {
+		return c.mint.Mint(ctx, r)
+	}
 	c.mu.Lock()
 	now := c.now()
 	c.dropOnKeyChange()
@@ -103,7 +111,7 @@ func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry, gen uint64) 
 		// A passport of a Mint that started before a key change goes to its callers, but is not kept (P1.9).
 		e.p, e.held, e.retryAt = p, gen == c.gen, time.Time{}
 		e.res, e.err = p, nil
-	case Reason(err) != "":
+	case Reason(err) != "" && !transient(err):
 		// A refusal with a fixed reason: the cached passport is not used again.
 		e.held = false
 		e.res, e.err = Passport{}, err
@@ -162,3 +170,7 @@ func (c *Cache) sweep(now time.Time) {
 		}
 	}
 }
+
+// transient says whether err is an outage that a later try can pass, not a refusal: the verifier on the key table
+// could not read its keys.
+func transient(err error) bool { return errors.Is(err, passport.ErrUnavailable) }
