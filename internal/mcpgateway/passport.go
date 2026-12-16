@@ -123,8 +123,10 @@ func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool
 		return Passport{}, ReasonPassportUnavailable
 	}
 	c, ok := callerOf(ctx)
-	// The prober lists an org's server with a discovery passport (D5.2).
-	discovery := ok && c.Run == "" && scope == PassportScopeList && strings.HasPrefix(c.Agent.Name, gateway.MCPProbeAgentPrefix) &&
+	// The prober, and the executor when it re-checks a list before an approved call, list an org's server with a
+	// discovery passport (D5.2).
+	discovery := ok && c.Run == "" && scope == PassportScopeList &&
+		(strings.HasPrefix(c.Agent.Name, gateway.MCPProbeAgentPrefix) || c.Agent.Name == gateway.MCPExecAgentName) &&
 		t.Org != "" && !t.Ask
 	switch {
 	case !ok || (c.Run == "" && approval == "" && !discovery):

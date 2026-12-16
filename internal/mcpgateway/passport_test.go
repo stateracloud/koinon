@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpargs"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/mcpservers"
+	"github.com/stateracloud/koinon/internal/mcptoolpin"
 )
 
 // passportSeen is one request that reached an upstream: its JSON-RPC method and its passport header.
@@ -343,31 +345,66 @@ var _ = Describe("the agent passport on the MCP path", func() {
 			Expect(call2(ctx, e, "wiki_read_item").IsError).To(BeTrue())
 		})
 
-		It("sends the approved call under a guard that checks tool lists: the approval bound the tool, so no list is read", func(ctx SpecContext) {
-			e := setup(ctx, withRun, &fakePassports{})
-			lists := &listGuard{}
-			gw := mcpgateway.New(mcpgateway.Options{Guard: lists, Audit: e.audit, Passports: e.passports})
-			DeferCleanup(gw.Drain)
-			_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
-				Keys: []gateway.Key{e.exec.Key},
-				MCPState: gateway.MCPState{
-					MCP:   []gateway.MCPTarget{{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: true}},
-					Tools: map[gateway.AgentRef][]gateway.ToolGrant{e.exec.Agent: {{Target: "wiki", All: true}}},
-				},
-			})
-			Expect(err).NotTo(HaveOccurred())
-			mux := http.NewServeMux()
-			mux.Handle("/mcp", gw.Handler())
-			front := httptest.NewServer(mux)
-			DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
-			res, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
-				GatewayMCPURL: front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
-				Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(res["isError"]).To(BeFalse())
-			Expect(methods(e.wiki.requests(), "tools/call")).To(HaveLen(1))
-		})
+		// An approved executor call re-checks the tool list of its target before it is sent. A target that wants a
+		// passport gets the list with the discovery passport (ADR 0073 amendment 2026-12-15, D5.2).
+		DescribeTable("re-checks the tool list of its target before an approved call is sent",
+			func(ctx SpecContext, wantsPassport, changed bool) {
+				e := setup(ctx, withRun, &fakePassports{})
+				lists := &listGuard{}
+				if changed {
+					lists.left = []string{"read_item"}
+				}
+				gw := mcpgateway.New(mcpgateway.Options{Guard: lists, Audit: e.audit, Passports: e.passports})
+				DeferCleanup(gw.Drain)
+				_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
+					Keys: []gateway.Key{e.exec.Key},
+					MCPState: gateway.MCPState{
+						MCP:   []gateway.MCPTarget{{Name: "wiki", Org: "acme", URL: e.wikiURL, Passport: wantsPassport}},
+						Tools: map[gateway.AgentRef][]gateway.ToolGrant{e.exec.Agent: {{Target: "wiki", All: true}}},
+					},
+				})
+				Expect(err).NotTo(HaveOccurred())
+				mux := http.NewServeMux()
+				mux.Handle("/mcp", gw.Handler())
+				front := httptest.NewServer(mux)
+				DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
+				res, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
+					GatewayMCPURL: front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+					Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				listed := methods(e.wiki.requests(), "tools/list")
+				Expect(listed).NotTo(BeEmpty(), "the target's list was read before the call")
+				if changed {
+					Expect(res["isError"]).To(BeTrue())
+					Expect(methods(e.wiki.requests(), "tools/call")).To(BeEmpty())
+				} else {
+					Expect(res["isError"]).To(BeFalse())
+					Expect(methods(e.wiki.requests(), "tools/call")).To(HaveLen(1))
+				}
+				var approvals int
+				for _, r := range e.passports.requests() {
+					if r.Approval != "" {
+						approvals++
+					}
+				}
+				if wantsPassport {
+					discovery := passportToken(mcpgateway.PassportRequest{Audience: e.wikiURL, Scope: "tools/list"})
+					Expect(listed).To(HaveEach(passportSeen{"tools/list", discovery}), "the list carries the discovery passport")
+					Expect(e.passports.requests()).To(ContainElement(mcpgateway.PassportRequest{
+						OrgID: orgID, Audience: e.wikiURL, Scope: "tools/list", Discovery: true,
+					}))
+					Expect(approvals).To(Equal(1), "one approval passport for the call")
+				} else {
+					Expect(listed).To(HaveEach(passportSeen{"tools/list", ""}))
+					Expect(e.passports.requests()).To(BeEmpty())
+				}
+			},
+			Entry("a target that wants no passport, an unchanged tool", false, false),
+			Entry("a target that wants no passport, a changed tool", false, true),
+			Entry("a target that wants a passport, an unchanged tool", true, false),
+			Entry("a target that wants a passport, a changed tool", true, true),
+		)
 
 		It("refuses the executor's call that names no approval, and sends nothing upstream (D5.1)", func(ctx SpecContext) {
 			e := setup(ctx, withRun, &fakePassports{})
@@ -426,8 +463,24 @@ func (c *callCounter) CheckCall(context.Context, mcpgateway.Call) mcpgateway.Ver
 }
 
 // listGuard is a guard that checks tool lists and serves every tool as the target sent it.
-type listGuard struct{ recordingGuard }
+type listGuard struct {
+	recordingGuard
+	// left are the tools that the check leaves out: their text is not the approved text.
+	left []string
+}
 
-func (*listGuard) CheckToolList(context.Context, mcpgateway.ToolList) mcpgateway.ToolListVerdict {
-	return mcpgateway.ToolListVerdict{Passthrough: true}
+func (g *listGuard) CheckToolList(_ context.Context, l mcpgateway.ToolList) mcpgateway.ToolListVerdict {
+	if len(g.left) == 0 {
+		return mcpgateway.ToolListVerdict{Passthrough: true}
+	}
+	v := mcpgateway.ToolListVerdict{Left: g.left}
+	for _, p := range l.Tools {
+		if !slices.Contains(g.left, p.Name) {
+			t, _, err := mcptoolpin.Normalise(p)
+			if err == nil {
+				v.Serve = append(v.Serve, t)
+			}
+		}
+	}
+	return v
 }

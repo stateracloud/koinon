@@ -546,11 +546,14 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The passport comes before any other check that can wait or go upstream: a call that gets none is refused
 	// with its own reason, and a person is never asked to approve a call that cannot run.
 	approval, argsHash := approvalOf(agent, p.Meta, p.Arguments)
-	if _, reason := g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash); reason != "" {
+	pass, reason := g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash)
+	if reason != "" {
 		return g.refusePassport(ctx, agent, target, reason, &row, finish)
 	}
 	// A replica that has not checked this target's list lately checks it now: the list may have been
 	// served by another replica, and a changed tool must not pass because this one never saw it.
+	// An approved executor call re-checks it too; for a target that wants a passport, it lists with the discovery
+	// passport (ADR 0073 amendment 2026-12-15, D5.2).
 	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) {
 		ok, err := g.recheck(ctx, t, agent)
 		switch {
@@ -652,10 +655,12 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	defer cancel()
 	cctx, guarded := withGuardMark(cctx)
 	// The passport again, before the session: the call check may have waited for a person past the passport's
-	// lifetime. The cache gives the same passport while it is fresh.
-	pass, reason := g.passport(cctx, t, PassportScopeCall, tool, approval, argsHash)
-	if reason != "" {
-		return g.refusePassport(ctx, agent, target, reason, &row, finish)
+	// lifetime. The cache gives the same passport while it is fresh. An approved executor call keeps its one
+	// approval passport: the token service mints one for each call.
+	if approval == "" {
+		if pass, reason = g.passport(cctx, t, PassportScopeCall, tool, approval, argsHash); reason != "" {
+			return g.refusePassport(ctx, agent, target, reason, &row, finish)
+		}
 	}
 	res, sent, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments, pass)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
