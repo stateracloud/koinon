@@ -48,10 +48,12 @@ const (
 	PathRegister = "/sign-in/register"
 	// PathRevoke revokes the tokens of a sign-in (slice 7, #1803).
 	PathRevoke = "/sign-in/revoke"
+	// PathDeregister deletes a DCR client at its authorization server (RFC 7592, #1856).
+	PathDeregister = "/sign-in/deregister"
 )
 
 // Paths are the calls of the listener.
-func Paths() []string { return []string{PathRedeem, PathRegister, PathRevoke} }
+func Paths() []string { return []string{PathRedeem, PathRegister, PathRevoke, PathDeregister} }
 
 const (
 	// MaxBodyBytes bounds one request. A call names a pending flow or a sign-in, and carries at most an
@@ -163,11 +165,38 @@ type RevokeResponse struct {
 	Result string `json:"result"`
 }
 
+// DeregisterRequest names a client that the gateway registered by DCR, by its row (ADR 0096, amendment of
+// 2026-12-16 for #1856).
+type DeregisterRequest struct {
+	OrgID       string `json:"orgId"`
+	ClientRowID string `json:"clientRowId"`
+}
+
+// The results of a deregistration. The answer never holds a token or a text of the authorization server.
+const (
+	// DeregisterDeleted: the client configuration endpoint answered the RFC 7592 delete with 204 or 200.
+	DeregisterDeleted = "deleted"
+	// DeregisterNotOffered: the authorization server gave no registration access token or no client
+	// configuration endpoint at the registration, so the client cannot be deleted there.
+	DeregisterNotOffered = "not_offered"
+	// DeregisterUnreachable: the client configuration endpoint could not be reached, or the registration access
+	// token could not be opened or sent.
+	DeregisterUnreachable = "unreachable"
+	// DeregisterErrorResponse: the client configuration endpoint answered the delete with another status.
+	DeregisterErrorResponse = "error_response"
+)
+
+// DeregisterResponse is the result of a deregistration, one of the Deregister* values.
+type DeregisterResponse struct {
+	Result string `json:"result"`
+}
+
 // Backend runs the calls behind the check. The gateway's is mcpsignin.Gateway.
 type Backend interface {
 	Redeem(ctx context.Context, in RedeemRequest) (RedeemResponse, error)
 	Register(ctx context.Context, in RegisterRequest) (RegisterResponse, error)
 	Revoke(ctx context.Context, in RevokeRequest) (RevokeResponse, error)
+	Deregister(ctx context.Context, in DeregisterRequest) (DeregisterResponse, error)
 }
 
 // Refusal is an error of a Backend that the listener answers with Status and Reason, one of the fixed
@@ -278,6 +307,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out, err = h.cfg.Backend.Revoke(r.Context(), in)
+	case PathDeregister:
+		var in DeregisterRequest
+		if !decodeStrict(body, &in) {
+			writeJSON(w, http.StatusBadRequest, ReasonBadRequest)
+			return
+		}
+		out, err = h.cfg.Backend.Deregister(r.Context(), in)
 	}
 	if err != nil {
 		if ref, ok := errors.AsType[*Refusal](err); ok {
@@ -467,5 +503,12 @@ func (c *Client) Register(ctx context.Context, in RegisterRequest) (RegisterResp
 func (c *Client) Revoke(ctx context.Context, in RevokeRequest) (RevokeResponse, error) {
 	var out RevokeResponse
 	err := c.Call(ctx, PathRevoke, in, &out)
+	return out, err
+}
+
+// Deregister asks the gateway to delete a DCR client at its authorization server (RFC 7592).
+func (c *Client) Deregister(ctx context.Context, in DeregisterRequest) (DeregisterResponse, error) {
+	var out DeregisterResponse
+	err := c.Call(ctx, PathDeregister, in, &out)
 	return out, err
 }

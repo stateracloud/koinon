@@ -11,6 +11,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1/mcpserverv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
@@ -239,10 +240,25 @@ func (s *Server) DeleteOAuthClient(ctx context.Context, req *mcpserverv1alpha1.D
 	if err != nil {
 		return nil, err
 	}
-	if err := s.oauthClients.Delete(requestCtx(ctx), c.org, c.auditActor(), req.GetId()); err != nil {
+	result, err := s.oauthClients.Delete(requestCtx(ctx), c.org, c.auditActor(), req.GetId())
+	if err != nil {
 		return nil, s.oauthClientError(err)
 	}
-	return &mcpserverv1alpha1.DeleteOAuthClientResponse{}, nil
+	return &mcpserverv1alpha1.DeleteOAuthClientResponse{Deregistration: deregistrationProto(result)}, nil
+}
+
+// deregistrationProto maps the result of the delete of a DCR client at its authorization server; "" is a client
+// that an admin entered.
+func deregistrationProto(result string) mcpserverv1alpha1.ClientDeregistration {
+	switch result {
+	case "":
+		return mcpserverv1alpha1.ClientDeregistration_CLIENT_DEREGISTRATION_UNSPECIFIED
+	case signinroute.DeregisterDeleted:
+		return mcpserverv1alpha1.ClientDeregistration_CLIENT_DEREGISTRATION_DELETED
+	case signinroute.DeregisterNotOffered:
+		return mcpserverv1alpha1.ClientDeregistration_CLIENT_DEREGISTRATION_NOT_OFFERED
+	}
+	return mcpserverv1alpha1.ClientDeregistration_CLIENT_DEREGISTRATION_FAILED
 }
 
 // discoveryReasons are the errors of a failed discovery whose text is safe to show (they quote nothing a

@@ -34,6 +34,13 @@ WHERE org_id = @org_id AND id = @id
 RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, assertion_key, client_secret_expires_at,
           created_by, created_at, updated_at;
 
+-- name: GetMCPOAuthClientSource :one
+-- The source of a client that a delete removes: koinon-api asks the gateway to delete a DCR client at its
+-- authorization server first (#1856).
+SELECT source
+FROM mcp_oauth_clients
+WHERE org_id = @org_id AND id = @id;
+
 -- name: GetMCPOAuthClientForUpdate :one
 -- The client that a replace changes, locked until the change commits (#1827).
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, assertion_key, client_secret_expires_at,
@@ -159,6 +166,13 @@ WHERE org_id = @org_id AND mcp_server_id = @mcp_server_id AND owner_kind = 'org'
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, assertion_key, client_secret
 FROM mcp_oauth_clients
 WHERE org_id = @org_id AND issuer = @issuer;
+
+-- name: GetMCPOAuthClientForDeregistration :one
+-- The gateway reads a client by the org and the row ID that koinon-api names, to delete it at its authorization
+-- server (RFC 7592, #1856).
+SELECT source, issuer, registration_access_token, registration_client_uri
+FROM mcp_oauth_clients
+WHERE org_id = @org_id AND id = @id;
 
 -- name: StoreDCRMCPOAuthClient :exec
 SELECT mcp_oauth_client_store_dcr(sqlc.arg(flow_id)::uuid, sqlc.arg(org_id)::uuid, sqlc.arg(id)::uuid,

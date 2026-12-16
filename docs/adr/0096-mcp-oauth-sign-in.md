@@ -8,7 +8,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14 and 2026-12-15 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14, 2026-12-15 and 2026-12-16 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -34,7 +34,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
-  2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931
+  2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931; amendment 2026-12-16: #1856
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -1785,6 +1785,41 @@ there). Keys that an admin brings from outside are not in scope.
 
 What Koinon does differently: the libraries take one key and its one algorithm. Koinon holds a PS256 key and an RS256
 key and picks one for each AS from its algorithm list, PS256 first, because Entra ID asks for PS256.
+
+## Amendment 2026-12-16: the delete of a DCR client (#1856)
+
+Issue #1856 lets an org admin remove a DCR client that the authorization server no longer takes, for example
+because the server expired or deleted it, or because the public URL of Koinon and with it the redirect URI changed.
+It adds to item 1 of the [amendment of 2026-12-10 for #1827](#amendment-2026-12-10-the-oauth-client-api-1827):
+`DeleteOAuthClient` already deletes a client of either source. A new registration that the authorization server
+asks for by itself is not in scope.
+
+1. **A new registration.** The next sign-in at the issuer of a deleted DCR client registers a new client by DCR, as a
+   first sign-in does. There is no other call to force a new registration: the admin deletes the client.
+2. **The delete at the authorization server.** Before koinon-api deletes a DCR client, it asks the gateway to delete
+   the client at its authorization server (RFC 7592 section 2.3), through a new call of the sign-in listener,
+   `/sign-in/deregister`, with the org and the row ID. Only the gateway opens the registration access token. The
+   gateway reads the row, refuses a client that an admin entered, and sends a `DELETE` to the client configuration
+   endpoint with the registration access token as a bearer token. It sends nothing when the server gave no
+   registration access token or no `https` client configuration endpoint at the registration. The request uses the
+   URL policy client of the other OAuth requests and the time limit of a token request.
+3. **The result.** The gateway answers a result class, never a token or a text of the AS: `deleted` (204 or 200),
+   `not_offered`, `unreachable` or `error_response`. koinon-api uses `gateway_unavailable` when it gets no result.
+   koinon-api deletes its row whatever the result, as a revocation does (A4.2), so a client that the AS no longer
+   takes never blocks a new sign-in.
+4. **The answer and the audit.** `DeleteOAuthClientResponse.deregistration` says `DELETED`, `NOT_OFFERED` or
+   `FAILED` for a DCR client, and `UNSPECIFIED` for a client that an admin entered. The audit event
+   `mcp_oauth_client.delete` keeps the summary of the client (the org, the issuer and the client ID) and the actor,
+   and for a DCR client its `after` names the result class. The call needs the org admin role and finds only the
+   clients of the caller's org, as before.
+
+**Prior art.** RFC 7592 section 2.3: the client sends `DELETE` to the client configuration endpoint with the
+registration access token; the server answers 204 and makes the client ID, the client secret and the registration
+access token invalid. A revocation (A4) is the pattern in Koinon: the gateway calls the AS and answers a class, and
+koinon-api deletes its copy in every case.
+
+What Koinon does differently: the RFC does not say what a client does when the delete fails. Koinon deletes its row
+in every case and tells the admin to delete the client at the server by hand.
 
 ## Upstream verification
 

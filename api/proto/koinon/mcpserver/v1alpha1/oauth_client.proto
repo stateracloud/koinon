@@ -31,7 +31,11 @@ service McpOAuthClientService {
   // admin entered. The issuer does not change: a client of another issuer is a new client. A client that the
   // gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace.
   rpc ReplaceOAuthClient(ReplaceOAuthClientRequest) returns (ReplaceOAuthClientResponse);
-  // DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.
+  // DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. The next sign-in
+  // at the issuer of a deleted DCR client registers a new client. For a DCR client, koinon-gateway first deletes
+  // the client at its authorization server (RFC 7592) when the server gave a registration access token and a
+  // client configuration endpoint; Koinon deletes its copy in every case, and the answer says what happened at
+  // the server (ADR 0096, amendment of 2026-12-16 for #1856).
   rpc DeleteOAuthClient(DeleteOAuthClientRequest) returns (DeleteOAuthClientResponse);
   // DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says
   // how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request,
@@ -179,7 +183,24 @@ message DeleteOAuthClientRequest {
   string id = 2;
 }
 
-message DeleteOAuthClientResponse {}
+message DeleteOAuthClientResponse {
+  // deregistration is what happened to a DCR client at its authorization server. UNSPECIFIED for a client that
+  // an admin entered.
+  ClientDeregistration deregistration = 1;
+}
+
+// ClientDeregistration is the result of the delete of a DCR client at its authorization server (RFC 7592).
+enum ClientDeregistration {
+  CLIENT_DEREGISTRATION_UNSPECIFIED = 0;
+  // DELETED: the authorization server confirmed the delete.
+  CLIENT_DEREGISTRATION_DELETED = 1;
+  // NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint,
+  // so Koinon cannot delete the client there. Delete it at the server by hand if it must go.
+  CLIENT_DEREGISTRATION_NOT_OFFERED = 2;
+  // FAILED: the authorization server could not be reached, refused the delete, or koinon-gateway did not answer.
+  // The client may still exist at the server: delete it there by hand.
+  CLIENT_DEREGISTRATION_FAILED = 3;
+}
 
 // SignInClientIdentity is how a sign-in would identify Koinon to an authorization server, in the order of the
 // MCP specification ("Client Registration").

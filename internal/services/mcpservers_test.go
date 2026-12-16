@@ -172,3 +172,7 @@ func (noGateway) Register(context.Context, signinroute.RegisterRequest) (signinr
 func (noGateway) Revoke(context.Context, signinroute.RevokeRequest) (signinroute.RevokeResponse, error) {
 	panic("the gateway is called while MCP sign-in is off")
 }
+
+func (noGateway) Deregister(context.Context, signinroute.DeregisterRequest) (signinroute.DeregisterResponse, error) {
+	panic("the gateway is called while MCP sign-in is off")
+}

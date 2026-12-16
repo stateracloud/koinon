@@ -225,6 +225,16 @@ var _ = Describe("the sign-in listener (issue #1798)", func() {
 			code, _ = send(ctx, http.MethodPost, signinroute.PathRevoke, withKey, `{"orgId":"o","signInId":"s","token":"x"}`)
 			Expect(code).To(Equal(http.StatusBadRequest), "a field that the call does not have is refused")
 		})
+
+		It("passes a deregistration to the backend and answers its result", func(ctx SpecContext) {
+			be.dereg = signinroute.DeregisterResponse{Result: signinroute.DeregisterDeleted}
+			code, out := send(ctx, http.MethodPost, signinroute.PathDeregister, withKey, `{"orgId":"o","clientRowId":"c"}`)
+			Expect(code).To(Equal(http.StatusOK))
+			Expect(out).To(MatchJSON(`{"result":"deleted"}`))
+			Expect(be.deregIn).To(Equal(signinroute.DeregisterRequest{OrgID: "o", ClientRowID: "c"}))
+			code, _ = send(ctx, http.MethodPost, signinroute.PathDeregister, withKey, `{"orgId":"o","clientRowId":"c","token":"x"}`)
+			Expect(code).To(Equal(http.StatusBadRequest), "a field that the call does not have is refused")
+		})
 	})
 
 	Describe("the client of koinon-api", func() {
@@ -334,6 +344,8 @@ type fakeBackend struct {
 	registerIn signinroute.RegisterRequest
 	revokeIn   signinroute.RevokeRequest
 	revoke     signinroute.RevokeResponse
+	deregIn    signinroute.DeregisterRequest
+	dereg      signinroute.DeregisterResponse
 	redeem     signinroute.RedeemResponse
 	register   signinroute.RegisterResponse
 	err        error
@@ -349,6 +361,12 @@ func (f *fakeBackend) Revoke(_ context.Context, in signinroute.RevokeRequest) (s
 	f.calls++
 	f.revokeIn = in
 	return f.revoke, f.err
+}
+
+func (f *fakeBackend) Deregister(_ context.Context, in signinroute.DeregisterRequest) (signinroute.DeregisterResponse, error) {
+	f.calls++
+	f.deregIn = in
+	return f.dereg, f.err
 }
 
 func (f *fakeBackend) Register(_ context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error) {

@@ -96,6 +96,7 @@ type GatewayCalls interface {
 	Redeem(ctx context.Context, in signinroute.RedeemRequest) (signinroute.RedeemResponse, error)
 	Register(ctx context.Context, in signinroute.RegisterRequest) (signinroute.RegisterResponse, error)
 	Revoke(ctx context.Context, in signinroute.RevokeRequest) (signinroute.RevokeResponse, error)
+	Deregister(ctx context.Context, in signinroute.DeregisterRequest) (signinroute.DeregisterResponse, error)
 }
 
 // Authenticator finds the signed-in person of a browser request. *auth.Service is one.

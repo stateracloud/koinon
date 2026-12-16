@@ -99,6 +99,10 @@ type fakeAS struct {
 	onRevoke     func()
 	// metaDelay holds each answer of the metadata endpoint.
 	metaDelay time.Duration
+	// deregs are the RFC 7592 requests to the client configuration endpoint (method and Authorization header), and
+	// deregStatus is its status (0 is 204).
+	deregs      []string
+	deregStatus int
 }
 
 func newFakeAS() *fakeAS {
@@ -133,6 +137,16 @@ func newFakeAS() *fakeAS {
 	}
 	a.h.routes["/token"] = a.token
 	a.h.routes["/register"] = a.register
+	a.h.routes["/register/koinon-dcr-client"] = func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		a.deregs = append(a.deregs, r.Method+" "+r.Header.Get("Authorization"))
+		status := a.deregStatus
+		a.mu.Unlock()
+		if status == 0 {
+			status = http.StatusNoContent
+		}
+		w.WriteHeader(status)
+	}
 	a.h.routes["/revoke"] = func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		a.mu.Lock()
@@ -904,6 +918,98 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		served.Wait()
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
 		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.register'`, org)).To(BeZero())
+	})
+
+	// The delete of a DCR client (ADR 0096, amendment of 2026-12-16 for #1856).
+	dcrClient := func(ctx context.Context) pgtype.UUID {
+		GinkgoHelper()
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("registration_endpoint", as.issuer+"/register")
+		_, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var id pgtype.UUID
+		Expect(owner.QueryRow(ctx, `SELECT id FROM mcp_oauth_clients WHERE org_id = $1 AND source = 'dcr'`, org).Scan(&id)).To(Succeed())
+		return id
+	}
+	deregs := func() []string {
+		as.mu.Lock()
+		defer as.mu.Unlock()
+		return append([]string(nil), as.deregs...)
+	}
+	deleteEvent := func(ctx context.Context, id pgtype.UUID, result string) int {
+		GinkgoHelper()
+		return count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.delete'
+			AND target_id = $2 AND actor_id = $3 AND summary->'before'->>'issuer' = $4 AND summary->'after'->>'deregistration' = $5`,
+			org, id.String(), admin.String(), as.issuer, result)
+	}
+
+	It("deletes a DCR client at its authorization server (RFC 7592), deletes its row, audits it, and registers a new client at the next sign-in", func(ctx SpecContext) {
+		id := dcrClient(ctx)
+		clients := mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).WithGateway(flowCfg.Gateway)
+		result, err := clients.Delete(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(signinroute.DeregisterDeleted))
+		Expect(deregs()).To(Equal([]string{"DELETE Bearer " + dcrRAT}))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(deleteEvent(ctx, id, signinroute.DeregisterDeleted)).To(Equal(1))
+		Expect(gwLogs.String() + apiLogs.String()).NotTo(ContainSubstring(dcrRAT))
+
+		By("the next sign-in registers a new client")
+		_, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		as.mu.Lock()
+		Expect(as.registers).To(HaveLen(2))
+		as.mu.Unlock()
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1 AND source = 'dcr' AND id <> $2`, org, id)).To(Equal(1))
+	})
+
+	It("deletes the row of a DCR client also when its authorization server refuses the delete, and says so", func(ctx SpecContext) {
+		id := dcrClient(ctx)
+		as.mu.Lock()
+		as.deregStatus = http.StatusUnauthorized
+		as.mu.Unlock()
+		result, err := mcpsignin.NewClients(app, nil).WithGateway(flowCfg.Gateway).Delete(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(signinroute.DeregisterErrorResponse))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(deleteEvent(ctx, id, signinroute.DeregisterErrorResponse)).To(Equal(1))
+	})
+
+	It("deletes only the row of a DCR client without a registration access token, and sends no request", func(ctx SpecContext) {
+		id := dcrClient(ctx)
+		Expect(owner.Exec(ctx, `UPDATE mcp_oauth_clients SET registration_access_token = NULL WHERE id = $1`, id)).Error().NotTo(HaveOccurred())
+		result, err := mcpsignin.NewClients(app, nil).WithGateway(flowCfg.Gateway).Delete(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(signinroute.DeregisterNotOffered))
+		Expect(deregs()).To(BeEmpty())
+		Expect(deleteEvent(ctx, id, signinroute.DeregisterNotOffered)).To(Equal(1))
+	})
+
+	It("deletes the row of a DCR client when the gateway does not answer", func(ctx SpecContext) {
+		id := dcrClient(ctx)
+		result, err := mcpsignin.NewClients(app, nil).Delete(ctx, org, audit.User(admin), id.String())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(mcpsignin.DeregisterGatewayUnavailable))
+		Expect(deregs()).To(BeEmpty())
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1`, org)).To(BeZero())
+		Expect(deleteEvent(ctx, id, mcpsignin.DeregisterGatewayUnavailable)).To(Equal(1))
+	})
+
+	It("asks the gateway for no deregistration of a client that an admin entered, and the gateway refuses one", func(ctx SpecContext) {
+		cl, err := mcpsignin.NewClients(app, nil).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-entered-1856",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = flowCfg.Gateway.Deregister(ctx, signinroute.DeregisterRequest{OrgID: org.String(), ClientRowID: cl.ID})
+		Expect(err).To(HaveOccurred(), "the gateway deletes only the clients it registered")
+		_, err = flowCfg.Gateway.Deregister(ctx, signinroute.DeregisterRequest{OrgID: "018f0000-0000-7000-8000-0000000000ee", ClientRowID: cl.ID})
+		Expect(err).To(HaveOccurred(), "the client of another org is not found")
+		result, err := mcpsignin.NewClients(app, nil).WithGateway(flowCfg.Gateway).Delete(ctx, org, audit.User(admin), cl.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(BeEmpty())
+		Expect(deregs()).To(BeEmpty())
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.delete'
+			AND target_id = $2 AND summary->'after' IS NULL`, org, cl.ID)).To(Equal(1))
 	})
 
 	It("redeems no code of a flow that koinon-api names under another org", func(ctx SpecContext) {

@@ -706,9 +706,15 @@ type Querier interface {
 	GetLocalCredential(ctx context.Context, userID pgtype.UUID) (LocalCredential, error)
 	GetLocalCredentialByUsername(ctx context.Context, username string) (LocalCredential, error)
 	GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuthClientByIssuerParams) (GetMCPOAuthClientByIssuerRow, error)
+	// The gateway reads a client by the org and the row ID that koinon-api names, to delete it at its authorization
+	// server (RFC 7592, #1856).
+	GetMCPOAuthClientForDeregistration(ctx context.Context, arg GetMCPOAuthClientForDeregistrationParams) (GetMCPOAuthClientForDeregistrationRow, error)
 	GetMCPOAuthClientForGateway(ctx context.Context, arg GetMCPOAuthClientForGatewayParams) (GetMCPOAuthClientForGatewayRow, error)
 	// The client that a replace changes, locked until the change commits (#1827).
 	GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAuthClientForUpdateParams) (GetMCPOAuthClientForUpdateRow, error)
+	// The source of a client that a delete removes: koinon-api asks the gateway to delete a DCR client at its
+	// authorization server first (#1856).
+	GetMCPOAuthClientSource(ctx context.Context, arg GetMCPOAuthClientSourceParams) (string, error)
 	GetMCPServer(ctx context.Context, arg GetMCPServerParams) (McpServer, error)
 	GetMCPServerNameForSignIn(ctx context.Context, arg GetMCPServerNameForSignInParams) (string, error)
 	GetMCPServerSinkCatalog(ctx context.Context, arg GetMCPServerSinkCatalogParams) (McpServerSinkCatalog, error)

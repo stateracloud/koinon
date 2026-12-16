@@ -21,6 +21,7 @@ import (
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
+	"github.com/stateracloud/koinon/internal/gateway/signinroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
@@ -119,12 +120,20 @@ type Replacement struct {
 type Clients struct {
 	pool      *pgxpool.Pool
 	recipient RecipientSource
+	// gateway deletes a DCR client at its authorization server (Delete). Nil: Delete deletes only the row.
+	gateway GatewayCalls
 }
 
 // NewClients returns the client store. recipient is the gateway key that client secrets are sealed to; with
 // nil, only public clients can be entered.
 func NewClients(pool *pgxpool.Pool, recipient RecipientSource) *Clients {
 	return &Clients{pool: pool, recipient: recipient}
+}
+
+// WithGateway sets the calls to the gateway that Delete uses to delete a DCR client at its authorization server.
+func (c *Clients) WithGateway(g GatewayCalls) *Clients {
+	c.gateway = g
+	return c
 }
 
 // Enter stores a client that an admin entered. Its secret is sealed to the gateway key here, at entry, and the
@@ -267,24 +276,65 @@ func (c *Clients) ForIssuer(ctx context.Context, org pgtype.UUID, issuer string)
 	return toClient(clientRow(row)), nil
 }
 
-// Delete removes a client of either source (A1.4): a changed issuer, or a client an admin no longer wants.
-func (c *Clients) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) error {
+// deregisterCallLimit bounds the deregistration call to the gateway: one RFC 7592 request and a margin.
+const deregisterCallLimit = signinroute.DefaultTimeout
+
+// Delete removes a client of either source (A1.4): a changed issuer, a client an admin no longer wants, or a DCR
+// client that the authorization server no longer takes. The next sign-in at the issuer of a deleted DCR client
+// registers a new client. Before it deletes a DCR client, koinon-api asks the gateway to delete it at its
+// authorization server (RFC 7592; ADR 0096, amendment of 2026-12-16 for #1856), and it deletes the row whatever the
+// result. The result is signinroute's, DeregisterGatewayUnavailable, or "" for a client that an admin entered.
+func (c *Clients) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string) (string, error) {
 	var cid pgtype.UUID
 	if err := cid.Scan(id); err != nil || !cid.Valid {
-		return ErrNotFound
+		return "", ErrNotFound
 	}
-	_, err := audit.InTx(ctx, c.pool, func(q *store.Queries, b audit.Batch) error {
+	source, err := store.New(c.pool).GetMCPOAuthClientSource(ctx, store.GetMCPOAuthClientSourceParams{OrgID: org, ID: cid})
+	if err != nil {
+		return "", mapErr(err)
+	}
+	var result string
+	if source == "dcr" {
+		result = c.deregister(ctx, org, id)
+	}
+	_, err = audit.InTx(ctx, c.pool, func(q *store.Queries, b audit.Batch) error {
 		row, err := q.DeleteMCPOAuthClient(ctx, store.DeleteMCPOAuthClientParams{OrgID: org, ID: cid})
 		if err != nil {
 			return err
 		}
-		b.Org(audit.Event{
+		ev := audit.Event{
 			Org: org, Actor: actor, Action: "mcp_oauth_client.delete", TargetKind: "mcp_oauth_client", TargetID: id,
 			Before: summary(clientRow(row)),
-		})
+		}
+		if row.Source == "dcr" {
+			ev.After = map[string]any{"deregistration": result}
+		}
+		b.Org(ev)
 		return nil
 	})
-	return mapErr(err)
+	if err != nil {
+		return "", mapErr(err)
+	}
+	return result, nil
+}
+
+// deregister asks the gateway to delete the DCR client id at its authorization server. The call does not depend on
+// the caller and has its own time limit.
+func (c *Clients) deregister(ctx context.Context, org pgtype.UUID, id string) string {
+	if c.gateway == nil {
+		return DeregisterGatewayUnavailable
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deregisterCallLimit)
+	defer cancel()
+	r, err := c.gateway.Deregister(ctx, signinroute.DeregisterRequest{OrgID: org.String(), ClientRowID: id})
+	if err != nil {
+		return DeregisterGatewayUnavailable
+	}
+	switch r.Result {
+	case signinroute.DeregisterDeleted, signinroute.DeregisterNotOffered, signinroute.DeregisterUnreachable, signinroute.DeregisterErrorResponse:
+		return r.Result
+	}
+	return DeregisterGatewayUnavailable
 }
 
 // seal seals a client secret to the active gateway key. With no active key it refuses: no other form is stored.

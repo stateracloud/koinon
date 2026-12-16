@@ -96,7 +96,11 @@ type McpOAuthClientServiceClient interface {
 	// admin entered. The issuer does not change: a client of another issuer is a new client. A client that the
 	// gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace.
 	ReplaceOAuthClient(context.Context, *v1alpha1.ReplaceOAuthClientRequest) (*v1alpha1.ReplaceOAuthClientResponse, error)
-	// DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.
+	// DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. The next sign-in
+	// at the issuer of a deleted DCR client registers a new client. For a DCR client, koinon-gateway first deletes
+	// the client at its authorization server (RFC 7592) when the server gave a registration access token and a
+	// client configuration endpoint; Koinon deletes its copy in every case, and the answer says what happened at
+	// the server (ADR 0096, amendment of 2026-12-16 for #1856).
 	DeleteOAuthClient(context.Context, *v1alpha1.DeleteOAuthClientRequest) (*v1alpha1.DeleteOAuthClientResponse, error)
 	// DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says
 	// how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request,
@@ -126,7 +130,11 @@ type McpOAuthClientServiceHandler interface {
 	// admin entered. The issuer does not change: a client of another issuer is a new client. A client that the
 	// gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace.
 	ReplaceOAuthClient(context.Context, *v1alpha1.ReplaceOAuthClientRequest) (*v1alpha1.ReplaceOAuthClientResponse, error)
-	// DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.
+	// DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. The next sign-in
+	// at the issuer of a deleted DCR client registers a new client. For a DCR client, koinon-gateway first deletes
+	// the client at its authorization server (RFC 7592) when the server gave a registration access token and a
+	// client configuration endpoint; Koinon deletes its copy in every case, and the answer says what happened at
+	// the server (ADR 0096, amendment of 2026-12-16 for #1856).
 	DeleteOAuthClient(context.Context, *v1alpha1.DeleteOAuthClientRequest) (*v1alpha1.DeleteOAuthClientResponse, error)
 	// DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says
 	// how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request,

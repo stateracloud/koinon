@@ -13939,7 +13939,7 @@
             },
             {
               "name": "DeleteOAuthClient",
-              "description": "DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete.",
+              "description": "DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. The next sign-in\nat the issuer of a deleted DCR client registers a new client. For a DCR client, koinon-gateway first deletes\nthe client at its authorization server (RFC 7592) when the server gave a registration access token and a\nclient configuration endpoint; Koinon deletes its copy in every case, and the answer says what happened at\nthe server (ADR 0096, amendment of 2026-12-16 for #1856).",
               "requestType": "koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest",
               "responseType": "koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse",
               "clientStreaming": false,
@@ -14514,7 +14514,17 @@
           "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
           "description": "",
           "deprecated": false,
-          "fields": []
+          "fields": [
+            {
+              "name": "deregistration",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.ClientDeregistration",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "deregistration is what happened to a DCR client at its authorization server. UNSPECIFIED for a client that\nan admin entered."
+            }
+          ]
         },
         {
           "name": "DeleteServerRequest",
@@ -17099,6 +17109,39 @@
               "number": 4,
               "deprecated": false,
               "description": "PRIVATE_KEY_JWT: a client assertion signed with a client-assertion key of Koinon (RFC 7523). The client has\nno secret; the authorization server reads the public keys at ListOAuthClientsResponse.client_jwks_url."
+            }
+          ]
+        },
+        {
+          "name": "ClientDeregistration",
+          "fullName": "koinon.mcpserver.v1alpha1.ClientDeregistration",
+          "file": "koinon/mcpserver/v1alpha1/oauth_client.proto",
+          "description": "ClientDeregistration is the result of the delete of a DCR client at its authorization server (RFC 7592).",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "CLIENT_DEREGISTRATION_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "CLIENT_DEREGISTRATION_DELETED",
+              "number": 1,
+              "deprecated": false,
+              "description": "DELETED: the authorization server confirmed the delete."
+            },
+            {
+              "name": "CLIENT_DEREGISTRATION_NOT_OFFERED",
+              "number": 2,
+              "deprecated": false,
+              "description": "NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint,\nso Koinon cannot delete the client there. Delete it at the server by hand if it must go."
+            },
+            {
+              "name": "CLIENT_DEREGISTRATION_FAILED",
+              "number": 3,
+              "deprecated": false,
+              "description": "FAILED: the authorization server could not be reached, refused the delete, or koinon-gateway did not answer.\nThe client may still exist at the server: delete it there by hand."
             }
           ]
         },
