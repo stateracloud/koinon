@@ -173,6 +173,10 @@ var _ = Describe("ScriptSteps", func() {
 		Expect(rules().ScriptSteps([]string{"hack/paths.rules"}, ScriptStepOptions{IgnorePlumbing: true})).
 			To(Equal([]string{"go tool x lint", "hack/b.sh"}))
 	})
+
+	It("selects every step for a change under .github/ also when the caller drops the plumbing rule (such a pull request may skip the merge queue)", func() {
+		Expect(rules().ScriptSteps([]string{".github/CODEOWNERS"}, ScriptStepOptions{IgnorePlumbing: true})).To(Equal(all))
+	})
 })
 
 var _ = DescribeTable("InputsHit",
@@ -296,6 +300,25 @@ var _ = Describe("ScriptRefs", func() {
 		refs, err2 := ScriptRefs("hack/s.sh")
 		Expect(err2).NotTo(HaveOccurred())
 		Expect(refs).To(Equal([]string{"hack/lib/x.sh", "hack/t.tsv"}))
+	})
+
+	// A tail is a guess. As an input, the root or a top-level directory selects almost every step, so a guess
+	// never comes to one; the word as written always wins over its tails.
+	It("takes a word that exists as written, and never takes the root or a top-level directory from a tail", func() {
+		dir := GinkgoT().TempDir()
+		wd, err := os.Getwd()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chdir(dir)).To(Succeed())
+		DeferCleanup(os.Chdir, wd)
+		Expect(os.MkdirAll("hack/cmd/changes", 0o755)).To(Succeed())
+		Expect(os.MkdirAll(".github", 0o755)).To(Succeed())
+		Expect(os.WriteFile("hack/cmd/changes/main.go", nil, 0o644)).To(Succeed())
+		Expect(os.WriteFile("go.mod", nil, 0o644)).To(Succeed())
+		body := `go run hack/cmd/changes/main.go; cp -r "$sim/.github" x; ls "$tmp/hack/."; cat "$repo/go.mod"; ls "$here/../"`
+		Expect(os.WriteFile("hack/s.sh", []byte(body), 0o644)).To(Succeed())
+		refs, err2 := ScriptRefs("hack/s.sh")
+		Expect(err2).NotTo(HaveOccurred())
+		Expect(refs).To(ConsistOf("go.mod", "hack/cmd/changes/main.go"))
 	})
 })
 

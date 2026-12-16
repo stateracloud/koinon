@@ -125,8 +125,10 @@ jobs:
           "$RUNNER_TEMP/changes" skip-heavy apply <"$RUNNER_TEMP/changes.txt" >"$RUNNER_TEMP/outputs.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/outputs.txt"
       # The script steps of the `scripts` job (#1701): on a pull request, only those whose `inputs=` in hack/paths.rules a
-      # changed file hits, and all of them after a change of the CI plumbing. A merge group and a push to main pass no
-      # base, so the list holds every step. When this step fails, the output is empty and the scripts job runs every step.
+      # changed file hits. All of them after a change of the CI plumbing, and after a change of any file under .github/:
+      # such a pull request may merge with --admin and skip the merge queue, so nothing else would run the steps it skips.
+      # A merge group and a push to main pass no base, so the list holds every step. When this step fails, the output is
+      # empty and the scripts job runs every step.
       - id: scriptsteps
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
@@ -986,6 +988,8 @@ jobs:
         run: hack/e2e-follow-logs-test.sh
       - if: contains(steps.select.outputs.run, ',hack/pinned-download-lint.sh,')
         run: hack/pinned-download-lint.sh
+      # One key for both apt-retries steps (a key has no arguments, pathrules.StepKey). The plain line is a guard, so the
+      # --self-test step runs on every pull request too.
       - if: contains(steps.select.outputs.run, ',hack/apt-retries-test.sh,')
         run: hack/apt-retries-test.sh --self-test
       - if: contains(steps.select.outputs.run, ',hack/apt-retries-test.sh,')

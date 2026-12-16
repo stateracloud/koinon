@@ -703,12 +703,15 @@ that file and nowhere else.
   fail on a package of this module that the tool builds (`go list -deps`) and that is not among the inputs, and for the
   Dockerfile lint on a tracked Dockerfile whose directory is not among its inputs.
 - **The `scripts` job runs the steps a pull request needs (#1701).** On a pull request the job runs a step when a changed
-  file is one of the inputs of its `script-check` or `script-skip` line, or the line is `inputs=guard`: the same
-  selection as the local gate (`pathrules.ScriptCheck.Selected`). The `changes` job computes the list with
+  file is one of the inputs of its `script-check` or `script-skip` line, or the line is `inputs=guard`. This is the
+  same predicate as in `gates preflight` (`pathrules.ScriptCheck.Selected`), but CI applies it to the `script-check`
+  and the `script-skip` lines, and preflight runs the `script-check` lines only. The `changes` job computes the list with
   `changes scripts <base>` and exports it as the output `scripts_steps`; the first step of the job (`select`)
   reads it and logs it, and each other step has an `if: contains(steps.select.outputs.run, ',<key>,')`. The key is the
-  script, or `go tool <name> <command>`; a step that runs `hack/x.sh --self-test` and one that runs `hack/x.sh`
-  share the key `hack/x.sh`. A skipped step shows as skipped in the job log, and the required check `scripts` still reports
+  script, or `go tool <name> <command>`, with no arguments. Thus the steps that run one script with different
+  arguments have one key, and CI runs all of them when one of their lines is selected. Example: the step
+  `hack/apt-retries-test.sh --self-test` has a line of its own, but it has the key of the guard line
+  `hack/apt-retries-test.sh`, so CI runs it on every pull request (preflight runs it only when its inputs change). A skipped step shows as skipped in the job log, and the required check `scripts` still reports
   success. The job runs every step in these cases: the merge queue and a push to main (no base); a change to the CI
   plumbing (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule);
   a change to any file under `.github/`; a failed `changes` job (an empty list: the `select` step asks

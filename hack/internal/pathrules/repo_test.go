@@ -14,6 +14,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/stateracloud/koinon/internal/testing/gitenv"
 )
 
 // The checks of the old hack/paths-test.sh sections 2, 3, 3b and 3c and its `vuln` and `fuzz` rule cases
@@ -313,7 +315,7 @@ var _ = Describe("the rules file of this repository", func() {
 			Expect(problems).To(BeEmpty(), "inputs missing from hack/paths.rules:\n%s", strings.Join(problems, "\n"))
 		})
 
-		It("names every Dockerfile that the Dockerfile lint reads, so a new one in a new directory fails here and not in the merge queue", func() {
+		It("names every Dockerfile that the Dockerfile lint reads, so a new one in a new directory fails here and not in the merge queue", func(ctx SpecContext) {
 			var in string
 			for _, c := range lines() {
 				if StepKey(c.Command) == "go tool cirules dockerfile-lint" {
@@ -322,7 +324,7 @@ var _ = Describe("the rules file of this repository", func() {
 			}
 			Expect(in).NotTo(BeEmpty())
 			// The same pathspec as hack/dockerfile-lint.sh and `cirules dockerfile-lint`.
-			out, err := exec.Command("git", "ls-files", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*").Output()
+			out, err := gitenv.Command(ctx, GinkgoT().TempDir(), ".", "ls-files", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*").Output()
 			Expect(err).NotTo(HaveOccurred())
 			files := strings.Fields(string(out))
 			Expect(files).NotTo(BeEmpty())

@@ -254,8 +254,10 @@ func (c ScriptCheck) Selected(changed []string) bool {
 }
 
 // StepKey names the step of ci.yml that a command of a script line stands for: `go tool <name> <command>` for a
-// ported check (ADR 0118), else the first word (the script). A line and the steps with the same key are one
-// unit: `hack/apt-retries-test.sh` and `hack/apt-retries-test.sh --self-test` share a key, so a change selects both.
+// ported check (ADR 0118), else the first word (the script). The key has no arguments: they differ between the
+// local gate and CI (`@BASE@ HEAD`). A line and the steps with the same key are one unit: `hack/apt-retries-test.sh`
+// and `hack/apt-retries-test.sh --self-test` share a key, so a change that selects one selects both. As the first is
+// a guard, CI runs the `--self-test` step on every pull request.
 func StepKey(command string) string {
 	f := strings.Fields(command)
 	switch {
@@ -269,7 +271,10 @@ func StepKey(command string) string {
 
 // ScriptStepOptions are the inputs of ScriptSteps besides the changed paths.
 type ScriptStepOptions struct {
-	// IgnorePlumbing drops the `everything ci` rule, as for CIOptions.
+	// IgnorePlumbing drops the `everything ci` rule, as for CIOptions. It keeps the select-all for a change under
+	// `.github/`: that rule is not about the plumbing, but about the merge queue. Such a pull request may merge
+	// with --admin and skip the queue, so the steps it skips here run nowhere. (The one caller that ignores the
+	// plumbing, hack/pr-merge.sh --admin, asks `changes ci` for harnesses, not for the script steps.)
 	IgnorePlumbing bool
 }
 
@@ -388,10 +393,11 @@ func ScriptRefs(file string) ([]string, error) {
 	for _, t := range toks {
 		t = strings.TrimPrefix(t, "./")
 		// `"$here/../.github/CODEOWNERS"` reads as the token `here/../.github/CODEOWNERS` (a variable for the
-		// script's directory, then a way up): the path is relative to the script's directory.
+		// script's directory, then a way up): the path is relative to the script's directory. The root alone
+		// (`"$here/../"`) is no input: it would select every step.
 		if i := strings.Index(t, "/../"); i > 0 && !strings.ContainsAny(t[:i], "./") {
 			up := path.Clean(d + "/../" + t[i+4:])
-			if !strings.HasPrefix(up, "../") && exists(up) {
+			if up != "." && !strings.HasPrefix(up, "../") && exists(up) {
 				add(up)
 			}
 			continue
@@ -426,14 +432,19 @@ func ScriptRefs(file string) ([]string, error) {
 // ResolveRef finds the repository path that a word of a script names. It tries the word whole and then each
 // tail after a slash (`$repo/hack/x.tsv` read as `repo/hack/x.tsv` finds `hack/x.tsv`), each from the repository
 // root and from dir, the script's directory, and returns the first the accept function takes (a cleaned path).
-// A last name alone is tried only with an extension.
+// So a word that exists as written always wins over its tails. A last name alone is tried only with an
+// extension, and a tail never comes to the root or a top-level directory (wholeTree).
 func ResolveRef(word, dir string, accept func(p string) bool) (string, bool) {
 	for rest := word; rest != ""; {
 		if rest != word && !strings.Contains(rest, "/") && !strings.Contains(rest, ".") {
 			break // `$tmp/lib`: a bare last name is a directory or file only when it has an extension
 		}
 		for _, cand := range []string{rest, dir + "/" + rest} {
-			if c := path.Clean(cand); accept(c) {
+			c := path.Clean(cand)
+			if rest != word && wholeTree(c) {
+				continue
+			}
+			if accept(c) {
 				return c, true
 			}
 		}
@@ -447,6 +458,20 @@ func ResolveRef(word, dir string, accept func(p string) bool) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// wholeTree reports whether p is the repository root or a top-level directory (`hack`, `.github`). A tail that
+// comes to one names a copy of the tree in a temporary directory (`"$sim/.github"`, `"$tmp/hack/."`), not the
+// repository's, and as an input it would select almost every step.
+func wholeTree(p string) bool {
+	if p == "." {
+		return true
+	}
+	if strings.Contains(p, "/") {
+		return false
+	}
+	st, err := os.Stat(p) //nolint:gosec // only tests whether a repository path exists
+	return err == nil && st.IsDir()
 }
 
 func exists(p string) bool {
