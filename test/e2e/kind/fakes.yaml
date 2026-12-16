@@ -208,10 +208,12 @@ spec:
 ---
 # A public web host and a public Python index (cmd/koinon-fakepublic), for the agent environment stories (ADR
 # 0129, issue #616): a page fetched through "*" and a pip install through the gateway's index link rewrite. A
-# route that only "*" allows dials with the URL policy that refuses every internal address, so the Service has
-# an external IP in TEST-NET-3 (RFC 5737, outside every range that the policy refuses), and run.sh gives
-# public.koinon-e2e.example that address in the cluster DNS. kube-proxy sends the gateway's connection to the
-# pod. run.sh gives it the certificate of the run CA as the Secret fakepublic-tls.
+# route that only "*" allows dials with the URL policy, which refuses every internal and every special-purpose
+# address that is not globally reachable (internal/catalog/urlpolicy.go; TEST-NET-3 too). So the Service has the
+# external IP 192.0.0.9, the PCP anycast address (RFC 7723), which the IANA registry marks globally reachable and
+# which nothing in the cluster uses. kube-proxy sends a connection to it to the pod, in the cluster only. run.sh
+# gives public.koinon-e2e.example that address in the cluster DNS, and the certificate of the run CA as the
+# Secret fakepublic-tls. kind/fakes_test.go checks the address against the policy.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -256,6 +258,6 @@ metadata:
   namespace: koinon-e2e-fakes
 spec:
   selector: {app: fakepublic}
-  externalIPs: [203.0.113.10]
+  externalIPs: [192.0.0.9]
   ports:
     - {name: https, port: 443, targetPort: https}

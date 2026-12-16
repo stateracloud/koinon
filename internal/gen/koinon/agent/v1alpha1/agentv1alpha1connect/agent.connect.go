@@ -50,6 +50,9 @@ const (
 	// AgentServiceSetAgentKeepWarmProcedure is the procedure name of the AgentService's
 	// SetAgentKeepWarm RPC.
 	AgentServiceSetAgentKeepWarmProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentKeepWarm"
+	// AgentServiceSetAgentToolSurfaceProcedure is the procedure name of the AgentService's
+	// SetAgentToolSurface RPC.
+	AgentServiceSetAgentToolSurfaceProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentToolSurface"
 	// AgentServiceGetAgentSandboxResourcesProcedure is the procedure name of the AgentService's
 	// GetAgentSandboxResources RPC.
 	AgentServiceGetAgentSandboxResourcesProcedure = "/koinon.agent.v1alpha1.AgentService/GetAgentSandboxResources"
@@ -71,6 +74,12 @@ const (
 	// AgentServiceRunAgentTriggerProcedure is the procedure name of the AgentService's RunAgentTrigger
 	// RPC.
 	AgentServiceRunAgentTriggerProcedure = "/koinon.agent.v1alpha1.AgentService/RunAgentTrigger"
+	// AgentServiceListAgentTriggerHoldsProcedure is the procedure name of the AgentService's
+	// ListAgentTriggerHolds RPC.
+	AgentServiceListAgentTriggerHoldsProcedure = "/koinon.agent.v1alpha1.AgentService/ListAgentTriggerHolds"
+	// AgentServiceReleaseAgentTriggerHoldProcedure is the procedure name of the AgentService's
+	// ReleaseAgentTriggerHold RPC.
+	AgentServiceReleaseAgentTriggerHoldProcedure = "/koinon.agent.v1alpha1.AgentService/ReleaseAgentTriggerHold"
 	// AgentServiceArchiveAgentProcedure is the procedure name of the AgentService's ArchiveAgent RPC.
 	AgentServiceArchiveAgentProcedure = "/koinon.agent.v1alpha1.AgentService/ArchiveAgent"
 	// AgentServiceArchiveAgentWithoutBackupProcedure is the procedure name of the AgentService's
@@ -162,6 +171,13 @@ var (
 			Procedure:  AgentServiceSetAgentKeepWarmProcedure,
 		}
 	})
+	agentServiceSetAgentToolSurfaceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAgentToolSurface"),
+			Procedure:  AgentServiceSetAgentToolSurfaceProcedure,
+		}
+	})
 	agentServiceGetAgentSandboxResourcesSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType:       connect.StreamTypeUnary,
@@ -211,6 +227,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("RunAgentTrigger"),
 			Procedure:  AgentServiceRunAgentTriggerProcedure,
+		}
+	})
+	agentServiceListAgentTriggerHoldsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("ListAgentTriggerHolds"),
+			Procedure:  AgentServiceListAgentTriggerHoldsProcedure,
+		}
+	})
+	agentServiceReleaseAgentTriggerHoldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("ReleaseAgentTriggerHold"),
+			Procedure:  AgentServiceReleaseAgentTriggerHoldProcedure,
 		}
 	})
 	agentServiceArchiveAgentSpec = sync.OnceValue(func() connect.Spec {
@@ -300,6 +330,13 @@ type AgentServiceClient interface {
 	// setting of the agent, not a new version. Audited, with the old and the new value. Fails with
 	// FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
 	SetAgentKeepWarm(context.Context, *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error)
+	// SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+	// amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+	// call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+	// the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+	// with the old and the new value. Fails with InvalidArgument on another value and with
+	// FailedPrecondition on an archived agent. Admins and owners only.
+	SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error)
 	// GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
 	// the template's values, what the next sandbox gets, and the platform bounds an override must
 	// stay inside (ADR 0083). Admins and owners only.
@@ -333,6 +370,13 @@ type AgentServiceClient interface {
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
 	RunAgentTrigger(context.Context, *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error)
+	// ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run
+	// that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).
+	// Admins and owners only.
+	ListAgentTriggerHolds(context.Context, *v1alpha1.ListAgentTriggerHoldsRequest) (*v1alpha1.ListAgentTriggerHoldsResponse, error)
+	// ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the
+	// sign-in again (ADR 0096 A3.3). Audited. Admins and owners only.
+	ReleaseAgentTriggerHold(context.Context, *v1alpha1.ReleaseAgentTriggerHoldRequest) (*v1alpha1.ReleaseAgentTriggerHoldResponse, error)
 	// ArchiveAgent archives a draft or active agent and cancels its unfinished
 	// runs. Admins and owners only.
 	ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error)
@@ -416,6 +460,13 @@ type AgentServiceHandler interface {
 	// setting of the agent, not a new version. Audited, with the old and the new value. Fails with
 	// FailedPrecondition on an archived agent. Admins and owners only (ADR 0049 amendment 2026-11-01).
 	SetAgentKeepWarm(context.Context, *v1alpha1.SetAgentKeepWarmRequest) (*v1alpha1.SetAgentKeepWarmResponse, error)
+	// SetAgentToolSurface sets the agent's MCP tool surface: "full" or "progressive" (ADR 0132,
+	// amendment of 2026-12-14 for #1918). A progressive agent's tools/list has only search_tools and
+	// call_tool; it can still call a granted tool by its real name. Like the model it is a setting of
+	// the agent, not a new version, and the gateway serves it after the reconciler's next pass. Audited,
+	// with the old and the new value. Fails with InvalidArgument on another value and with
+	// FailedPrecondition on an archived agent. Admins and owners only.
+	SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error)
 	// GetAgentSandboxResources returns the agent's sandbox CPU and memory sizing: its own override,
 	// the template's values, what the next sandbox gets, and the platform bounds an override must
 	// stay inside (ADR 0083). Admins and owners only.
@@ -449,6 +500,13 @@ type AgentServiceHandler interface {
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
 	RunAgentTrigger(context.Context, *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error)
+	// ListAgentTriggerHolds lists the triggers of the agent that are held until a sign-in to an MCP server: a run
+	// that the trigger started parked on that sign-in, and the trigger's due times start no tasks (ADR 0096 A3.2).
+	// Admins and owners only.
+	ListAgentTriggerHolds(context.Context, *v1alpha1.ListAgentTriggerHoldsRequest) (*v1alpha1.ListAgentTriggerHoldsResponse, error)
+	// ReleaseAgentTriggerHold ends the hold of a trigger by hand. The next due time fires, and its run checks the
+	// sign-in again (ADR 0096 A3.3). Audited. Admins and owners only.
+	ReleaseAgentTriggerHold(context.Context, *v1alpha1.ReleaseAgentTriggerHoldRequest) (*v1alpha1.ReleaseAgentTriggerHoldResponse, error)
 	// ArchiveAgent archives a draft or active agent and cancels its unfinished
 	// runs. Admins and owners only.
 	ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error)
@@ -499,6 +557,7 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSetAgentModelSpec(), Handler: adapter.setAgentModel},
 		connect.Method{Spec: agentServiceSetAgentThinkingSpec(), Handler: adapter.setAgentThinking},
 		connect.Method{Spec: agentServiceSetAgentKeepWarmSpec(), Handler: adapter.setAgentKeepWarm},
+		connect.Method{Spec: agentServiceSetAgentToolSurfaceSpec(), Handler: adapter.setAgentToolSurface},
 		connect.Method{Spec: agentServiceGetAgentSandboxResourcesSpec(), Handler: adapter.getAgentSandboxResources},
 		connect.Method{Spec: agentServiceSetAgentSandboxResourcesSpec(), Handler: adapter.setAgentSandboxResources},
 		connect.Method{Spec: agentServiceGetAgentEnvironmentSpec(), Handler: adapter.getAgentEnvironment},
@@ -506,6 +565,8 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceDecideAgentEnvironmentEntrySpec(), Handler: adapter.decideAgentEnvironmentEntry},
 		connect.Method{Spec: agentServiceRevokeAgentEnvironmentEntrySpec(), Handler: adapter.revokeAgentEnvironmentEntry},
 		connect.Method{Spec: agentServiceRunAgentTriggerSpec(), Handler: adapter.runAgentTrigger},
+		connect.Method{Spec: agentServiceListAgentTriggerHoldsSpec(), Handler: adapter.listAgentTriggerHolds},
+		connect.Method{Spec: agentServiceReleaseAgentTriggerHoldSpec(), Handler: adapter.releaseAgentTriggerHold},
 		connect.Method{Spec: agentServiceArchiveAgentSpec(), Handler: adapter.archiveAgent},
 		connect.Method{Spec: agentServiceArchiveAgentWithoutBackupSpec(), Handler: adapter.archiveAgentWithoutBackup},
 		connect.Method{Spec: agentServiceListAgentSummariesSpec(), Handler: adapter.listAgentSummaries},
@@ -558,6 +619,10 @@ func (UnimplementedAgentServiceHandler) SetAgentKeepWarm(context.Context, *v1alp
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm is not implemented")
 }
 
+func (UnimplementedAgentServiceHandler) SetAgentToolSurface(context.Context, *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentToolSurface is not implemented")
+}
+
 func (UnimplementedAgentServiceHandler) GetAgentSandboxResources(context.Context, *v1alpha1.GetAgentSandboxResourcesRequest) (*v1alpha1.GetAgentSandboxResourcesResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources is not implemented")
 }
@@ -584,6 +649,14 @@ func (UnimplementedAgentServiceHandler) RevokeAgentEnvironmentEntry(context.Cont
 
 func (UnimplementedAgentServiceHandler) RunAgentTrigger(context.Context, *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.RunAgentTrigger is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ListAgentTriggerHolds(context.Context, *v1alpha1.ListAgentTriggerHoldsRequest) (*v1alpha1.ListAgentTriggerHoldsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) ReleaseAgentTriggerHold(context.Context, *v1alpha1.ReleaseAgentTriggerHoldRequest) (*v1alpha1.ReleaseAgentTriggerHoldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) ArchiveAgent(context.Context, *v1alpha1.ArchiveAgentRequest) (*v1alpha1.ArchiveAgentResponse, error) {
@@ -694,6 +767,14 @@ func (c *agentServiceClient) SetAgentKeepWarm(ctx context.Context, req *v1alpha1
 	return &res, nil
 }
 
+func (c *agentServiceClient) SetAgentToolSurface(ctx context.Context, req *v1alpha1.SetAgentToolSurfaceRequest) (*v1alpha1.SetAgentToolSurfaceResponse, error) {
+	var res v1alpha1.SetAgentToolSurfaceResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetAgentToolSurfaceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 func (c *agentServiceClient) GetAgentSandboxResources(ctx context.Context, req *v1alpha1.GetAgentSandboxResourcesRequest) (*v1alpha1.GetAgentSandboxResourcesResponse, error) {
 	var res v1alpha1.GetAgentSandboxResourcesResponse
 	if err := c.client.CallUnary(ctx, agentServiceGetAgentSandboxResourcesSpec(), req, &res); err != nil {
@@ -745,6 +826,22 @@ func (c *agentServiceClient) RevokeAgentEnvironmentEntry(ctx context.Context, re
 func (c *agentServiceClient) RunAgentTrigger(ctx context.Context, req *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error) {
 	var res v1alpha1.RunAgentTriggerResponse
 	if err := c.client.CallUnary(ctx, agentServiceRunAgentTriggerSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ListAgentTriggerHolds(ctx context.Context, req *v1alpha1.ListAgentTriggerHoldsRequest) (*v1alpha1.ListAgentTriggerHoldsResponse, error) {
+	var res v1alpha1.ListAgentTriggerHoldsResponse
+	if err := c.client.CallUnary(ctx, agentServiceListAgentTriggerHoldsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) ReleaseAgentTriggerHold(ctx context.Context, req *v1alpha1.ReleaseAgentTriggerHoldRequest) (*v1alpha1.ReleaseAgentTriggerHoldResponse, error) {
+	var res v1alpha1.ReleaseAgentTriggerHoldResponse
+	if err := c.client.CallUnary(ctx, agentServiceReleaseAgentTriggerHoldSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -920,6 +1017,18 @@ func (h agentServiceHandler) setAgentKeepWarm(ctx context.Context, _ connect.Spe
 	return stream.Send(res)
 }
 
+func (h agentServiceHandler) setAgentToolSurface(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetAgentToolSurfaceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAgentToolSurface(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 func (h agentServiceHandler) getAgentSandboxResources(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1alpha1.GetAgentSandboxResourcesRequest
 	if err := stream.Receive(&req); err != nil {
@@ -998,6 +1107,30 @@ func (h agentServiceHandler) runAgentTrigger(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.RunAgentTrigger(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) listAgentTriggerHolds(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ListAgentTriggerHoldsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListAgentTriggerHolds(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) releaseAgentTriggerHold(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.ReleaseAgentTriggerHoldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ReleaseAgentTriggerHold(ctx, &req)
 	if err != nil {
 		return err
 	}

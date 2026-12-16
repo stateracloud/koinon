@@ -519,7 +519,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   `--all-features`, so the list also covers optional crates (such as `pcre2` for ripgrep) that a
   release build may enable. It needs network access to github.com (the cargo-about release) and
   crates.io, and needs cargo on PATH (cargo-about runs `cargo metadata`), and runs on Linux (x86_64, aarch64) and macOS (arm64); another host, or no cargo, stops with a message. To re-pin one of the tools, edit the `tools` array of the script and the Dockerfile
-  together, run the script and commit the result. `test/noticescheck` (run by `hack/go-test.sh`, and by the `go` job, which
+  together, run the script and commit the result. `test/noticescheck` (run by `go tool gates go-test`, and by the `go` job, which
   watches the notices file and the script) fails when the notices name another version than the
   Dockerfile pin, or when the build check loop in the Dockerfile names another version than the
   pin. The build check in the image then fails when the notices do not name the loop's version.
@@ -540,7 +540,7 @@ v0.5 self-installed tools). Koinon's instructions tell the agent how to use them
   Dockerfile). Security fixes for poppler, python3, git and the other packages reach the image only
   when this ID and the pinned versions are bumped (`apt-cache policy` against the new snapshot).
   The bump is automated (issue 33): the `ubuntu-snapshot` workflow runs weekly (Monday, and by hand
-  from the Actions tab) and calls `hack/ubuntu-snapshot-bump.sh`. The script takes the snapshot of
+  from the Actions tab) and calls `go tool snapshotbump` (`hack/cmd/snapshotbump`). The tool takes the snapshot of
   midnight UTC three days ago, so every package in it is at least 3 days old (ADR 0079's cooldown
   holds by construction), reads the signed `InRelease` and `Packages` indexes of `noble`,
   `noble-updates` and `noble-security` for amd64 and arm64, and picks the highest version of each pin

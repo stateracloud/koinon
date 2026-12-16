@@ -87,12 +87,16 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): registry rules are
    still runs with `enforcement: enforce` in every tier, no secret enters the sandbox environment, no
    credential goes uninspected, and this level does not relax the default-deny NetworkPolicy of that ADR.
    Nothing here leaves room to weaken [0045](0045-openshell-hardening-defaults.md).
+   _(Changed 2026-12-14, issue #1748: the badge is a field that the server computes; see the amendment of
+   2026-12-14 below.)_
 7. **The tool set follows the level** (ADR 0080): a harness's built-in web tools are offered only when the
    sandbox can use them, which is the unrestricted level.
 8. **A minimum age is set by default and is advisory.** Koinon configures each package manager's native
    setting in the sandbox to the three days of ADR 0079. It stops the accidental install of a release
    published minutes ago. The agent can change it; the UI and the documentation say so. Only a proxy
    (decision 3) enforces it.
+   _(Changed 2026-12-14, issue #1748: the variable of each client and the cut-off; see the amendment of
+   2026-12-14 below.)_
 9. **The platform block list of ADR 0112, decision 19, also applies here** where a rule can express it (a
    package's path on a registry host).
 10. **Harness delivery is not affected.** The control plane fetches harness packages itself (ADR 0112,
@@ -128,6 +132,45 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): registry rules are
   `node_modules` (ADR 0032).
 - Follow-ups: the default list; the level on the agent and its API; the registry connection as a provider
   record with a CA bundle; the reference proxy setup; the amendments to ADR 0015 and 0080 below.
+
+## Amendment (2026-12-14, issue #1748): the badge and the minimum age as built
+
+The maintainer decided on 2026-12-14:
+
+1. **An e2e-only client layer.** The kind e2e proves the package clients with an image layer on top of the
+   harness overlay that adds pinned pip, uv and curl, built in `test/e2e/kind/images.sh`. The product image
+   does not change.
+2. **pip.** `PIP_UPLOADED_PRIOR_TO` is a fixed time three days before the start. The fake index of the e2e
+   (`cmd/koinon-fakepublic`) serves the PEP 691 JSON form with an old upload time. The documentation gives the
+   error that pip shows on an index without upload times, and how the agent changes or clears the setting.
+3. **uv and npm.** uv gets `UV_EXCLUDE_NEWER=P3D`. npm gets `npm_config_before`, a fixed time three days
+   before the start.
+4. **The badge (decision 6)** is a bool that the server computes on the agent. It is true when the effective
+   level is unrestricted (the level is unrestricted and the platform enabled it), or when the environment has
+   an active `*` entry ([0129](0129-agent-environment-requests.md) decision 9). The web shows "Unrestricted
+   network" in a warning style, with the tooltip "Koinon's egress controls do not protect this agent".
+
+As built:
+
+- The bool is `unrestricted_network` on `Agent` and also on `AgentSummary`, because the agents list reads
+  `ListAgentSummaries`. `GetAgent`, `ListAgents` and `ListAgentSummaries` set it.
+- An active `*` entry counts only where it is in effect, as `SpecOf` applies it: the badge is false at the
+  level off and while the platform has not enabled the unrestricted level. The badge follows the agent's
+  configuration, not the state of the install: an install without an egress listener marks the same agents.
+- koinon-agentd sets the minimum age (decision 8) in the harness environment, for each registry that the
+  agent can reach: `pypi.org` for pip and uv, `registry.npmjs.org` for npm. The cut-off is taken when the run
+  starts. The variables are not in the replay hash of the setup, so a new cut-off does not run the setup
+  again. A variable of the agent environment comes after them and replaces them.
+- The setting stays advisory: the agent can change or clear it, and an environment variable has a higher
+  rank than the setting of a project. The agent environment form and `docs/dev/egress-clients.md` say so.
+  pip stops with `ERROR: Index <url> does not provide upload-time metadata.` on an index without upload
+  times; an empty `PIP_UPLOADED_PRIOR_TO` clears its setting, and `UV_EXCLUDE_NEWER=false` clears uv's.
+- The proof is the agent environment story of the kind e2e (E9 to E11): uv and pip install a package from
+  the fake index through `<egress>/egress/<host>/simple/`, with the public placeholder as the password of the
+  index URL and no other header, and the gateway logs each request as allowed with the agent's identity;
+  curl at `KOINON_EGRESS_URL` with `KOINON_EGRESS_HEADER` gets HTTP 200. The client layer
+  (`test/e2e/kind/clients/Dockerfile`) pins pip and uv by the sha256 of their wheels, and takes curl and its
+  libraries from the pinned `harness-base-fetch` image of the same snapshot, so its build makes no apt call.
 
 ## Open questions
 

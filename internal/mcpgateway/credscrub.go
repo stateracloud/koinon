@@ -651,6 +651,16 @@ func (s ScrubbedSource) unauthorized(ctx context.Context, t gateway.MCPTarget, a
 	return s.r.record(t, agent, func() (Credential, error) { return src.unauthorized(ctx, t, agent, used) })
 }
 
+// refused implements [unauthorizedSource].
+func (s ScrubbedSource) refused(ctx context.Context, t gateway.MCPTarget, used Credential, detail string) {
+	if s.r == nil {
+		return
+	}
+	if src, ok := s.r.src.(unauthorizedSource); ok {
+		src.refused(ctx, t, used, detail)
+	}
+}
+
 // IsZero reports whether s holds no source: it is the zero value, not made by [CredentialScrub.Source].
 func (s ScrubbedSource) IsZero() bool { return s.r == nil }
 

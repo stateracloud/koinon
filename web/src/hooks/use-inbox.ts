@@ -8,6 +8,7 @@ import { AuthService } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { ApprovalService } from '@/gen/koinon/approval/v1alpha1/approval_pb'
 import { QuestionService } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { TaskService } from '@/gen/koinon/task/v1alpha1/task_pb'
+import { McpServerService } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 import { OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { buildInbox } from '@/lib/inbox'
 import { useOrg } from '@/lib/org-context'
@@ -30,6 +31,12 @@ export function useInbox() {
   // The viewer's open ask_user questions. A server without QuestionService (an older API) has none.
   const questions = useQuery(QuestionService.method.listQuestions, { orgId }, { refetchInterval: inboxPollMs })
   const questionsError = questions.error && ConnectError.from(questions.error).code !== Code.Unimplemented ? questions.error : null
+  // The MCP sign-ins that runs wait for: admins sign in again (ADR 0096 A3.1). Only admins may list them.
+  const isAdmin = org.role >= OrgRole.ADMIN
+  const signIns = useQuery(McpServerService.method.listSignIns, { orgId }, { refetchInterval: inboxPollMs, enabled: isAdmin })
+  const waiting = (signIns.data?.waits ?? []).length > 0
+  const servers = useQuery(McpServerService.method.listServers, { orgId }, { enabled: isAdmin && waiting })
+  const serverNames = useMemo(() => new Map((servers.data?.servers ?? []).map((s) => [s.id, s.name])), [servers.data])
   const who = useQuery(AuthService.method.whoAmI, {})
   const userId = who.data?.user?.id ?? ''
 
@@ -41,11 +48,13 @@ export function useInbox() {
         approvals: approvals.data?.approvals ?? [],
         questions: questions.data?.questions ?? [],
         agents: agents.data?.agents ?? [],
-        isAdmin: org.role >= OrgRole.ADMIN,
+        isAdmin,
+        signInWaits: signIns.data?.waits ?? [],
+        serverNames,
         agentNames,
         userId,
       }),
-    [tasks.data, approvals.data, questions.data, agents.data, org.role, agentNames, userId],
+    [tasks.data, approvals.data, questions.data, agents.data, isAdmin, signIns.data, serverNames, agentNames, userId],
   )
   return {
     items,

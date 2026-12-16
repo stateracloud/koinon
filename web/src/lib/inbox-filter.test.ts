@@ -9,7 +9,7 @@ const items = [item('a', 'approval', 'x', 30), item('b', 'question', 'y', 10), i
 
 describe('inbox filters', () => {
   it('counts the items of each kind', () => {
-    expect(inboxFilterCounts(items)).toEqual({ all: 4, approval: 2, question: 1, 'task-input': 0, 'agent-unhealthy': 1 })
+    expect(inboxFilterCounts(items)).toEqual({ all: 4, approval: 2, question: 1, 'task-input': 0, 'agent-unhealthy': 1, 'sign-in-required': 0 })
   })
   it('keeps one kind and one agent', () => {
     expect(filterInbox(items, { kind: 'approval', agentId: '', oldestFirst: true }).map((i) => i.key)).toEqual(['a', 'c'])

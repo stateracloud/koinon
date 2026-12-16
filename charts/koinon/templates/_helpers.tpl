@@ -343,6 +343,73 @@ which adds the actor JWT. A pod that skips that hop, a sandbox pod included, get
     - {port: {{ int $aj.idpPort }}, protocol: TCP}
 {{- end }}
 
+{{/*
+The trace flags of a koinon-gateway pod (gateway.tracing, issue #1838). Empty when export is off: the gateway then
+makes no span. The chart checks the values; the binary checks them again.
+*/}}
+{{- define "koinon.gatewayTraceArgs" -}}
+{{- $t := .Values.gateway.tracing }}
+{{- if $t.enabled }}
+{{- if not (regexMatch "^http://[^/?#@]+(/[^?#]*)?$" ($t.endpoint | default "")) }}
+{{- fail "gateway.tracing.endpoint must be the http URL of the platform's OTLP/HTTP trace receiver in the cluster, with no user, query or fragment, when gateway.tracing.enabled is true (the gateway has no CA option, so it does not send to https)" }}
+{{- end }}
+{{- $r := $t.receiver | default dict }}
+{{- if not $r.namespace }}
+{{- fail "gateway.tracing.receiver.namespace is required when gateway.tracing.enabled is true: the gateway sends its traces only to the platform's own receiver in the cluster, and the NetworkPolicies allow that namespace only" }}
+{{- end }}
+{{- $hostport := regexReplaceAll "^http://([^/]+).*$" $t.endpoint "${1}" }}
+{{- $host := regexReplaceAll ":[0-9]*$" $hostport "" }}
+{{- $svc := printf "^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.%s\\.svc(\\.%s)?$" (regexQuoteMeta $r.namespace) (regexQuoteMeta (.Values.clusterDomain | default "cluster.local")) }}
+{{- if not (regexMatch $svc $host) }}
+{{- fail "gateway.tracing.endpoint must name a Service in gateway.tracing.receiver.namespace (<service>.<namespace>.svc): the gateway sends its traces only to the platform's own receiver in the cluster" }}
+{{- end }}
+{{- if not $r.port }}
+{{- fail "gateway.tracing.receiver.port is required: a NetworkPolicy rule without a port opens every port" }}
+{{- end }}
+{{- $port := 80 }}
+{{- if regexMatch ":[0-9]+$" $hostport }}
+{{- $port = regexReplaceAll "^.*:([0-9]+)$" $hostport "${1}" | atoi }}
+{{- end }}
+{{- if ne $port (int $r.port) }}
+{{- fail (printf "the port of gateway.tracing.endpoint must be gateway.tracing.receiver.port (%d, got %d; 80 when the endpoint names none): the egress rule opens that port only, so another port blocks the export" (int $r.port) $port) }}
+{{- end }}
+{{- $rate := float64 $t.sampleRate }}
+{{- if or (le $rate 0.0) (gt $rate 1.0) }}
+{{- fail "gateway.tracing.sampleRate must be above 0 and at most 1" }}
+{{- end -}}
+- {{ printf "--trace-endpoint=%s" $t.endpoint | quote }}
+- {{ printf "--trace-sample-rate=%v" $rate | quote }}
+- {{ printf "--trace-cluster-domain=%s" (.Values.clusterDomain | default "cluster.local") | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
+The egress rule of a koinon-gateway pod to the platform's trace receiver (gateway.tracing.receiver). Rendered only when
+export is on; koinon.gatewayTraceArgs refuses export on without a receiver namespace.
+*/}}
+{{- define "koinon.gatewayTraceEgress" -}}
+{{- $t := .Values.gateway.tracing }}
+{{- $r := $t.receiver | default dict }}
+{{- if and $t.enabled $r.namespace }}
+{{- $sel := $r.podSelector | default dict }}
+{{- if not (or $sel.matchLabels $sel.matchExpressions) }}
+{{- fail "gateway.tracing.receiver.podSelector needs matchLabels or matchExpressions: an empty selector would let the gateway reach every pod of the receiver's namespace" }}
+{{- end }}
+{{- if not $r.port }}
+{{- fail "gateway.tracing.receiver.port is required: a NetworkPolicy rule without a port opens every port" }}
+{{- end -}}
+# The platform's trace receiver (gateway.tracing, issue #1838): its pods, on its OTLP/HTTP port only.
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ $r.namespace | quote }}
+      podSelector:
+        {{- toYaml $sel | nindent 8 }}
+  ports:
+    - {port: {{ int $r.port }}, protocol: TCP}
+{{- end }}
+{{- end }}
+
 {{/* The model gateway's Service, fully qualified like koinon.mcpGatewayHost. */}}
 {{- define "koinon.modelGatewayHost" -}}
 {{- printf "%s.%s.svc.%s" (include "koinon.componentName" (list . "model-gateway")) .Release.Namespace (.Values.clusterDomain | default "cluster.local") -}}

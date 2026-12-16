@@ -65,6 +65,9 @@ const (
 	Reason_PRICE_REFRESH_OFF Reason = 13
 	// The credential of an MCP server is too short.
 	Reason_CREDENTIAL_TOO_SHORT Reason = 14
+	// The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096
+	// A3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name.
+	Reason_AUTHORIZATION_REQUIRED Reason = 15
 )
 
 // Enum value maps for Reason.
@@ -85,6 +88,7 @@ var (
 		12: "TEST_FAILED",
 		13: "PRICE_REFRESH_OFF",
 		14: "CREDENTIAL_TOO_SHORT",
+		15: "AUTHORIZATION_REQUIRED",
 	}
 	Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":      0,
@@ -102,6 +106,7 @@ var (
 		"TEST_FAILED":             12,
 		"PRICE_REFRESH_OFF":       13,
 		"CREDENTIAL_TOO_SHORT":    14,
+		"AUTHORIZATION_REQUIRED":  15,
 	}
 )
 
@@ -136,7 +141,7 @@ var File_koinon_refusal_v1_refusal_proto protoreflect.FileDescriptor
 
 const file_koinon_refusal_v1_refusal_proto_rawDesc = "" +
 	"\n" +
-	"\x1fkoinon/refusal/v1/refusal.proto\x12\x11koinon.refusal.v1*\xa6\x02\n" +
+	"\x1fkoinon/refusal/v1/refusal.proto\x12\x11koinon.refusal.v1*\xc2\x02\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\v\n" +
 	"\aINVALID\x10\x01\x12\r\n" +
@@ -155,7 +160,8 @@ const file_koinon_refusal_v1_refusal_proto_rawDesc = "" +
 	"\rABOVE_CEILING\x10\v\x12\x0f\n" +
 	"\vTEST_FAILED\x10\f\x12\x15\n" +
 	"\x11PRICE_REFRESH_OFF\x10\r\x12\x18\n" +
-	"\x14CREDENTIAL_TOO_SHORT\x10\x0eBIZGgithub.com/stateracloud/koinon/internal/gen/koinon/refusal/v1;refusalv1b\x06proto3"
+	"\x14CREDENTIAL_TOO_SHORT\x10\x0e\x12\x1a\n" +
+	"\x16AUTHORIZATION_REQUIRED\x10\x0fBIZGgithub.com/stateracloud/koinon/internal/gen/koinon/refusal/v1;refusalv1b\x06proto3"
 
 var (
 	file_koinon_refusal_v1_refusal_proto_rawDescOnce sync.Once

@@ -89,7 +89,7 @@ func BuildHandoff(title, notice, summary string, replies, messages []string, out
 // AssemblePrompt exposes the pure prompt assembly to the golden tests; mode is one of the
 // Prompt* constants.
 func AssemblePrompt(mode PromptMode, title, notice string, msgs []string, outcomes string) string {
-	return assemblePrompt(mode, title, notice, msgs, outcomes)
+	return assemblePrompt(mode, title, notice, msgs, parkResumeNote, outcomes)
 }
 
 type PromptMode = promptMode
@@ -101,6 +101,9 @@ const (
 	PromptParkResume = promptParkResume
 	PromptReset      = promptReset
 )
+
+// ParkNote exposes the note of a resumed park.
+var ParkNote = parkNote
 
 const (
 	ParkResumeNote = parkResumeNote
@@ -262,6 +265,7 @@ func (l *sweepLocks) With(ctx context.Context, agent pgtype.UUID, fn func(pgx.Tx
 // The agent environment (ADR 0129) for the external test package.
 var (
 	PackageEnv            = packageEnv
+	MinimumAgeEnv         = minimumAgeEnv
 	WithEnvironment       = withEnvironment
 	BuildGuestEnvironment = buildGuestEnvironment
 	ReplayNotice          = replayNotice

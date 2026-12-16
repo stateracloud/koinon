@@ -39,6 +39,9 @@ export function useMcpActions(orgId: string) {
       acknowledgeReview: (serverId: string, tool: string, toolHash: string) => done(client.acknowledgeToolReview({ orgId, serverId, tool, toolHash })),
       // tools are the waiting tools the admin saw, each with the hash of the text shown (#1216).
       reviewAllTools: (serverId: string, tools: { tool: string; toolHash: string }[]) => done(client.reviewAllTools({ orgId, serverId, tools })),
+      // A sink catalog entry gives the tools it reviewed their declaration and tier (#1930).
+      linkSinkCatalog: (serverId: string, entry: string) => done(client.linkServerSinkCatalog({ orgId, serverId, entry })),
+      unlinkSinkCatalog: (serverId: string) => done(client.unlinkServerSinkCatalog({ orgId, serverId })),
       setAgentServers: (agentId: string, servers: { serverId: string; tools: string[] }[]) => done(client.setAgentServers({ orgId, agentId, servers })),
     }
   }, [transport, queryClient, orgId])

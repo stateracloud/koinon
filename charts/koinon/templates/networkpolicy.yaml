@@ -144,6 +144,9 @@ spec:
     {{- with include "koinon.substrateIdPEgress" . | trim }}
     {{- . | nindent 4 }}
     {{- end }}
+    {{- with include "koinon.gatewayTraceEgress" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -214,6 +217,9 @@ spec:
       ports:
         - port: {{ .Values.api.otlpPort }}
     {{- with include "koinon.substrateIdPEgress" . | trim }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- with include "koinon.gatewayTraceEgress" . | trim }}
     {{- . | nindent 4 }}
     {{- end }}
     - to:

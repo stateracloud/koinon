@@ -8,8 +8,8 @@ relates: ["0041", "0049", "0050", "0056", "0059", "0065", "0072", "0073"]
 ---
 # 0074. Run traces: a Koinon trace router to each org's OTLP backend
 
-- Status: Accepted; option C (decision 11 step 1) ships in v0.1.0-rc.9; amended 2026-10-30, 2026-10-31 and 2026-11-11 (below); platform destination and ceiling audit moved by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below)
-- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
+- Status: Accepted; option C (decision 11 step 1) ships in v0.1.0-rc.9; amended 2026-10-30, 2026-10-31 and 2026-11-11 (below); platform destination and ceiling audit moved by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below); amended 2026-12-14 by [0132](0132-remove-previous-gateway-driver.md) (below: decision 1, the gateway's own operator traces)
+- Amended by: [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver; amendment of 2026-12-14: decision 1, the gateway's own operator traces)
 - Date: 2026-10-28
 - Area: work-model
 - Tags: tracing, runs, gateway, audit
@@ -117,6 +117,9 @@ procoduck decided the open points on 2026-10-28.
      `frontendPolicies.tracing` to a receiver on koinon-api's internal OTLP listener (`/v1/traces`
      next to `/v1/logs`). Like the log receiver, it is reachable only from the gateway pods. The gateway
      never exports to a third party. _(Not built: nothing exports model-call spans from the gateway today; see item 6 of the amendment of 2026-11-11 below. The gateway still never exports to a third party.)_
+     _(Changed by 0132: when an operator turns it on, koinon-gateway also exports its own sampled spans to the
+     operator's own receiver in the cluster, not to Koinon's trace router; it still never exports to a third party.
+     See the amendment of 2026-12-14 below.)_
    - **The router** runs in koinon-api. For every span it:
      - attributes the span to an org and a run (decision 4);
      - re-parents it under the turn (decision 2);
@@ -866,3 +869,18 @@ allowlists still apply. A test derives the shape from each rule's expression and
 bump renames or drops a listed rule, takes its floor away, changes its shape, or adds a fixed-shape
 rule that is not listed. One fixed-shape rule keeps its floor because its prefix is the base64 of
 ordinary text, not a vendor marker.
+
+## Amendment 2026-12-14 by 0132 (issue #1838): the gateway's own traces are for the operator
+
+This amendment changes decision 1. [0132](0132-remove-previous-gateway-driver.md) makes it, in its note of
+2026-12-14. Decision 1 says the gateway sends model-call spans only to Koinon. Since #1838 koinon-gateway can also
+export its own spans of model calls and MCP tool calls, when an operator turns it on. They go to the operator's own
+trace receiver in the cluster, not to Koinon's trace router. The operator's receiver is not a third party: a public or
+SaaS receiver is not permitted, and the gateway still never exports to a third party.
+
+This receiver is not the platform destination of decision 8: a platform admin sets that destination, and ADR 0100
+audits the change. The operator sets this receiver with a chart value, and no audit row records it.
+
+Option C ("no gateway spans") still describes the run traces of an org: no span of koinon-gateway goes to the
+destination of an org. The gateway's own spans are for the platform operator. They do not change the trace router,
+decisions 2 to 11, or the destinations of decision 8.

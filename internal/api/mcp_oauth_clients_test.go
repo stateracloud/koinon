@@ -46,7 +46,9 @@ var _ = Describe("McpOAuthClientService", func() {
 	)
 	BeforeEach(func(ctx SpecContext) {
 		keys = &gatewaykeys.PublicKeys{}
-		e = newEnv(ctx, envOptions{settings: func(s *apiassembly.Settings) { s.MCPRecipient = keys }})
+		e = newEnv(ctx, envOptions{settings: func(s *apiassembly.Settings) {
+			s.MCPRecipient, s.PublicURL = keys, "https://koinon.example.test"
+		}})
 		var err error
 		gk, err = secretstore.GenerateRecipientKey(secretstore.DefaultRecipientSuite())
 		Expect(err).NotTo(HaveOccurred())
@@ -177,10 +179,84 @@ var _ = Describe("McpOAuthClientService", func() {
 		Expect(count(ctx)).To(BeZero())
 	})
 
+	It("keeps a private_key_jwt client with no secret, its audience setting, and names the URL of its public keys (#1806)", func(ctx SpecContext) {
+		pkjwt := mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT
+		_, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", Auth: pkjwt, ClientSecret: secret,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "a private_key_jwt client has no secret")
+		_, err = admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", ClientSecret: secret,
+			AssertionAudience: mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "the audience setting is for private_key_jwt only")
+		Expect(count(ctx)).To(BeZero())
+
+		created, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon", Auth: pkjwt,
+			AssertionAudience: mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		c := created.GetClient()
+		Expect(c.GetAuth()).To(Equal(pkjwt))
+		Expect(c.GetSecretSet()).To(BeFalse())
+		Expect(c.GetAssertionAudience()).To(Equal(mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT))
+
+		listed, err := admin.oauthClients.ListOAuthClients(ctx, &mcpserverv1alpha1.ListOAuthClientsRequest{OrgId: org})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetClientJwksUrl()).To(Equal("https://koinon.example.test" + mcpsignin.ClientJWKSPath))
+
+		replaced, err := admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: c.GetId(), ClientId: "koinon", Auth: pkjwt,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(replaced.GetClient().GetAssertionAudience()).To(Equal(mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_ISSUER),
+			"an unspecified audience is the issuer")
+		_, err = admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: c.GetId(), ClientId: "koinon", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "a client of a secret method needs its secret")
+	})
+
 	It("refuses a second client for the same issuer", func(ctx SpecContext) {
 		_, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "a"})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{OrgId: org, Issuer: issuer, ClientId: "b"})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+	})
+
+	// A client registration is one org's: the authorization server gave its client ID to that org, and a sign-in
+	// with it acts for that org (ADR 0096, amendment of 2026-12-14 for #1806).
+	It("keeps the issuer and client ID of an OAuth client to one org", func(ctx SpecContext) {
+		mine, err := admin.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: org, Issuer: issuer, ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		orgB, _ := e.newTeamOrg(ctx)
+		adminB := e.userIn(ctx, orgB, store.OrgRoleAdmin)
+		_, err = adminB.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: orgB, Issuer: issuer, ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+		Expect(err.Error()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+
+		By("an update of another client of org B to the same client ID")
+		theirs, err := adminB.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
+			OrgId: orgB, Issuer: issuer, ClientId: "koinon-b", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(err).NotTo(HaveOccurred(), "another client ID at the same issuer is org B's own")
+		_, err = adminB.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: orgB, Id: theirs.GetClient().GetId(), ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+		Expect(err.Error()).To(ContainSubstring("an OAuth client's issuer and client ID belong to one org"))
+
+		By("the same org updates its own client")
+		_, err = admin.oauthClients.ReplaceOAuthClient(ctx, &mcpserverv1alpha1.ReplaceOAuthClientRequest{
+			OrgId: org, Id: mine.GetClient().GetId(), ClientId: "koinon-a", Auth: mcpserverv1alpha1.ClientAuthMethod_CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT,
+			AssertionAudience: mcpserverv1alpha1.AssertionAudience_ASSERTION_AUDIENCE_TOKEN_ENDPOINT,
+		})
+		Expect(err).NotTo(HaveOccurred())
 	})
 })

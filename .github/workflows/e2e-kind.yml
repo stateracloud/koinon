@@ -18,10 +18,10 @@
 #     install (test/e2e/backup-restore.sh, which runs
 #     test/e2e/commands/backup-restore.e1) and checks it came back. It also runs the run-1 story suite (test/e2e/stories_test.go,
 #     label stories, issue 992) after the quickstart, with the fake model and no paid call: a red story suite
-#     is advisory on the schedule event: it does not change the quickstart result (so not the release gate), but the
-#     job output `stories_red` starts `go tool releasegate bisect`, which dispatches with stories=true (there the suite is blocking,
-#     so the bisect reads its result as pass or fail; ADR 0025 amendment, ADR 0109). A red run after a green one opens
-#     an issue naming the culprit merge (`releasegate bisect`): fix forward within 2 hours, else revert.
+#     is advisory on the schedule event: it does not change the quickstart result (so not the release gate). The
+#     `stories issue` job (#1926) keeps one `stories-red` issue while the nightly story pass is red and closes it on
+#     the first green pass. A red quickstart run after a green one opens an issue naming the culprit merge
+#     (`releasegate bisect`): fix forward within 2 hours, else revert.
 #   - manual dispatch, optionally on one commit (the bisect uses it).
 #   - the `drill` job (ADR 0109, #514, #1039): nightly, on every release tag (rc and final) and on a dispatch with
 #     suite=drill. Not a merge check; a release check: `go tool releasegate gate` judges the `drill-logs` artifact of the
@@ -83,6 +83,10 @@ on:
         description: 'The bisect run that dispatched this one; it is in the run name so the bisect finds exactly its runs.'
         type: string
         default: ''
+      stories_issue_dry_run:
+        description: 'Also run the stories issue job with --dry-run: it prints the stories-red issue it would open, comment or close, and writes nothing. Use it with stories=true.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -177,8 +181,6 @@ jobs:
     # (test/e2e/run.sh: set-up 10, quickstart pass 30, stories pass 15, escape 8, backup 1, tear-down 5), so the limit is 75.
     # A dispatch with backup_restore=true gets it too: that adds the home restore drill (#1090, about 15).
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.stories || inputs.backup_restore) && 75 || 35 }}
-    outputs:
-      stories_red: ${{ steps.storiesverdict.outputs.red }}
     defaults:
       run:
         # Explicit bash adds -o pipefail, so `| tee` keeps the script's exit code.
@@ -353,7 +355,8 @@ jobs:
           # stories=true (the bisect).
           STORIES: ${{ (github.event_name == 'schedule' || inputs.stories) && (inputs.suite || 'go') == 'go' && '1' || '0' }}
           # Advisory on the schedule event: a red pass leaves the quickstart result alone (hack/release-gate.sh reads it) and
-          # sets the job output `stories_red`. A dispatch with stories=true (the bisect) is blocking: it needs pass or fail.
+          # writes the marker stories-red, which the `stories issue` job reports (#1926). A dispatch with stories=true is
+          # blocking: it needs pass or fail.
           STORIES_ADVISORY: ${{ github.event_name == 'schedule' && '1' || '0' }}
           # Also run the leak guard escape case from a sandbox against this install (#348; on Substrate from the agent's actor, #1428).
           ESCAPE_MCP: ${{ (inputs.suite || 'go') == 'go' && '1' || '0' }}
@@ -372,14 +375,22 @@ jobs:
           make -n test-e2e-kind-substrate >/dev/null 2>&1 || { echo "this ref has no test-e2e-kind-substrate target" >&2; exit 1; }
           make test-e2e-kind-substrate 2>&1 | tee "$RUNNER_TEMP/e2e.log"
 
-      - name: Story suite verdict
-        id: storiesverdict
+      # The markers and the report of the story pass, small and on their own, for the `stories issue` job:
+      # `releasegate stories-issue` reads the verdict and the failed spec names from them. No file: no story pass.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true # a failed upload must not fail the job; the stories issue job then does nothing
         if: always()
-        run: |
-          if [[ -e "$RUNNER_TEMP/e2e/stories-red" ]]; then echo red=true >>"$GITHUB_OUTPUT"; else echo red=false >>"$GITHUB_OUTPUT"; fi
+        with:
+          name: stories-result
+          path: |
+            ${{ runner.temp }}/e2e/stories-red
+            ${{ runner.temp }}/e2e/stories-green
+            ${{ runner.temp }}/e2e/stories-junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
-      # A passed story suite leaves a marker; the bisect reads this artifact to find the newest nightly whose stories
-      # passed (hack/e2e-bisect.sh with STORIES_RED=1).
+      # A passed story suite leaves a marker. A manual bisect of a story regression (`releasegate bisect` with
+      # STORIES_RED=1, which CI no longer sets: #1926) reads this artifact to find the newest nightly whose stories passed.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -497,11 +508,12 @@ jobs:
           esac
 
   # A red run on main: find the merge that did it and open one issue (`go tool releasegate bisect`, the Go form of
-  # hack/e2e-bisect.sh, #1694).
+  # hack/e2e-bisect.sh, #1694). Only a red quickstart: a red story pass is the `stories issue` job's (#1926), so it
+  # never opens or comments on an `e2e-regression` issue, and an open story issue never stops a quickstart bisect.
   bisect:
     needs: quickstart
     if: >-
-      always() && (needs.quickstart.result == 'failure' || needs.quickstart.outputs.stories_red == 'true')
+      always() && needs.quickstart.result == 'failure'
       && (github.event_name == 'push' || github.event_name == 'schedule')
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -523,9 +535,61 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go tool releasegate bisect
+
+  # One issue for a red nightly story pass (#1926), `go tool releasegate stories-issue`: a red pass opens one issue
+  # with the label `stories-red` (or comments on the open one and counts the red nights in its title); the first
+  # green pass closes it. A job of its own so that only this one holds `issues: write`. `continue-on-error`, like
+  # `drill issue`: a gh API error here must never change the run conclusion that `releasegate bisect` reads.
+  # A dispatch with stories_issue_dry_run=true (and stories=true) runs it with --dry-run: it prints the issue and
+  # writes nothing. One run at a time (the concurrency group, never cancelled): two runs must not both read the
+  # open issue and count from it. A re-run of a night (run attempt above 1) writes nothing: it would count the
+  # night twice, or close the issue out of order after a later red night.
+  stories-issue:
+    name: stories issue
+    needs: quickstart
+    if: >-
+      always() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'workflow_dispatch' && inputs.stories_issue_dry_run))
+    # One group per event: a dry-run dispatch never cancels a nightly that waits for the group.
+    concurrency:
+      group: stories-issue-${{ github.event_name }}
+      cancel-in-progress: false
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # the stories-red issue
+    env:
+      GH_REPO: ${{ github.repository }}
+      GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      STORIES_COMMIT: ${{ inputs.commit || github.sha }} # the commit the stories tested
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # the job runs no build worth a cache, and writes none another job reads
+      # No artifact (the stories did not run, or a failed upload or download): the command finds no file, says so
+      # in the log and does nothing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: stories-result
+          path: ${{ runner.temp }}/stories
+      - name: Open, comment on or close the stories-red issue
         env:
-          # The stories were red while the quickstart passed: the baseline is the newest nightly whose stories passed.
-          STORIES_RED: ${{ needs.quickstart.outputs.stories_red == 'true' && needs.quickstart.result != 'failure' && '1' || '0' }}
+          GH_TOKEN: ${{ github.token }} # only this step talks to GitHub
+          STORIES_OUT: ${{ runner.temp }}/stories
+        run: |
+          if [[ $DRY_RUN == 1 ]]; then
+            go tool releasegate stories-issue --dry-run
+          else
+            go tool releasegate stories-issue
+          fi
 
   # The automated restore drill (ADR 0109, #514, #1039). It gates no merge but every tag. It lives in this file because GitHub starts a
   # dispatch or a schedule only from a workflow file on the default branch, and this one already has them.

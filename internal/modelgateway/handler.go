@@ -9,11 +9,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,8 +28,10 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 	"github.com/stateracloud/koinon/internal/modelformat"
 	"github.com/stateracloud/koinon/internal/money"
+	"github.com/stateracloud/koinon/internal/tracing/semconv"
 	"github.com/stateracloud/koinon/pricing"
 )
 
@@ -43,20 +47,29 @@ func (g *Gateway) Handler() http.Handler {
 	return http.HandlerFunc(g.serve)
 }
 
-func (g *Gateway) refuse(w http.ResponseWriter, status int, text string) {
-	g.o.Metrics.request(resRefused)
+// refuse answers a request that the gateway refuses itself, before a provider is chosen: it counts the reason
+// and writes the rate-limited Info line with the agent ("" before the key is known).
+func (g *Gateway) refuse(w http.ResponseWriter, status int, text, reason, agent string) {
+	g.refused(reason, agent)
 	w.Header().Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
 	http.Error(w, text, status)
 }
 
-// refuseActor answers an actor JWT that is not accepted. A 503 (no issuer keys) is not final.
+func (g *Gateway) refused(reason, agent string, attrs ...any) {
+	g.o.Metrics.request(resRefused, ptypeNone)
+	g.o.Metrics.refusal(reason)
+	g.refl.write(reason, agent, attrs...)
+}
+
+// refuseActor answers an actor JWT that is not accepted. A 503 (no issuer keys) is not final. The line names the
+// check that refused it (gateway.ActorRefusal.Reason, a fixed set).
 func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 	if r.Final {
-		g.refuse(w, r.Status, r.Text)
-		return
+		w.Header().Set(gateway.DoNotRetryHeader, gateway.DoNotRetryValue)
+	} else {
+		w.Header().Set("Retry-After", "5")
 	}
-	g.o.Metrics.request(resRefused)
-	w.Header().Set("Retry-After", "5")
+	g.refused(refActorToken, "", "actor_reason", r.Reason, "status", r.Status)
 	http.Error(w, r.Text, r.Status)
 }
 
@@ -65,8 +78,8 @@ func (g *Gateway) refuseActor(w http.ResponseWriter, r *gateway.ActorRefusal) {
 // until the window ends, which a consumer with a cap reads as final; a limit without a window sends
 // none (only a new limit resets it). A refusal that is not final (only this copy's share is spent,
 // #1778) has no marker and waits the ledger's push interval, so the caller retries after the next push.
-func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, wait time.Duration, final bool) {
-	g.o.Metrics.request(resBudget)
+func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format, ptype string, wait time.Duration, final bool) {
+	g.o.Metrics.request(resBudget, ptype)
 	// The type and code are the same for both refusals; the marker and the wait tell them apart, and the
 	// message says which one it is (a harness that reports no status still reads "rate limit" as a retryable
 	// throttle).
@@ -82,10 +95,22 @@ func (g *Gateway) refuseBudget(w http.ResponseWriter, format modelformat.Format,
 // refuseUnavailable answers a call to a provider entry whose breaker is open: 503 provider_unavailable, with
 // Retry-After the time until the breaker lets a probe through. It carries no do-not-retry marker: a retry after
 // the wait is useful (ADR 0097, amendment of 2026-12-13). The provider is not called.
-func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, wait time.Duration) {
-	g.o.Metrics.request(resUnavailable)
+func (g *Gateway) refuseUnavailable(w http.ResponseWriter, format modelformat.Format, ptype string, wait time.Duration) {
+	g.o.Metrics.request(resUnavailable, ptype)
 	writeError(w, format, http.StatusServiceUnavailable, max(wait, time.Second), gateway.ProviderUnavailableType,
 		gateway.ProviderUnavailableText)
+}
+
+// refuseBusy answers a call over a cap of the copy (#1836): 503 gateway_busy with Retry-After, in the error shape of
+// the format. It carries no do-not-retry marker: a retry after the wait is useful. The provider is not called.
+func (g *Gateway) refuseBusy(w http.ResponseWriter, format modelformat.Format, full string) {
+	g.o.Metrics.request(resBusy, ptypeNone)
+	g.o.Metrics.refusedBusy(full)
+	text := busyCallsText
+	if full == capBytes {
+		text = busyBytesText
+	}
+	writeError(w, format, http.StatusServiceUnavailable, busyWait, BusyType, text)
 }
 
 // writeError writes one of the gateway's own error answers with the error shape of the format, so the SDKs parse
@@ -120,7 +145,13 @@ func keyInOtherHeader(h http.Header) bool {
 }
 
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
+	// The arrival of the call: the body read timeout and the maximum stream length count from it (#1835, #1836). Both
+	// are deadlines of the connection and of the context, which read the real clock, so the arrival is read from the
+	// real clock too, not from Options.Now.
+	arrival := time.Now()
+	arrived := g.o.Now()
 	if g.draining() {
+		g.refused(refDraining, "")
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "draining", http.StatusServiceUnavailable)
 		return
@@ -128,12 +159,12 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	query, _ := url.QueryUnescape(r.URL.RawQuery)
 	if strings.Contains(r.URL.String(), gateway.KeyPrefix) || strings.Contains(query, gateway.KeyPrefix) ||
 		strings.Contains(r.URL.Path, gateway.KeyPrefix) || keyInOtherHeader(r.Header) {
-		g.refuse(w, http.StatusForbidden, "refused: a gateway key belongs in the Authorization header only")
+		g.refuse(w, http.StatusForbidden, "refused: a gateway key belongs in the Authorization header only", refKeyElsewhere, "")
 		return
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		g.refuse(w, http.StatusUnauthorized, "refused: no gateway key")
+		g.refuse(w, http.StatusUnauthorized, "refused: no gateway key", refNoKey, "")
 		return
 	}
 	token = strings.TrimSpace(token)
@@ -144,7 +175,6 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		// JWT never goes upstream: upstreamHeaders forwards no Authorization of the client.
 		agent, run, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
 		if refusal != nil {
-			g.o.Logger.Info("refused a model request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 			g.refuseActor(w, refusal)
 			return
 		}
@@ -152,7 +182,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		// when its run ends is charged to that run (ADR 0073 decision 7).
 		var which string
 		if key, which, ok = snap.actorKey(agent, run); !ok {
-			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key")
+			g.refuse(w, http.StatusForbidden, "refused: the agent has no gateway key", refNoAgentKey, agent.String())
 			return
 		}
 		g.o.Metrics.actorKey(which)
@@ -165,41 +195,89 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 				"agent", agent.String(), "run", run)
 		}
 	} else if key, ok = snap.authenticate(token); !ok {
-		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
+		g.refuse(w, http.StatusUnauthorized, "refused: unknown gateway key", refUnknownKey, "")
 		return
 	}
+	who := key.Agent.String()
 	format, ok := gateway.FormatOfPath(r.URL.Path)
 	if !ok {
-		g.refuse(w, http.StatusNotFound, "refused: no such route")
+		g.refuse(w, http.StatusNotFound, "refused: no such route", refNoRoute, who)
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		g.refuse(w, http.StatusMethodNotAllowed, "refused: POST only")
+		g.refuse(w, http.StatusMethodNotAllowed, "refused: POST only", refMethod, who)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	// The caps of the copy (#1836): a slot for the call, then its request body in the byte budget. A call over a cap
+	// is refused before the budget check and before the provider is called. The slot and the bytes stay taken until
+	// the answer ends.
+	m := g.lim.admit()
+	if m == nil {
+		g.refuseBusy(w, format, capCalls)
+		return
+	}
+	defer m.close()
+	if r.ContentLength > maxRequestBody {
+		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable", refTooLarge, who)
+		return
+	}
+	// The whole body read has a deadline (#1836): a body that is not read whole in time gives back its slot and its
+	// bytes. A server without read deadlines (a test recorder) reads without one.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(arrival.Add(min(g.o.BodyReadTimeout, g.o.MaxStream)))
+	body, err := readMetered(http.MaxBytesReader(w, r.Body, maxRequestBody), maxRequestBody+1, r.ContentLength, m, partRequest)
+	_ = rc.SetReadDeadline(time.Time{})
+	if errors.Is(err, errBudget{}) {
+		g.refuseBusy(w, format, capBytes)
+		return
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		// Not final: the same call with a body that arrives in time is served. So no do-not-retry marker.
+		g.refused(refBodyTimeout, who)
+		w.Header().Set("Connection", "close")
+		http.Error(w, "refused: the request body was not read whole in time", http.StatusRequestTimeout)
+		return
+	}
 	if err != nil {
-		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable")
+		g.refuse(w, http.StatusRequestEntityTooLarge, "refused: the request body is too large or unreadable", refTooLarge, who)
 		return
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(body, &fields) != nil || fields == nil {
-		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object")
+	// The body is read once: the members below and the upstream body are parts of it, not copies (#1836).
+	if !json.Valid(body) {
+		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object", refNotJSON, who)
 		return
+	}
+	members, ok, over := topMembers(body)
+	switch over {
+	case overMembers:
+		g.refuse(w, http.StatusBadRequest, "refused: the body has more than "+strconv.Itoa(MaxTopMembers)+" top-level members", refTooLarge, who)
+		return
+	case overKeyBytes:
+		g.refuse(w, http.StatusBadRequest, "refused: the body has a member key longer than "+strconv.Itoa(MaxKeyBytes)+" bytes", refTooLarge, who)
+		return
+	}
+	if !ok {
+		g.refuse(w, http.StatusBadRequest, "refused: the body is not a JSON object", refNotJSON, who)
+		return
+	}
+	fields := make(map[string]json.RawMessage, len(members))
+	for _, mb := range members {
+		fields[mb.key] = mb.value
 	}
 	var model string
 	_ = json.Unmarshal(fields["model"], &model)
 	rt, ok := snap.resolve(key.Agent, model)
 	// No translation (ADR 0069): a model is served on the route of its own format only.
 	if !ok || rt.m.Format != format {
-		g.refuse(w, http.StatusNotFound, "refused: model_not_found")
+		g.refuse(w, http.StatusNotFound, "refused: model_not_found", refModelNotFound, who)
 		return
 	}
 	// The budget stop. It runs after the key and the model are known, so a key that is not loaded
 	// yet is an unknown key (401), never a budget refusal.
+	ptype := providerType(rt.p.Type)
 	if refused, wait, final := g.overBudget(key.Agent); refused {
-		g.refuseBudget(w, format, wait, final)
+		g.refuseBudget(w, format, ptype, wait, final)
 		return
 	}
 	rendering, _ := gateway.RenderingOf(rt.m)
@@ -208,27 +286,36 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	for k := range fields {
 		for _, f := range rendering.Reject {
 			if strings.EqualFold(k, f) {
-				g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed")
+				g.refuse(w, http.StatusForbidden, "refused: the field "+f+" is not allowed", refField, who)
 				return
 			}
 		}
 	}
 	if text := requestRuleRefusal(fields, rendering); text != "" {
-		g.refuse(w, http.StatusForbidden, text)
+		g.refuse(w, http.StatusForbidden, text, refRequestRule, who)
 		return
 	}
 	var stream bool
 	_ = json.Unmarshal(fields["stream"], &stream)
-	out, err := rewriteBody(fields, rendering, rt, stream)
-	if err != nil {
-		g.refuse(w, http.StatusBadRequest, "refused: the body cannot be rewritten")
+	// The rewrite writes the kept tools over the tools list in place (keepClientTools): nothing reads that list after
+	// it but the upstream.
+	out, err := rewriteBody(members, rendering, rt, stream)
+	switch {
+	case errors.Is(err, errTooManyTools):
+		g.refuse(w, http.StatusForbidden, refusedTooManyItems, refRequestRule, who)
+		return
+	case errors.Is(err, errToolTooManyMembers), errors.Is(err, errToolLongKey):
+		g.refuse(w, http.StatusBadRequest, err.Error(), refField, who)
+		return
+	case err != nil:
+		g.refuse(w, http.StatusBadRequest, "refused: the body cannot be rewritten", refRewrite, who)
 		return
 	}
 	secret, err := g.providerKey(rt.p)
 	if err != nil {
 		// Fail closed: the request is not sent without the provider's key. A gateway fault, not a refusal.
-		g.o.Logger.Error("provider key unreadable", "provider", rt.p.Name)
-		g.o.Metrics.request(resUpstream)
+		g.o.Logger.Error("provider key unreadable", "result", resGateway, "provider", rt.p.Name, "provider_type", ptype)
+		g.o.Metrics.request(resGateway, ptype)
 		http.Error(w, "provider key unavailable", http.StatusBadGateway)
 		return
 	}
@@ -243,25 +330,27 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	// the half-open probe.
 	tk, wait := g.brk.admit(rt.p)
 	if wait > 0 {
-		g.refuseUnavailable(w, format, wait)
+		g.refuseUnavailable(w, format, ptype, wait)
 		return
 	}
 	// A path that reached no outcome below (a redirect, a call the proxy never sent) counts nothing.
 	defer tk.done(outcomeNone)
 	c := &call{
-		g: g, start: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk,
+		g: g, arrived: arrived, sent: g.o.Now(), agent: key.Agent, price: rt.price, breaker: tk, meter: m,
+		provider: rt.p.Name, ptype: ptype, attempt: attemptOf(r.Header),
 		rec: gateway.UsageRecord{
 			RequestID: uuid.NewString(), KeyID: key.ID, Agent: key.Agent, Run: key.Run, Time: g.o.Now(),
 			Model: rt.m.Name, Format: format, Stream: stream, UpstreamKnown: true, Upstream: true,
 			MaxTokens: maxTokens, RequestBytes: int64(len(body)), ResponseBytes: -1,
 		},
 	}
-	// The maximum stream length bounds the whole call (#1835): the upstream request ends at the bound, and the
+	// The maximum stream length bounds the whole call from its arrival (#1835): the upstream request ends at the bound, and the
 	// answer ends with an error in the API's shape (boundedStream, transportError).
-	ctx, stop := context.WithTimeoutCause(r.Context(), g.o.MaxStream, errMaxStream)
+	ctx, stop := context.WithDeadlineCause(r.Context(), arrival.Add(g.o.MaxStream), errMaxStream)
 	defer stop()
 	if g.o.Tracer != nil {
-		ctx, c.span = g.o.Tracer.Start(ctx, "model.call", trace.WithSpanKind(trace.SpanKindClient))
+		ctx, c.span = g.o.Tracer.Start(ctx, semconv.SpanName(semconv.OperationChat, c.rec.Model),
+			trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(c.startAttributes(rt.p.Type)...))
 		defer c.span.End()
 	}
 	base, _ := url.Parse(rt.p.BaseURL)
@@ -269,11 +358,15 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 	rp := &httputil.ReverseProxy{
 		Transport:     g.o.HTTPClient.Transport,
 		FlushInterval: -1,
-		ErrorLog:      slog.NewLogLogger(g.o.Logger.Handler(), slog.LevelDebug),
+		// The proxy's own lines carry the error text, which can name a host or a path: they stay at Debug.
+		// transportError writes the line of the failure with its kind (issue #1840).
+		ErrorLog: slog.NewLogLogger(g.o.Logger.Handler(), slog.LevelDebug),
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			c.sent = g.o.Now()
 			pr.Out.URL, pr.Out.Host = target, target.Host
 			pr.Out.URL.RawQuery = ""
-			pr.Out.Body, pr.Out.ContentLength = io.NopCloser(bytes.NewReader(out)), int64(len(out))
+			parts := slices.Clone(out) // a net.Buffers read consumes its slice
+			pr.Out.Body, pr.Out.ContentLength = io.NopCloser(&parts), bufsLen(out)
 			pr.Out.Header = upstreamHeaders(r.Header, rt, rendering, secret)
 		},
 		ModifyResponse: func(resp *http.Response) error { return c.response(resp, rt, format, secret) },
@@ -307,161 +400,233 @@ func upstreamHeaders(in http.Header, rt route, rendering gateway.Rendering, secr
 	return h
 }
 
-// rewriteBody applies the rendering's body rules (gateway.Rendering.Body).
-func rewriteBody(f map[string]json.RawMessage, r gateway.Rendering, rt route, stream bool) ([]byte, error) {
-	out := make(map[string]json.RawMessage, len(f)+1)
-	for k, v := range f {
-		out[k] = v
-	}
+// rewriteBody applies the rendering's body rules (gateway.Rendering.Body) to the members of the request body and
+// returns the upstream body in parts. It changes only the members that a rule names (#1836): every other member goes
+// upstream as the client wrote it, as a part of the request body and not a copy. A member that a rule adds comes last.
+// The members have one member for each key (topMembers).
+func rewriteBody(ms []jsonMember, r gateway.Rendering, rt route, stream bool) (net.Buffers, error) {
+	ms = slices.Clone(ms)
 	for _, bf := range r.Body {
 		switch bf.Field {
 		case "stream_options":
 			if stream {
-				out[bf.Field] = json.RawMessage(`{"include_usage":true}`)
+				ms = setMember(ms, bf.Field, []byte(`{"include_usage":true}`))
 			} else {
-				delete(out, bf.Field)
+				ms = slices.DeleteFunc(ms, func(m jsonMember) bool { return m.key == bf.Field })
 			}
 		case "tools":
 			// The filter reads the key "tools"; a key that differs only in casing goes, as for store,
 			// so the upstream finds one tools list, the filtered one.
-			for k := range out {
-				if k != bf.Field && strings.EqualFold(k, bf.Field) {
-					delete(out, k)
-				}
-			}
-			if raw, ok := out[bf.Field]; ok {
-				kept, err := keepClientTools(raw, r.Tools)
+			ms = slices.DeleteFunc(ms, func(m jsonMember) bool { return m.key != bf.Field && strings.EqualFold(m.key, bf.Field) })
+			if i := slices.IndexFunc(ms, func(m jsonMember) bool { return m.key == bf.Field }); i >= 0 {
+				kept, err := keepClientTools(ms[i].value, r.Tools)
 				if err != nil {
 					return nil, err
 				}
-				out[bf.Field] = kept
+				ms[i].value = kept
 			}
 		case "store":
 			// The API's default is true, so the field is always set. A key that differs only in
 			// casing goes too: the upstream must find one store, and it is false.
-			for k := range out {
-				if strings.EqualFold(k, bf.Field) {
-					delete(out, k)
-				}
-			}
-			out[bf.Field] = json.RawMessage(`false`)
+			ms = slices.DeleteFunc(ms, func(m jsonMember) bool { return strings.EqualFold(m.key, bf.Field) })
+			ms = setMember(ms, bf.Field, []byte(`false`))
 		case "service_tier":
 			// A tier above the default costs more than the model's price. OpenAI serves a request without
 			// the field at the tier its project defaults to, which can be priority, so an openai provider
 			// is asked for the default tier. Another type may not accept that value; without the field it
 			// serves its own default tier.
-			for k := range out {
-				if strings.EqualFold(k, bf.Field) {
-					delete(out, k)
-				}
-			}
+			ms = slices.DeleteFunc(ms, func(m jsonMember) bool { return strings.EqualFold(m.key, bf.Field) })
 			if rt.p.Type == modelformat.ProviderOpenAI {
-				out[bf.Field] = json.RawMessage(`"default"`)
+				ms = setMember(ms, bf.Field, []byte(`"default"`))
 			}
 		}
 	}
 	if rt.m.Guard {
-		for k, v := range gateway.GuardOverrides() {
-			b, err := json.Marshal(v)
+		over := gateway.GuardOverrides()
+		for _, k := range slices.Sorted(maps.Keys(over)) {
+			b, err := json.Marshal(over[k])
 			if err != nil {
 				return nil, err
 			}
-			out[k] = b
+			ms = setMember(ms, k, b)
 		}
 	}
-	return json.Marshal(out)
+	return encodeMembers(ms), nil
 }
+
+// setMember sets the value of the member key, or adds the member at the end.
+func setMember(ms []jsonMember, key string, value []byte) []jsonMember {
+	if i := slices.IndexFunc(ms, func(m jsonMember) bool { return m.key == key }); i >= 0 {
+		ms[i].value = value
+		return ms
+	}
+	rawKey, _ := json.Marshal(key) // a string always encodes
+	return append(ms, jsonMember{rawKey: rawKey, key: key, value: value})
+}
+
+var (
+	jsonOpen  = []byte("{")
+	jsonClose = []byte("}")
+	jsonComma = []byte(",")
+	jsonColon = []byte(":")
+)
+
+// encodeMembers writes the object of the members in order, as parts.
+func encodeMembers(ms []jsonMember) net.Buffers {
+	out := make(net.Buffers, 0, 4*len(ms)+2)
+	sep := jsonOpen
+	for _, m := range ms {
+		out = append(out, sep, m.rawKey, jsonColon, m.value)
+		sep = jsonComma
+	}
+	if len(ms) == 0 {
+		out = append(out, jsonOpen)
+	}
+	return append(out, jsonClose)
+}
+
+// bufsLen is the length of the parts together.
+func bufsLen(b net.Buffers) int64 {
+	var n int64
+	for _, p := range b {
+		n += int64(len(p))
+	}
+	return n
+}
+
+// The refusals of the tools filter that differ from "the body cannot be rewritten" (400).
+var (
+	// errTooManyTools is a tools list with more than MaxListItems tools. It is refused as the request rules refuse
+	// such a list: 403 with refusedTooManyItems.
+	errTooManyTools = errors.New(refusedTooManyItems)
+	// errToolTooManyMembers is a tool with more than MaxTopMembers members (400).
+	errToolTooManyMembers = errors.New("refused: a tool has more than " + strconv.Itoa(MaxTopMembers) + " members")
+	// errToolLongKey is a tool with a member key longer than MaxKeyBytes as written (400).
+	errToolLongKey = errors.New("refused: a tool has a member key longer than " + strconv.Itoa(MaxKeyBytes) + " bytes")
+)
 
 // keepClientTools keeps the tools the agent's harness runs itself, as the format's keep-list says.
-// Everything else is a tool the provider runs.
+// Everything else is a tool the provider runs. A null list is an empty list: the result is [].
+//
+// The filter holds one tool at a time (#1836). It walks the list as the request rules walk a list
+// (walkItems, at most MaxListItems tools), and reads a tool as the handler reads the body (objectMembers,
+// at most MaxTopMembers members and keys of at most MaxKeyBytes). It writes the kept tools over the list, in
+// place, and returns the part of raw that holds them: raw is a part of the request body, and nothing is copied
+// out of it. The bytes of raw past the result are not the client's after the call.
 func keepClientTools(raw json.RawMessage, keep gateway.ToolKeep) (json.RawMessage, error) {
-	var tools []json.RawMessage
-	if err := json.Unmarshal(raw, &tools); err != nil {
-		return nil, err
+	if string(raw) == "null" {
+		return json.RawMessage(`[]`), nil
 	}
-	kept := make([]json.RawMessage, 0, len(tools))
-	for _, t := range tools {
-		// The keys are read exactly: Go's decoding into a struct would also take "Type" for "type",
-		// which the provider does not.
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(t, &m); err != nil {
-			return nil, err
-		}
-		if m == nil {
-			return nil, errors.New("modelgateway: a tool is not an object")
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, errors.New("modelgateway: the tools value is not a list")
+	}
+	// w is where the next kept byte goes. A tool is written at or before its own place, so the walk never reads a
+	// byte that a write changed.
+	w := 1
+	var err error
+	_, tooMany := walkItems(raw, func(t json.RawMessage) bool {
+		// The keys are read exactly: Go's decoding into a struct would also take "Type" for "type", which the
+		// provider does not. A key that is there twice has the last value, as json.Unmarshal gives it.
+		ms, dup, ok, over := objectMembers(t)
+		switch {
+		case over == overMembers:
+			err = errToolTooManyMembers
+			return false
+		case over == overKeyBytes:
+			err = errToolLongKey
+			return false
+		case !ok:
+			err = errors.New("modelgateway: a tool is not an object")
+			return false
 		}
 		var typ *string
-		if raw, ok := m["type"]; ok {
-			// A null type is no type. A type that is not a string refuses the request where the
-			// keep-list says so, and drops the tool otherwise.
-			if err := json.Unmarshal(raw, &typ); err != nil {
-				if keep.StrictType {
-					return nil, errors.New("modelgateway: a tool type is not a string")
+		cased := false // a type key in another casing
+		for _, m := range ms {
+			switch {
+			case m.key == "type":
+				// A null type is no type. A type that is not a string refuses the request where the keep-list
+				// says so, and drops the tool otherwise.
+				if json.Unmarshal(m.value, &typ) != nil {
+					if keep.StrictType {
+						err = errors.New("modelgateway: a tool type is not a string")
+						return false
+					}
+					return true
 				}
-				continue
+			case strings.EqualFold(m.key, "type"):
+				cased = true
 			}
 		}
-		if !keep.Keeps(typ) || hasCaseVariant(m, "type") {
-			continue
-		}
-		// A tool with a key twice reads differently to parsers that keep the first value and to
-		// those that keep the last, as Go does: such a tool goes upstream as the gateway read it.
-		dup, err := duplicateKey(t)
-		if err != nil {
-			return nil, err
-		}
-		if dup {
-			if t, err = json.Marshal(m); err != nil {
-				return nil, err
-			}
-		}
-		kept = append(kept, t)
-	}
-	return json.Marshal(kept)
-}
-
-// hasCaseVariant reports whether m has a key that is name in another casing.
-func hasCaseVariant(m map[string]json.RawMessage, name string) bool {
-	for k := range m {
-		if k != name && strings.EqualFold(k, name) {
+		if !keep.Keeps(typ) || cased {
 			return true
 		}
+		if w > 1 {
+			raw[w] = ','
+			w++
+		}
+		if !dup {
+			w += copy(raw[w:], t)
+			return true
+		}
+		// A tool with a key twice reads differently to parsers that keep the first value and to those that keep the
+		// last, as Go does: such a tool goes upstream as the gateway read it, one member for each key.
+		if w, ok = writeMembers(raw, w, ms); !ok {
+			err = errors.New("modelgateway: a tool with a key twice does not fit in its place")
+			return false
+		}
+		return true
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case tooMany:
+		return nil, errTooManyTools
 	}
-	return false
+	raw[w] = ']'
+	return raw[:w+1], nil
 }
 
-// duplicateKey reports whether the JSON object raw has a key more than once at its top level.
-func duplicateKey(raw json.RawMessage) (bool, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if _, err := dec.Token(); err != nil { // the opening brace
-		return false, err
+// writeMembers writes the JSON object of the members ms over raw, from w on, and returns the end of what it wrote. The
+// values of ms are parts of raw at or after w, in order, and a key is a part of raw before its value or a new slice.
+// Each value moves to its own place or before it, so no part is written over before it is read. ok is false, and the
+// write stops, when a member does not fit before the place of its value: a key written again can be longer than the
+// key as it was written.
+func writeMembers(raw []byte, w int, ms []jsonMember) (end int, ok bool) {
+	// at is the place in raw of a part of it.
+	at := func(p []byte) int { return cap(raw) - cap(p) }
+	raw[w] = '{'
+	w++
+	for i, m := range ms {
+		sep := 0
+		if i > 0 {
+			sep = 1
+		}
+		if w+sep+len(m.rawKey)+1 > at(m.value) {
+			return w, false
+		}
+		if sep == 1 {
+			raw[w] = ','
+			w++
+		}
+		w += copy(raw[w:], m.rawKey)
+		raw[w] = ':'
+		w++
+		w += copy(raw[w:], m.value)
 	}
-	seen := map[string]bool{}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return false, err
-		}
-		key, _ := tok.(string)
-		if seen[key] {
-			return true, nil
-		}
-		seen[key] = true
-		var skip json.RawMessage
-		if err := dec.Decode(&skip); err != nil {
-			return false, err
-		}
-	}
-	return false, nil
+	raw[w] = '}'
+	return w + 1, true
 }
 
 // call is the state of one proxied request.
 type call struct {
-	g     *Gateway
-	start time.Time
-	span  trace.Span
-	rec   gateway.UsageRecord
-	once  sync.Once
+	g *Gateway
+	// arrived is when the request reached the gateway, sent when the gateway sent it to the provider, and
+	// firstByte when the first bytes of a streamed answer's body came (zero before, and for an answer that is
+	// not a stream). They give the times of the call (#1839).
+	arrived, sent, firstByte time.Time
+	span                     trace.Span
+	rec                      gateway.UsageRecord
+	once                     sync.Once
 	// agent and price are the agent and the model's price. The call is charged against the agent's
 	// limit in force when it ends.
 	agent gateway.AgentRef
@@ -469,6 +634,62 @@ type call struct {
 	// breaker takes the outcome of the call for the breaker of its provider entry: at the response head, or
 	// when no head came. What happens after the head (a cut stream) never counts.
 	breaker *ticket
+	// meter holds the call's slot and its bytes in the caps of the copy (#1836). The answer reserves its buffer here.
+	meter *meter
+	// provider, ptype and attempt name the call in the line of a failure: the provider entry, its type label
+	// and the client's try (attemptOf; 0 when the client did not say).
+	provider string
+	ptype    string
+	attempt  int
+	// status and kind are the cause of a failure for its line: the provider's status, or the kind of the
+	// transport error.
+	status int
+	kind   failkind.Kind
+}
+
+// retryCountHeader is the retry count that the OpenAI and Anthropic SDKs send: 0 on the first try.
+const retryCountHeader = "X-Stainless-Retry-Count"
+
+// attemptOf is the client's try of this request, from 1, or 0 when the client did not send a count. The header
+// is only read here: it is not on the forward list.
+func attemptOf(h http.Header) int {
+	n, err := strconv.Atoi(h.Get(retryCountHeader))
+	if err != nil || n < 0 || n > 1000 {
+		return 0
+	}
+	return n + 1
+}
+
+// failed reports whether a result is a failure of the provider or of the connection to it.
+func failed(result string) bool {
+	switch result {
+	case resProvider429, resProvider4xx, resProvider5xx, resRedirect, resConnect, resUpstream:
+		return true
+	}
+	return false
+}
+
+// statusResult is the result of an answer with an error status.
+func statusResult(status int) string {
+	switch {
+	case status == http.StatusTooManyRequests:
+		return resProvider429
+	case status >= 400 && status < 500:
+		return resProvider4xx
+	case status >= 300 && status < 400:
+		return resRedirect
+	}
+	return resProvider5xx // 5xx, and a status below 200 that a provider should never send
+}
+
+// transportResult is the result of a call that got no answer head: connect_error when the gateway could not
+// reach the provider, else upstream_error.
+func transportResult(k failkind.Kind) string {
+	switch k {
+	case failkind.Connect, failkind.ConnectTimeout, failkind.DNS, failkind.TLS, failkind.Policy:
+		return resConnect
+	}
+	return resUpstream
 }
 
 // overBudget reports whether the agent has reached the limit in force (or this copy's share of it),
@@ -536,12 +757,19 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 		if edit != nil {
 			edit(&c.rec)
 		}
-		c.g.o.Metrics.request(result)
+		c.g.o.Metrics.request(result, c.ptype)
+		if failed(result) {
+			c.logFailure(result)
+		}
+		end := c.g.o.Now()
+		c.rec.Duration = end.Sub(c.arrived)
+		if !c.firstByte.IsZero() {
+			c.rec.TTFT = c.firstByte.Sub(c.arrived)
+		}
+		c.g.o.Metrics.latency(result, c.ptype, c.rec.Format, c.rec.Duration, end.Sub(c.sent), c.rec.TTFT)
 		c.charge() // before the record leaves, so the agent's next call already sees the spend
 		if c.span != nil {
-			c.span.SetAttributes(attribute.String("gen_ai.request.model", c.rec.Model),
-				attribute.String("koinon.format", string(c.rec.Format)), attribute.Bool("koinon.stream", c.rec.Stream),
-				attribute.Int64("http.response.status_code", c.rec.Status), attribute.String("koinon.result", result))
+			c.span.SetAttributes(c.endAttributes(result)...)
 			if result != resOK {
 				c.span.SetStatus(codes.Error, result)
 			}
@@ -550,6 +778,84 @@ func (c *call) emit(result string, edit func(*gateway.UsageRecord)) {
 			c.g.o.Sink(c.rec)
 		}
 	})
+}
+
+// startAttributes are the attributes of the call's span that are known when it starts. The span is the
+// gen_ai.client.inference span of the conventions (semconv.Commit). It names the agent, the run and the request
+// by ID only: never the org slug and never the name of the org's provider entry. The provider is its type.
+func (c *call) startAttributes(providerType string) []attribute.KeyValue {
+	if providerType == "" {
+		providerType = semconv.ProviderOther
+	}
+	a := []attribute.KeyValue{
+		attribute.String(semconv.GenAIOperationName, semconv.OperationChat),
+		attribute.String(semconv.GenAIProviderName, providerType),
+		attribute.String(semconv.GenAIRequestModel, c.rec.Model),
+		attribute.Bool(semconv.GenAIRequestStream, c.rec.Stream),
+		attribute.String(semconv.GenAIAgentID, c.rec.Agent.Name),
+		attribute.String(semconv.KoinonRequest, c.rec.RequestID),
+	}
+	if c.rec.Run != "" {
+		a = append(a, attribute.String(semconv.KoinonRun, c.rec.Run))
+	}
+	if c.rec.MaxTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIRequestMaxTokens, c.rec.MaxTokens))
+	}
+	return a
+}
+
+// endAttributes are the attributes of the call's span from its finished record: the usage the provider reported,
+// the status and, on an error, its class.
+func (c *call) endAttributes(result string) []attribute.KeyValue {
+	r := c.rec
+	var a []attribute.KeyValue
+	if r.Status != 0 {
+		a = append(a, attribute.Int64(semconv.HTTPResponseStatusCode, r.Status))
+	}
+	if r.ResponseID != "" {
+		a = append(a, attribute.String(semconv.GenAIResponseID, r.ResponseID))
+	}
+	if r.InputKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageInputTokens, r.InputTokens))
+	}
+	if r.OutputKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageOutputTokens, r.OutputTokens))
+	}
+	if r.CacheReadTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIUsageCacheReadTokens, r.CacheReadTokens))
+	}
+	if r.CacheWriteTokens > 0 {
+		a = append(a, attribute.Int64(semconv.GenAIUsageCacheWriteTokens, r.CacheWriteTokens))
+	}
+	if r.ReasoningKnown {
+		a = append(a, attribute.Int64(semconv.GenAIUsageReasoningTokens, r.ReasoningTokens))
+	}
+	if result != resOK {
+		// The provider's HTTP status when it sent an error, else the gateway's own class of the failure.
+		errType := result
+		if r.Status >= 400 {
+			errType = strconv.FormatInt(r.Status, 10)
+		}
+		a = append(a, attribute.String(semconv.ErrorType, errType))
+	}
+	return a
+}
+
+// logFailure writes the one line of a failed call: the result, the provider entry and its type, the cause (the
+// status or the kind of the transport error, when the call has one) and the client's try. Never the error text, a
+// header or a key, and never a key with an empty value.
+func (c *call) logFailure(result string) {
+	args := []any{"result", result, "provider", c.provider, "provider_type", c.ptype}
+	switch {
+	case c.status != 0:
+		args = append(args, "status", c.status)
+	case c.kind != "":
+		args = append(args, "error_kind", string(c.kind))
+	}
+	if c.attempt > 0 {
+		args = append(args, "attempt", c.attempt)
+	}
+	c.g.o.Logger.Warn("model request failed", args...)
 }
 
 // response runs on the upstream's answer, before its headers go to the client.
@@ -566,6 +872,7 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		// A redirect is never followed: it could lead the provider key to another host.
+		c.status = resp.StatusCode
 		_ = resp.Body.Close()
 		return errRedirect
 	}
@@ -578,7 +885,8 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 	resp.Header.Del("Set-Cookie")
 	if resp.StatusCode >= 400 || resp.StatusCode < 200 {
 		// An error body carries no usage. It still passes through, and the record keeps the status.
-		c.emit(resUpstream, nil)
+		c.status = resp.StatusCode
+		c.emit(statusResult(resp.StatusCode), nil)
 		return nil
 	}
 	// The upstream's content type decides the framing of the answer, and so the shape of the error at the bound:
@@ -592,7 +900,7 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		t = newJSONTap(format)
 		// A JSON answer is one document: an error cannot follow a part of it. So the gateway reads it whole before
 		// it sends the head, and the bound gives a clean 504 (transportError), never a cut 200.
-		if err := bufferAnswer(resp); err != nil {
+		if err := c.bufferAnswer(resp); err != nil {
 			return err
 		}
 	}
@@ -605,7 +913,11 @@ func (c *call) response(resp *http.Response, rt route, format modelformat.Format
 		c.finishBody(resp.Request.Context(), cn, complete, readErr, n)
 	}}
 	if sse {
-		tb.bound = &sseBound{ctx: resp.Request.Context(), format: format, max: c.g.o.MaxStream}
+		tb.first = func() { c.firstByte = c.g.o.Now() }
+		tb.bound = &sseBound{
+			ctx: resp.Request.Context(), format: format, max: c.g.o.MaxStream, meter: c.meter,
+			unbuffered: func() { c.g.o.Metrics.answerUnbuffered(unbufferedEvent) },
+		}
 	}
 	resp.Body = tb
 	return nil
@@ -702,13 +1014,21 @@ func (c *call) transportError(w http.ResponseWriter, req *http.Request, err erro
 	canceled := req.Context().Err() != nil
 	var op *net.OpError
 	dial := errors.As(err, &op) && op.Op == "dial"
+	result := resCanceled
+	switch {
+	case errors.Is(err, errRedirect):
+		result = resRedirect // c.status holds the redirect's status
+	case !canceled:
+		c.kind = failkind.Of(err)
+		result = transportResult(c.kind)
+	}
 	// The proxy calls this only before it writes a response head. Without a cancel of the client or a redirect,
 	// the provider gave no head: the connect, the TLS handshake or the wait for the head failed (a reset, an
 	// EOF, an HTTP/2 stream reset). That is a failure of the provider for its breaker.
 	if !canceled && !errors.Is(err, errRedirect) {
 		c.breaker.done(outcomeFailure)
 	}
-	c.emit(map[bool]string{true: resCanceled, false: resUpstream}[canceled], func(r *gateway.UsageRecord) {
+	c.emit(result, func(r *gateway.UsageRecord) {
 		r.Status = http.StatusBadGateway
 		r.Upstream = !dial && !errors.Is(err, errRedirect)
 		r.Error = failUpstream
@@ -741,8 +1061,16 @@ const maxBufferedAnswer = 32 << 20
 // bufferAnswer reads a JSON answer whole before the proxy sends its head. When the bound ends the read, it returns
 // errMaxStream: the proxy closes the body and calls transportError, which answers 504. Another read error (a client
 // that left, a cut upstream) stays in the body, after the bytes that came, as before.
-func bufferAnswer(resp *http.Response) error {
-	got, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedAnswer+1))
+//
+// The buffer is in the byte budget of the copy (#1836): it reserves each growth before it makes it. When the budget
+// has no room, the read stops there, and the rest of the answer passes through as it comes, as an answer longer than
+// maxBufferedAnswer does. The call does not fail; only the clean 504 at the bound is lost for that answer.
+func (c *call) bufferAnswer(resp *http.Response) error {
+	got, err := readMetered(resp.Body, maxBufferedAnswer+1, resp.ContentLength, c.meter, partAnswer)
+	if errors.Is(err, errBudget{}) {
+		c.g.o.Metrics.answerUnbuffered(unbufferedJSON)
+		err = nil
+	}
 	if err != nil && maxStreamEnded(resp.Request.Context()) {
 		return errMaxStream
 	}
@@ -766,14 +1094,27 @@ func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
 // the client gets a clear error and a clean end, not a cut connection. It is part of tapBody, not a reader of its
 // own. It holds back the bytes after the last event boundary until their event is whole, so the error event always
 // starts on a boundary, and a split event never reaches the client.
+//
+// The held event is in the byte budget of the copy (#1836): the buffer reserves each growth before it makes it. When
+// the budget has no room, the event passes through as it comes, until an event ends. If the bound ends the stream
+// while a part of an event is sent, no error event can start on a boundary: the read error stays, and the proxy cuts
+// the connection, so the client sees an error, never a clean short end.
 type sseBound struct {
 	ctx    context.Context
 	format modelformat.Format
 	max    time.Duration
+	// meter reserves the bytes that the bound holds (nil: no budget). unbuffered, when set, is called for each event
+	// that the budget had no room to hold.
+	meter      *meter
+	unbuffered func()
 
-	held []byte // the start of an event that is not whole yet, at most MaxEventSize bytes
-	out  []byte // whole events that did not fit in the caller's buffer
-	end  error  // the error to return once out is sent: io.EOF, or the upstream's error
+	held []byte   // the start of an event that is not whole yet, at most MaxEventSize bytes
+	out  [][]byte // the bytes to send, in order, that did not fit in the caller's buffer
+	// outMem is the size of the buffers that out keeps: a part of out can be a whole old held buffer.
+	outMem int
+	end    error // the error to return once out is sent: io.EOF, or the upstream's error
+	// passing is set while a part of an open event is sent: the bytes sent end inside an event.
+	passing bool
 	// tooLarge is set when an open event grew past MaxEventSize and the bound ended the stream.
 	tooLarge bool
 }
@@ -781,8 +1122,8 @@ type sseBound struct {
 // pending returns what is left to send. ok is false when the caller must read the upstream.
 func (s *sseBound) pending(p []byte) (n int, ok bool, err error) {
 	if len(s.out) > 0 {
-		n = copy(p, s.out)
-		s.out = s.out[n:]
+		n = s.send(p)
+		s.reserve()
 		return n, true, nil
 	}
 	if s.end != nil {
@@ -791,40 +1132,113 @@ func (s *sseBound) pending(p []byte) (n int, ok bool, err error) {
 	return 0, false, nil
 }
 
+// send copies the start of out into p.
+func (s *sseBound) send(p []byte) int {
+	n := 0
+	for len(s.out) > 0 && n < len(p) {
+		c := copy(p[n:], s.out[0])
+		n += c
+		if s.out[0] = s.out[0][c:]; len(s.out[0]) == 0 {
+			s.out = s.out[1:]
+		}
+	}
+	if len(s.out) == 0 {
+		s.out, s.outMem = nil, 0
+	}
+	return n
+}
+
+// reserve makes the reservation of the bound the bytes that it keeps now. It is a shrink, or a growth of at most one
+// read, which stays outside the budget when the budget has no room (the call cap bounds it: MaxCallFixedBytes).
+func (s *sseBound) reserve() {
+	s.meter.set(partAnswer, int64(cap(s.held)+s.outMem))
+}
+
+// room makes the held buffer large enough for n more bytes. It reserves the old and the new buffer first, as both are
+// live while the bytes are copied, and then gives back the old one. It reports false when the budget has no room.
+func (s *sseBound) room(n int) bool {
+	need := len(s.held) + n
+	if need <= cap(s.held) {
+		return true
+	}
+	size := max(need, min(2*cap(s.held), MaxEventSize+n), 4<<10)
+	if size > MaxEventSize/2 {
+		// The last growth: from at most half of MaxEventSize to MaxEventSize and this read. An event thus never holds
+		// more than 1.5 × MaxEventSize and two reads while it copies (ADR 0097, amendment of 2026-12-14).
+		size = max(need, MaxEventSize+n)
+	}
+	if !s.meter.set(partAnswer, int64(cap(s.held)+size+s.outMem)) {
+		return false
+	}
+	grown := make([]byte, len(s.held), size)
+	copy(grown, s.held)
+	s.held = grown
+	s.meter.set(partAnswer, int64(size+s.outMem))
+	return true
+}
+
 // after takes the result of one upstream read into p and returns what to send from p now.
 func (s *sseBound) after(p []byte, n int, err error) (int, error) {
-	// The held bytes hold no boundary, so only the new bytes and the 3 before them (a boundary split across two
-	// reads) are searched: a long event costs one pass, not one pass per read.
-	from := max(len(s.held)-3, 0)
-	data := append(s.held, p[:n]...)
-	cut := 0
-	if c := eventBoundary(data[from:]); c > 0 {
-		cut = from + c
+	hold := !s.passing && s.room(n)
+	if !hold && !s.passing && s.unbuffered != nil {
+		s.unbuffered()
 	}
-	ready := data[:cut:cut]
-	if cut > 0 {
-		s.held = append([]byte(nil), data[cut:]...)
+	if hold {
+		// The held bytes hold no boundary, so only the new bytes and the 3 before them (a boundary split across two
+		// reads) are searched: a long event costs one pass, not one pass per read.
+		from := max(len(s.held)-3, 0)
+		data := append(s.held, p[:n]...) // room made the space: no new buffer
+		cut := 0
+		if c := eventBoundary(data[from:]); c > 0 {
+			cut = from + c
+		}
+		if cut > 0 {
+			s.out = append(s.out, data[:cut]) // the whole events, not a copy of them
+			s.outMem += cap(data)
+			s.held = append([]byte(nil), data[cut:]...)
+		} else {
+			s.held = data
+		}
+		if err == nil && len(s.held) > MaxEventSize {
+			// An open event is held up to MaxEventSize bytes. A longer one ends the stream as the bound does: the
+			// event is dropped and the error event starts on a boundary.
+			s.out = append(s.out, streamErrorEvent(s.format, MaxEventType, maxEventText))
+			s.held, s.end, s.tooLarge = nil, io.EOF, true
+		}
 	} else {
-		s.held = data
-	}
-	if err == nil && len(s.held) > MaxEventSize {
-		// An open event is held up to MaxEventSize bytes. A longer one ends the stream as the bound does: the
-		// event is dropped and the error event starts on a boundary.
-		ready = append(ready, streamErrorEvent(s.format, MaxEventType, maxEventText)...)
-		s.held, s.end, s.tooLarge = nil, io.EOF, true
+		// The held bytes and the new ones go out as they are. The few bytes before the new ones find a boundary split
+		// across two reads.
+		edge := s.held[max(len(s.held)-3, 0):]
+		probe := append(append(make([]byte, 0, len(edge)+n), edge...), p[:n]...) // p is the caller's buffer
+		if len(probe) > 0 {
+			s.passing = eventBoundary(probe) != len(probe)
+		}
+		if len(s.held) > 0 {
+			s.out = append(s.out, s.held)
+			s.outMem += cap(s.held)
+		}
+		if n > 0 {
+			s.out = append(s.out, probe[len(edge):])
+			s.outMem += cap(probe)
+		}
+		s.held = nil
 	}
 	if err != nil {
-		if !errors.Is(err, io.EOF) && maxStreamEnded(s.ctx) {
+		switch {
+		case errors.Is(err, io.EOF) || !maxStreamEnded(s.ctx):
+			if len(s.held) > 0 {
+				s.out = append(s.out, s.held)
+				s.outMem += cap(s.held)
+			}
+		case !s.passing:
 			// The open event is dropped: the error event starts on a boundary.
-			ready = append(ready, streamErrorEvent(s.format, MaxStreamType, maxStreamText(s.max))...)
+			s.out = append(s.out, streamErrorEvent(s.format, MaxStreamType, maxStreamText(s.max)))
 			err = io.EOF
-		} else {
-			ready = append(ready, s.held...)
 		}
 		s.held, s.end = nil, err
 	}
-	k := copy(p, ready)
-	s.out = append(s.out[:0], ready[k:]...)
+	k := s.send(p)
+	s.reserve()
 	if len(s.out) == 0 && s.end != nil {
 		return k, s.end
 	}

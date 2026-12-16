@@ -10,7 +10,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { TaskState, type Task } from '@/gen/koinon/task/v1alpha1/task_pb'
 import { approveLabel } from '@/lib/approvals'
-import type { AgentHealthItem, ApprovalItem, InboxItem, QuestionItem, TaskInputItem } from '@/lib/inbox'
+import type { AgentHealthItem, ApprovalItem, InboxItem, QuestionItem, SignInItem, TaskInputItem } from '@/lib/inbox'
 import { stableOrder, taskAt } from '@/lib/inbox'
 import { age } from '@/lib/time'
 
@@ -48,6 +48,7 @@ const renderers: Renderers = {
   question: (item, actions) => <QuestionRow item={item} actions={actions} />,
   'task-input': (item) => <TaskInputRow item={item} />,
   'agent-unhealthy': (item) => <AgentHealthRow item={item} />,
+  'sign-in-required': (item) => <SignInRow item={item} />,
 }
 
 function render<K extends InboxItem['kind']>(item: Extract<InboxItem, { kind: K }>, actions: InboxActions): ReactNode {
@@ -199,7 +200,7 @@ export function TaskList({ tasks, agentNames, blockedTaskIds, label, empty }: Ta
 }
 
 function Meta({ item }: { item: InboxItem }) {
-  if (item.kind === 'agent-unhealthy') return null
+  if (item.kind === 'agent-unhealthy' || item.kind === 'sign-in-required') return null
   return (
     <p className="text-muted-foreground mt-1 text-xs">
       <Link to="/tasks/$taskId" params={{ taskId: item.taskId }} className="hover:underline">
@@ -244,6 +245,41 @@ function TaskInputRow({ item }: { item: TaskInputItem }) {
       <Link to="/tasks/$taskId" params={{ taskId: item.taskId }} className="font-medium hover:underline">
         {item.taskTitle} needs your reply
       </Link>
+    </div>
+  )
+}
+
+function SignInRow({ item }: { item: SignInItem }) {
+  const runs = item.waitingRuns === 1 ? '1 run waits' : `${item.waitingRuns} runs wait`
+  return (
+    <div className="grid gap-1">
+      {item.waitingRuns > 0 ? (
+        <p>
+          {runs} for a sign-in to <strong className="font-medium">{item.serverName}</strong>: its sign-in cannot be used.
+        </p>
+      ) : (
+        <p>
+          The sign-in to <strong className="font-medium">{item.serverName}</strong> cannot be used.
+        </p>
+      )}
+      {item.heldTriggers.length > 0 && (
+        <ul className="text-muted-foreground text-xs">
+          {item.heldTriggers.map((h) => (
+            <li key={`${h.agentId}:${h.triggerId}`}>
+              Trigger {h.triggerId} of{' '}
+              <Link to="/agents/$agentId" params={{ agentId: h.agentId }} className="hover:underline">
+                {h.agentName}
+              </Link>{' '}
+              is held: {h.skipped === 1 ? '1 due time skipped' : `${h.skipped} due times skipped`}.
+            </li>
+          ))}
+        </ul>
+      )}
+      <p>
+        <Link to="/mcp-servers/$serverId" params={{ serverId: item.serverId }} className="text-sm hover:underline">
+          Sign in again
+        </Link>
+      </p>
     </div>
   )
 }

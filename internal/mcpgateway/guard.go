@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -257,6 +258,23 @@ type Metrics struct {
 	// "rate" (over the limit of its call), "queue" (the agent did not take the earlier ones in time), "no_call"
 	// (no call in flight on the session has its token) or "guard" (the guard refused it) (#1744).
 	ProgressDropped *prometheus.CounterVec
+	// Calls counts the tool calls that ended, by outcome: the outcome of the call's audit row (#1839).
+	Calls *prometheus.CounterVec
+	// CallDuration is the time of the tool calls from their arrival to their end, by outcome (#1839). The time of a
+	// call in the ask tier includes the wait for the person's decision, so this metric alone does not show a slow
+	// MCP server.
+	CallDuration *prometheus.HistogramVec
+}
+
+// CallDurationBuckets are the bounds of CallDuration, in seconds: the OTel MCP buckets of
+// mcp.server.operation.duration. The top bound fits the default: a call with an ask waits up to two
+// stages of DefaultCallTimeout (240 s). With a longer CallTimeout, a longer call counts in the +Inf bucket only.
+var CallDurationBuckets = []float64{0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300}
+
+// outcomes is every Outcome, the label values of Calls and CallDuration.
+var outcomes = []Outcome{
+	OutcomeOK, OutcomeToolError, OutcomeRefusedGrant, OutcomeRefusedGuard, OutcomeUpstreamError, OutcomeCardChanged,
+	OutcomeRefusedBusy,
 }
 
 // The paths of CredentialRedactions.
@@ -312,6 +330,18 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "koinon_gateway_mcp_progress_dropped_total",
 			Help: "Upstream MCP progress notifications that koinon-gateway did not give to the agent, by reason (rate, queue, no_call or guard).",
 		}, []string{"reason"}),
+		Calls: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_gateway_mcp_calls_total",
+			Help: "MCP tool calls that ended, by outcome (the outcome of the audit row).",
+		}, []string{"outcome"}),
+		CallDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "koinon_gateway_mcp_call_duration_seconds",
+			Help:    "Time of the MCP tool calls from their arrival at koinon-gateway to their end, by outcome. The time of a call that a person approved (ask tier) includes the wait for the person.",
+			Buckets: CallDurationBuckets,
+		}, []string{"outcome"}),
+	}
+	for _, o := range outcomes {
+		m.Calls.WithLabelValues(string(o))
 	}
 	for _, r := range []string{progressDropRate, progressDropQueue, progressDropNoCall, progressDropGuard} {
 		m.ProgressDropped.WithLabelValues(r)
@@ -333,7 +363,8 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 	}
 	if reg != nil {
 		reg.MustRegister(m.NotesDropped, m.GuardFailures, m.Dropped, m.ToolsLeftOut, m.CredentialRedactions,
-			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight, m.ReplyWritesCut, m.ProgressDropped)
+			m.CredentialsTooShort, m.CredentialEvictions, m.CallsRefusedBusy, m.CallsInFlight, m.ReplyWritesCut, m.ProgressDropped,
+			m.Calls, m.CallDuration)
 	}
 	return m
 }
@@ -371,6 +402,14 @@ func (m *Metrics) shortCredential() {
 func (m *Metrics) evicted(n int) {
 	if m != nil {
 		m.CredentialEvictions.Add(float64(n))
+	}
+}
+
+// called counts a tool call that ended with o and observes its time d.
+func (m *Metrics) called(o Outcome, d time.Duration) {
+	if m != nil {
+		m.Calls.WithLabelValues(string(o)).Inc()
+		m.CallDuration.WithLabelValues(string(o)).Observe(d.Seconds())
 	}
 }
 

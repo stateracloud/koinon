@@ -186,6 +186,11 @@ spec:
             # NetworkPolicy), and each call carries the sign-in key. The pod holds only the hash of the key.
             - --signin-addr=:{{ int $si.port }}
             - --signin-key-hash-file={{ include "koinon.signInKeyDir" . }}/token.sha256
+            {{- with include "koinon.gatewayTraceArgs" . | trim }}
+            # The opt-in trace export (gateway.tracing, issue #1838): sampled spans of the tool calls, to the platform's
+            # OTLP receiver only.
+            {{- . | nindent 12 }}
+            {{- end }}
           env:
             {{- if eq .Values.postgres.mode "cnpg" }}
             - name: PGPASSWORD

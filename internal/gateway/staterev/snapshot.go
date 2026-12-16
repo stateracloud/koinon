@@ -103,6 +103,12 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 			s.Tools[a] = append(s.Tools[a], gateway.ToolGrant{Target: g.GetTarget(), Tools: slices.Clone(g.GetTools()), All: g.GetAll()})
 		}
 	}
+	for _, a := range u.GetMcp().GetProgressive() {
+		if s.Progressive == nil {
+			s.Progressive = map[gateway.AgentRef]bool{}
+		}
+		s.Progressive[agentFromProto(a)] = true
+	}
 	bundles := caBundlesFromProto(u.GetEgress().GetCaBundles())
 	for _, r := range u.GetEgress().GetRoutes() {
 		ca, ok := bundles.of(r.GetCaBundleHash())
@@ -375,6 +381,11 @@ func mcpToProto(m gateway.MCPState) *gwv1.MCPState {
 			return cmp.Or(cmp.Compare(x.GetTarget(), y.GetTarget()), slices.Compare(x.GetTools(), y.GetTools()), cmp.Compare(boolInt(x.GetAll()), boolInt(y.GetAll())))
 		})
 		out.Tools = append(out.Tools, at)
+	}
+	for _, a := range sortedAgents(m.Progressive) {
+		if m.Progressive[a] {
+			out.Progressive = append(out.Progressive, agentToProto(a))
+		}
 	}
 	return out
 }

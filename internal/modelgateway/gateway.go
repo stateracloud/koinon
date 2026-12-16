@@ -51,9 +51,10 @@ type Options struct {
 	HTTPClient *http.Client
 	// Metrics counts requests and failures with fixed label sets. Nil counts nothing.
 	Metrics *Metrics
-	// Logger gets the gateway's own log lines. They never carry bodies or keys. They carry no IDs of agents,
-	// except the warning of an actor request served on the agent's key because the State holds no key of
-	// its run: that line names the agent and the run, so an operator can find the run.
+	// Logger gets the gateway's own log lines. They never carry bodies, headers, error texts or keys. They
+	// carry no IDs of agents, except two lines: the warning of an actor request served on the agent's key
+	// because the State holds no key of its run names the agent and the run, so an operator can find the run;
+	// the line of a refused request names the agent once the key is known (issue #1840).
 	Logger *slog.Logger
 	// KeyTTL is how long a provider key file is cached. Zero means 30 seconds.
 	KeyTTL time.Duration
@@ -83,7 +84,25 @@ type Options struct {
 	// MaxStream is the longest a model call may take, from its arrival to the end of its answer (#1835, ADR 0097).
 	// A call that is still open at the bound ends with an error in the API's shape. Zero means [MaxStream].
 	MaxStream time.Duration
+	// MaxCalls is the most model calls that this copy serves at the same time, open streams included (#1836, ADR
+	// 0097). A call over it gets 503 with Retry-After before the budget check and before the provider is called. Zero
+	// means [DefaultMaxCalls]. New panics on a negative value.
+	MaxCalls int
+	// MaxBytes is the byte budget of this copy: the request bodies, the JSON answers that the gateway reads whole and
+	// the open stream events that it holds, of all calls together. A request body that does not fit gets 503 with
+	// Retry-After. An answer that does not fit passes through as it comes. Zero means [DefaultMaxBytes]. New panics on
+	// a negative value.
+	MaxBytes int64
+	// BodyReadTimeout is the longest the read of a request body may take, from the arrival of the call (#1836, ADR
+	// 0097). A body that is not read whole by then gets 408, and the call gives back its slot and its bytes. The read
+	// also ends at the maximum stream length, which counts from the same arrival. Zero means [BodyReadTimeout].
+	BodyReadTimeout time.Duration
 }
+
+// BodyReadTimeout is the default bound of the read of a request body (ADR 0097, amendment of 2026-12-14). It lets the
+// largest body, 32 MiB, arrive at 280 KB/s (about 2.2 Mbit/s). It is less than [MaxStream], so a read never outlives
+// the drain of a pod.
+const BodyReadTimeout = 120 * time.Second
 
 // MaxStream is the default maximum stream length of the model path (#1835, ADR 0097): the default timeout of the
 // common model SDKs. The drain of a pod with the model path is at least this long, so a rollout never cuts a call.
@@ -107,6 +126,8 @@ type Gateway struct {
 	snap atomic.Pointer[snapshot]
 	bud  *budgets
 	brk  *breakers
+	lim  *limiter
+	refl *refusalLog
 
 	applyMu sync.Mutex // keeps the live counters and the snapshot in step
 
@@ -140,17 +161,33 @@ func New(o Options) *Gateway {
 	if o.MaxStream == 0 {
 		o.MaxStream = MaxStream
 	}
+	if o.BodyReadTimeout == 0 {
+		o.BodyReadTimeout = BodyReadTimeout
+	}
 	if o.Copies < 0 {
 		panic(fmt.Sprintf("modelgateway: %d copies", o.Copies))
 	}
 	if o.Copies == 0 {
 		o.Copies = 1
 	}
+	if o.MaxCalls < 0 || o.MaxBytes < 0 {
+		panic(fmt.Sprintf("modelgateway: a cap of %d calls and %d bytes", o.MaxCalls, o.MaxBytes))
+	}
+	if o.MaxCalls == 0 {
+		o.MaxCalls = DefaultMaxCalls
+	}
+	if o.MaxBytes == 0 {
+		o.MaxBytes = DefaultMaxBytes
+	}
 	if o.Copies > 1 && o.PushInterval <= 0 {
 		panic(fmt.Sprintf("modelgateway: %d copies need a push interval (got %s)", o.Copies, o.PushInterval))
 	}
-	g := &Gateway{o: o, bud: newBudgets(o.Copies, o.PushInterval), brk: newBreakers(o.Metrics, o.Logger, o.Now, o.AfterFunc), keys: map[string]cachedKey{}}
+	g := &Gateway{
+		o: o, bud: newBudgets(o.Copies, o.PushInterval), brk: newBreakers(o.Metrics, o.Logger, o.Now, o.AfterFunc),
+		lim: newLimiter(o.MaxCalls, o.MaxBytes, o.Metrics), keys: map[string]cachedKey{},
+	}
 	g.snap.Store(&snapshot{})
+	g.refl = &refusalLog{logger: o.Logger, now: o.Now}
 	return g
 }
 

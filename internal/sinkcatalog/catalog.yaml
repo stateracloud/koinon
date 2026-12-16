@@ -1,0 +1,66 @@
+# Koinon sink catalog (ADR 0092 amendment 2026-12-14, #1065).
+#
+# Reviewed leak guard declarations for the tools of known MCP servers. An admin links a server to
+# an entry once (audited); from then on each tool of the server that the entry names, with a pin
+# hash listed here, gets the entry's declaration and suggested tier. Any other tool keeps the
+# default: external-high, the server's legs, ask. An admin's own declaration of a tool wins over
+# the entry.
+#
+# Hashes are the pin hashes of the tools (mcptoolpin, the tool_hash the gateway pins). Never write
+# one by hand: record the server release's tools/list response into toollists/, then run
+#   go run ./hack/cmd/sinkcatalog hash internal/sinkcatalog/toollists/<file>
+#   go run ./hack/cmd/sinkcatalog check
+# A new release whose tool text changed adds its hash next to the old one, after a person read the
+# new text. Bump `version` with every change. See docs/dev/sink-catalog.md.
+version: "2026-12-14.1"
+servers:
+  - id: mcp-searxng
+    title: SearXNG search and page read (mcp-searxng)
+    source: https://github.com/ihor-sokoliuk/mcp-searxng
+    releases:
+      - {version: "2.9.0", toolList: mcp-searxng-2.9.0.json}
+    requires: {}
+    # searxng_search_suggestions and searxng_instance_info are not reviewed: they keep the default.
+    tools:
+      - name: searxng_web_search
+        hashes: [385d688144c43ccfd905f117d06643b3c413f966018036b0259ba2e0f0f9c9af]
+        # The query goes to the public search engines: a short text in a request, never a body.
+        declaration: {sinkClass: external-low, derivation: fixed, addressArgs: [], resultUntrustedInput: true, resultPrivateData: false}
+        tier: auto
+      - name: web_url_read
+        hashes: [cd239d230d70d19f387f2fcde4492bbf1aa73cd0fad966138fbde32117b24098]
+        # A GET of the url argument: the class comes from its host (ADR 0091 decision 3).
+        declaration: {sinkClass: external-high, derivation: fetch, addressArgs: [url], resultUntrustedInput: true, resultPrivateData: false}
+        tier: auto
+  - id: prometheus-mcp-server
+    title: Prometheus queries (prometheus-mcp-server)
+    source: https://github.com/pab1it0/prometheus-mcp-server
+    releases:
+      - {version: "1.6.2", toolList: prometheus-mcp-server-1.6.2.json}
+    requires: {}
+    # Every tool reads the org's own Prometheus server: nothing leaves, results are private data.
+    tools:
+      - name: health_check
+        hashes: [7775038c160f3c6ec2fdd6a350157a6844781e7eb77d3c8f24efc25c619158e6]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto
+      - name: execute_query
+        hashes: [da236291090242f3545b3e9b9a6b367eaeeeb1c2a06664fb878824b03d793cea]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto
+      - name: execute_range_query
+        hashes: [5d37f13f5447b457dc7b946dda3bc1c8c0a32e03b478aed4c13a33c4f6378abf]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto
+      - name: list_metrics
+        hashes: [10bbf8c332a4c23b5aa006ac0ccb2d874a4adc74739c85788b6580a009ec9f2d]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto
+      - name: get_metric_metadata
+        hashes: [e8e8abb7bcd0419fa2afe4aa25da1e82e3215f73bc48ff54a6d8c56dc44a500f]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto
+      - name: get_targets
+        hashes: [eb16d7666a120e290086da003abaad5b5dc8ea76292bb897309468ca283271b7]
+        declaration: {sinkClass: none, derivation: fixed, addressArgs: [], resultUntrustedInput: false, resultPrivateData: true}
+        tier: auto

@@ -86,6 +86,15 @@ describe('AgentEnvironment', () => {
     await waitFor(() => expect(sets).toEqual([expect.objectContaining({ agentId: 'a-1', level: 'default', hosts: ['pypi.org', 'files.pythonhosted.org'] })]))
   })
 
+  // ADR 0113 decision 8: the minimum age that agentd sets for each reachable registry is advisory.
+  it('says that the minimum age of a package manager is advisory and that the agent can change it', async () => {
+    setup(OrgRole.ADMIN)
+    const note = await screen.findByRole('note', { name: 'Minimum package age' })
+    expect(note).toHaveTextContent('three days')
+    expect(note).toHaveTextContent('advisory')
+    expect(note).toHaveTextContent('The agent can change or clear it')
+  })
+
   it('accepts a glob and refuses a path, an IP address and * while the platform has not enabled it', async () => {
     setup(OrgRole.ADMIN)
     const input = await screen.findByLabelText('Allowed hosts', { selector: 'input' })
@@ -106,7 +115,7 @@ describe('AgentEnvironment', () => {
     const input = await screen.findByLabelText('Allowed hosts', { selector: 'input' })
     await userEvent.type(input, '*')
     await userEvent.click(screen.getByRole('button', { name: 'Add host' }))
-    expect(screen.getByRole('note')).toHaveTextContent(/leak guard cannot judge the destination/)
+    expect(screen.getByRole('note', { name: 'Every host' })).toHaveTextContent(/leak guard cannot judge the destination/)
   })
 
   it('hides the host list at the off level and saves no host', async () => {

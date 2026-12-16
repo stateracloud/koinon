@@ -122,6 +122,13 @@ SET keep_warm = @keep_warm, keep_warm_granted = keep_warm_granted AND @keep_warm
 WHERE org_id = @org_id AND id = @id AND status <> 'archived'
 RETURNING *;
 
+-- name: SetAgentToolSurface :one
+-- The tool surface of the agent (#1920): 'full' or 'progressive'. A setting of the agent, not a new version.
+UPDATE agents
+SET tool_surface = @tool_surface
+WHERE org_id = @org_id AND id = @id AND status <> 'archived'
+RETURNING *;
+
 -- name: SetAgentsKeepWarmGranted :exec
 -- The reconciler's decision on keep-warm requests (#100): sets keep_warm_granted of the named agents of
 -- one org. Only rows that change are written.
@@ -154,7 +161,7 @@ LIMIT @page_size;
 -- caller: @is_approver is an admin or above (approvals, an unhealthy agent), @can_answer a member
 -- or above (questions).
 SELECT a.id, a.display_name, a.status, a.harness, a.model AS model_setting, a.team, a.created_at,
-       a.unhealthy_at, a.reports_to_agent_id, pa.display_name AS reports_to_agent_name,
+       a.unhealthy_at, a.environment_level, a.reports_to_agent_id, pa.display_name AS reports_to_agent_name,
        ru.id AS reports_to_user_id, ru.display_name AS reports_to_user_name,
        lv.config AS latest_config, av.config AS active_config, coalesce(ab.daily_limit::text, '')::text AS own_daily_limit,
        coalesce(lr.state::text, '')::text AS last_run_state, lr.at AS last_run_at,

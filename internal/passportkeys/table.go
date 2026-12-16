@@ -17,13 +17,21 @@ import (
 // public columns only, which koinon_app may read.
 type Table struct {
 	DB store.DBTX
+	// Purpose is the purpose of the keys that the table gives: PurposePassport (the zero value) for the JWK set
+	// at /.well-known/jwks.json and Koinon's verifier, PurposeClientAssertion for the JWK set of the OAuth
+	// clients that use private_key_jwt (ADR 0096, amendment for #1806).
+	Purpose Purpose
 }
 
 // PassportKeys returns the public JWKs of the published keys, oldest first. A row whose JWK is not a public ES256
 // key on P-256 with its RFC 7638 kid is left out: it can verify nothing.
 func (t Table) PassportKeys(ctx context.Context) ([]jws.JWK, error) {
-	rows, err := t.DB.Query(ctx, `SELECT public_jwk FROM `+KeysTable+` WHERE state IN ($1, $2, $3) ORDER BY created_at, kid`,
-		Next, Current, Previous)
+	purpose := t.Purpose
+	if purpose == "" {
+		purpose = PurposePassport
+	}
+	rows, err := t.DB.Query(ctx, `SELECT public_jwk FROM `+KeysTable+` WHERE purpose = $4 AND state IN ($1, $2, $3) ORDER BY created_at, kid`,
+		Next, Current, Previous, string(purpose))
 	if err != nil {
 		return nil, fmt.Errorf("passportkeys: read the published keys: %w", err)
 	}

@@ -7,6 +7,8 @@ import { buildInbox, parseInboxTab, stableOrder, taskAt, tasksForTab } from '@/l
 import { QuestionState } from '@/gen/koinon/question/v1alpha1/question_pb'
 import { AgentStatus } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { agent, approval, question, task } from '@/test-utils'
+import { create } from '@bufbuild/protobuf'
+import { SignInWaitSchema } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_pb'
 
 const names = new Map([['a-1', 'Repo helper']])
 
@@ -113,6 +115,41 @@ describe('buildInbox', () => {
       const archived = agent('a-2', 'Old', AgentStatus.ARCHIVED, { atMs: 1, reason: 'x' })
       expect(buildInbox({ tasks: [], approvals: [], agents: [archived], isAdmin: true, agentNames: names, userId: 'u-1' })).toEqual([])
     })
+  })
+})
+
+describe('sign-in items (ADR 0096 A3.1)', () => {
+  const dead = create(SignInWaitSchema, { serverId: 'srv-1', runs: 2, since: timestampFromMs(1000) })
+  const serverNames = new Map([['srv-1', 'files']])
+
+  it('asks an admin to sign in again to a server whose runs wait', () => {
+    const items = buildInbox({ tasks: [], approvals: [], signInWaits: [dead], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'sign-in-required', key: 'sign-in-required:srv-1', serverId: 'srv-1', serverName: 'files', waitingRuns: 2, at: 1000 }),
+    ])
+  })
+
+  it('names the triggers held until the sign-in, also when no run waits (A3.2)', () => {
+    const held = create(SignInWaitSchema, {
+      serverId: 'srv-1',
+      runs: 0,
+      since: timestampFromMs(500),
+      heldTriggers: [{ agentId: 'a-1', agentName: 'Ops', triggerId: 'daily-check', skipped: 3 }],
+    })
+    const items = buildInbox({ tasks: [], approvals: [], signInWaits: [held], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })
+    expect(items).toEqual([
+      expect.objectContaining({
+        kind: 'sign-in-required',
+        waitingRuns: 0,
+        heldTriggers: [{ agentId: 'a-1', agentName: 'Ops', triggerId: 'daily-check', skipped: 3 }],
+      }),
+    ])
+  })
+
+  it('shows nothing to a member, nor for a server whose runs do not wait', () => {
+    expect(buildInbox({ tasks: [], approvals: [], signInWaits: [dead], serverNames, isAdmin: false, agentNames: names, userId: 'u-1' })).toEqual([])
+    const quiet = create(SignInWaitSchema, { serverId: 'srv-2', runs: 0 })
+    expect(buildInbox({ tasks: [], approvals: [], signInWaits: [quiet], serverNames, isAdmin: true, agentNames: names, userId: 'u-1' })).toEqual([])
   })
 })
 

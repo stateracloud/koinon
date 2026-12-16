@@ -9,30 +9,30 @@
 //	gates lane [BASE] | --start [BASE] | --wait FILE [--max N]
 //	gates gate-reuse logdir | fingerprint <job|gate|tree> <name> <merge-base>
 //
-// go-test: the Go test run of CI (`make test-go`, the `go-test` job of ci.yml), the Go form of
-// hack/go-test.sh with its host guards (hack/go-test-host.sh). Same arguments, environment, report
+// go-test: the Go test run of CI (`make test-go`, the `go-test` job of ci.yml), it replaced
+// the bash test wrapper and its host guards (deleted in #1690). Same arguments, environment, report
 // files and exit codes: 0 ok, 1 failed, 3 incomplete (an expected requirement was missing, Docker
 // did not answer or its clock is off, or the host slept). The comments of gotest.go and host.go hold
 // the rules.
 //
-// go-test-host: one host guard on its own, for hack/go-test-host-test.sh, which runs the same checks
-// against the bash functions and this form (keep-awake PID, docker-preflight, iso-epoch TIME,
+// go-test-host: one host guard on its own, for hack/go-test-host-test.sh
+// (keep-awake PID, docker-preflight, iso-epoch TIME,
 // slept-between FROM TO, acquire-slot: takes a slot, then frees it). There is no release-slot: a CLI
 // call is a new process and owns no slot; the Go spec "does not free a slot it does not own" checks it.
 //
-// preflight: the gates that a change can affect, before a push; the Go form of hack/preflight.sh and
-// hack/gate-reuse-lib.sh (#1688). Same arguments, environment, log and pid files, --stop, verdict-reuse
+// preflight: the gates that a change can affect, before a push; it replaced the bash
+// form (#1688; deleted in #1690). Same arguments, environment, log and pid files, --stop, verdict-reuse
 // files and exit codes: 0 ok, 1 a gate failed, 3 a gate was incomplete, 2 a usage error. preflight.go
 // and reuse.go hold the rules. It runs in any git repository, from its top level.
 //
 // lane: the local gate command, before a hand-over or a push: preflight's gates plus the heavy CI jobs
-// the change turns on, one verdict line each; the Go form of hack/lane-gates.sh and hack/gate-state-lib.sh
-// (#1689). Same arguments, environment, test hooks, verdict lines, --start/--wait files and exit codes: 0
+// the change turns on, one verdict line each; it replaced the bash
+// form (#1689; deleted in #1690). Same arguments, environment, test hooks, verdict lines, --start/--wait files and exit codes: 0
 // every gate passed, 1 a gate failed, 3 a gate did not run on this machine, 2 a usage error, 75 (--wait)
 // still running. lane.go and state.go hold the rules. It runs in any git repository, from its top level.
 //
-// gate-reuse: the reuse functions on their own, for hack/preflight-stop-test.sh, which compares the
-// fingerprints of both forms (logdir; fingerprint KIND NAME MERGE-BASE).
+// gate-reuse: the reuse functions on their own, for hack/preflight-stop-test.sh
+// (logdir; fingerprint KIND NAME MERGE-BASE).
 //
 // go-test and go-test-host run from the repository root, as the script does (`cd "$(dirname "$0")/.."`): a package
 // or REPORT_DIR argument is relative to the root, not to the caller's directory.

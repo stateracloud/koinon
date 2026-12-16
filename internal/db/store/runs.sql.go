@@ -16,7 +16,7 @@ UPDATE runs
 SET tokens_used = tokens_used + $1::bigint
 WHERE org_id = $2 AND id = $3
   AND state IN ('queued', 'starting', 'running', 'parked')
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type AddRunTokensParams struct {
@@ -68,6 +68,7 @@ func (q *Queries) AddRunTokens(ctx context.Context, arg AddRunTokensParams) (Run
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -89,7 +90,7 @@ SET state = 'canceled',
     heartbeat_at = NULL
 FROM locked
 WHERE runs.org_id = $2 AND runs.id = locked.id
-RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at
+RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at, runs.park_mcp_server_id
 `
 
 type CancelOpenRunsForAgentParams struct {
@@ -149,6 +150,7 @@ func (q *Queries) CancelOpenRunsForAgent(ctx context.Context, arg CancelOpenRuns
 			&i.Traced,
 			&i.LastTurnSeq,
 			&i.ContentPurgedAt,
+			&i.ParkMcpServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -167,7 +169,7 @@ SET state = 'canceled',
     finished_at = now(),
     ready_at = NULL
 WHERE org_id = $2 AND task_id = $3 AND state = 'queued'
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type CancelQueuedRunsForTaskParams struct {
@@ -224,6 +226,7 @@ func (q *Queries) CancelQueuedRunsForTask(ctx context.Context, arg CancelQueuedR
 			&i.Traced,
 			&i.LastTurnSeq,
 			&i.ContentPurgedAt,
+			&i.ParkMcpServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -246,7 +249,7 @@ SET state = 'canceled',
     heartbeat_at = NULL
 WHERE org_id = $3 AND id = $4
   AND state IN ('queued', 'starting', 'running', 'parked')
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type CancelRunParams struct {
@@ -305,6 +308,7 @@ func (q *Queries) CancelRun(ctx context.Context, arg CancelRunParams) (Run, erro
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -327,7 +331,7 @@ SET state = 'canceled',
     heartbeat_at = NULL
 FROM locked
 WHERE runs.org_id = $2 AND runs.id = locked.id
-RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at
+RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at, runs.park_mcp_server_id
 `
 
 type CancelRunsOverWallClockParams struct {
@@ -386,6 +390,7 @@ func (q *Queries) CancelRunsOverWallClock(ctx context.Context, arg CancelRunsOve
 			&i.Traced,
 			&i.LastTurnSeq,
 			&i.ContentPurgedAt,
+			&i.ParkMcpServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -479,13 +484,14 @@ SET state = 'starting',
     park_reason = NULL,
     parked_at = NULL,
     park_expires_at = NULL,
+    park_mcp_server_id = NULL,
     started_at = coalesce(runs.started_at, now()),
     claimed_at = now()
 FROM next
 JOIN agent ON agent.id = next.agent_id
 WHERE runs.org_id = $3 AND runs.id = next.run_id
   AND runs.state IN ('queued', 'parked') AND runs.ready_at IS NOT NULL
-RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at
+RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at, runs.park_mcp_server_id
 `
 
 type ClaimNextRunParams struct {
@@ -549,6 +555,7 @@ func (q *Queries) ClaimNextRun(ctx context.Context, arg ClaimNextRunParams) (Run
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -590,7 +597,7 @@ SELECT a.org_id, a.id, a.active_version_id, $1, now(),
        coalesce($5::run_origin, 'interactive')
 FROM agents a
 WHERE a.org_id = $6 AND a.id = $7 AND a.status = 'active'
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type CreateRunParams struct {
@@ -664,6 +671,7 @@ func (q *Queries) CreateRun(ctx context.Context, arg CreateRunParams) (Run, erro
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -679,7 +687,7 @@ SET state = $1::run_state,
 WHERE org_id = $4 AND id = $5 AND epoch = $6
   AND ((state = 'running' AND $1::run_state IN ('succeeded', 'failed', 'canceled'))
        OR (state = 'starting' AND $1::run_state IN ('failed', 'canceled')))
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type FinishRunParams struct {
@@ -741,12 +749,13 @@ func (q *Queries) FinishRun(ctx context.Context, arg FinishRunParams) (Run, erro
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
 
 const getRun = `-- name: GetRun :one
-SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at FROM runs
+SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id FROM runs
 WHERE org_id = $1 AND id = $2
 `
 
@@ -796,6 +805,7 @@ func (q *Queries) GetRun(ctx context.Context, arg GetRunParams) (Run, error) {
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -847,7 +857,7 @@ SET heartbeat_at = now(),
     lease_expires_at = now() + make_interval(secs => $1::integer)
 WHERE org_id = $2 AND id = $3 AND epoch = $4
   AND state IN ('starting', 'running')
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type HeartbeatRunParams struct {
@@ -905,12 +915,13 @@ func (q *Queries) HeartbeatRun(ctx context.Context, arg HeartbeatRunParams) (Run
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
 
 const listExpiredParkedRuns = `-- name: ListExpiredParkedRuns :many
-SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at FROM runs
+SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id FROM runs
 WHERE org_id = $1 AND state = 'parked' AND park_expires_at < now()
 ORDER BY park_expires_at, id
 `
@@ -963,6 +974,7 @@ func (q *Queries) ListExpiredParkedRuns(ctx context.Context, orgID pgtype.UUID) 
 			&i.Traced,
 			&i.LastTurnSeq,
 			&i.ContentPurgedAt,
+			&i.ParkMcpServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -975,7 +987,7 @@ func (q *Queries) ListExpiredParkedRuns(ctx context.Context, orgID pgtype.UUID) 
 }
 
 const listRunsForTask = `-- name: ListRunsForTask :many
-SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at FROM runs
+SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id FROM runs
 WHERE org_id = $1 AND task_id = $2
 ORDER BY created_at, id
 `
@@ -1032,6 +1044,7 @@ func (q *Queries) ListRunsForTask(ctx context.Context, arg ListRunsForTaskParams
 			&i.Traced,
 			&i.LastTurnSeq,
 			&i.ContentPurgedAt,
+			&i.ParkMcpServerID,
 		); err != nil {
 			return nil, err
 		}
@@ -1044,7 +1057,7 @@ func (q *Queries) ListRunsForTask(ctx context.Context, arg ListRunsForTaskParams
 }
 
 const lockRun = `-- name: LockRun :one
-SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at FROM runs
+SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id FROM runs
 WHERE org_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -1097,6 +1110,7 @@ func (q *Queries) LockRun(ctx context.Context, arg LockRunParams) (Run, error) {
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1105,7 +1119,7 @@ const markRunRunning = `-- name: MarkRunRunning :one
 UPDATE runs
 SET state = 'running'
 WHERE org_id = $1 AND id = $2 AND epoch = $3 AND state = 'starting'
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type MarkRunRunningParams struct {
@@ -1156,6 +1170,7 @@ func (q *Queries) MarkRunRunning(ctx context.Context, arg MarkRunRunningParams) 
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1218,7 +1233,7 @@ SET state = 'parked',
     lease_expires_at = NULL,
     heartbeat_at = NULL
 WHERE org_id = $3 AND id = $4 AND epoch = $5 AND state = 'running'
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type ParkRunParams struct {
@@ -1278,6 +1293,83 @@ func (q *Queries) ParkRun(ctx context.Context, arg ParkRunParams) (Run, error) {
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
+	)
+	return i, err
+}
+
+const parkRunOnSignIn = `-- name: ParkRunOnSignIn :one
+UPDATE runs
+SET state = 'parked',
+    park_reason = 'authorization_required',
+    park_mcp_server_id = $1,
+    parked_at = now(),
+    park_expires_at = $2,
+    lease_expires_at = NULL,
+    heartbeat_at = NULL
+WHERE org_id = $3 AND id = $4 AND epoch = $5 AND state IN ('starting', 'running')
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
+`
+
+type ParkRunOnSignInParams struct {
+	McpServerID   pgtype.UUID
+	ParkExpiresAt pgtype.Timestamptz
+	OrgID         pgtype.UUID
+	ID            pgtype.UUID
+	Epoch         int64
+}
+
+// starting | running -> parked, on the MCP sign-in of a server that cannot be used (ADR 0096 A3.1): the check
+// before the sandbox parks a starting run, the end of a turn a running one. The owner releases the run; a sign-in
+// to the server resolves the park (ResolveRunsParkedOnMCPServer).
+func (q *Queries) ParkRunOnSignIn(ctx context.Context, arg ParkRunOnSignInParams) (Run, error) {
+	row := q.db.QueryRow(ctx, parkRunOnSignIn,
+		arg.McpServerID,
+		arg.ParkExpiresAt,
+		arg.OrgID,
+		arg.ID,
+		arg.Epoch,
+	)
+	var i Run
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.AgentID,
+		&i.AgentVersionID,
+		&i.TaskID,
+		&i.State,
+		&i.Epoch,
+		&i.OwnerID,
+		&i.LeaseExpiresAt,
+		&i.HeartbeatAt,
+		&i.ReadyAt,
+		&i.ParkReason,
+		&i.ParkedAt,
+		&i.ParkExpiresAt,
+		&i.OutcomeReason,
+		&i.MaxWallClockSeconds,
+		&i.MaxTokens,
+		&i.LastEventSeq,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ParkedSeconds,
+		&i.TokensUsed,
+		&i.PromptThroughSeq,
+		&i.Takeovers,
+		&i.Summarizing,
+		&i.FailureClass,
+		&i.Origin,
+		&i.ClaimedAt,
+		&i.SandboxWaitStartedAt,
+		&i.WrapUpNoticeAt,
+		&i.MaxModelRequests,
+		&i.MaxSpendUsd,
+		&i.Traced,
+		&i.LastTurnSeq,
+		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1287,7 +1379,7 @@ UPDATE runs
 SET lease_expires_at = now() - interval '1 second'
 WHERE org_id = $1 AND id = $2 AND epoch = $3
   AND state IN ('starting', 'running')
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type ReleaseRunLeaseParams struct {
@@ -1340,6 +1432,7 @@ func (q *Queries) ReleaseRunLease(ctx context.Context, arg ReleaseRunLeaseParams
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1358,7 +1451,7 @@ SET state = CASE WHEN $1::boolean THEN 'canceled'::run_state ELSE 'queued'::run_
     lease_expires_at = NULL,
     heartbeat_at = NULL
 WHERE org_id = $2 AND id = $3 AND epoch = $4 AND state = 'starting'
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type RequeueRunParams struct {
@@ -1428,6 +1521,7 @@ func (q *Queries) RequeueRun(ctx context.Context, arg RequeueRunParams) (Run, er
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1436,7 +1530,7 @@ const resolveRunPark = `-- name: ResolveRunPark :one
 UPDATE runs
 SET ready_at = now()
 WHERE org_id = $1 AND id = $2 AND state = 'parked' AND ready_at IS NULL
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type ResolveRunParkParams struct {
@@ -1487,8 +1581,95 @@ func (q *Queries) ResolveRunPark(ctx context.Context, arg ResolveRunParkParams) 
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
+}
+
+const resolveRunsParkedOnMCPServer = `-- name: ResolveRunsParkedOnMCPServer :many
+UPDATE runs
+SET ready_at = now()
+WHERE org_id = $1 AND park_mcp_server_id = $2 AND state = 'parked'
+  AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND (park_expires_at IS NULL OR park_expires_at >= now())
+RETURNING id, task_id
+`
+
+type ResolveRunsParkedOnMCPServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+type ResolveRunsParkedOnMCPServerRow struct {
+	ID     pgtype.UUID
+	TaskID pgtype.UUID
+}
+
+// Makes every run that waits for the sign-in of the server claimable again: a person signed in, or the server is
+// gone (ADR 0096 A3.3). They stay parked until an owner claims them. A park past its expiry is not resumed: the
+// approvals sweep cancels it.
+func (q *Queries) ResolveRunsParkedOnMCPServer(ctx context.Context, arg ResolveRunsParkedOnMCPServerParams) ([]ResolveRunsParkedOnMCPServerRow, error) {
+	rows, err := q.db.Query(ctx, resolveRunsParkedOnMCPServer, arg.OrgID, arg.McpServerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolveRunsParkedOnMCPServerRow
+	for rows.Next() {
+		var i ResolveRunsParkedOnMCPServerRow
+		if err := rows.Scan(&i.ID, &i.TaskID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resolveRunsParkedOnUsableServers = `-- name: ResolveRunsParkedOnUsableServers :many
+UPDATE runs
+SET ready_at = now()
+WHERE runs.org_id = $1 AND runs.state = 'parked' AND runs.park_reason = 'authorization_required' AND runs.ready_at IS NULL
+  AND (runs.park_expires_at IS NULL OR runs.park_expires_at >= now())
+  AND (runs.park_mcp_server_id IS NULL
+    OR EXISTS (SELECT 1 FROM mcp_servers s WHERE s.org_id = runs.org_id AND s.id = runs.park_mcp_server_id
+               AND (s.admin_disabled_at IS NOT NULL OR s.removed_at IS NOT NULL))
+    OR EXISTS (SELECT 1 FROM mcp_sign_ins si WHERE si.org_id = runs.org_id AND si.mcp_server_id = runs.park_mcp_server_id
+               AND si.owner_kind = 'org' AND si.owner_id = runs.org_id AND si.status = 'active')
+    OR NOT EXISTS (SELECT 1 FROM agent_mcp_servers a WHERE a.org_id = runs.org_id AND a.agent_id = runs.agent_id
+                   AND a.server_id = runs.park_mcp_server_id))
+RETURNING runs.id, runs.task_id
+`
+
+type ResolveRunsParkedOnUsableServersRow struct {
+	ID     pgtype.UUID
+	TaskID pgtype.UUID
+}
+
+// The sweep of the sign-in parks (ADR 0096 A3.3): makes claimable every run parked on a server whose org sign-in is
+// `active` again, whose server an admin disabled, its Secret removed or a delete took, or that the agent may not use
+// any more. It resumes a run whose resume a stored sign-in did not write (koinon-api stopped before the audit event).
+// A park past its expiry is not resumed: the sweep cancels it.
+func (q *Queries) ResolveRunsParkedOnUsableServers(ctx context.Context, orgID pgtype.UUID) ([]ResolveRunsParkedOnUsableServersRow, error) {
+	rows, err := q.db.Query(ctx, resolveRunsParkedOnUsableServers, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResolveRunsParkedOnUsableServersRow
+	for rows.Next() {
+		var i ResolveRunsParkedOnUsableServersRow
+		if err := rows.Scan(&i.ID, &i.TaskID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setRunPromptThrough = `-- name: SetRunPromptThrough :one
@@ -1496,7 +1677,7 @@ UPDATE runs
 SET prompt_through_seq = $1::bigint
 WHERE org_id = $2 AND id = $3 AND epoch = $4
   AND state IN ('starting', 'running')
-RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at
+RETURNING org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id
 `
 
 type SetRunPromptThroughParams struct {
@@ -1554,6 +1735,7 @@ func (q *Queries) SetRunPromptThrough(ctx context.Context, arg SetRunPromptThrou
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -1588,7 +1770,7 @@ SET epoch = agent.epoch,
 FROM stale
 JOIN agent ON agent.id = stale.agent_id
 WHERE runs.org_id = $3 AND runs.id = stale.run_id
-RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at
+RETURNING runs.org_id, runs.id, runs.agent_id, runs.agent_version_id, runs.task_id, runs.state, runs.epoch, runs.owner_id, runs.lease_expires_at, runs.heartbeat_at, runs.ready_at, runs.park_reason, runs.parked_at, runs.park_expires_at, runs.outcome_reason, runs.max_wall_clock_seconds, runs.max_tokens, runs.last_event_seq, runs.started_at, runs.finished_at, runs.created_at, runs.updated_at, runs.parked_seconds, runs.tokens_used, runs.prompt_through_seq, runs.takeovers, runs.summarizing, runs.failure_class, runs.origin, runs.claimed_at, runs.sandbox_wait_started_at, runs.wrap_up_notice_at, runs.max_model_requests, runs.max_spend_usd, runs.traced, runs.last_turn_seq, runs.content_purged_at, runs.park_mcp_server_id
 `
 
 type TakeOverExpiredRunParams struct {
@@ -1641,6 +1823,7 @@ func (q *Queries) TakeOverExpiredRun(ctx context.Context, arg TakeOverExpiredRun
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }

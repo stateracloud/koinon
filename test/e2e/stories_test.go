@@ -127,7 +127,11 @@ func agentReplies(ctx context.Context, c *e2eclient.Client, org, task string) []
 	return out
 }
 
-var _ = Describe("the run-1 stories", Ordered, Label("stories"), func() {
+// ContinueOnFailure (#1926): a red story does not skip the stories after it, so one red night names every
+// red story. Each story makes its own agent, MCP server or user, and puts back the org settings it changes
+// (DeferCleanup), so no story needs the state of an earlier one. They share only what BeforeAll makes (the
+// client, the org, the admin token, the template ID); a red BeforeAll still skips them all.
+var _ = Describe("the run-1 stories", Ordered, ContinueOnFailure, Label("stories"), func() {
 	var (
 		c        *e2eclient.Client
 		org      string

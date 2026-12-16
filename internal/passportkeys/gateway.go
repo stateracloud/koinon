@@ -47,6 +47,16 @@ type Gateway struct {
 	Keyring Keyring
 	// Version is the Koinon version that the audit event of a new key names.
 	Version string
+	// Purpose is the purpose of the keys: PurposePassport (the zero value) or PurposeClientAssertion (ADR 0096,
+	// amendment for #1806). A key of one purpose never signs a token of the other.
+	Purpose Purpose
+}
+
+func (g Gateway) purpose() string {
+	if g.Purpose == "" {
+		return string(PurposePassport)
+	}
+	return string(g.Purpose)
 }
 
 // madeKey is a key pair that this gateway made: its public key and its private key sealed to a gateway key. The
@@ -86,8 +96,8 @@ func makeKey(to secretstore.RecipientPublicKey) (madeKey, error) {
 	return madeKey{kid: jwk.Kid, jwk: jwkJSON, envelope: envJSON}, nil
 }
 
-// rotateCall is the call of the rotate function (migration 00140, migrations.PassportKeyRotateFunction).
-const rotateCall = `passport_signing_key_rotate($1::text, $2::jsonb, $3::jsonb, $4)`
+// rotateCall is the call of the rotate function (migrations.PassportKeyRotateFunction): the purpose first.
+const rotateCall = `passport_signing_key_rotate($1::text, $2::text, $3::jsonb, $4::jsonb, $5)`
 
 // Rotate runs one step of the rotation through the rotate function (P1.7), with database times: a previous key
 // retires 960 s after it stopped signing, a next key sealed to an older gateway key retires, and the next key
@@ -145,7 +155,7 @@ func (g Gateway) rotate(ctx context.Context, nk *madeKey) (string, bool, error) 
 		cur   *string
 		needs bool
 	)
-	if err := g.DB.QueryRow(ctx, `SELECT current_kid, needs_next FROM `+rotateCall, kid, jwk, env, g.Version).Scan(&cur, &needs); err != nil {
+	if err := g.DB.QueryRow(ctx, `SELECT current_kid, needs_next FROM `+rotateCall, g.purpose(), kid, jwk, env, g.Version).Scan(&cur, &needs); err != nil {
 		if nk != nil {
 			return "", false, fmt.Errorf("passportkeys: add the next key %s: %w", nk.kid, err)
 		}
@@ -165,7 +175,7 @@ func (g Gateway) current(ctx context.Context) (*jws.PassportSigner, error) {
 		kid           string
 		jwkJSON, envJ []byte
 	)
-	err := g.DB.QueryRow(ctx, `SELECT kid, public_jwk, envelope FROM `+KeysTable+` WHERE state = $1`, Current).Scan(&kid, &jwkJSON, &envJ)
+	err := g.DB.QueryRow(ctx, `SELECT kid, public_jwk, envelope FROM `+KeysTable+` WHERE purpose = $1 AND state = $2`, g.purpose(), Current).Scan(&kid, &jwkJSON, &envJ)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNoCurrent
 	}
@@ -199,6 +209,9 @@ func (g Gateway) open(kid string, jwkJSON, envJSON []byte) (*jws.PassportSigner,
 	}
 	if tp, err := jws.Thumbprint(&key.PublicKey); err != nil || tp != kid {
 		return nil, fmt.Errorf("%w: the opened key of %s has another kid", ErrKeyMismatch, kid)
+	}
+	if g.Purpose == PurposeClientAssertion {
+		return jws.NewClientAssertionSigner(key)
 	}
 	return jws.NewPassportSigner(key)
 }

@@ -263,6 +263,47 @@ func (s *Server) environmentView(ctx context.Context, svc agentenv.Service, a st
 	return out, nil
 }
 
+// environmentCeiling is the platform ceiling of the agent environment: the zero ceiling (no "*", no unrestricted
+// level) when the agent environment is not configured.
+func (s *Server) environmentCeiling() agentenv.Ceiling {
+	if s.environment == nil {
+		return agentenv.Ceiling{}
+	}
+	return s.environment.CeilingNow()
+}
+
+// unrestrictedNetworkOf marks one agent (Agent.unrestricted_network): the read of GetAgent and of every agentView
+// outside a list (archived == nil), which reads only this agent's active entries.
+func (s *Server) unrestrictedNetworkOf(ctx context.Context, q *store.Queries, a store.Agent) (bool, error) {
+	marks, err := s.unrestrictedNetwork(ctx, q, a.OrgID, a.ID, map[pgtype.UUID]string{a.ID: a.EnvironmentLevel})
+	return marks[a.ID], err
+}
+
+// unrestrictedNetwork marks the agents that Koinon's egress controls do not protect (Agent.unrestricted_network,
+// ADR 0113 decision 6, ADR 0129 decision 9). levels maps each agent to mark to its environment level. onlyAgent
+// names the agent for the single-agent read (unrestrictedNetworkOf); the zero UUID reads the active entries of
+// every agent of the org in one query, for a list page (ListAgents, ListAgentSummaries).
+func (s *Server) unrestrictedNetwork(ctx context.Context, q *store.Queries, org, onlyAgent pgtype.UUID, levels map[pgtype.UUID]string) (map[pgtype.UUID]bool, error) {
+	out := make(map[pgtype.UUID]bool, len(levels))
+	c := s.environmentCeiling()
+	if len(levels) == 0 || !c.UnrestrictedEnabled {
+		// Neither the unrestricted level nor "*" is in effect anywhere: no read.
+		return out, nil
+	}
+	rows, err := q.ListActiveAgentEnvironmentEntries(ctx, store.ListActiveAgentEnvironmentEntriesParams{OrgID: org, AgentID: onlyAgent})
+	if err != nil {
+		return nil, err
+	}
+	byAgent := map[pgtype.UUID][]store.AgentEnvironmentEntry{}
+	for _, r := range rows {
+		byAgent[r.AgentID] = append(byAgent[r.AgentID], r)
+	}
+	for id, level := range levels {
+		out[id] = agentenv.UnrestrictedNetwork(agentenv.Level(level), c, byAgent[id])
+	}
+	return out, nil
+}
+
 func environmentEntryProto(r store.AgentEnvironmentEntry) *agentv1alpha1.EnvironmentEntry {
 	e := &agentv1alpha1.EnvironmentEntry{
 		Id: r.ID.String(), Kind: r.Kind, Source: r.Source, State: r.State, Purpose: r.Purpose,

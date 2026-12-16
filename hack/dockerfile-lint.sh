@@ -23,8 +23,8 @@
 # hack/testdata/ is left out: its Dockerfiles are fixtures and golden output of script tests.
 #
 # Exit 0 clean, 1 findings (the awk pass runs first and always), 2 usage, 3 hadolint is not installed
-# (the awk pass still ran; CI sets KOINON_REQUIRE=hadolint, which turns the 3 into a 1, as for Docker
-# in hack/go-test.sh). HADOLINT=<path> picks another binary (the test does).
+# (the awk pass still ran; KOINON_REQUIRE=hadolint turns the 3 into a 1, as KOINON_REQUIRE=docker does
+# for Docker in `gates go-test`). HADOLINT=<path> picks another binary (the test does).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }

@@ -93,6 +93,10 @@ type Turn struct {
 	When      When       `yaml:"when,omitempty"`
 	Text      string     `yaml:"text,omitempty"`
 	ToolCalls []ToolCall `yaml:"toolCalls,omitempty"`
+	// QuoteLine, when set, adds to Text the last line of the trailing tool results that starts with this prefix,
+	// cut to maxQuote bytes. A diagnosis turn uses it to carry a command's error into the agent's reply. With no
+	// such line the text stays as it is.
+	QuoteLine string `yaml:"quoteLine,omitempty"`
 	// Usage is reported to the client. Zero values are estimated from the request and reply size.
 	Usage Usage `yaml:"usage,omitempty"`
 }
@@ -165,6 +169,9 @@ func (s Script) Validate() error {
 	for i, t := range s.Turns {
 		if t.Text == "" && len(t.ToolCalls) == 0 {
 			errs = append(errs, fmt.Errorf("turn %d: needs text or toolCalls", i))
+		}
+		if t.QuoteLine != "" && t.Text == "" {
+			errs = append(errs, fmt.Errorf("turn %d: quoteLine needs text", i))
 		}
 		for j, c := range t.ToolCalls {
 			if c.Name == "" {
@@ -334,4 +341,23 @@ func (s Script) selectTurn(c conversation) int {
 		}
 	}
 	return -1
+}
+
+// maxQuote bounds the line that QuoteLine adds to a turn's text.
+const maxQuote = 200
+
+// quote returns the last line of texts that starts with prefix, cut to maxQuote bytes on a rune boundary, or "".
+func quote(texts []string, prefix string) string {
+	var last string
+	for _, t := range texts {
+		for _, line := range strings.Split(t, "\n") {
+			if line = strings.TrimRight(line, "\r"); strings.HasPrefix(line, prefix) {
+				last = line
+			}
+		}
+	}
+	if len(last) > maxQuote {
+		last = strings.ToValidUTF8(last[:maxQuote], "")
+	}
+	return last
 }

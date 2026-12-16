@@ -9,9 +9,12 @@ a checkout and the tools in CONTRIBUTING.md.
 ## Maintainer scripts
 
 The scripts below drive the maintainers' workflow: claims, merging pull requests, and
-releases. Each one says so in its header (`# Maintainer script (hack/README.md): ...`) and
-names what needs the upstream project's rights and what still works from a fork.
-`hack/repo-contract-test.sh` checks that this list and those headers agree.
+releases. Most headers say so (`# Maintainer script (hack/README.md): ...`) and name what needs the upstream
+project's rights and what still works from a fork; that label is descriptive and no test checks it.
+`hack/repo-contract-test.sh` checks that every script in the first column exists, is executable (a `-lib.sh` file
+is sourced) and names no org in code. Three scripts are exempt, because they name the org in an image name, a
+cosign identity or a Go module path and never choose a repository: `ko-config.sh`, `harness-apt-base.sh` and
+`harness-apt-base-test.sh`.
 
 | Script | Needs maintainer rights for |
 | --- | --- |
@@ -24,6 +27,7 @@ names what needs the upstream project's rights and what still works from a fork.
 | `e2e-bisect.sh` | the upstream CI's token (the e2e-kind workflow runs its Go form, `go tool releasegate bisect`; `e2e-bisect-test.sh` compares the two) |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `drill-issue.sh` | the upstream CI's token |
+| `ci-rules-check.sh`, `runner-lint.sh`, `dockerfile-lint.sh` | nothing: they only read (CI and preflight run their Go form, `go tool cirules <name>`; the three `-test.sh` scripts compare the two) |
 | `release-gate.sh` | nothing: it only reads (the release workflow runs its Go form, `go tool releasegate gate`; `release-gate-test.sh` compares the two) |
 | `ko-config.sh`, `ko-base-lib.sh` | nothing: they write ko's config from `hack/base-images/Dockerfile`, the one source of the Go base images (#1579); every script that runs `ko build` sources the lib |
 | `harness-apt-base.sh`, `harness-apt-base-test.sh` | nothing: the hermetic apt base of the harness image (#1578): `check [--strict]`, `publish`, `pin`, `verify` (cosign); the first publish needs the registry and OIDC of CI |

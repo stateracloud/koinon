@@ -489,6 +489,18 @@ gateway:
       # refuses a drain timeout below 600, and a rollout never cuts a call (#1835).
       shutdownDelaySeconds: 5
       drainTimeoutSeconds: 630
+      # The caps of each copy (issue 1836, ADR 0097 amendment of 2026-12-14). maxCalls is the most model calls that
+      # one pod serves at the same time, open streams included. maxInFlightMiB is the byte budget of the pod: the
+      # request bodies (at most 32 MiB each), the JSON answers that the gateway reads whole (at most 32 MiB) and the
+      # open stream events that it holds (at most 32 MiB), of all calls together. A buffer that grows reserves the
+      # old and the new size while it copies. A call over a cap gets 503 with Retry-After before the provider is
+      # called, and the agent tries again. An answer that does not fit passes through as it comes. The defaults fit
+      # the 256Mi limit below: the soft heap limit is 80% of it (204.8 MiB), and 96 MiB of budget, 20 calls at most
+      # 3 MiB each outside the budget (60 MiB) and the process (about 32 MiB) make 188 MiB. Raise these values only
+      # with the memory limit. maxInFlightMiB is from 81 to 1048576: one call alone must fit buffered, with its
+      # largest request body (32 MiB) and its largest answer while it grows (48 MiB), which is about 80.1 MiB.
+      maxCalls: 20
+      maxInFlightMiB: 96
       podDisruptionBudget:
         maxUnavailable: 1
       resources:
@@ -498,6 +510,29 @@ gateway:
       nodeSelector: {}
       tolerations: []
       affinity: {}
+
+  # The gateway's own traces (issue #1838, ADR 0132 note of 2026-12-14). Off by default. When on, both gateway
+  # Deployments send sampled spans over OTLP/HTTP to the platform's own trace receiver in this cluster, and to
+  # nowhere else: one span per model call and one per MCP tool call. A span names the agent, the run and the request
+  # by ID; it carries the model name and the tool name, never the org slug, the MCP server name or the provider entry
+  # name. Every span passes the credential scrub. These traces are for the platform operator. They are not the run
+  # traces of an org (ADR 0074), and they never go to a third party: a receiver outside the cluster is not allowed.
+  tracing:
+    enabled: false
+    # The base URL of the platform's OTLP/HTTP trace receiver in this cluster; the gateway appends /v1/traces. For
+    # example http://opentelemetry-collector.otel-system.svc:4318. Required when enabled. It is plain http and names a
+    # Service of receiver.namespace, on receiver.port (80 when the URL names no port).
+    endpoint: ""
+    # The share of calls whose span is exported: above 0 and at most 1.
+    sampleRate: 0.1
+    # The receiver's pods, for the egress rule of both gateway NetworkPolicies: the gateway pods reach the receiver
+    # only in this namespace, with this pod selector, on this port. Required when enabled. The receiver's own ingress
+    # policy must also admit the gateway pods: the chart's fence of otel-system
+    # (execution.substrate.workerNetworkPolicy.otelSystem) admits only Substrate's control plane.
+    receiver:
+      namespace: ""
+      podSelector: {}
+      port: 4318
 
 # Model providers and models are not chart values: orgs add them in the UI or the admin API, or
 # declare them with labelled Secrets (ADR 0056, https://koinon.stateracloud.com/docs/operate/models/). Their keys are encrypted

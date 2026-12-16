@@ -44,3 +44,19 @@ export function signInsByServer(list: readonly SignIn[]): Map<string, SignIn> {
   }
   return m
 }
+
+/** signInStatusText says what the state of a sign-in means for the agents (ADR 0096 section 3, "Storage"). */
+export function signInStatusText(status: string): string {
+  switch (status) {
+    case 'active':
+      return 'Agents use it.'
+    case 'needs_sign_in':
+      return 'A person must sign in again: agents cannot use it.'
+    case 'lost':
+      return 'The key of its tokens is lost: a person must sign in again.'
+    case 'revoked':
+      return 'It is revoked and not removed yet: revoke it again to remove it.'
+    default:
+      return ''
+  }
+}

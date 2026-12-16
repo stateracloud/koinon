@@ -144,6 +144,49 @@ var _ = Describe("passport signing key rotation", func() {
 		Expect(closed(ch)).To(BeFalse(), "the current key did not change")
 	})
 
+	It("keeps the client-assertion keys apart from the passport keys: their own current key, never in the passport JWK set (#1806)", func(ctx SpecContext) {
+		passports := keeper()
+		assertions := passportkeys.NewKeeper(passportkeys.Gateway{
+			DB: gateway, Keyring: keyring, Version: "v0.0.0-test", Purpose: passportkeys.PurposeClientAssertion,
+		}, slog.New(slog.NewTextHandler(GinkgoWriter, nil)))
+		Expect(passports.Refresh(ctx)).To(Succeed())
+		Expect(assertions.Refresh(ctx)).To(Succeed())
+		Expect(passports.Current()).NotTo(BeNil())
+		Expect(assertions.Current()).NotTo(BeNil())
+		Expect(assertions.Current().KeyID()).NotTo(Equal(passports.Current().KeyID()))
+		var n int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM passport_signing_keys WHERE state = 'current'`).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(2), "one current key for each purpose")
+
+		By("the passport JWK set and the client-assertion JWK set each hold their own keys only")
+		kids := func(t passportkeys.Table) []string {
+			GinkgoHelper()
+			set, err := t.PassportKeys(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			out := []string{}
+			for _, k := range set {
+				out = append(out, k.Kid)
+			}
+			return out
+		}
+		passportSet, assertionSet := kids(passportkeys.Table{DB: api}), kids(passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion})
+		Expect(passportSet).To(HaveLen(2))
+		Expect(assertionSet).To(HaveLen(2))
+		Expect(passportSet).To(ContainElement(passports.Current().KeyID()))
+		Expect(passportSet).NotTo(ContainElements(assertionSet))
+		Expect(assertionSet).To(ContainElement(assertions.Current().KeyID()))
+
+		By("a key never changes its purpose")
+		_, err := pool.Exec(ctx, `UPDATE passport_signing_keys SET purpose = 'passport' WHERE kid = $1`, assertions.Current().KeyID())
+		Expect(err).To(HaveOccurred())
+
+		By("the emergency rotation revokes the published keys of both purposes")
+		_, err = passportkeys.RevokeAll(ctx, api, audit.CLI("keys passport-rotate"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(kids(passportkeys.Table{DB: api})).To(BeEmpty())
+		Expect(kids(passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion})).To(BeEmpty())
+	})
+
 	It("makes a new next key sealed to the new gateway key after a gateway key change", func(ctx SpecContext) {
 		k := keeper()
 		Expect(k.Refresh(ctx)).To(Succeed())
@@ -399,7 +442,7 @@ type offerFailing struct {
 }
 
 func (f *offerFailing) QueryRow(ctx context.Context, q string, args ...any) pgx.Row {
-	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 0 && args[0] != nil {
+	if f.fail.Load() && strings.Contains(q, "passport_signing_key_rotate(") && len(args) > 1 && args[1] != nil {
 		return errRow{}
 	}
 	return f.DBTX.QueryRow(ctx, q, args...)

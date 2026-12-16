@@ -427,6 +427,12 @@ func (s *Server) problem(err error) (int, Error) {
 		held := INSTALLHELD
 		out.Error.Reason = &held
 		return st, out
+	case errors.As(err, new(*triggers.SignInRequiredError)):
+		// Run now on a trigger held for a sign-in that still cannot be used (ADR 0096 A3.6).
+		st, out := set(http.StatusConflict, Conflict, err.Error())
+		r := AUTHORIZATIONREQUIRED
+		out.Error.Reason = &r
+		return st, out
 	case errors.Is(err, triggers.ErrCannotRun):
 		return set(http.StatusConflict, Conflict, err.Error())
 	case errors.Is(err, budget.ErrForbidden):

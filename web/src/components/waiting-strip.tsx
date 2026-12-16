@@ -65,5 +65,11 @@ function ItemLink({ item }: { item: InboxItem }) {
           {item.agentName || 'An agent'} is unhealthy
         </Link>
       )
+    case 'sign-in-required':
+      return (
+        <Link to="/mcp-servers/$serverId" params={{ serverId: item.serverId }} className={cls}>
+          Sign in again to {item.serverName}
+        </Link>
+      )
   }
 }

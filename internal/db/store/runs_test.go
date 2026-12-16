@@ -29,6 +29,7 @@ var legal = map[[2]store.RunState]bool{
 	{store.RunStateStarting, store.RunStateRunning}:  true,
 	{store.RunStateStarting, store.RunStateFailed}:   true,
 	{store.RunStateStarting, store.RunStateCanceled}: true,
+	{store.RunStateStarting, store.RunStateParked}:   true, // an MCP sign-in cannot be used (ADR 0096 A3.1)
 	{store.RunStateRunning, store.RunStateParked}:    true,
 	{store.RunStateRunning, store.RunStateSucceeded}: true,
 	{store.RunStateRunning, store.RunStateFailed}:    true,

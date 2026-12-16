@@ -9,13 +9,12 @@
 //	changes [--root DIR] e2e-decide
 //
 // ci: which CI jobs a change turns on (ci.yml `changes`, hack/pr-merge.sh --admin, hack/release-gate.sh).
-// e2e: does the change need the kind e2e (hack/preflight.sh, hack/pr-merge.sh, hack/e2e-bisect.sh).
+// e2e: does the change need the kind e2e (`gates preflight`, hack/pr-merge.sh, hack/e2e-bisect.sh).
 // skip-heavy: does a ci run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml
 // run need the e2e (its `decide` job). Each function's comment holds its rule.
 //
-// hack/ci-changes.sh is the bash form of `ci`; the bash form hack/lane-gates.sh still runs it (and the gate
-// reuse hashes it) until the bash local gates are deleted (`gates lane` runs `ci`, #1689), and hack/ci-changes-test.sh
-// checks that both give the same answers.
+// The bash form of `ci` is gone (#1690, docs/dev/ci.md "Old script names"); `gates lane` runs `ci`. hack/ci-changes-test.sh
+// tests it over the real rules; hack/cmd/changes/repo_test.go over the example change sets.
 //
 // --root is the checkout whose hack/paths.rules is read, default the working directory.
 // HACK_PATHS_RULES replaces the rules file.

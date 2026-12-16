@@ -172,7 +172,7 @@ func (q *Queries) ExpireSavedWork(ctx context.Context, orgID pgtype.UUID) ([]Exp
 }
 
 const getRunForUpload = `-- name: GetRunForUpload :one
-SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at FROM runs
+SELECT org_id, id, agent_id, agent_version_id, task_id, state, epoch, owner_id, lease_expires_at, heartbeat_at, ready_at, park_reason, parked_at, park_expires_at, outcome_reason, max_wall_clock_seconds, max_tokens, last_event_seq, started_at, finished_at, created_at, updated_at, parked_seconds, tokens_used, prompt_through_seq, takeovers, summarizing, failure_class, origin, claimed_at, sandbox_wait_started_at, wrap_up_notice_at, max_model_requests, max_spend_usd, traced, last_turn_seq, content_purged_at, park_mcp_server_id FROM runs
 WHERE org_id = $1 AND id = $2 AND epoch = $3 AND state IN ('starting', 'running')
 `
 
@@ -224,6 +224,7 @@ func (q *Queries) GetRunForUpload(ctx context.Context, arg GetRunForUploadParams
 		&i.Traced,
 		&i.LastTurnSeq,
 		&i.ContentPurgedAt,
+		&i.ParkMcpServerID,
 	)
 	return i, err
 }
@@ -548,7 +549,7 @@ const markAgentUnhealthy = `-- name: MarkAgentUnhealthy :one
 UPDATE agents
 SET unhealthy_at = now(), unhealthy_reason = $1::text
 WHERE org_id = $2 AND id = $3 AND unhealthy_at IS NULL
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface
 `
 
 type MarkAgentUnhealthyParams struct {
@@ -592,6 +593,7 @@ func (q *Queries) MarkAgentUnhealthy(ctx context.Context, arg MarkAgentUnhealthy
 		&i.ReportsToUserID,
 		&i.ArchiveForcedAt,
 		&i.EnvironmentLevel,
+		&i.ToolSurface,
 	)
 	return i, err
 }
@@ -746,7 +748,7 @@ const resumeAgent = `-- name: ResumeAgent :one
 UPDATE agents
 SET unhealthy_at = NULL, unhealthy_reason = NULL, resumed_at = now()
 WHERE org_id = $1 AND id = $2 AND unhealthy_at IS NOT NULL
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface
 `
 
 type ResumeAgentParams struct {
@@ -790,6 +792,7 @@ func (q *Queries) ResumeAgent(ctx context.Context, arg ResumeAgentParams) (Agent
 		&i.ReportsToUserID,
 		&i.ArchiveForcedAt,
 		&i.EnvironmentLevel,
+		&i.ToolSurface,
 	)
 	return i, err
 }

@@ -8,11 +8,17 @@
 # test/drill/run.sh call it.
 #
 #   images.sh [build|load|all]   (default all)
-#     build  ko builds and pushes to the registry, and the harness image is pulled or built and pushed. Needs the
-#            registry (registry.sh start) and no cluster, so test/e2e/run.sh runs it while kind/up.sh creates
-#            one (#572).
-#     load   nothing left to do: the nodes pull what `build` pushed. Kept so callers need not know.
-#     all    build, then load.
+#   images.sh clients <overlay>
+#     build    ko builds and pushes to the registry, and the harness image is pulled or built and pushed. Needs the
+#              registry (registry.sh start) and no cluster, so test/e2e/run.sh runs it while kind/up.sh creates
+#              one (#572).
+#     load     nothing left to do: the nodes pull what `build` pushed. Kept so callers need not know.
+#     all      build, then load.
+#     clients  the e2e package clients (pip, uv and curl, pinned in test/e2e/kind/clients/Dockerfile) on the
+#              Substrate overlay <overlay>, which must be in the local daemon (kind/substrate.sh harness leaves
+#              it there). Pushed as <repo>/sandbox-substrate:e2e-clients, the repository of the overlay, so the
+#              chart's harness reference pulls it by digest; prints that digest last (#1748). Test only: the
+#              harness contract suite runs against the overlay without it.
 #
 #   KIND_REGISTRY=localhost:5001  CLUSTER=koinon-e1 (images go to <registry>/<cluster>/..., imagerepo.sh)
 #   HARNESS_CACHE=<dir>  HARNESS_PULL_REPO=<repo>  HARNESS_BASE=<ref>@sha256:<digest>
@@ -26,7 +32,11 @@
 set -euo pipefail
 
 mode=${1:-all}
-case $mode in build | load | all) ;; *) echo "usage: images.sh [build|load|all]" >&2; exit 2 ;; esac
+case $mode in
+build | load | all) ;;
+clients) [[ $# -eq 2 && -n $2 ]] || { echo "usage: images.sh clients <overlay image>" >&2; exit 2; } ;;
+*) echo "usage: images.sh [build|load|all] | images.sh clients <overlay image>" >&2; exit 2 ;;
+esac
 
 # The FLAVOR_* names are the earlier ones, read until the workflows set the new ones (#610).
 HARNESS_PULL_REPO=${HARNESS_PULL_REPO:-${FLAVOR_PULL_REPO:-}}
@@ -121,6 +131,35 @@ build_harness() {
   echo "-- OpenCode harness push: $(( $(date +%s) - push_start ))s"
   echo "-- OpenCode harness image: $(( $(date +%s) - ts ))s"
 }
+
+# build_clients OVERLAY: the e2e client layer on the overlay, pushed next to it; prints the registry's digest.
+build_clients() {
+  local overlay=$1 arch digest fetch tag="$REPO/sandbox-substrate:e2e-clients"
+  arch=$(go env GOARCH)
+  docker image inspect "$overlay" >/dev/null 2>&1 || { echo "images.sh clients: $overlay is not in the local daemon; run kind/substrate.sh harness first" >&2; exit 1; }
+  # curl comes from the harness-base-fetch digest that the harness pins, the same snapshot as the overlay's base.
+  fetch=$(sed -n 's/^ARG FETCH_BASE=//p' "$root/harnesses/opencode/Dockerfile")
+  [[ $fetch =~ ^ghcr\.io/stateracloud/koinon/harness-base-fetch@sha256:[0-9a-f]{64}$ ]] ||
+    { echo "images.sh clients: no FETCH_BASE digest in harnesses/opencode/Dockerfile (got '$fetch')" >&2; exit 1; }
+  step "e2e package clients (pip, uv, curl) on $overlay: $tag" >&2
+  # The default builder (the docker driver) reads the overlay from the local daemon. CI can make a docker-container
+  # builder current (setup-buildx-action), which sees neither local images nor localhost:5001.
+  docker buildx build --builder default --load --platform "linux/$arch" \
+    --build-arg "OVERLAY=$overlay" --build-arg "FETCH_BASE=$fetch" --tag "$tag" "$root/test/e2e/kind/clients" >&2
+  push_retry docker push -q "$tag" >/dev/null
+  # The digest the registry holds under the tag: the node pulls it from there (as kind/substrate.sh does).
+  digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+  if [[ -z $digest ]]; then
+    digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$tag" | sed -n "s#^.*@##p" | head -n1)
+  fi
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "images.sh clients: no digest for $tag (got '$digest')" >&2; exit 1; }
+  echo "$digest"
+}
+
+if [[ $mode == clients ]]; then
+  build_clients "$2"
+  exit 0
+fi
 
 if [[ $mode == build || $mode == all ]]; then
   curl -fsS --max-time 5 "http://${REGISTRY}/v2/" >/dev/null ||

@@ -142,9 +142,18 @@
 // key order unseen, and a call over MaxWorkBytes fails closed. A split across arguments that are not adjacent in
 // one of those orders is not reassembled (ADR 0091 decision 6; earlier rounds
 // joined every ordered pair of arguments and decoded windows around each boundary, removed with
-// the rescope). Known limit (#286, ADR 0091 decision 6): the ends are raw bytes, so a split
-// secret in separator-padded base64 (or base64, \u escapes or percent-encoding of it) with each
-// half longer than 2*JoinEndBytes passes; the general fix is #369. Splits across calls are not reassembled; the per-host and per-run URL budgets bound
+// the rescope).
+//
+// The ends are also measured in decoded symbols at every decoding layer (#369, ADR 0091 decision
+// 6). When an argument of an order is longer than 2*JoinEndBytes, the guard adds layer joins of
+// that order. For each projection alphabet and each layer (the arguments as sent, and the k-th
+// decoding of one chain of decoders of each argument), it joins the projections of the texts, each
+// cut to JoinEndBytes symbols at each end. It does so when a long text of the layer has a raw end
+// with fewer than JoinEndBytes/4 symbols of the alphabet. For each chain, it also joins the texts
+// of the layer with raw ends when an argument was cut and its text in the layer is less than a
+// quarter of its length. So a split in separator-padded base64, and in base64, \u escapes or
+// percent-encoding of it, is caught or refused. A layer join is decoded from the depth its chain
+// used. The work and time budgets apply to it, and a call over them fails closed. Splits across calls are not reassembled; the per-host and per-run URL budgets bound
 // them, and the byte count of a session with both legs alerts (ADR 0091, amended 2026-11-17).
 //
 // # Fingerprints (winnowing)

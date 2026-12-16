@@ -6,16 +6,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
-import { ClientAuthMethod, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
+import { AssertionAudience, ClientAuthMethod, type OAuthClient } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 import type { OAuthClientActions } from '@/hooks/use-oauth-client-actions'
 import { describeError } from '@/lib/api-error'
-import { clientAuthMethods, clientFormErrors, initialClientForm, keepsSecret } from '@/lib/oauth-clients'
+import { assertionAudiences, clientAuthMethods, clientFormErrors, initialClientForm, keepsSecret, usesSecret } from '@/lib/oauth-clients'
 
 export type OAuthClientFormProps = {
   /** Set to replace that client; unset to enter a new one. */
   client?: OAuthClient
   /** The issuer to fill in for a new client, for example from the Servers page. */
   issuer?: string
+  /** The URL of the public keys of private_key_jwt clients, or "" when the install has no https public URL. */
+  jwksUrl?: string
   actions: Pick<OAuthClientActions, 'createClient' | 'replaceClient'>
   onDone: () => void
   onSaved?: (client: OAuthClient | undefined) => void
@@ -26,7 +28,7 @@ export type OAuthClientFormProps = {
  * write-only: the field is always empty, a replace keeps the stored secret unless a new one is typed, and the
  * typed value is cleared from the page as soon as it is sent.
  */
-export function OAuthClientForm({ client, issuer, actions, onDone, onSaved }: OAuthClientFormProps) {
+export function OAuthClientForm({ client, issuer, jwksUrl, actions, onDone, onSaved }: OAuthClientFormProps) {
   const replacing = !!client
   const [f, setF] = useState(() => initialClientForm(client, issuer))
   const [touched, setTouched] = useState(false)
@@ -36,7 +38,8 @@ export function OAuthClientForm({ client, issuer, actions, onDone, onSaved }: OA
   const errors = clientFormErrors(f, client)
   const err = (k: keyof typeof errors) => (touched ? errors[k] : undefined)
   const keep = keepsSecret(f, client)
-  const isPublic = f.auth === ClientAuthMethod.NONE
+  const hasSecret = usesSecret(f.auth)
+  const isKey = f.auth === ClientAuthMethod.PRIVATE_KEY_JWT
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -46,7 +49,12 @@ export function OAuthClientForm({ client, issuer, actions, onDone, onSaved }: OA
     setRefusal(undefined)
     const typed = f.secret
     set({ secret: '' }) // the secret leaves this page with the request
-    const input = { clientId: f.clientId.trim(), auth: f.auth, clientSecret: isPublic ? '' : typed }
+    const input = {
+      clientId: f.clientId.trim(),
+      auth: f.auth,
+      clientSecret: hasSecret ? typed : '',
+      assertionAudience: isKey ? f.audience : AssertionAudience.ISSUER,
+    }
     try {
       const res = client ? await actions.replaceClient(client.id, input) : await actions.createClient(f.issuer.trim(), input)
       onSaved?.(res.client)
@@ -118,7 +126,35 @@ export function OAuthClientForm({ client, issuer, actions, onDone, onSaved }: OA
           ))}
         </NativeSelect>
       </div>
-      {!isPublic && (
+      {isKey && (
+        <div className="grid gap-1.5">
+          <Label htmlFor="oauth-audience">Audience of the client assertion</Label>
+          <NativeSelect
+            id="oauth-audience"
+            value={f.audience}
+            onChange={(e) => set({ audience: Number(e.target.value) as AssertionAudience })}
+            aria-describedby="oauth-audience-help"
+          >
+            {assertionAudiences.map((a) => (
+              <option key={a.value} value={a.value}>
+                {a.label}
+              </option>
+            ))}
+          </NativeSelect>
+          <p id="oauth-audience-help" className="text-muted-foreground text-xs">
+            Koinon signs each request with a key of its own and has no client secret. Most authorization servers take the issuer. Choose the token endpoint only when the authorization server asks for it; its token
+            endpoint must be on the origin of the issuer.
+          </p>
+          {jwksUrl ? (
+            <p className="text-xs">
+              Register this URL of the public keys at the authorization server (jwks_uri): <span className="font-mono break-all">{jwksUrl}</span>
+            </p>
+          ) : (
+            <p className="text-destructive text-xs">This install has no https public URL, so the authorization server cannot read the public keys of Koinon.</p>
+          )}
+        </div>
+      )}
+      {hasSecret && (
         <div className="grid gap-1.5">
           <Label htmlFor="oauth-secret">Client secret</Label>
           <Input

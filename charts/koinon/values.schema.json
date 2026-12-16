@@ -299,6 +299,33 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "tracing": {
+          "type": "object",
+          "additionalProperties": false,
+          "$comment": "Export on needs the platform's own receiver in the cluster: an endpoint and the receiver's namespace (issue #1838).",
+          "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+          "then": {
+            "required": ["endpoint", "receiver"],
+            "properties": {
+              "endpoint": {"minLength": 1},
+              "receiver": {"required": ["namespace"], "properties": {"namespace": {"minLength": 1}}}
+            }
+          },
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "endpoint": {"$comment": "plain http: the in-cluster receiver; the gateway has no CA option", "type": "string", "pattern": "^(http://[^/?#@]+(/[^?#]*)?)?$"},
+            "sampleRate": {"$comment": "helm --set passes a decimal as a string", "type": ["number", "string"], "exclusiveMinimum": 0, "maximum": 1, "pattern": "^(0?\\.[0-9]*[1-9][0-9]*|1(\\.0*)?)$"},
+            "receiver": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "namespace": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$", "maxLength": 63},
+                "podSelector": {"type": "object"},
+                "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+              }
+            }
+          }
+        },
         "mcp": {
           "type": "object",
           "additionalProperties": false,
@@ -447,6 +474,8 @@
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535, "not": {"enum": [15020, 15021]}},
                 "shutdownDelaySeconds": {"type": "integer", "minimum": 0},
                 "drainTimeoutSeconds": {"type": "integer", "minimum": 600},
+                "maxCalls": {"type": "integer", "minimum": 1},
+                "maxInFlightMiB": {"type": "integer", "minimum": 81, "maximum": 1048576},
                 "podDisruptionBudget": {
                   "type": "object",
                   "additionalProperties": false,

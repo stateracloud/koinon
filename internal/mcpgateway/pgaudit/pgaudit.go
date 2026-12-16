@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -37,7 +38,17 @@ func (w *Writer) Record(ctx context.Context, r mcpgateway.AuditRow) error {
 		OrgSlug: r.Agent.Org, Agent: r.Agent.Name, Target: r.Target, Tool: truncate(r.Tool, 256),
 		Outcome: string(r.Outcome), Verdict: truncate(r.Verdict, 1024), CredentialKind: r.CredKind, RecipientKeyID: r.RecipientKeyID,
 		DurationMs: int32(min(r.Duration.Milliseconds(), 1<<31-1)), //nolint:gosec // bounded above
+		Matches:    matches(r.Matches),
+		ErrorKind:  string(r.ErrorKind),
 	})
+}
+
+// matches is the number of matches of a search_tools call, NULL for every other call.
+func matches(n *int) pgtype.Int4 {
+	if n == nil {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: int32(min(max(*n, 0), 1<<31-1)), Valid: true}
 }
 
 func truncate(s string, n int) string {

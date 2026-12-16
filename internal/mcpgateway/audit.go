@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/failkind"
 )
 
 // Outcome is how a tool call ended, as the audit row and the span say it.
@@ -43,7 +44,13 @@ type AuditRow struct {
 	CredKind string // CredentialNone, CredentialStatic, ...
 	// RecipientKeyID is the ID of the gateway key that opened the call's sealed credential, "" for none.
 	RecipientKeyID string
-	Duration       time.Duration
+	// ErrorKind is why a call with the outcome OutcomeUpstreamError failed, from a fixed set (issue #1840);
+	// "" for every other outcome. It is never the text of the error.
+	ErrorKind failkind.Kind
+	Duration  time.Duration
+	// Matches is the number of tools that a search_tools call gave, nil for every other call. The row of a
+	// search has no target and never holds the query.
+	Matches *int
 }
 
 // Audit stores one row per tool call. A failing Audit must not fail the call: the gateway logs it.

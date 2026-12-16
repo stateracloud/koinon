@@ -318,6 +318,11 @@ func (s *Scheduler) createTask(ctx context.Context, in FireInput) (string, error
 	if errors.Is(err, services.ErrAgentInactive) {
 		return "", nil // permanent: the agent was paused or archived since
 	}
+	if errors.Is(err, services.ErrTriggerHeld) {
+		// Permanent: the hold counted the due time as skipped (ADR 0096 A3.2).
+		s.log.Info("schedule triggers: trigger held for an MCP sign-in, due time skipped", "agent", in.Agent, "trigger", in.Trigger)
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}

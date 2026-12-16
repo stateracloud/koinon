@@ -117,6 +117,9 @@ spec:
             - --state-token-file={{ include "koinon.gatewayTokenDir" . }}/token
             - --shutdown-delay={{ $delay }}s
             - --drain-timeout={{ $drain }}s
+            # The caps of the copy (#1836): a call over one gets 503 with Retry-After, before the provider is called.
+            - --model-max-calls={{ int $m.maxCalls }}
+            - --model-max-mib={{ int $m.maxInFlightMiB }}
             {{- if include "koinon.restoreHold" . }}
             # Held install (restoreHold, ADR 0107, issue #1358): ready with no State revision, deny-all.
             - --restore-hold
@@ -124,6 +127,11 @@ spec:
             {{- with include "koinon.substrateActorJWTArgs" . | trim }}
             # Substrate (ADR 0120 amendment of 2026-11-27, issue #1489): the agents' model calls carry the actor JWT
             # that atenet-egress adds, for the model audience; the guest sends only a public placeholder.
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- with include "koinon.gatewayTraceArgs" . | trim }}
+            # The opt-in trace export (gateway.tracing, issue #1838): sampled spans of the model calls, to the platform's
+            # OTLP receiver only.
             {{- . | nindent 12 }}
             {{- end }}
           env:

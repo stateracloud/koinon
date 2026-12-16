@@ -7,7 +7,7 @@ decides: design.md#23
 ---
 # 0023. Optional observability, hash-chained audit on by default
 
-- Status: Accepted; amended 2026-10-26, 2026-10-28, 2026-10-30 and 2026-10-31 (below); run traces by [0074](0074-run-traces-trace-router.md); install-level audit chain and anchors by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below)
+- Status: Accepted; amended 2026-10-26, 2026-10-28, 2026-10-30 and 2026-10-31 (below); run traces by [0074](0074-run-traces-trace-router.md); install-level audit chain and anchors by [0100](0100-install-audit-chain.md) (note of 2026-11-07 below); the gateway's own traces by [0132](0132-remove-previous-gateway-driver.md) (note of 2026-12-14 below)
 - Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
 - Date: 2026-10-21
 - Area: security-audit
@@ -164,6 +164,9 @@ that org's traces, and nothing is exported by default.
   Koinon. A trace router in koinon-api attributes each span by run key, sets the ledger's cost,
   applies the org's content level and exports to each destination. The gateway never exports to a
   third party.
+  _(Changed 2026-12-14: koinon-gateway can also export its own sampled spans to the operator's own receiver in
+  the cluster, when an operator turns it on; it still never exports to a third party. See the note of 2026-12-14
+  below.)_
 - **Content.** Each org has a level: `none` (the default), `redacted` or `full` (org owner only,
   audited). The platform sets the highest level an org may pick. The platform endpoint gets every org
   at `none` unless the org opts in.
@@ -208,6 +211,15 @@ the parts that belong to this ADR:
 The metric is `koinon_agentd_run_event_write_failures_total{class, reason}` (old issue 345); the event classes
 and the tries are in the [0074 amendment](0074-run-traces-trace-router.md), whose item 7 makes tool
 calls and the agent's message chunks business events.
+
+## Note (2026-12-14, issue #1838): the gateway's own traces
+
+When an operator turns it on, koinon-gateway exports its own sampled spans of model calls and MCP tool calls
+([0132](0132-remove-previous-gateway-driver.md), note of 2026-12-14). It sends them only to the operator's own trace
+receiver inside the cluster. That receiver is not a third party: a public or SaaS receiver is not permitted, and the
+gateway still never exports to a third party. Export is off by default, so nothing is exported by default. A span
+names the agent, the run and the request by ID, never the org. The run traces of an org, their route and their
+destinations do not change.
 
 ## Open questions
 

@@ -64,12 +64,12 @@ func (q *Queries) ClaimMCPSignInFlow(ctx context.Context, arg ClaimMCPSignInFlow
 
 const createAdminMCPOAuthClient = `-- name: CreateAdminMCPOAuthClient :one
 
-INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret,
-                               client_secret_expires_at, created_by)
+INSERT INTO mcp_oauth_clients (org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience,
+                               client_secret, client_secret_expires_at, created_by)
 VALUES ($1, $2, $3, 'admin', $4, $5, $6,
-        $7, $8)
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+        $7, $8, $9)
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type CreateAdminMCPOAuthClientParams struct {
@@ -78,6 +78,7 @@ type CreateAdminMCPOAuthClientParams struct {
 	Issuer                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
@@ -90,6 +91,7 @@ type CreateAdminMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -111,6 +113,7 @@ func (q *Queries) CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdmin
 		arg.Issuer,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.ClientSecret,
 		arg.ClientSecretExpiresAt,
 		arg.CreatedBy,
@@ -123,6 +126,7 @@ func (q *Queries) CreateAdminMCPOAuthClient(ctx context.Context, arg CreateAdmin
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -174,6 +178,44 @@ func (q *Queries) CreateMCPSignInFlow(ctx context.Context, arg CreateMCPSignInFl
 	return err
 }
 
+const createMCPSignInRevocationWarning = `-- name: CreateMCPSignInRevocationWarning :one
+INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason, removed_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+`
+
+type CreateMCPSignInRevocationWarningParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+	ServerName  string
+	Issuer      string
+	Reason      string
+	RemovedBy   pgtype.UUID
+}
+
+func (q *Queries) CreateMCPSignInRevocationWarning(ctx context.Context, arg CreateMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error) {
+	row := q.db.QueryRow(ctx, createMCPSignInRevocationWarning,
+		arg.OrgID,
+		arg.McpServerID,
+		arg.ServerName,
+		arg.Issuer,
+		arg.Reason,
+		arg.RemovedBy,
+	)
+	var i McpSignInRevocationWarning
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.ServerName,
+		&i.Issuer,
+		&i.Reason,
+		&i.RemovedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteExpiredMCPSignInFlows = `-- name: DeleteExpiredMCPSignInFlows :exec
 DELETE FROM mcp_sign_in_flows
 WHERE org_id = $1 AND expires_at <= now()
@@ -187,8 +229,8 @@ func (q *Queries) DeleteExpiredMCPSignInFlows(ctx context.Context, orgID pgtype.
 const deleteMCPOAuthClient = `-- name: DeleteMCPOAuthClient :one
 DELETE FROM mcp_oauth_clients
 WHERE org_id = $1 AND id = $2
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type DeleteMCPOAuthClientParams struct {
@@ -203,6 +245,7 @@ type DeleteMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -219,12 +262,31 @@ func (q *Queries) DeleteMCPOAuthClient(ctx context.Context, arg DeleteMCPOAuthCl
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteMCPSignIn = `-- name: DeleteMCPSignIn :execrows
+DELETE FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2
+`
+
+type DeleteMCPSignInParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPSignIn(ctx context.Context, arg DeleteMCPSignInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMCPSignIn, arg.OrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteMCPSignInFlow = `-- name: DeleteMCPSignInFlow :exec
@@ -242,9 +304,55 @@ func (q *Queries) DeleteMCPSignInFlow(ctx context.Context, arg DeleteMCPSignInFl
 	return err
 }
 
+const deleteMCPSignInRevocationWarning = `-- name: DeleteMCPSignInRevocationWarning :one
+DELETE FROM mcp_sign_in_revocation_warnings
+WHERE org_id = $1 AND id = $2
+RETURNING org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+`
+
+type DeleteMCPSignInRevocationWarningParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) DeleteMCPSignInRevocationWarning(ctx context.Context, arg DeleteMCPSignInRevocationWarningParams) (McpSignInRevocationWarning, error) {
+	row := q.db.QueryRow(ctx, deleteMCPSignInRevocationWarning, arg.OrgID, arg.ID)
+	var i McpSignInRevocationWarning
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.McpServerID,
+		&i.ServerName,
+		&i.Issuer,
+		&i.Reason,
+		&i.RemovedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getActiveMCPSignInServer = `-- name: GetActiveMCPSignInServer :one
+SELECT mcp_server_id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2 AND status = 'active' AND owner_kind = 'org' AND owner_id = $1
+`
+
+type GetActiveMCPSignInServerParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// The server of an org sign-in that is `active`: the runs parked on it resume after a sign-in (ADR 0096 A3.3).
+func (q *Queries) GetActiveMCPSignInServer(ctx context.Context, arg GetActiveMCPSignInServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getActiveMCPSignInServer, arg.OrgID, arg.ID)
+	var mcp_server_id pgtype.UUID
+	err := row.Scan(&mcp_server_id)
+	return mcp_server_id, err
+}
+
 const getMCPOAuthClientByIssuer = `-- name: GetMCPOAuthClientByIssuer :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND issuer = $2
 `
@@ -261,6 +369,7 @@ type GetMCPOAuthClientByIssuerRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -277,6 +386,7 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -286,7 +396,7 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 }
 
 const getMCPOAuthClientForGateway = `-- name: GetMCPOAuthClientForGateway :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND issuer = $2
 `
@@ -303,6 +413,7 @@ type GetMCPOAuthClientForGatewayRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 }
 
@@ -316,14 +427,15 @@ func (q *Queries) GetMCPOAuthClientForGateway(ctx context.Context, arg GetMCPOAu
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecret,
 	)
 	return i, err
 }
 
 const getMCPOAuthClientForUpdate = `-- name: GetMCPOAuthClientForUpdate :one
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1 AND id = $2
 FOR UPDATE
@@ -341,6 +453,7 @@ type GetMCPOAuthClientForUpdateRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -358,12 +471,31 @@ func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAut
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getMCPServerNameForSignIn = `-- name: GetMCPServerNameForSignIn :one
+SELECT name
+FROM mcp_servers
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPServerNameForSignInParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+func (q *Queries) GetMCPServerNameForSignIn(ctx context.Context, arg GetMCPServerNameForSignInParams) (string, error) {
+	row := q.db.QueryRow(ctx, getMCPServerNameForSignIn, arg.OrgID, arg.ID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
 }
 
 const getMCPSignInFlowForGateway = `-- name: GetMCPSignInFlowForGateway :one
@@ -410,6 +542,42 @@ func (q *Queries) GetMCPSignInFlowForGateway(ctx context.Context, arg GetMCPSign
 	return i, err
 }
 
+const getMCPSignInForRevocation = `-- name: GetMCPSignInForRevocation :one
+SELECT id, status, issuer, client_id, access_token, refresh_token
+FROM mcp_sign_ins
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPSignInForRevocationParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type GetMCPSignInForRevocationRow struct {
+	ID           pgtype.UUID
+	Status       string
+	Issuer       string
+	ClientID     pgtype.Text
+	AccessToken  []byte
+	RefreshToken []byte
+}
+
+// The gateway's side of a revocation: the tokens of a `revoked` sign-in, and the issuer and client that they were
+// issued by and to.
+func (q *Queries) GetMCPSignInForRevocation(ctx context.Context, arg GetMCPSignInForRevocationParams) (GetMCPSignInForRevocationRow, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInForRevocation, arg.OrgID, arg.ID)
+	var i GetMCPSignInForRevocationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Status,
+		&i.Issuer,
+		&i.ClientID,
+		&i.AccessToken,
+		&i.RefreshToken,
+	)
+	return i, err
+}
+
 const getMCPSignInIDOfServer = `-- name: GetMCPSignInIDOfServer :one
 SELECT id
 FROM mcp_sign_ins
@@ -423,6 +591,24 @@ type GetMCPSignInIDOfServerParams struct {
 
 func (q *Queries) GetMCPSignInIDOfServer(ctx context.Context, arg GetMCPSignInIDOfServerParams) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, getMCPSignInIDOfServer, arg.OrgID, arg.McpServerID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getMCPSignInOfServer = `-- name: GetMCPSignInOfServer :one
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1 AND mcp_server_id = $2
+`
+
+type GetMCPSignInOfServerParams struct {
+	OrgID       pgtype.UUID
+	McpServerID pgtype.UUID
+}
+
+func (q *Queries) GetMCPSignInOfServer(ctx context.Context, arg GetMCPSignInOfServerParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, getMCPSignInOfServer, arg.OrgID, arg.McpServerID)
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
@@ -515,8 +701,8 @@ func (q *Queries) GetMCPSignInTokensForGateway(ctx context.Context, arg GetMCPSi
 }
 
 const listMCPOAuthClients = `-- name: ListMCPOAuthClients :many
-SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-       created_at, updated_at
+SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+       created_by, created_at, updated_at
 FROM mcp_oauth_clients
 WHERE org_id = $1
 ORDER BY issuer
@@ -529,6 +715,7 @@ type ListMCPOAuthClientsRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -551,6 +738,7 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 			&i.Source,
 			&i.ClientID,
 			&i.TokenEndpointAuthMethod,
+			&i.AssertionAudience,
 			&i.ClientSecretExpiresAt,
 			&i.CreatedBy,
 			&i.CreatedAt,
@@ -566,9 +754,111 @@ func (q *Queries) ListMCPOAuthClients(ctx context.Context, orgID pgtype.UUID) ([
 	return items, nil
 }
 
+const listMCPSignInIDs = `-- name: ListMCPSignInIDs :many
+SELECT id
+FROM mcp_sign_ins
+WHERE org_id = $1
+ORDER BY id
+`
+
+func (q *Queries) ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInIDs, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignInRevocationWarnings = `-- name: ListMCPSignInRevocationWarnings :many
+SELECT org_id, id, mcp_server_id, server_name, issuer, reason, removed_by, created_at
+FROM mcp_sign_in_revocation_warnings
+WHERE org_id = $1
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListMCPSignInRevocationWarnings(ctx context.Context, orgID pgtype.UUID) ([]McpSignInRevocationWarning, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInRevocationWarnings, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpSignInRevocationWarning
+	for rows.Next() {
+		var i McpSignInRevocationWarning
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.ID,
+			&i.McpServerID,
+			&i.ServerName,
+			&i.Issuer,
+			&i.Reason,
+			&i.RemovedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMCPSignInWaits = `-- name: ListMCPSignInWaits :many
+SELECT park_mcp_server_id::uuid AS mcp_server_id, count(*)::integer AS runs, min(parked_at)::timestamptz AS since
+FROM runs
+WHERE org_id = $1 AND state = 'parked' AND park_reason = 'authorization_required' AND ready_at IS NULL
+  AND park_mcp_server_id IS NOT NULL
+GROUP BY park_mcp_server_id
+ORDER BY min(parked_at)
+`
+
+type ListMCPSignInWaitsRow struct {
+	McpServerID pgtype.UUID
+	Runs        int32
+	Since       pgtype.Timestamptz
+}
+
+// The servers that parked runs wait for a sign-in to (ADR 0096 A3.1): the number of runs, and since when the first
+// waits. It reads the runs, so a server whose sign-in row a revoke deleted is still in it.
+func (q *Queries) ListMCPSignInWaits(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInWaitsRow, error) {
+	rows, err := q.db.Query(ctx, listMCPSignInWaits, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMCPSignInWaitsRow
+	for rows.Next() {
+		var i ListMCPSignInWaitsRow
+		if err := rows.Scan(&i.McpServerID, &i.Runs, &i.Since); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMCPSignIns = `-- name: ListMCPSignIns :many
 SELECT s.id, s.mcp_server_id, s.issuer, s.signed_in_by, s.signed_in_at, s.expires_at, s.scopes, s.status,
-       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email
+       s.has_refresh_token, coalesce(u.display_name, '')::text AS signer_name, coalesce(u.email, '')::text AS signer_email,
+       (s.signed_in_by IS NULL OR NOT EXISTS (
+           SELECT 1 FROM org_memberships m WHERE m.org_id = s.org_id AND m.user_id = s.signed_in_by))::boolean AS signer_left
 FROM mcp_sign_ins s
 LEFT JOIN users u ON u.id = s.signed_in_by
 WHERE s.org_id = $1
@@ -587,9 +877,12 @@ type ListMCPSignInsRow struct {
 	HasRefreshToken pgtype.Bool
 	SignerName      string
 	SignerEmail     string
+	SignerLeft      bool
 }
 
-// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens.
+// The sign-ins of an org with the name of the person who signed in (A2.2), without their tokens. signer_left says
+// the person is no longer a member of the org, or their user is gone (section 4, "Deleting a server or removing a
+// user revokes at the provider": such a sign-in is flagged, not kept in silence).
 func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]ListMCPSignInsRow, error) {
 	rows, err := q.db.Query(ctx, listMCPSignIns, orgID)
 	if err != nil {
@@ -611,6 +904,7 @@ func (q *Queries) ListMCPSignIns(ctx context.Context, orgID pgtype.UUID) ([]List
 			&i.HasRefreshToken,
 			&i.SignerName,
 			&i.SignerEmail,
+			&i.SignerLeft,
 		); err != nil {
 			return nil, err
 		}
@@ -644,6 +938,80 @@ func (q *Queries) MarkMCPSignInNeedsSignIn(ctx context.Context, arg MarkMCPSignI
 	return result.RowsAffected(), nil
 }
 
+const markMCPSignInRefused = `-- name: MarkMCPSignInRefused :execrows
+UPDATE mcp_sign_ins SET status = 'needs_sign_in', last_error = $1, lease_holder = NULL, lease_until = NULL
+WHERE org_id = $2 AND id = $3 AND mcp_server_id = $4 AND owner_kind = 'org' AND owner_id = $2
+  AND status = 'active' AND refresh_version = $5 AND resource = $6
+`
+
+type MarkMCPSignInRefusedParams struct {
+	LastError      pgtype.Text
+	OrgID          pgtype.UUID
+	ID             pgtype.UUID
+	McpServerID    pgtype.UUID
+	RefreshVersion int64
+	Resource       string
+}
+
+// The MCP server refused the token of a sign-in after a refresh, or asked for more scope (ADR 0096 decision 2.2,
+// A3.1): a person must sign in again, and the runs that need it park. Only the row, the version and the resource
+// that the refused token came from change: a newer sign-in, a sign-in made again after a delete, or a sign-in for
+// another URL stays `active`.
+func (q *Queries) MarkMCPSignInRefused(ctx context.Context, arg MarkMCPSignInRefusedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markMCPSignInRefused,
+		arg.LastError,
+		arg.OrgID,
+		arg.ID,
+		arg.McpServerID,
+		arg.RefreshVersion,
+		arg.Resource,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markMCPSignInRevoked = `-- name: MarkMCPSignInRevoked :one
+
+UPDATE mcp_sign_ins SET status = 'revoked'
+WHERE org_id = $1 AND id = $2
+RETURNING id, mcp_server_id, issuer, resource, signed_in_by, scopes, has_refresh_token
+`
+
+type MarkMCPSignInRevokedParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type MarkMCPSignInRevokedRow struct {
+	ID              pgtype.UUID
+	McpServerID     pgtype.UUID
+	Issuer          string
+	Resource        string
+	SignedInBy      pgtype.UUID
+	Scopes          []string
+	HasRefreshToken pgtype.Bool
+}
+
+// Revocation and delete (ADR 0096 A4; issue #1803). koinon-api sets the status `revoked` before it asks the gateway
+// to revoke, so no refresh starts and a refresh in flight cannot store its tokens (A1.6). It deletes the row in
+// every case.
+func (q *Queries) MarkMCPSignInRevoked(ctx context.Context, arg MarkMCPSignInRevokedParams) (MarkMCPSignInRevokedRow, error) {
+	row := q.db.QueryRow(ctx, markMCPSignInRevoked, arg.OrgID, arg.ID)
+	var i MarkMCPSignInRevokedRow
+	err := row.Scan(
+		&i.ID,
+		&i.McpServerID,
+		&i.Issuer,
+		&i.Resource,
+		&i.SignedInBy,
+		&i.Scopes,
+		&i.HasRefreshToken,
+	)
+	return i, err
+}
+
 const releaseMCPSignInLease = `-- name: ReleaseMCPSignInLease :exec
 UPDATE mcp_sign_ins SET lease_holder = NULL, lease_until = NULL
 WHERE org_id = $1 AND id = $2 AND lease_holder = $3
@@ -663,15 +1031,16 @@ func (q *Queries) ReleaseMCPSignInLease(ctx context.Context, arg ReleaseMCPSignI
 const replaceAdminMCPOAuthClient = `-- name: ReplaceAdminMCPOAuthClient :one
 UPDATE mcp_oauth_clients
 SET client_id = $1, token_endpoint_auth_method = $2,
-    client_secret = $3, client_secret_expires_at = NULL
-WHERE org_id = $4 AND id = $5 AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+    assertion_audience = $3, client_secret = $4, client_secret_expires_at = NULL
+WHERE org_id = $5 AND id = $6 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type ReplaceAdminMCPOAuthClientParams struct {
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecret            []byte
 	OrgID                   pgtype.UUID
 	ID                      pgtype.UUID
@@ -684,6 +1053,7 @@ type ReplaceAdminMCPOAuthClientRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -696,6 +1066,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClient,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.ClientSecret,
 		arg.OrgID,
 		arg.ID,
@@ -708,6 +1079,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
@@ -718,15 +1090,17 @@ func (q *Queries) ReplaceAdminMCPOAuthClient(ctx context.Context, arg ReplaceAdm
 
 const replaceAdminMCPOAuthClientKeepSecret = `-- name: ReplaceAdminMCPOAuthClientKeepSecret :one
 UPDATE mcp_oauth_clients
-SET client_id = $1, token_endpoint_auth_method = $2
-WHERE org_id = $3 AND id = $4 AND source = 'admin'
-RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, client_secret_expires_at, created_by,
-          created_at, updated_at
+SET client_id = $1, token_endpoint_auth_method = $2,
+    assertion_audience = $3
+WHERE org_id = $4 AND id = $5 AND source = 'admin'
+RETURNING org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, client_secret_expires_at,
+          created_by, created_at, updated_at
 `
 
 type ReplaceAdminMCPOAuthClientKeepSecretParams struct {
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	OrgID                   pgtype.UUID
 	ID                      pgtype.UUID
 }
@@ -738,6 +1112,7 @@ type ReplaceAdminMCPOAuthClientKeepSecretRow struct {
 	Source                  string
 	ClientID                string
 	TokenEndpointAuthMethod string
+	AssertionAudience       string
 	ClientSecretExpiresAt   pgtype.Timestamptz
 	CreatedBy               pgtype.UUID
 	CreatedAt               pgtype.Timestamptz
@@ -750,6 +1125,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg 
 	row := q.db.QueryRow(ctx, replaceAdminMCPOAuthClientKeepSecret,
 		arg.ClientID,
 		arg.TokenEndpointAuthMethod,
+		arg.AssertionAudience,
 		arg.OrgID,
 		arg.ID,
 	)
@@ -761,6 +1137,7 @@ func (q *Queries) ReplaceAdminMCPOAuthClientKeepSecret(ctx context.Context, arg 
 		&i.Source,
 		&i.ClientID,
 		&i.TokenEndpointAuthMethod,
+		&i.AssertionAudience,
 		&i.ClientSecretExpiresAt,
 		&i.CreatedBy,
 		&i.CreatedAt,

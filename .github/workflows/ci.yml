@@ -275,7 +275,7 @@ jobs:
           echo "KOINON_SUBSTRATE_SOURCE=$RUNNER_TEMP/substrate" >> "$GITHUB_ENV"
       # Postgres tests use testcontainers; Docker is available on ubuntu runners.
       # test/harnesses needs the harness images, which the harnesses job builds and tests.
-      # The Go form of hack/go-test.sh (ADR 0118, #1687). `go tool`, not `go run`: the exit code 3 (incomplete)
+      # The Go test run (ADR 0118, #1687; it replaced the bash test wrapper). `go tool`, not `go run`: the exit code 3 (incomplete)
       # must reach the step; a failed build exits 1, a failure too.
       - run: go tool gates go-test
         env:
@@ -342,7 +342,7 @@ jobs:
       - run: mkdir -p reports/go && go tool ginkgo -race -p --keep-going --junit-report=go-race-parallel.xml --output-dir=reports/go ./internal/agentd/ ./internal/durable/
         env:
           KOINON_REQUIRE: docker
-          # As hack/go-test.sh: kopia's instant test key derivation instead of scrypt, which costs ~1 s a repository open under -race (#576).
+          # As `gates go-test`: kopia's instant test key derivation instead of scrypt, which costs ~1 s a repository open under -race (#576).
           GOFLAGS: -tags=testing
       - name: Upload test reports
         if: always()
@@ -586,7 +586,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEP_AGE_WAIVER: ${{ steps.waiver.outputs.by }}
           BASE: origin/${{ github.base_ref }}
-        run: hack/dep-age-check.sh "$BASE"
+        # The Go form of hack/dep-age-check.sh (ADR 0118, #1696). `go tool`, not `go run`: the exit code reaches the step.
+        run: go tool depcheck age "$BASE"
 
   # The web checks run as parallel jobs (old issue 218), each its own check; `web` below aggregates them and
   # keeps the required check name stable.
@@ -754,6 +755,22 @@ jobs:
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v4.3.1
+      - name: tool versions (hack/versions.env)
+        run: hack/versions-env.sh >> "$GITHUB_ENV"
+      # promtool for the alert rule tests (hack/chart-check.d/99-alert-rules.sh, #1878), from the cache: the release
+      # tarball is about 130 MB. Outside CI the chart check fetches it with hack/fetch-pinned.sh.
+      - uses: ./.github/actions/fetch-pinned
+        with:
+          name: prometheus
+          url: https://github.com/prometheus/prometheus/releases/download/v${{ env.PROMETHEUS_VERSION }}/prometheus-${{ env.PROMETHEUS_VERSION }}.linux-amd64.tar.gz
+          sha256: ${{ env.PROMETHEUS_SHA256_AMD64 }}
+          dest: ${{ runner.temp }}/pinned/prometheus.tar.gz
+      - name: install promtool
+        run: |
+          bin="$RUNNER_TEMP/promtool"
+          mkdir -p "$bin"
+          tar xzf "$RUNNER_TEMP/pinned/prometheus.tar.gz" --strip-components=1 -C "$bin" "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          echo "PROMTOOL=$bin/promtool" >>"$GITHUB_ENV"
       # helm lint, helm template for each mode and kubeconform; render only, no cluster.
       - run: make chart-check
 
@@ -850,13 +867,13 @@ jobs:
           key: envtest-1.37.0
       - run: make test-admission
 
-  # shellcheck over every tracked shell script (the set hack/preflight.sh's shell gate uses)
+  # shellcheck over every tracked shell script (the set the shell gate of `go tool gates preflight` uses)
   # and actionlint over the workflows (actionlint also runs shellcheck on the
   # `run:` blocks), then zizmor over the same files for security (#579). Its own job, not a step of `scripts`:
   # it needs no Go toolchain and is cheap, and it keeps the lint result separate from the script tests. The
   # tools are release binaries checked against a pinned SHA-256, versions at least 3 days old when pinned
   # (ADR 0079; shellcheck 0.11.0 is from 2025-08-04, actionlint 1.7.12 from 2026-03-30, zizmor 1.32.0 from
-  # 2026-11-02). Bump them together with hack/preflight.sh's use.
+  # 2026-11-02). Bump them together with the use in hack/cmd/gates/preflight.go.
   lint-shell:
     name: lint-shell
     needs: changes
@@ -933,12 +950,14 @@ jobs:
       - run: hack/koinon-fetch-test.sh
       - run: hack/fetch-pinned-test.sh
       - run: hack/e2e-parts-test.sh
+      - run: hack/e2e-follow-logs-test.sh
       - run: hack/pinned-download-lint.sh
       - run: hack/apt-retries-test.sh --self-test
       - run: hack/apt-retries-test.sh
       - run: hack/e2e-docker-test.sh
       - run: hack/versions-check-test.sh
-      - run: hack/versions-check.sh
+      # The Go form of hack/versions-check.sh (ADR 0118, #1696); the test above runs both forms and compares them.
+      - run: go tool depcheck versions
       - run: hack/pr-wait-test.sh
       - run: hack/pr-merge-test.sh
       - run: hack/ci-fail-test.sh
@@ -953,8 +972,27 @@ jobs:
       - run: hack/notes-expiry-test.sh
       - run: hack/mktemp-lint-test.sh
       - run: hack/mktemp-lint.sh
+      # The Dockerfile lint (#175, #1940): its parity test (bash and Go forms, a stub hadolint), then the Go form
+      # on the tree with the pinned hadolint, required: without it the lint exits 3, which KOINON_REQUIRE makes a failure.
+      - run: hack/dockerfile-lint-test.sh
+      - name: tool versions (hack/versions.env)
+        run: hack/versions-env.sh >> "$GITHUB_ENV"
+      - uses: ./.github/actions/fetch-pinned
+        with:
+          name: hadolint
+          url: https://github.com/hadolint/hadolint/releases/download/v${{ env.HADOLINT_VERSION }}/hadolint-linux-x86_64
+          sha256: ${{ env.HADOLINT_SHA256_AMD64 }}
+          dest: ${{ runner.temp }}/pinned/hadolint
+      - name: install hadolint
+        run: |
+          install -D -m 0755 "$RUNNER_TEMP/pinned/hadolint" "$RUNNER_TEMP/lintbin/hadolint"
+          echo "$RUNNER_TEMP/lintbin" >>"$GITHUB_PATH"
+      - name: dockerfile lint (hadolint required)
+        env:
+          KOINON_REQUIRE: hadolint
+        run: go tool cirules dockerfile-lint
       - run: hack/runner-lint-test.sh
-      - run: hack/runner-lint.sh
+      - run: go tool cirules runner-lint
       - run: hack/old-issue-refs-lint-test.sh
       - run: hack/audit-batch-lint-test.sh
       - run: hack/audit-batch-lint.sh
@@ -983,8 +1021,15 @@ jobs:
       - run: hack/ubuntu-snapshot-bump_test.sh
       - run: hack/buf-breaking-against-test.sh
       - run: hack/buf-test.sh
+      # Script tests that ran only in the local preflight or nowhere (#1699).
+      - run: hack/generate-test.sh
+      - run: hack/govulncheck-test.sh
+      - run: hack/harness-apt-base-test.sh
+      - run: hack/ko-config-test.sh
+      - run: hack/release-refs-test.sh
       - run: hack/ci-changes-test.sh
-      - run: hack/paths-test.sh
+      # The rules against ci.yml and the Makefile (the old paths-test.sh) and the example change sets (#1690).
+      - run: hack/paths-rules-test.sh
       - run: hack/lane-gates-test.sh
       - run: hack/changes-skip-heavy-test.sh
       - run: hack/ci-supersede-test.sh
@@ -995,7 +1040,7 @@ jobs:
       - run: hack/ci-playwright-image-test.sh
       - run: hack/chart-check-test.sh
       - run: hack/ci-rules-check-test.sh
-      - run: hack/ci-rules-check.sh
+      - run: go tool cirules ci-rules-check
 
   # Main owns every CI cache (docs/dev/ci.md#cache-ownership, old issue 147). A pull request can read
   # its own and main's caches only, and `go-test` and the other jobs now restore without saving, so

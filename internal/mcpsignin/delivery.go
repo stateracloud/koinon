@@ -36,6 +36,9 @@ type DeliveryConfig struct {
 	DB *pgxpool.Pool
 	// Keys open the tokens and the client secrets.
 	Keys *secretstore.RecipientKeyring
+	// AssertionKeys holds the current client-assertion key of a private_key_jwt client (#1806). With nil, the
+	// refresh of such a client fails.
+	AssertionKeys AssertionKeys
 	// Recipient is the active gateway key that refreshed tokens are sealed to.
 	Recipient RecipientSource
 	// Policy and TLS make the client of every OAuth request (NewHTTPClient): the URL policy, no proxy and no
@@ -85,6 +88,7 @@ const (
 type Delivery struct {
 	db        *pgxpool.Pool
 	keys      *secretstore.RecipientKeyring
+	assertion AssertionKeys
 	recipient RecipientSource
 	client    *http.Client
 	disc      Discoverer
@@ -149,7 +153,7 @@ func NewDelivery(cfg DeliveryConfig) (*Delivery, error) {
 	}
 	c := NewHTTPClient(cfg.Policy, cfg.TLS)
 	return &Delivery{
-		db: cfg.DB, keys: cfg.Keys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c},
+		db: cfg.DB, keys: cfg.Keys, assertion: cfg.AssertionKeys, recipient: cfg.Recipient, client: c, disc: Discoverer{client: c},
 		holder: cfg.Holder, lease: cfg.Lease, onRefresh: cfg.OnRefresh, log: cfg.Log, now: time.Now,
 		opened: map[signInKey]opened{}, flights: map[flightKey]*flight{},
 	}, nil
@@ -191,8 +195,32 @@ func (d *Delivery) Unauthorized(ctx context.Context, org, server, resource strin
 	return d.renew(ctx, st, o, true)
 }
 
+// Refused implements mcpgateway.SignInTokens: the server refused rejected for good, so a person must sign in again.
+// The sign-in becomes `needs_sign_in` only while it is the row, the version and the resource of rejected (ADR 0096 A3.1).
+func (d *Delivery) Refused(ctx context.Context, org, server, resource string, rejected mcpgateway.SignInToken, detail string) {
+	var orgID, serverID, id pgtype.UUID
+	if orgID.Scan(org) != nil || !orgID.Valid || serverID.Scan(server) != nil || !serverID.Valid || id.Scan(rejected.SignInID) != nil || !id.Valid {
+		return
+	}
+	n, err := store.New(d.db).MarkMCPSignInRefused(context.WithoutCancel(ctx), store.MarkMCPSignInRefusedParams{
+		OrgID: orgID, ID: id, McpServerID: serverID, RefreshVersion: rejected.Version, Resource: resource,
+		LastError: pgtype.Text{String: detail, Valid: true},
+	})
+	switch {
+	case err != nil:
+		d.log.Error("mcp sign-in: the sign-in could not be set needs_sign_in", "org", org, "server", server, "error", err.Error())
+	case n > 0:
+		d.forget(signInKey{org: orgID, server: serverID})
+		d.log.Info("mcp sign-in: a person must sign in again", "org", org, "server", server, "reason", detail)
+	default:
+		// The row is a newer sign-in, a newer version or another resource, or it is gone: it stays as it is.
+		d.log.Info("mcp sign-in: the refused token is not the stored sign-in; the sign-in stays as it is",
+			"org", org, "server", server, "reason", detail)
+	}
+}
+
 func (o opened) token() mcpgateway.SignInToken {
-	return mcpgateway.SignInToken{Access: o.access, Refresh: o.refresh, Version: o.version, KeyID: o.keyID}
+	return mcpgateway.SignInToken{Access: o.access, Refresh: o.refresh, SignInID: o.id.String(), Version: o.version, KeyID: o.keyID}
 }
 
 // usable reads the state of the server's sign-in and checks that a token may be sent: the row is `active`, and its
@@ -566,23 +594,36 @@ func (d *Delivery) storeRefresh(ctx context.Context, q *store.Queries, st store.
 // errClientChanged is a sign-in whose OAuth client is not the client of the org at the issuer any more.
 var errClientChanged = errors.New("the OAuth client of the sign-in is not the client of the org any more")
 
-// refreshClient is the client that the refresh token was issued to (RFC 6749 section 6): the client ID that the
+// refreshClient is the client that the refresh token of st was issued to (signInClient).
+func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, meta *oauthex.AuthServerMeta) (gatewayClient, error) {
+	return signInClient(ctx, d.db, d.keys, d.assertion, st.OrgID, st.ClientID, meta)
+}
+
+// signInClient is the client that the tokens of a sign-in were issued to (RFC 6749 section 6): the client ID that the
 // sign-in stored. It is the org's client of the issuer when that client has the same client ID, with its method and
 // its secret; else the install's CIMD client, a public client. Another client ID is errClientChanged.
-func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInStateForGatewayRow, meta *oauthex.AuthServerMeta) (gatewayClient, error) {
-	if !st.ClientID.Valid || st.ClientID.String == "" {
+func signInClient(ctx context.Context, db store.DBTX, keys *secretstore.RecipientKeyring, assertion AssertionKeys, org pgtype.UUID, clientID pgtype.Text,
+	meta *oauthex.AuthServerMeta,
+) (gatewayClient, error) {
+	if !clientID.Valid || clientID.String == "" {
 		return gatewayClient{}, errClientChanged
 	}
-	row, err := store.New(d.db).GetMCPOAuthClientForGateway(ctx, store.GetMCPOAuthClientForGatewayParams{OrgID: st.OrgID, Issuer: meta.Issuer})
+	row, err := store.New(db).GetMCPOAuthClientForGateway(ctx, store.GetMCPOAuthClientForGatewayParams{OrgID: org, Issuer: meta.Issuer})
 	switch {
-	case err == nil && row.ClientID == st.ClientID.String:
-		cl := gatewayClient{ClientChoice: ClientChoice{Kind: ClientStored, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod}}
-		if row.TokenEndpointAuthMethod != AuthNone {
+	case err == nil && row.ClientID == clientID.String && row.TokenEndpointAuthMethod == AuthPrivateKeyJWT && !accepts(meta, AuthPrivateKeyJWT):
+		// As at the start (storedChoice): no assertion to a server that does not list private_key_jwt any more.
+		return gatewayClient{}, errors.New("the authorization server does not list private_key_jwt any more")
+	case err == nil && row.ClientID == clientID.String:
+		cl := gatewayClient{
+			ClientChoice: ClientChoice{Kind: ClientStored, ClientID: row.ClientID, AuthMethod: row.TokenEndpointAuthMethod},
+			keys:         assertion, audience: row.AssertionAudience,
+		}
+		if secretMethod(row.TokenEndpointAuthMethod) {
 			var env secretstore.EnvelopeV2
 			if len(row.ClientSecret) == 0 || json.Unmarshal(row.ClientSecret, &env) != nil {
 				return gatewayClient{}, errors.New("the client has no usable secret")
 			}
-			plain, err := d.keys.Open(ClientSecretBinding(st.OrgID.String(), row.ID.String()), env)
+			plain, err := keys.Open(ClientSecretBinding(org.String(), row.ID.String()), env)
 			if err != nil {
 				return gatewayClient{}, errors.New("the client secret does not open with the gateway keys")
 			}
@@ -591,8 +632,8 @@ func (d *Delivery) refreshClient(ctx context.Context, st store.GetMCPSignInState
 		return cl, nil
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return gatewayClient{}, fmt.Errorf("read the client of the issuer: %w", err)
-	case cimdClientID(st.ClientID.String):
-		return gatewayClient{ClientChoice: ClientChoice{Kind: ClientCIMD, ClientID: st.ClientID.String, AuthMethod: AuthNone}}, nil
+	case cimdClientID(clientID.String):
+		return gatewayClient{ClientChoice: ClientChoice{Kind: ClientCIMD, ClientID: clientID.String, AuthMethod: AuthNone}}, nil
 	}
 	return gatewayClient{}, errClientChanged
 }
@@ -619,11 +660,9 @@ type tokenAnswer struct {
 // the answer.
 func (d *Delivery) tokenRequest(ctx context.Context, meta *oauthex.AuthServerMeta, cl gatewayClient, refresh, resource string) (token, string, error) {
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {resource}}
-	if cl.AuthMethod != AuthClientSecretBasic {
-		form.Set("client_id", cl.ClientID)
-		if cl.AuthMethod == AuthClientSecretPost {
-			form.Set("client_secret", cl.secret)
-		}
+	basic, err := cl.authenticate(form, meta)
+	if err != nil {
+		return token{}, "", fmt.Errorf("the client authentication cannot be made: %w", err)
 	}
 	rctx, cancel := context.WithTimeout(ctx, d.heldLimit())
 	defer cancel()
@@ -634,8 +673,8 @@ func (d *Delivery) tokenRequest(ctx context.Context, meta *oauthex.AuthServerMet
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	if cl.AuthMethod == AuthClientSecretBasic {
-		req.SetBasicAuth(url.QueryEscape(cl.ClientID), url.QueryEscape(cl.secret))
+	if basic {
+		cl.basicAuth(req)
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {

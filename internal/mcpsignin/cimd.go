@@ -15,6 +15,9 @@ const (
 	CIMDPath = "/oauth/client-metadata.json"
 	// CallbackPath is the redirect URI of every sign-in. The sign-in flow serves it (slice 3b of #237).
 	CallbackPath = "/oauth/callback"
+	// ClientJWKSPath is where koinon-api serves the public keys of the client assertions of private_key_jwt: the
+	// jwks_uri of such a client (ADR 0096, amendment of 2026-12-14 for #1806, item 3).
+	ClientJWKSPath = "/oauth/client-jwks.json"
 )
 
 // ClientName is the name that an authorization server shows on its consent page.
@@ -52,6 +55,16 @@ func CIMD(publicURL string) (ClientMetadata, bool) {
 		ResponseTypes:           []string{"code"},
 		TokenEndpointAuthMethod: AuthNone,
 	}, true
+}
+
+// ClientJWKSURL is the jwks_uri of the install's private_key_jwt clients, under the origin of publicURL, or ""
+// when publicURL is not an https URL: an authorization server reads keys only from an https URL.
+func ClientJWKSURL(publicURL string) string {
+	doc, ok := CIMD(publicURL)
+	if !ok {
+		return ""
+	}
+	return doc.ClientURI + ClientJWKSPath
 }
 
 // CIMDClientID is the client ID of the install's CIMD client, or "" when it has none.

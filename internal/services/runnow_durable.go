@@ -48,8 +48,10 @@ type runNowInput struct {
 // on the way through Postgres.
 type runNowOutput struct {
 	Task string
-	// Err is "", "not_found", "cannot_run" or "no_rows"; Msg is the error text.
-	Err, Msg string
+	// Err is "", "not_found", "cannot_run", "sign_in_required" or "no_rows"; Msg is the error text. Server and
+	// ServerName name the MCP server of a "sign_in_required".
+	Err, Msg           string
+	Server, ServerName string `json:",omitempty"`
 }
 
 const stepRunNow = "run-trigger-now"
@@ -92,7 +94,10 @@ func (q *RunNowQueue) workflow(c dbos.Context, in runNowInput) (runNowOutput, er
 		}
 		r.Trigger, r.Actor, r.Now = in.Trigger, audit.Actor{Kind: in.ActorKind, ID: in.ActorID}, time.Unix(in.Now, 0)
 		task, err := q.srv.Load().fireNow(ctx, r)
+		var signIn *triggers.SignInRequiredError
 		switch {
+		case errors.As(err, &signIn):
+			return runNowOutput{Err: "sign_in_required", Msg: err.Error(), Server: signIn.ServerID, ServerName: signIn.ServerName}, nil
 		case errors.Is(err, triggers.ErrTriggerNotFound):
 			return runNowOutput{Err: "not_found", Msg: err.Error()}, nil
 		case errors.Is(err, triggers.ErrCannotRun):
@@ -140,6 +145,8 @@ func (q *RunNowQueue) fire(ctx context.Context, in triggers.RunNow) (store.Task,
 		return store.Task{}, &remoteError{is: triggers.ErrTriggerNotFound, msg: out.Msg}
 	case "cannot_run":
 		return store.Task{}, &remoteError{is: triggers.ErrCannotRun, msg: out.Msg}
+	case "sign_in_required":
+		return store.Task{}, &triggers.SignInRequiredError{ServerID: out.Server, ServerName: out.ServerName}
 	case "no_rows":
 		return store.Task{}, pgx.ErrNoRows
 	}

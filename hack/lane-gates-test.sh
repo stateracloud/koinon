@@ -1,51 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline self-test of hack/lane-gates.sh (koinon#321): stub preflight, ci-changes and make, then
+# Offline self-test of `gates lane` (koinon#321): stub preflight, ci-changes and make, then
 # check the per-gate lines, the verdicts (pass, fail, notrun with a reason) and the exit codes.
 # No Docker, no network, no real gate runs.
 #
-# Parity (ADR 0118, group port #1689): the cases run against the bash form (hack/lane-gates.sh with
-# hack/gate-state-lib.sh) and the Go form (`gates lane`, hack/cmd/gates), one run of this script each.
-# Every checked call logs its exit code and its output (times, temporary paths and pids made neutral);
-# the two logs must agree. LANE_GATES_FORMS="bash" or "go" runs one form only (no parity check then).
+# Runs the Go tool only (hack/cmd/gates, built once; the bash form is gone, #1690).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
-script=$PWD/hack/lane-gates.sh
-# The parent run: one child run per form, then the parity check.
-if [[ -z ${LANE_GATES_FORM:-} ]]; then
-	read -ra forms <<<"${LANE_GATES_FORMS:-bash go}"
-	par=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$par"' EXIT
-	go build -o "$par/gates" ./hack/cmd/gates || { echo "FAIL: cannot build hack/cmd/gates"; exit 1; }
-	prc=0
-	for f in "${forms[@]}"; do
-		echo "--- form $f"
-		LANE_GATES_FORM=$f LANE_GATES_BIN=$par/gates LANE_GATES_PARITY=$par/parity.$f "$PWD/hack/lane-gates-test.sh" || prc=1
-	done
-	if [[ -e $par/parity.bash && -e $par/parity.go ]]; then
-		if diff "$par/parity.bash" "$par/parity.go"; then
-			echo "ok: bash and Go agree on $(grep -c '^== ' "$par/parity.go") calls"
-		else
-			echo "FAIL: the bash and the Go form differ (< bash, > go)"
-			prc=1
-		fi
-	fi
-	exit "$prc"
-fi
-case $LANE_GATES_FORM in
-bash) lg=(bash "$script") ;;
-go) lg=("$LANE_GATES_BIN" lane) ;;
-*) echo "LANE_GATES_FORM must be bash or go" >&2; exit 2 ;;
-esac
-# The rules of this checkout (the bash form's default; the scratch repository below has none).
+par=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates-bin.XXXXXX") || exit 1
+go build -o "$par/gates" ./hack/cmd/gates || { echo "FAIL: cannot build hack/cmd/gates"; rm -rf "$par"; exit 1; }
+lg=("$par/gates" lane)
+# The rules of this checkout (the scratch repository below has none).
 export HACK_PATHS_RULES=$PWD/hack/paths.rules
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lane-gates-test.XXXXXX") || exit 1
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$par"' EXIT
 export TMPDIR=$tmp
 # The envtest gates (#1296): every case gets found assets and a lock directory that does not exist,
 # so the stubs below never see the envtest-assets call. The envtest cases further down unset them.
@@ -125,19 +98,9 @@ run() {
 	rc=$?
 }
 indent() { while IFS= read -r l; do echo "  | $l"; done <<<"$out"; }
-# note <name>: logs the call's exit code and its output for the parity check, with the parts that differ
-# from run to run made neutral (seconds, temporary names, the worktree hash, pids).
-note() {
-	{
-		echo "== $1 rc=$rc"
-		sed -E -e "s#$tmp#TMP#g" -e 's/seconds=[0-9]+/seconds=N/g' -e 's#lane-gates(-run)?\.[A-Za-z0-9]+#lane-gates\1.X#g' \
-			-e 's#koinon-preflight/[0-9a-f]{12}#koinon-preflight/H#g' -e 's/pid [0-9]+/pid N/g' <<<"$out"
-	} >>"${LANE_GATES_PARITY:-/dev/null}"
-}
 expect() { # <name> <want rc> <pattern>...
 	local name=$1 want=$2 p
 	shift 2
-	note "$name"
 	total=$((total + 1))
 	if [[ $rc -ne $want ]]; then
 		echo "FAIL: $name: exit $rc, want $want"; indent; fails=$((fails + 1)); return
@@ -149,7 +112,7 @@ expect() { # <name> <want rc> <pattern>...
 	done
 }
 
-# No committed change: the path gates are notrun and ci-changes.sh is not asked (it would say everything).
+# No committed change: the path gates are notrun and the CI change detection is not asked (it would say everything).
 out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes-bad" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" "${lg[@]}" HEAD 2>&1); rc=$?
 expect "empty committed diff" 3 '^gate=paths rc=0 .*verdict=notrun reason="no committed change"' '^gate=go .*verdict=pass'
 
@@ -182,7 +145,7 @@ expect "skip" 3 '^gate=web rc=0 .*verdict=notrun reason="pnpm not installed"'
 run STUB_GATES="go web" STUB_go=fail STUB_web=skip
 expect "fail beats notrun" 1 'gate=go .*verdict=fail' 'gate=web .*verdict=notrun'
 
-# Heavy CI jobs from ci-changes.sh: pass, fail, and machine problems.
+# Heavy CI jobs from the change detection: pass, fail, and machine problems.
 # A stub docker on PATH decides whether the Docker-needing jobs (chartsmoke, harnesses) can run.
 mkdir "$tmp/bin-up" "$tmp/bin-down"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin-up/docker"
@@ -278,7 +241,7 @@ cat >"$tmp/preflight-busy" <<'EOF2'
 #!/usr/bin/env bash
 case $1 in --base) shift 2 ;; esac
 if [[ $1 == --list ]]; then echo "gitleaks: always"; echo "e2e: informational, always"; exit 0; fi
-echo "preflight: the gitleaks gate is already in progress for /tmp/x (run 12345); stop it with hack/preflight.sh --stop (one pid file per gate: runs of other gates do not conflict)" >&2
+echo "preflight: the gitleaks gate is already in progress for /tmp/x (run 12345); stop it with go tool gates preflight --stop (one pid file per gate: runs of other gates do not conflict)" >&2
 exit 2
 EOF2
 chmod +x "$tmp/preflight-busy"
@@ -296,7 +259,6 @@ out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES
 wall=$((SECONDS - t0))
 total=$((total + 1))
 if [[ $wall -ge 9 ]]; then echo "FAIL: four 3 s gates took ${wall}s, they did not run in parallel"; fails=$((fails + 1)); fi
-note "four gates in parallel"
 order=$(sed -n 's/^gate=\([a-z]*\) .*/\1/p' <<<"$out" | tr '\n' ' ')
 total=$((total + 1))
 if [[ $order != "go web chart gitleaks " ]]; then echo "FAIL: gate lines are out of plan order: $order"; fails=$((fails + 1)); fi
@@ -307,7 +269,6 @@ total=$((total + 1))
 if [[ $((SECONDS - t0)) -lt 6 ]]; then echo "FAIL: LANE_GATES_JOBS=1 ran three 2 s gates in under 6 s"; fails=$((fails + 1)); fi
 # The two gates that rewrite the tree (tidy, generate) run after the others, alone.
 out=$(cd "$repo" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="tidy go generate" STUB_JOBS="" "${lg[@]}" "$nonempty_base" 2>&1); rc=$?
-note "tidy and generate last"
 order=$(sed -n 's/^gate=\([a-z]*\) .*/\1/p' <<<"$out" | tr '\n' ' ')
 total=$((total + 1))
 if [[ $order != "go gitleaks tidy generate " ]]; then echo "FAIL: tidy and generate do not run last, in order: $order"; fails=$((fails + 1)); fi
@@ -412,12 +373,10 @@ expect "wait bad max" 2 '--max needs a number'
 out=$(cd "$repo" && "${lg[@]}" --start no-such-ref-xyz 2>&1); rc=$?
 expect "start unknown base" 2 'unknown base'
 
-# --start by a relative path from a subdirectory: the run must find the script (the first cut did not).
-# The Go form has no script to find: it starts from the subdirectory.
+# --start from a subdirectory: the run must find its way (the bash form's first cut did not find its script).
 mkdir -p "$repo/hack" "$repo/sub"
-cp hack/lane-gates.sh hack/paths-lib.sh hack/gate-reuse-lib.sh hack/gate-state-lib.sh hack/paths.rules "$repo/hack/"
-sub_lg=(bash ../hack/lane-gates.sh)
-[[ $LANE_GATES_FORM == bash ]] || sub_lg=("${lg[@]}")
+cp hack/paths.rules "$repo/hack/"
+sub_lg=("${lg[@]}")
 vfile=$(cd "$repo/sub" && env LANE_GATES_PREFLIGHT="$tmp/preflight" LANE_GATES_CHANGES="$tmp/changes" LANE_GATES_MAKE="$tmp/make" STUB_GATES="go" "${sub_lg[@]}" --start "$nonempty_base" 2>/dev/null)
 waitrun "$vfile" --max 30
 expect "start by a relative path from a subdirectory" 0 '^gate=go .*verdict=pass' '^lane-gates ok'

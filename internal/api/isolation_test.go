@@ -205,6 +205,11 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.SetAgentKeepWarm(ctx, &agentv1alpha1.SetAgentKeepWarmRequest{OrgId: org, AgentId: f.agent.GetId(), KeepWarm: false})
 		},
 	},
+	agentv1alpha1connect.AgentServiceSetAgentToolSurfaceProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.SetAgentToolSurface(ctx, &agentv1alpha1.SetAgentToolSurfaceRequest{OrgId: org, AgentId: f.agent.GetId(), ToolSurface: "progressive"})
+		},
+	},
 	agentv1alpha1connect.AgentServiceGetAgentEnvironmentProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.GetAgentEnvironment(ctx, &agentv1alpha1.GetAgentEnvironmentRequest{OrgId: org, AgentId: f.agent.GetId()})
@@ -238,6 +243,16 @@ var isolationCases = map[string]isolationCase{
 	agentv1alpha1connect.AgentServiceRunAgentTriggerProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.RunAgentTrigger(ctx, &agentv1alpha1.RunAgentTriggerRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
+		},
+	},
+	agentv1alpha1connect.AgentServiceListAgentTriggerHoldsProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ListAgentTriggerHolds(ctx, &agentv1alpha1.ListAgentTriggerHoldsRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceReleaseAgentTriggerHoldProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.ReleaseAgentTriggerHold(ctx, &agentv1alpha1.ReleaseAgentTriggerHoldRequest{OrgId: org, AgentId: f.agent.GetId(), TriggerId: "daily-check"})
 		},
 	},
 	agentv1alpha1connect.AgentServiceArchiveAgentProcedure: {
@@ -992,9 +1007,41 @@ var isolationCases = map[string]isolationCase{
 			return c.mcps.ReviewAllTools(ctx, &mcpserverv1alpha1.ReviewAllToolsRequest{OrgId: org, ServerId: f.mcpServer, Tools: []*mcpserverv1alpha1.ToolReview{{Tool: f.mcpTool}}})
 		},
 	},
+	// The sink catalog is the same for every org; the call still needs the org's admin role (#1930).
+	mcpserverv1alpha1connect.McpServerServiceGetSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.mcps.GetSinkCatalog(ctx, &mcpserverv1alpha1.GetSinkCatalogRequest{OrgId: org})
+		},
+		ownOrgOK: true,
+	},
+	mcpserverv1alpha1connect.McpServerServiceGetServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.GetServerSinkCatalog(ctx, &mcpserverv1alpha1.GetServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceLinkServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.LinkServerSinkCatalog(ctx, &mcpserverv1alpha1.LinkServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer, Entry: "prometheus-mcp-server"})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceUnlinkServerSinkCatalogProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.UnlinkServerSinkCatalog(ctx, &mcpserverv1alpha1.UnlinkServerSinkCatalogRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceStartSignInProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.mcps.StartSignIn(ctx, &mcpserverv1alpha1.StartSignInRequest{OrgId: org, ServerId: f.mcpServer})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceRevokeSignInProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.RevokeSignIn(ctx, &mcpserverv1alpha1.RevokeSignInRequest{OrgId: org, SignInId: f.signIn})
+		},
+	},
+	mcpserverv1alpha1connect.McpServerServiceDismissRevocationWarningProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.DismissRevocationWarning(ctx, &mcpserverv1alpha1.DismissRevocationWarningRequest{OrgId: org, WarningId: f.revocationWarning})
 		},
 	},
 	mcpserverv1alpha1connect.McpServerServiceListSignInsProcedure: {
@@ -1333,11 +1380,22 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	_, err = mcpservers.New(e.pool, nil).SyncTools(ctx, orgID, sid, []mcpservers.ListedTool{{Name: f.mcpTool, Description: "Search"}})
 	Expect(err).NotTo(HaveOccurred())
 	// An OAuth client for MCP sign-in (#1827), public, so it needs no gateway key.
+	// An OAuth client's issuer and client ID belong to one org: each fixture org has a client ID of its own.
+	f.oauthClientID = fmt.Sprintf("isolated-%d", dbSeq.Add(1))
 	oc, err := f.owner.oauthClients.CreateOAuthClient(ctx, &mcpserverv1alpha1.CreateOAuthClientRequest{
-		OrgId: f.org, Issuer: "https://as.example.com", ClientId: "isolated",
+		OrgId: f.org, Issuer: "https://as.example.com", ClientId: f.oauthClientID,
 	})
 	Expect(err).NotTo(HaveOccurred())
 	f.oauthClient = oc.GetClient().GetId()
+	// A sign-in and a warning of a failed revocation, inserted directly: the isolation cases only name them.
+	Expect(e.pool.QueryRow(ctx,
+		`INSERT INTO mcp_sign_ins (org_id, owner_kind, owner_id, mcp_server_id, issuer, resource, status, client_id)
+		 VALUES ($1, 'org', $1, $2, 'https://as.example.com', 'https://mcp.example.com/mcp', 'needs_sign_in', $3) RETURNING id`,
+		f.org, f.mcpServer, f.oauthClientID).Scan(&f.signIn)).To(Succeed())
+	Expect(e.pool.QueryRow(ctx,
+		`INSERT INTO mcp_sign_in_revocation_warnings (org_id, mcp_server_id, server_name, issuer, reason)
+		 VALUES ($1, $2, 'isolated', 'https://as.example.com', 'no_endpoint') RETURNING id`,
+		f.org, f.mcpServer).Scan(&f.revocationWarning)).To(Succeed())
 	// The leak-guard settings: a trusted host and a threshold of the org's own.
 	f.trustedHost = fmt.Sprintf("trusted-%d.example.com", dbSeq.Add(1))
 	lg := orgsettings.NewService(e.pool)
@@ -1411,6 +1469,7 @@ func snapshot(ctx context.Context, e *env, f orgFixture) []int {
 		count(ctx, e, `SELECT count(*) FROM github_user_links WHERE org_id = $1`, org),
 		count(ctx, e, `SELECT count(*) FROM github_link_flows WHERE org_id = $1`, org),
 		count(ctx, e, `SELECT count(*) FROM github_app_setups WHERE org_id = $1 AND app_id IS NOT NULL`, org),
+		count(ctx, e, `SELECT count(*) FROM agents WHERE org_id = $1 AND tool_surface = 'full'`, org),
 	}
 }
 
