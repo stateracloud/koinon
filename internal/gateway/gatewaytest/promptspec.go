@@ -64,7 +64,7 @@ func readyPromptSpec(env Env) {
 		}, NodeTimeout(5*time.Minute))
 
 		It("lists the readiness prompt to every agent, and no other prompt", func(ctx SpecContext) {
-			for _, key := range []string{keyGrant.Material, keyNoGrant.Material} {
+			for _, key := range []string{env.bearer(keyGrant), env.bearer(keyNoGrant)} {
 				s := connect(ctx, key)
 				res, err := s.ListPrompts(ctx, nil)
 				Expect(err).NotTo(HaveOccurred())
@@ -73,7 +73,7 @@ func readyPromptSpec(env Env) {
 		})
 
 		It("gets the readiness prompt for every agent, and refuses every other prompt", func(ctx SpecContext) {
-			for _, key := range []string{keyGrant.Material, keyNoGrant.Material} {
+			for _, key := range []string{env.bearer(keyGrant), env.bearer(keyNoGrant)} {
 				s := connect(ctx, key)
 				res, err := s.GetPrompt(ctx, &mcp.GetPromptParams{Name: gateway.ReadyPromptExposed})
 				Expect(err).NotTo(HaveOccurred())

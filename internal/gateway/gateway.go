@@ -189,6 +189,11 @@ func AgentFromHeader(h http.Header) (AgentRef, error) {
 // targets trust it only because they are reachable from the gateway alone.
 const AgentHeader = "X-Koinon-Agent"
 
+// PassportHeader is the request header that carries the agent passport to an MCP server (ADR 0073 amendment
+// 2026-12-14, D1). It is never Authorization, which belongs to the server's own sign-in, and no server credential
+// uses it.
+const PassportHeader = "Koinon-Passport"
+
 // Names of the agents Koinon itself runs to use MCP servers through the gateway: a prober per
 // server and an executor per org for approved calls. They hold keys like agents do, ask for no
 // model, and are not rows in the agents table.
@@ -1058,6 +1063,9 @@ func (s MCPState) validate() []error {
 		}
 		if t.CredentialHeader != "" && !headerName.MatchString(t.CredentialHeader) {
 			errs = append(errs, fmt.Errorf("mcp target %q: invalid credential header name", t.Name))
+		}
+		if strings.EqualFold(t.CredentialHeader, PassportHeader) {
+			errs = append(errs, fmt.Errorf("mcp target %q: the credential header cannot be %s, the header of the agent passport", t.Name, PassportHeader))
 		}
 		if t.CredentialFile != "" && !keyPath.MatchString(t.CredentialFile) {
 			errs = append(errs, fmt.Errorf("mcp target %q: invalid credential file path", t.Name))

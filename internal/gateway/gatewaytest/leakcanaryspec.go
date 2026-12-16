@@ -116,7 +116,7 @@ func leakCanarySpec(env Env) {
 
 			k, err := gateway.NewKey(rg.AgentRef())
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			host := func(s *httptest.Server) string { return "http://" + env.Host + ":" + itoa(port(s)) + "/mcp" }
 			state := gateway.State{MCP: []gateway.MCPTarget{
 				{Name: rg.Target(notes), Org: rg.Slug, URL: host(notesSrv.Server)},

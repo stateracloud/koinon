@@ -190,6 +190,17 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if t.target.TrustsAgentHeader() {
 		req.Header.Set(gateway.AgentHeader, t.agent.String())
 	}
+	if pass, ok := passportOf(req.Context()); ok && t.target.WantsPassport() {
+		// The passport goes to the target's host only. An org's server gets it over https (or loopback) only;
+		// Koinon's own tool servers take it on the in-cluster URL of the chart, which only the gateway reaches.
+		if u, perr := url.Parse(t.target.URL); perr != nil || u.Host != req.URL.Host {
+			return nil, errors.New("mcpgateway: refused to send a passport to another host")
+		}
+		if !t.target.TrustsAgentHeader() && !credentialSafeURL(req.URL.String()) {
+			return nil, errors.New("mcpgateway: refused to send a passport over a URL that is not https")
+		}
+		req.Header.Set(gateway.PassportHeader, pass)
+	}
 	if cred.Header == "" {
 		return t.base.RoundTrip(req)
 	}

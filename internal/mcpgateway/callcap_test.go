@@ -31,7 +31,7 @@ var _ = Describe("the cap on tool calls in flight", func() {
 
 	type env struct {
 		front   *httptest.Server
-		keys    map[gateway.AgentRef]gateway.IssuedKey
+		tokens  map[gateway.AgentRef]string
 		audit   *auditLog
 		metrics *mcpgateway.Metrics
 		reg     *prometheus.Registry
@@ -66,9 +66,15 @@ var _ = Describe("the cap on tool calls in flight", func() {
 		reg := prometheus.NewRegistry()
 		e := env{
 			audit: &auditLog{}, metrics: mcpgateway.NewMetrics(reg), reg: reg, entered: entered, let: let,
-			keys: map[gateway.AgentRef]gateway.IssuedKey{},
+			tokens: map[gateway.AgentRef]string{},
 		}
-		gw := mcpgateway.New(mcpgateway.Options{Audit: e.audit, Metrics: e.metrics, MaxCallsPerOrg: perOrg, MaxCalls: total})
+		// The agents call with actor tokens that name a run, so the platform target gets its passport.
+		actors := fakeActors{}
+		for _, a := range []gateway.AgentRef{acme, acmeWriter, globex, initech} {
+			tok, actor := runActor(a)
+			actors[tok], e.tokens[a] = actor, tok
+		}
+		gw := mcpgateway.New(mcpgateway.Options{Audit: e.audit, Metrics: e.metrics, Actors: actors, Passports: &fakePassports{}, MaxCallsPerOrg: perOrg, MaxCalls: total})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -81,9 +87,6 @@ var _ = Describe("the cap on tool calls in flight", func() {
 			Tools: map[gateway.AgentRef][]gateway.ToolGrant{},
 		}}
 		for _, a := range []gateway.AgentRef{acme, acmeWriter, globex, initech} {
-			k := mustKey(a)
-			e.keys[a] = k
-			cfg.Keys = append(cfg.Keys, k.Key)
 			cfg.Tools[a] = []gateway.ToolGrant{{Target: "t", All: true}}
 		}
 		_, err := gw.ApplyMCP(ctx, cfg)
@@ -94,7 +97,7 @@ var _ = Describe("the cap on tool calls in flight", func() {
 	// hold starts a hold call of agent that ends when the spec lets it go.
 	hold := func(ctx context.Context, e env, a gateway.AgentRef) <-chan *mcp.CallToolResult {
 		GinkgoHelper()
-		s := connect(ctx, e.front.URL, e.keys[a].Material)
+		s := connect(ctx, e.front.URL, e.tokens[a])
 		done := make(chan *mcp.CallToolResult, 1)
 		go func() {
 			defer GinkgoRecover()
@@ -108,7 +111,7 @@ var _ = Describe("the cap on tool calls in flight", func() {
 	// call makes one call with a short deadline: a call over the cap must not wait for a slot.
 	call := func(ctx context.Context, e env, a gateway.AgentRef, tool string) *mcp.CallToolResult {
 		GinkgoHelper()
-		s := connect(ctx, e.front.URL, e.keys[a].Material)
+		s := connect(ctx, e.front.URL, e.tokens[a])
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		res, err := s.CallTool(cctx, &mcp.CallToolParams{Name: tool})

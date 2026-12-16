@@ -561,8 +561,12 @@ func run(ctx context.Context, cfg config) error {
 				return err
 			}
 			signer.keeper.Store(keeper)
-			if _, err := newPassportMinter(cfg, copyID, pool, keeper, log); err != nil {
+			minter, err := newPassportMinter(cfg, copyID, pool, keeper, log)
+			if err != nil {
 				return err
+			}
+			if minter != nil {
+				gopts.Passports = newPassportSource(minter, keeper)
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted. An org's server
 			// with no static credential gets the token of its sign-in, when it has one (ADR 0096 A1.5, #1800).

@@ -20,6 +20,17 @@ var _ = DescribeTable("the passport rule of an MCP target",
 	Entry("a built-in target", gateway.MCPTarget{Name: gateway.EnvironmentTarget, Builtin: gateway.BuiltinEnvironment}, false),
 )
 
+// ADR 0073 amendment 2026-12-14, D1.3: no server credential takes the place of the passport.
+var _ = DescribeTable("the passport header and a server credential",
+	func(header string) {
+		t := gateway.MCPTarget{Name: "acme-wiki", URL: "https://wiki.example.com/mcp", Org: "acme", CredentialHeader: header, CredentialFile: "/etc/koinon/mcp/wiki"}
+		s := gateway.State{MCPState: gateway.MCPState{MCP: []gateway.MCPTarget{t}}}
+		Expect(s.Validate()).To(MatchError(ContainSubstring("passport")))
+	},
+	Entry("the exact name", gateway.PassportHeader),
+	Entry("another case", "koinon-passport"),
+)
+
 // Issue #1315: an ask target is Koinon's mcpask proxy for the ask-tier tools of one org's server. It
 // gets the agent header; an org's own server never does (ADR 0097 decision 5).
 var _ = Describe("an ask MCP target", func() {

@@ -130,37 +130,36 @@ func (g *Gateway) Handler() http.Handler {
 		}
 		token = strings.TrimSpace(token)
 		snap := g.snap.Load()
-		var (
-			agent gateway.AgentRef
-			run   string
-		)
+		var caller gateway.Caller
 		if g.o.Actors != nil && !gateway.IsGatewayKey(token) {
 			// A Substrate guest: atenet-egress put the actor JWT here (issue #1489). No fallback to a key.
-			a, actorRun, refusal := gateway.IdentifyActorRun(g.o.Actors, token)
+			c, refusal := gateway.IdentifyCaller(g.o.Actors, token)
 			if refusal != nil {
 				g.o.Logger.Info("refused an MCP request: actor token", "reason", refusal.Reason, "status", refusal.Status)
 				refuseActor(w, refusal)
 				return
 			}
-			agent, run = a, actorRun
+			caller = c
 		} else {
 			key, ok := snap.authenticate(token)
 			if !ok {
 				refuse(w, http.StatusUnauthorized, "refused: unknown gateway key")
 				return
 			}
-			agent, run = key.Agent, key.Run
+			caller = gateway.KeyCaller(key)
 		}
+		agent := caller.Agent
 		// The agent's request headers stop here: the upstream requests are built by the SDK client, so the
 		// actor JWT never goes upstream. The run ID names the span of each tool call and keys the record of a write.
 		rctx := context.WithValue(context.WithValue(r.Context(), agentKey{}, agent), reqKey{}, snap)
-		if run != "" {
-			rctx = context.WithValue(rctx, runKey{}, run)
+		if caller.Run != "" {
+			rctx = context.WithValue(rctx, runKey{}, caller.Run)
 			// The attempt mark matters only for the writes of a run (records.go).
 			if a, ok := parseAttempt(r); ok {
 				rctx = context.WithValue(rctx, attemptKey{}, a)
 			}
 		}
+		rctx = context.WithValue(rctx, callerKey{}, caller)
 		// The logs, spans and audit rows of the request belong to the agent's org: they are scrubbed with the
 		// credential values of that org only (#1174).
 		rctx = WithScrubOrg(rctx, agent.Org)
@@ -289,7 +288,8 @@ func (g *Gateway) listTools(ctx context.Context, agent gateway.AgentRef) *mcp.Li
 			defer cancel()
 			got, err := g.targetTools(lctx, t, agent)
 			if err != nil {
-				g.o.Logger.WarnContext(scrubCtx(ctx, agent), "tools/list: target skipped", "target", name, "error_kind", errKind(err))
+				g.o.Logger.WarnContext(scrubCtx(ctx, agent), "tools/list: target skipped", "target", name, "error_kind", errKind(err),
+					"reason", passportReasonOf(err))
 				return
 			}
 			// The text of each tool is the approved text, or it is left out (#1132).
@@ -321,6 +321,10 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 		}
 		return nil, errors.New("mcpgateway: no code for the built-in target")
 	}
+	pass, reason := g.passport(ctx, t, PassportScopeList, "")
+	if reason != "" {
+		return nil, &PassportError{Reason: reason}
+	}
 	var lastErr error
 	for range 2 {
 		u, err := g.session(ctx, t, agent)
@@ -328,7 +332,7 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 			return nil, err
 		}
 		var tools []*mcp.Tool
-		for tool, err := range u.session.Tools(scrubCtx(ctx, agent), nil) {
+		for tool, err := range u.session.Tools(withPassport(scrubCtx(ctx, agent), pass), nil) {
 			if err != nil {
 				lastErr = err
 				break
@@ -635,7 +639,15 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	cctx, cancel := context.WithTimeout(ctx, g.o.CallTimeout)
 	defer cancel()
 	cctx, guarded := withGuardMark(cctx)
-	res, sent, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments)
+	// The passport comes before the session: a call that gets none opens nothing upstream.
+	pass, reason := g.passport(cctx, t, PassportScopeCall, tool)
+	if reason != "" {
+		g.o.Logger.InfoContext(scrubCtx(ctx, agent), "mcp tool call refused: no agent passport", "target", target, "reason", reason)
+		row.Verdict = reason
+		finish(OutcomeUpstreamError)
+		return refusedResult("refused: " + reason)
+	}
+	res, sent, err := g.callUpstream(ctx, cctx, t, agent, tool, p.Arguments, pass)
 	// The sign-in could not be used on the way (a 401 after a refresh, or a refresh that failed): the clean error of
 	// check 3, not "the MCP server did not answer". The target did not run the call, so it leaves no record.
 	if se := signInErrorOf(err); se != nil {
@@ -686,7 +698,7 @@ func (g *Gateway) upstreamFailed(ctx context.Context, row *AuditRow, finish func
 //
 // sent reports whether the call may have reached the target: a call on a session, except the one that the target
 // did not handle. A call with no session sent nothing (#1899).
-func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage) (*mcp.CallToolResult, bool, error) {
+func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef, tool string, args json.RawMessage, pass Passport) (*mcp.CallToolResult, bool, error) {
 	for attempt := 0; ; attempt++ {
 		// The size mark is for one try: a reply over the limit on a try that is sent again does not name the
 		// failure of the next try.
@@ -713,7 +725,8 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 			params.SetProgressToken(token)
 		}
 		actx, notHandled := withNotHandled(tctx)
-		res, err := u.session.CallTool(actx, params)
+		// The passport rides on this tools/call only (D4.2).
+		res, err := u.session.CallTool(withPassport(actx, pass), params)
 		u.release()
 		remove()
 		if err == nil {

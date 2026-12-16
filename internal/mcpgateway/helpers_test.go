@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/mcpcredfile"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -341,6 +342,13 @@ func writeFile(name, content string) string {
 	p := filepath.Join(GinkgoT().TempDir(), name)
 	Expect(os.WriteFile(p, []byte(content), 0o600)).To(Succeed())
 	return p
+}
+
+// runActor is a fake actor token of a, with a run and an org UUID, so a call to a target that wants a passport can
+// get one (ADR 0073 amendment 2026-12-14). Agents call with actor tokens; a gateway key names no run.
+func runActor(a gateway.AgentRef) (string, actortoken.Actor) {
+	return "koinon_test_not-a-real-actor-jwt-" + a.Org + "-" + a.Name,
+		actortoken.Actor{Org: a.Org, OrgID: "0b5d3c1e-6a3f-4c3e-9a51-6f1d2b7c8e90", Agent: a.Name, Run: "run-test"}
 }
 
 func mustKey(a gateway.AgentRef) gateway.IssuedKey {

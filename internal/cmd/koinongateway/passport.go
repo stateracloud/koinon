@@ -13,6 +13,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/project"
@@ -97,8 +98,8 @@ func (r *signerReady) value() float64 {
 // newPassportMinter builds the passport mint client of this copy (ADR 0073, amendment of 2026-12-10, P2.4): it asks
 // koinon-api for each payload on the internal listener, checks it, signs it with the keeper's current key, and
 // gives the passport out only when the verifier on the key table accepts it. The verifier reads the published keys
-// with the gateway's own database role (P3.6). Without --passport-issuer it builds no client. The MCP path calls the
-// client (#1747).
+// with the gateway's own database role (P3.6). Without --passport-issuer it builds no client, and the MCP path refuses
+// every call to a target that wants a passport (ADR 0073 amendment 2026-12-14, D6).
 func newPassportMinter(cfg config, copyID string, pool *pgxpool.Pool, keeper *passportkeys.Keeper, log *slog.Logger) (*passportroute.Client, error) {
 	if cfg.passportIssuer == "" || keeper == nil {
 		log.Info("the passport signer is off: no --passport-issuer or no passport signing keys")
@@ -118,4 +119,25 @@ func newPassportMinter(cfg config, copyID string, pool *pgxpool.Pool, keeper *pa
 	}
 	log.Info("the passport signer is configured; it signs while it holds a current passport signing key (koinon_gateway_passport_signer_ready)", "issuer", cfg.passportIssuer)
 	return c, nil
+}
+
+// passportSource gives the MCP path its passports (ADR 0073 amendment 2026-12-14): a cache in front of the mint client,
+// so one Mint call serves a run, audience, scope and tool for 75 % of the passport's lifetime (P2.5).
+type passportSource struct{ cache *passportroute.Cache }
+
+func newPassportSource(c *passportroute.Client, keeper *passportkeys.Keeper) passportSource {
+	return passportSource{cache: passportroute.NewCache(c, keeper, nil)}
+}
+
+func (s passportSource) Passport(ctx context.Context, r mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
+	p, err := s.cache.Get(ctx, passportroute.Request{
+		Org: r.OrgID, Agent: r.Agent, Run: r.Run, Audience: r.Audience, Scope: r.Scope, Tool: r.Tool,
+	})
+	if err != nil {
+		if reason := passportroute.Reason(err); reason != "" {
+			return mcpgateway.Passport{}, &mcpgateway.PassportError{Reason: reason, Err: err}
+		}
+		return mcpgateway.Passport{}, err
+	}
+	return mcpgateway.Passport{Token: p.Token, ID: p.ID}, nil
 }

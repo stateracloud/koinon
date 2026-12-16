@@ -218,6 +218,7 @@ var (
 	reservedHeaders = []string{
 		"host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "upgrade",
 		"te", "trailer", "mcp-session-id", "mcp-protocol-version", "mcp-method", "x-koinon-agent", "x-koinon-org",
+		strings.ToLower(gateway.PassportHeader),
 	}
 )
 

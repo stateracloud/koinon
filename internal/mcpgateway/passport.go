@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpgateway
+
+import (
+	"context"
+	"errors"
+
+	"github.com/stateracloud/koinon/internal/gateway"
+)
+
+// The agent passport on the MCP path (ADR 0073 amendment 2026-12-14, #1747). A tools/call and a tools/list to a
+// target that wants a passport (gateway.MCPTarget.WantsPassport) carry one in gateway.PassportHeader, for the
+// caller's run. The gateway gets it before the request goes upstream; when it cannot get one, the request is refused
+// with a fixed reason and nothing goes upstream. The other messages of the upstream session carry none (D4.2). No
+// log line, span or audit row holds a passport.
+
+// The scopes of a passport (D4.1).
+const (
+	PassportScopeCall = "tools/call"
+	PassportScopeList = "tools/list"
+)
+
+// The fixed reasons of a refusal on the passport step. A refusal of the token service or the signer is
+// "passport_" and its own fixed reason.
+const (
+	// ReasonPassportNoRun: the caller has no run, so it gets no passport (D5.3).
+	ReasonPassportNoRun = "passport_no_run"
+	// ReasonPassportUnavailable: the gateway has no passport source, the State names no org UUID for the caller,
+	// or the token service or the signer did not answer.
+	ReasonPassportUnavailable = "passport_unavailable"
+)
+
+// PassportRequest names one passport: the caller (the UUID of its org, its agent and its run), the audience
+// (the target's URL), the scope and, for a tools/call, the tool.
+type PassportRequest struct {
+	OrgID, Agent, Run, Audience, Scope, Tool string
+}
+
+// Passport is a signed passport: the compact JWS and its jti.
+type Passport struct {
+	Token, ID string
+}
+
+// PassportSource gets the passports of the MCP path, from a cache in front of the token service and the signer.
+type PassportSource interface {
+	Passport(ctx context.Context, r PassportRequest) (Passport, error)
+}
+
+// PassportError is a refusal with a fixed reason of the token service or the signer.
+type PassportError struct {
+	Reason string
+	Err    error
+}
+
+func (e *PassportError) Error() string { return "mcpgateway: no passport: " + e.Reason }
+
+func (e *PassportError) Unwrap() error { return e.Err }
+
+// callerKey holds the gateway.Caller of a request.
+type callerKey struct{}
+
+func callerOf(ctx context.Context) (gateway.Caller, bool) {
+	c, ok := ctx.Value(callerKey{}).(gateway.Caller)
+	return c, ok
+}
+
+// passportKey holds the passport that the transport puts on the upstream request.
+type passportKey struct{}
+
+// withPassport marks ctx so that the upstream request made with it carries p. Set it around the one tools/call or
+// tools/list, after the session is open: the messages of the session carry none.
+func withPassport(ctx context.Context, p Passport) context.Context {
+	if p.Token == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, passportKey{}, p.Token)
+}
+
+func passportOf(ctx context.Context) (string, bool) {
+	t, ok := ctx.Value(passportKey{}).(string)
+	return t, ok && t != ""
+}
+
+// passport gets the passport of one request to t with scope and tool. A target that wants none gives a zero
+// Passport and "". A refusal gives the fixed reason; the request must then not go upstream.
+func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool string) (Passport, string) {
+	if !t.WantsPassport() {
+		return Passport{}, ""
+	}
+	if g.o.Passports == nil {
+		// A copy that cannot sign passports. The chart refuses such an install (D6); the call stops here, and
+		// Koinon's own tool servers never fall back to the agent header alone.
+		return Passport{}, ReasonPassportUnavailable
+	}
+	c, ok := callerOf(ctx)
+	switch {
+	case !ok || c.Run == "":
+		return Passport{}, ReasonPassportNoRun
+	case c.OrgID == "":
+		return Passport{}, ReasonPassportUnavailable
+	}
+	p, err := g.o.Passports.Passport(ctx, PassportRequest{
+		OrgID: c.OrgID, Agent: c.Agent.Name, Run: c.Run, Audience: t.URL, Scope: scope, Tool: tool,
+	})
+	var pe *PassportError
+	switch {
+	case err == nil && p.Token != "":
+		return p, ""
+	case errors.As(err, &pe) && pe.Reason != "":
+		return Passport{}, "passport_" + pe.Reason
+	default:
+		return Passport{}, ReasonPassportUnavailable
+	}
+}
+
+// passportReasonOf is the fixed reason of a refusal on the passport step, "" for any other error. A log line holds it,
+// never the passport.
+func passportReasonOf(err error) string {
+	var pe *PassportError
+	if errors.As(err, &pe) {
+		return pe.Reason
+	}
+	return ""
+}
