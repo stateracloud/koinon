@@ -327,9 +327,9 @@ func (g *Gateway) targetTools(ctx context.Context, t gateway.MCPTarget, agent ga
 		}
 		return nil, errors.New("mcpgateway: no code for the built-in target")
 	}
-	pass, reason := g.passport(ctx, t, PassportScopeList, "", "", "")
-	if reason != "" {
-		return nil, &PassportError{Reason: reason}
+	pass, refusal := g.passport(ctx, t, PassportScopeList, "", "", "")
+	if refusal != nil {
+		return nil, refusal
 	}
 	var lastErr error
 	for range 2 {
@@ -546,9 +546,9 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// The passport comes before any other check that can wait or go upstream: a call that gets none is refused
 	// with its own reason, and a person is never asked to approve a call that cannot run.
 	approval, argsHash := approvalOf(agent, p.Meta, p.Arguments)
-	pass, reason := g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash)
-	if reason != "" {
-		return g.refusePassport(ctx, agent, target, reason, &row, finish)
+	pass, refusal := g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash)
+	if refusal != nil {
+		return g.refusePassport(ctx, agent, target, refusal, &row, finish)
 	}
 	// A replica that has not checked this target's list lately checks it now: the list may have been
 	// served by another replica, and a changed tool must not pass because this one never saw it.
@@ -557,9 +557,9 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	if key := (poolKey{target: target, agent: agent}); g.g.checksToolLists() && !g.left.fresh(key, toolPinTTL) {
 		ok, err := g.recheck(ctx, t, agent)
 		switch {
-		case passportReasonOf(err) != "":
+		case errors.As(err, &refusal):
 			// The list got no discovery passport: nothing went upstream, and the call gets its passport refusal.
-			return g.refusePassport(ctx, agent, target, passportReasonOf(err), &row, finish)
+			return g.refusePassport(ctx, agent, target, refusal, &row, finish)
 		case err != nil && t.Builtin != "":
 			// A built-in target has no upstream: its list fails only when this process has no code for its
 			// kind. The built-in call below fails closed for that, with its own answer.
@@ -639,8 +639,8 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	// nothing. The cache gives the same passport while it is fresh. An approved executor call keeps its one approval
 	// passport: the token service mints one for each call.
 	if approval == "" {
-		if pass, reason = g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash); reason != "" {
-			return g.refusePassport(ctx, agent, target, reason, &row, finish)
+		if pass, refusal = g.passport(ctx, t, PassportScopeCall, tool, approval, argsHash); refusal != nil {
+			return g.refusePassport(ctx, agent, target, refusal, &row, finish)
 		}
 	}
 	if t.Builtin != "" {
@@ -768,30 +768,22 @@ func (g *Gateway) callUpstream(ctx, cctx context.Context, t gateway.MCPTarget, a
 }
 
 // refusePassport ends a call that got no passport: nothing went upstream. The executor's call (D3.5) gets a JSON-RPC
-// error that koinon-api reads: gateway.CodeNotSent when koinon-api or the signer did not answer, so it tries the call
-// again, and Invalid Request for a refusal with a fixed reason, which is final.
-func (g *Gateway) refusePassport(ctx context.Context, agent gateway.AgentRef, target, reason string, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
+// error that koinon-api reads: gateway.CodeNotSent for a transient refusal (the token service or the signer did not
+// answer, or the signer holds no key that may sign now), so it tries the call again, and Invalid Request for every
+// other refusal, which is final.
+func (g *Gateway) refusePassport(ctx context.Context, agent gateway.AgentRef, target string, refusal *PassportError, row *AuditRow, finish func(Outcome)) *mcp.CallToolResult {
+	reason := refusal.Reason
 	g.o.Logger.InfoContext(scrubCtx(ctx, agent), "mcp tool call refused: no agent passport", "target", target, "reason", reason)
 	row.Verdict = reason
 	finish(OutcomeUpstreamError)
 	if hold, ok := ctx.Value(rpcErrKey{}).(*rpcErrHold); ok && agent.Name == gateway.MCPExecAgentName {
 		code := int64(jsonrpc.CodeInvalidRequest)
-		if passportTransient(reason) {
+		if refusal.Transient {
 			code = gateway.CodeNotSent
 		}
 		hold.err = &jsonrpc.Error{Code: code, Message: "refused: " + reason}
 	}
 	return refusedResult("refused: " + reason)
-}
-
-// passportTransient says whether a refusal on the passport step can pass on a later try: koinon-api did not answer,
-// or the signer has no key that may sign now.
-func passportTransient(reason string) bool {
-	switch reason {
-	case ReasonPassportUnavailable, "passport_no_signing_key", "passport_key_expiring":
-		return true
-	}
-	return false
 }
 
 // rpcErrKey holds the *rpcErrHold of a tools/call: an error that the call answers as a JSON-RPC error.

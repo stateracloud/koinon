@@ -349,6 +349,23 @@ var _ = Describe("the agent passport on the MCP path", func() {
 			Expect(call2(ctx, e, "wiki_read_item").IsError).To(BeTrue())
 		})
 
+		// The class of a refusal decides the answer to the executor: a transient refusal is a call that was not sent, and
+		// every other refusal is final (D3.5).
+		DescribeTable("answers the executor by the class of the refusal",
+			func(ctx SpecContext, refusal error, want error) {
+				e := setup(ctx, withRun, &fakePassports{refuse: refusal})
+				_, err := mcpservers.CallTool(ctx, mcpservers.CallRequest{
+					GatewayMCPURL: e.front.URL + "/mcp", Key: e.exec.Material, Target: "wiki", Tool: "read_item",
+					Arguments: json.RawMessage(`{"text":"x"}`), Idempotency: approvalID,
+				})
+				Expect(err).To(MatchError(want))
+				Expect(methods(e.wiki.requests(), "tools/call")).To(BeEmpty())
+			},
+			Entry("a transient refusal", &mcpgateway.PassportError{Reason: "no_signing_key", Transient: true}, mcpservers.ErrNotSent),
+			Entry("a final refusal", &mcpgateway.PassportError{Reason: "key_expiring"}, mcpservers.ErrRefused),
+			Entry("no answer", errors.New("koinon-api did not answer"), mcpservers.ErrNotSent),
+		)
+
 		// An approved executor call re-checks the tool list of its target before it is sent. A target that wants a
 		// passport gets the list with the discovery passport (ADR 0073 amendment 2026-12-15, D5.2).
 		DescribeTable("re-checks the tool list of its target before an approved call is sent",

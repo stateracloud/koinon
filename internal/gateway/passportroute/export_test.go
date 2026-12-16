@@ -11,3 +11,12 @@ func CacheLen(c *Cache) int {
 	defer c.mu.Unlock()
 	return len(c.entries)
 }
+
+// MintRefusalReasons are the fixed reasons of the token service that koinon-api sends as a code.
+func MintRefusalReasons() []string {
+	out := make([]string, 0, len(refusals))
+	for r := range refusals {
+		out = append(out, r)
+	}
+	return out
+}

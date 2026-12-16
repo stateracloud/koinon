@@ -136,7 +136,8 @@ func (s passportSource) Passport(ctx context.Context, r mcpgateway.PassportReque
 	})
 	if err != nil {
 		if reason := passportroute.Reason(err); reason != "" {
-			return mcpgateway.Passport{}, &mcpgateway.PassportError{Reason: reason, Err: err}
+			transient, _ := passportroute.Transient(reason)
+			return mcpgateway.Passport{}, &mcpgateway.PassportError{Reason: reason, Transient: transient, Err: err}
 		}
 		return mcpgateway.Passport{}, err
 	}

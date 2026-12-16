@@ -78,7 +78,10 @@ type PassportSource interface {
 // PassportError is a refusal with a fixed reason of the token service or the signer.
 type PassportError struct {
 	Reason string
-	Err    error
+	// Transient says that a later try can pass: the token service or the signer did not answer, or the signer holds
+	// no key that may sign now. Every other refusal is final.
+	Transient bool
+	Err       error
 }
 
 func (e *PassportError) Error() string { return "mcpgateway: no passport: " + e.Reason }
@@ -111,16 +114,16 @@ func passportOf(ctx context.Context) (string, bool) {
 }
 
 // passport gets the passport of one request to t with scope and tool, and for the executor's call its approval and
-// the hash of its arguments. A target that wants none gives a zero Passport and "". A refusal gives the fixed reason;
-// the request must then not go upstream.
-func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool, approval, argsHash string) (Passport, string) {
+// the hash of its arguments. A target that wants none gives a zero Passport and nil. A refusal gives a *PassportError
+// with the fixed reason of the passport step and its class; the request must then not go upstream.
+func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool, approval, argsHash string) (Passport, *PassportError) {
 	if !t.WantsPassport() {
-		return Passport{}, ""
+		return Passport{}, nil
 	}
 	if g.o.Passports == nil {
 		// A copy that cannot sign passports: no gateway key (D6.1). It logged an error at start; the call stops here,
 		// and Koinon's own tool servers never fall back to the agent header alone.
-		return Passport{}, ReasonPassportUnavailable
+		return Passport{}, refusalUnavailable
 	}
 	c, ok := callerOf(ctx)
 	// The prober, and the executor when it re-checks a list before an approved call, list an org's server with a
@@ -130,9 +133,9 @@ func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool
 		t.Org != "" && !t.Ask
 	switch {
 	case !ok || (c.Run == "" && approval == "" && !discovery):
-		return Passport{}, ReasonPassportNoRun
+		return Passport{}, &PassportError{Reason: ReasonPassportNoRun}
 	case c.OrgID == "":
-		return Passport{}, ReasonPassportUnavailable
+		return Passport{}, refusalUnavailable
 	}
 	req := PassportRequest{OrgID: c.OrgID, Agent: c.Agent.Name, Run: c.Run, Audience: t.URL, Scope: scope, Tool: tool}
 	switch {
@@ -146,13 +149,17 @@ func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool
 	var pe *PassportError
 	switch {
 	case err == nil && p.Token != "":
-		return p, ""
+		return p, nil
 	case errors.As(err, &pe) && pe.Reason != "":
-		return Passport{}, "passport_" + pe.Reason
+		return Passport{}, &PassportError{Reason: "passport_" + pe.Reason, Transient: pe.Transient}
 	default:
-		return Passport{}, ReasonPassportUnavailable
+		return Passport{}, refusalUnavailable
 	}
 }
+
+// refusalUnavailable is the refusal when the gateway has no passport source, the State names no org UUID for the
+// caller, or the token service or the signer did not answer. A later try can pass.
+var refusalUnavailable = &PassportError{Reason: ReasonPassportUnavailable, Transient: true}
 
 // passportReasonOf is the fixed reason of a refusal on the passport step, "" for any other error. A log line holds it,
 // never the passport.

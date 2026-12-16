@@ -81,6 +81,32 @@ func Reason(err error) string {
 	return ""
 }
 
+// Transient gives the class of a fixed reason of Mint (Reason): transient is true when a later try can pass, because
+// the signer holds no key that may sign now or the key table could not be read. Every other reason is final. known is
+// false for a reason that Mint does not give.
+func Transient(reason string) (transient, known bool) {
+	transient, known = reasonTransient[reason]
+	if !known {
+		_, known = refusals[reason]
+	}
+	return transient, known
+}
+
+// reasonTransient classifies the reasons of Mint that are not refusals of the token service. Every refusal of the token
+// service (refusals) is final.
+var reasonTransient = map[string]bool{
+	NoSigningKey:                             true,
+	ReasonKeyExpiring:                        true,
+	passport.Reason(passport.ErrUnavailable): true,
+
+	ReasonIssuer: false, ReasonAudience: false, ReasonLifetime: false, ReasonIssuedAt: false, ReasonMalformed: false,
+	ReasonTooLong: false, ReasonUnknown: false, ReasonInvalidRequest: false,
+	passport.Reason(passport.ErrAlgorithm): false, passport.Reason(passport.ErrType): false,
+	passport.Reason(passport.ErrHeader): false, passport.Reason(passport.ErrUnknownKey): false,
+	passport.Reason(passport.ErrSignature): false, passport.Reason(passport.ErrExpired): false,
+	passport.Reason(passport.ErrNotYetValid): false, passport.Reason(passport.ErrInvalid): false,
+}
+
 func payloadError(reason string) error { return &reasoned{ErrPayload, reason} }
 
 // Signer holds the current passport signing key. *passportkeys.Keeper is one.
