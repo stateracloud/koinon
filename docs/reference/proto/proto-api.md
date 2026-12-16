@@ -4070,7 +4070,7 @@ ClientDeregistration is the result of the delete of a DCR client at its authoriz
 | --- | --- | --- |
 | CLIENT_DEREGISTRATION_UNSPECIFIED | 0 |  |
 | CLIENT_DEREGISTRATION_DELETED | 1 | DELETED: the authorization server confirmed the delete. |
-| CLIENT_DEREGISTRATION_NOT_OFFERED | 2 | NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint, so Koinon cannot delete the client there. Delete it at the server by hand if it must go. |
+| CLIENT_DEREGISTRATION_NOT_OFFERED | 2 | NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint, so Koinon cannot delete the client there. Delete it at the server by hand when Koinon must not keep it there. |
 | CLIENT_DEREGISTRATION_FAILED | 3 | FAILED: the authorization server could not be reached, refused the delete, or koinon-gateway did not answer. The client may still exist at the server: delete it there by hand. |
 
 ### Enum Health

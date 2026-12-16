@@ -297,6 +297,10 @@ func (c *Clients) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	if source == "dcr" {
 		result = c.deregister(ctx, org, id)
 	}
+	// The delete of the row does not depend on the caller: after a delete at the authorization server, the row and
+	// its audit event go too. When another delete took the row meanwhile, that delete has the audit event, and this
+	// call answers ErrNotFound.
+	ctx = context.WithoutCancel(ctx)
 	_, err = audit.InTx(ctx, c.pool, func(q *store.Queries, b audit.Batch) error {
 		row, err := q.DeleteMCPOAuthClient(ctx, store.DeleteMCPOAuthClientParams{OrgID: org, ID: cid})
 		if err != nil {

@@ -202,7 +202,7 @@ const (
 	// DELETED: the authorization server confirmed the delete.
 	ClientDeregistration_CLIENT_DEREGISTRATION_DELETED ClientDeregistration = 1
 	// NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint,
-	// so Koinon cannot delete the client there. Delete it at the server by hand if it must go.
+	// so Koinon cannot delete the client there. Delete it at the server by hand when Koinon must not keep it there.
 	ClientDeregistration_CLIENT_DEREGISTRATION_NOT_OFFERED ClientDeregistration = 2
 	// FAILED: the authorization server could not be reached, refused the delete, or koinon-gateway did not answer.
 	// The client may still exist at the server: delete it there by hand.

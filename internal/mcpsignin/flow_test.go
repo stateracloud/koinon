@@ -451,7 +451,7 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 	BeforeEach(func(ctx SpecContext) {
 		// The fake authorization server of a spec can get the port, and so the issuer, of an earlier spec, and an
 		// OAuth client's issuer and client ID belong to one org (migration 00149). So each spec starts with no
-		// client. The suite runs its specs one after the other (it is not in the parallel list of gates go-test).
+		// client. The container has its own database (pgtest.Run), and its specs run one after the other.
 		Expect(owner.Exec(ctx, `DELETE FROM mcp_oauth_clients`)).Error().NotTo(HaveOccurred())
 		org, admin, _ = pgtest.NewOrg(ctx, owner)
 		_, otherAdmin, _ = pgtest.NewOrg(ctx, owner)
@@ -1004,10 +1004,13 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			Issuer: as.issuer, ClientID: "koinon-entered-1856",
 		})
 		Expect(err).NotTo(HaveOccurred())
+		var ce *signinroute.CallError
 		_, err = flowCfg.Gateway.Deregister(ctx, signinroute.DeregisterRequest{OrgID: org.String(), ClientRowID: cl.ID})
-		Expect(err).To(HaveOccurred(), "the gateway deletes only the clients it registered")
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect(ce.Status).To(Equal(http.StatusConflict), "the gateway deletes only the clients it registered")
 		_, err = flowCfg.Gateway.Deregister(ctx, signinroute.DeregisterRequest{OrgID: "018f0000-0000-7000-8000-0000000000ee", ClientRowID: cl.ID})
-		Expect(err).To(HaveOccurred(), "the client of another org is not found")
+		Expect(errors.As(err, &ce)).To(BeTrue())
+		Expect(ce.Status).To(Equal(http.StatusNotFound), "the client of another org is not found")
 		result, err := mcpsignin.NewClients(app, nil).WithGateway(flowCfg.Gateway).Delete(ctx, org, audit.User(admin), cl.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result).To(BeEmpty())

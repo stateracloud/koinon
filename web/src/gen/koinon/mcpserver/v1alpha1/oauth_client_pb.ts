@@ -600,7 +600,7 @@ export enum ClientDeregistration {
 
   /**
    * NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint,
-   * so Koinon cannot delete the client there. Delete it at the server by hand if it must go.
+   * so Koinon cannot delete the client there. Delete it at the server by hand when Koinon must not keep it there.
    *
    * @generated from enum value: CLIENT_DEREGISTRATION_NOT_OFFERED = 2;
    */

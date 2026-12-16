@@ -185,7 +185,7 @@ var _ = Describe("McpOAuthClientService", func() {
 		_, err = otherAdmin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: otherOrg, Id: id})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "the client of another org is not found")
 		_, err = otherAdmin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})
-		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "an org that the caller is not in is not found")
 		Expect(count(ctx)).To(Equal(1), "no refused call deleted the client")
 
 		res, err := admin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})

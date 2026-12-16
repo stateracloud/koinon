@@ -67,8 +67,8 @@ func (g *Gateway) Deregister(ctx context.Context, in signinroute.DeregisterReque
 		return result(signinroute.DeregisterUnreachable)
 	}
 	defer clear(rat)
-	// The delete does not stop when koinon-api leaves the call (it deletes the row in every case), but it ends at
-	// the deadline of that call, or at the token request limit when the call has none.
+	// The delete does not stop when koinon-api leaves the call (it deletes the row in every case). It ends at the
+	// token request limit, or earlier at the deadline of the call when the call has a shorter one.
 	deadline, ok := ctx.Deadline()
 	if !ok || time.Until(deadline) > tokenRequestLimit {
 		deadline = time.Now().Add(tokenRequestLimit)
