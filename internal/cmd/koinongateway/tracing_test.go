@@ -119,6 +119,7 @@ func tracedGateway(specCtx context.Context, tracing tracingConfig, exp sdktrace.
 		podUID: fakePodUID, drain: 5 * time.Second, shutdownDelay: 50 * time.Millisecond,
 		maxCallsPerOrg: 8, maxCalls: 32, replyWriteTimeout: 30 * time.Second,
 		tracing: tracing, traceExporter: exp,
+		testMCP: runActorHook(agent),
 	}
 	holdListeners(&cfg)
 	ctx, term := context.WithCancel(context.Background())
@@ -157,12 +158,12 @@ func modelCall(ctx context.Context, cfg config) int {
 	return resp.StatusCode
 }
 
-// mcpCall calls one tool through the gateway with the agent's key.
+// mcpCall calls one tool through the gateway as the agent, with its actor token (runActorHook).
 func mcpCall(ctx context.Context, cfg config, tool string) *mcp.CallToolResult {
 	client := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
 	sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:             fmt.Sprintf("http://%s%s", cfg.listenAddr, mcpPath),
-		HTTPClient:           &http.Client{Transport: bearerRT{key: fakeKey}},
+		HTTPClient:           &http.Client{Transport: bearerRT{key: fakeActorToken}},
 		DisableStandaloneSSE: true, MaxRetries: -1,
 	}, nil)
 	Expect(err).NotTo(HaveOccurred())

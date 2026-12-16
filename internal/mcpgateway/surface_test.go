@@ -93,7 +93,14 @@ var _ = Describe("the tool surface of an agent (#1920)", func() {
 		search := upstream("tools")
 		audit = &auditLog{}
 		met = mcpgateway.NewMetrics(prometheus.NewRegistry())
-		gw = mcpgateway.New(mcpgateway.Options{Guard: mcpgateway.AllowGuard{}, Audit: audit, Metrics: met, MaxCallsPerOrg: perOrg, MaxCalls: -1})
+		// The agents call with actor tokens that name a run, so Koinon's own targets get their passport (ADR 0073
+		// amendment 2026-12-14).
+		actors := fakeActors{}
+		for _, a := range []gateway.AgentRef{progressive, full} {
+			tok, actor := runActor(a)
+			actors[tok] = actor
+		}
+		gw = mcpgateway.New(mcpgateway.Options{Guard: mcpgateway.AllowGuard{}, Audit: audit, Metrics: met, MaxCallsPerOrg: perOrg, MaxCalls: -1, Actors: actors, Passports: &fakePassports{}})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -115,7 +122,8 @@ var _ = Describe("the tool surface of an agent (#1920)", func() {
 
 	session := func(ctx context.Context, a gateway.AgentRef) *mcp.ClientSession {
 		GinkgoHelper()
-		return connect(ctx, front.URL, keys[a].Material)
+		tok, _ := runActor(a)
+		return connect(ctx, front.URL, tok)
 	}
 	call := func(ctx context.Context, s *mcp.ClientSession, name string, args any) *mcp.CallToolResult {
 		GinkgoHelper()
