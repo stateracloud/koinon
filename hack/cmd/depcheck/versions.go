@@ -576,7 +576,8 @@ func (v *versionsCheck) baseImages() {
 
 // uvWheels: the e2e client layer (#1932) adds uv's PyPI wheels by URL and sha256 (an ADD --checksum line, then
 // the URL line), and checks the version in its RUN step. The go-test job reads the same pin from
-// hack/versions.env.
+// hack/versions.env. It reads the Dockerfile as instructions (dockerInstructions): a pin is one ADD instruction
+// with both a checksum and a uv wheel, and the RUN step's version comes from RUN instructions only.
 func (v *versionsCheck) uvWheels() {
 	lines, ok := v.lines(uvClients)
 	if !ok {
@@ -584,24 +585,22 @@ func (v *versionsCheck) uvWheels() {
 		return
 	}
 	want := v.val("UV_VERSION")
-	// pins are "<sha256> <wheel>": the checksum of the last ADD line before the URL line, empty when there is none.
+	instrs := dockerInstructions(lines)
+	// pins are "<sha256> <wheel>", both from one ADD instruction; an ADD without a checksum pins nothing.
 	var pins []string
-	sum := ""
-	for _, l := range lines {
-		if m := reUVSum.FindString(l); m != "" {
-			sum = strings.TrimPrefix(m, "--checksum=sha256:")
+	for _, in := range instrs {
+		if dockerVerb(in) != "ADD" {
 			continue
 		}
-		if m := reUVWheel.FindString(l); m != "" {
-			pins = append(pins, sum+" "+m[1:])
-			sum = ""
+		sum, wheel := reUVSum.FindString(in), reUVWheel.FindString(in)
+		if sum != "" && wheel != "" {
+			pins = append(pins, strings.TrimPrefix(sum, "--checksum=sha256:")+" "+wheel[1:])
 		}
 	}
 	for _, a := range [][2]string{{"AMD64", "x86_64"}, {"ARM64", "aarch64"}} {
 		pin := ""
 		for _, p := range pins {
-			// The wheel is the second field; with no checksum it is the first, and there is no second.
-			if f := strings.Fields(p); len(f) > 1 && strings.Contains(f[1], a[1]) {
+			if _, wheel, _ := strings.Cut(p, " "); strings.Contains(wheel, a[1]) {
 				pin = p
 				break
 			}
@@ -616,8 +615,11 @@ func (v *versionsCheck) uvWheels() {
 		}
 	}
 	runs := 0
-	for _, l := range lines {
-		for _, m := range reUVRun.FindAllStringSubmatch(l, -1) {
+	for _, in := range instrs {
+		if dockerVerb(in) != "RUN" {
+			continue
+		}
+		for _, m := range reUVRun.FindAllStringSubmatch(in, -1) {
 			runs++
 			if m[2] != want {
 				v.fail("%s: uv version '%s' in its RUN step, %s has UV_VERSION=%s", uvClients, m[2], envFile, want)
@@ -628,6 +630,41 @@ func (v *versionsCheck) uvWheels() {
 	if runs == 0 {
 		v.fail("%s: no uv version in its RUN step, %s has UV_VERSION=%s", uvClients, envFile, want)
 	}
+}
+
+// dockerInstructions joins a Dockerfile's lines into its instructions, as Docker reads them: a line whose first
+// non-blank character is '#' is a comment, also inside a continuation, and a line that ends with '\' continues on
+// the next line. hack/versions-check.sh step 8 has the same rule in awk.
+func dockerInstructions(lines []string) []string {
+	var out []string
+	cur := ""
+	for _, l := range lines {
+		if strings.HasPrefix(strings.TrimLeft(l, " \t"), "#") {
+			continue
+		}
+		if cur != "" {
+			cur += " "
+		}
+		cur += l
+		if t := strings.TrimRight(cur, " \t"); strings.HasSuffix(t, `\`) {
+			cur = strings.TrimSuffix(t, `\`)
+			continue
+		}
+		out = append(out, cur)
+		cur = ""
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// dockerVerb is the instruction's keyword in upper case (Docker reads it case-insensitively), or "".
+func dockerVerb(instr string) string {
+	if f := strings.Fields(instr); len(f) > 0 {
+		return strings.ToUpper(f[0])
+	}
+	return ""
 }
 
 func anyMatch(lines []string, re *regexp.Regexp) bool {

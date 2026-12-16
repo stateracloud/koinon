@@ -388,6 +388,24 @@ expect_fail "uv: aarch64 Dockerfile sha256 drift" "$w" "the aarch64 uv wheel is"
 w=$(fresh)
 subst "$w/test/e2e/kind/clients/Dockerfile" "ADD --checksum=sha256:$uvsum_arm \\" "ADD \\"
 expect_fail "uv: wheel line with no checksum line" "$w" "the aarch64 uv wheel is 'none'"
+w=$(fresh) # a checksum pairs only with the wheel of its own ADD instruction: an unrelated ADD before it does not count
+subst "$w/test/e2e/kind/clients/Dockerfile" "ADD --checksum=sha256:$uvsum_arm \\" "ADD --checksum=sha256:$uvsum_arm https://files.example.invalid/other.tar.gz /tmp/other.tar.gz
+ADD \\"
+expect_fail "uv: an unrelated ADD checksum before the wheel's own ADD" "$w" "the aarch64 uv wheel is 'none'"
+w=$(fresh) # comment lines are not read: a commented-out wheel or version is no pin
+subst "$w/test/e2e/kind/clients/Dockerfile" "FROM \${OVERLAY} AS clients-amd64" "# was ADD --checksum=sha256:$(printf '%064d' 9) \\
+#   https://files.example.invalid/p/uv-0.12.0-py3-none-musllinux_1_1_x86_64.whl, \"uv 0.12.0 \" and 'uv-0.12.0.data/scripts/uv'
+FROM \${OVERLAY} AS clients-amd64"
+subst "$w/test/e2e/kind/clients/Dockerfile" "RUN unzip" "  # \"uv 0.12.0 \" before the re-pin
+RUN unzip"
+rc=0
+run "$w" || rc=$?
+check "uv: comment lines with another wheel and version pass" 0 "$rc"
+w=$(fresh) # the RUN step's version comes from the RUN instruction, not from an ADD
+subst "$w/test/e2e/kind/clients/Dockerfile" "'uv-$uvver.data/scripts/uv'" "'*/scripts/uv'"
+subst "$w/test/e2e/kind/clients/Dockerfile" "\"uv $uvver \"*" "\"uv \"*"
+subst "$w/test/e2e/kind/clients/Dockerfile" "x86_64.whl /tmp/uv.whl" "x86_64.whl /tmp/uv-$uvver.data"
+expect_fail "uv: a version in an ADD is not the RUN step's" "$w" "no uv version in its RUN step"
 w=$(fresh)
 rm "$w/test/e2e/kind/clients/Dockerfile"
 expect_fail "uv: client layer missing" "$w" "holds the uv pin"

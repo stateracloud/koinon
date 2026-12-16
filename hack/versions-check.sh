@@ -232,10 +232,23 @@ if [[ ! -f $clients ]]; then
 	fail "$clients is missing: it holds the uv pin that UV_VERSION and UV_SHA256_* in $env_file describe"
 else
 	uv_want=$(val UV_VERSION)
-	uv_pins=$(awk '
-		match($0, /--checksum=sha256:[0-9a-f]+/) { sum = substr($0, RSTART + 18, RLENGTH - 18); next }
-		match($0, /\/uv-[^\/ ]+\.whl/) { print sum, substr($0, RSTART + 1, RLENGTH - 1); sum = "" }
+	# The Dockerfile's instructions, one per line, as Docker reads them: a line whose first non-blank character is
+	# '#' is a comment (also inside a continuation), and a line that ends with '\' continues on the next one. The Go
+	# form has the same rule (dockerInstructions).
+	uv_instrs=$(awk '
+		/^[ \t]*#/ { next }
+		{ cur = (cur == "" ? "" : cur " ") $0 }
+		cur ~ /\\[ \t]*$/ { sub(/\\[ \t]*$/, "", cur); next }
+		{ print cur; cur = "" }
+		END { if (cur != "") print cur }
 	' "$clients")
+	# A pin is "<sha256> <wheel>", both from one ADD instruction; an ADD without a checksum pins nothing.
+	uv_pins=$(awk '
+		toupper($1) == "ADD" && match($0, /--checksum=sha256:[0-9a-f]+/) {
+			sum = substr($0, RSTART + 18, RLENGTH - 18)
+			if (match($0, /\/uv-[^\/ ]+\.whl/)) print sum, substr($0, RSTART + 1, RLENGTH - 1)
+		}
+	' <<<"$uv_instrs")
 	for a in AMD64 ARM64; do
 		case $a in AMD64) plat=x86_64 ;; ARM64) plat=aarch64 ;; esac
 		pin=$(awk -v p="$plat" 'index($2, p) { print; exit }' <<<"$uv_pins")
@@ -246,7 +259,7 @@ else
 	while IFS= read -r v; do
 		uv_runs=$((uv_runs + 1))
 		[[ $v == "$uv_want" ]] || fail "$clients: uv version '$v' in its RUN step, $env_file has UV_VERSION=$uv_want"
-	done < <(grep -oE "(uv-|\"uv )[0-9]+\.[0-9]+\.[0-9]+(\.data| )" "$clients" | sed -E 's/^(uv-|"uv )//; s/(\.data| )$//')
+	done < <(awk 'toupper($1) == "RUN"' <<<"$uv_instrs" | grep -oE "(uv-|\"uv )[0-9]+\.[0-9]+\.[0-9]+(\.data| )" | sed -E 's/^(uv-|"uv )//; s/(\.data| )$//')
 	# No version at all would check nothing: the RUN step must name the version it unpacks and checks.
 	((uv_runs > 0)) || fail "$clients: no uv version in its RUN step, $env_file has UV_VERSION=$uv_want"
 fi

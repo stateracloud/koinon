@@ -455,6 +455,25 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 			t.sub(uvClients, `"uv 0.13.14 "*`, `"uv "*`)
 			t.fails(pre + ": no uv version in its RUN step, hack/versions.env has UV_VERSION=0.13.14\n")
 		})
+		It("pairs a wheel only with the checksum of its own ADD instruction", func() {
+			// An unrelated ADD with the right sum comes before the aarch64 wheel's ADD, which has no checksum.
+			t.sub(uvClients, "ADD --checksum=sha256:"+hex64("f")+" \\\n", "ADD --checksum=sha256:"+hex64("f")+" https://files.example.invalid/other.tar.gz /tmp/other.tar.gz\nADD \\\n")
+			t.fails(pre + ": the aarch64 uv wheel is 'none', hack/versions.env has UV_VERSION=0.13.14 and UV_SHA256_ARM64=" + hex64("f") + "\n")
+		})
+		It("reads no comment line: a commented-out wheel or version is not a pin", func() {
+			t.sub(uvClients, "FROM x AS clients-amd64\n", "# was ADD --checksum=sha256:"+hex64("9")+" \\\n"+
+				"#   https://files.example.invalid/p/uv-0.12.0-py3-none-musllinux_1_1_x86_64.whl, \"uv 0.12.0 \" and 'uv-0.12.0.data/scripts/uv'\n"+
+				"FROM x AS clients-amd64\n")
+			t.sub(uvClients, "RUN unzip", "  # \"uv 0.12.0 \" before the re-pin\nRUN unzip")
+			v := t.check()
+			Expect(v.rc).To(Equal(0), v.err)
+		})
+		It("takes the RUN step's version from the RUN instruction alone, not from an ADD", func() {
+			t.sub(uvClients, "'uv-0.13.14.data/scripts/uv'", "'*/scripts/uv'")
+			t.sub(uvClients, `"uv 0.13.14 "*`, `"uv "*`)
+			t.sub(uvClients, "x86_64.whl /tmp/uv.whl", "x86_64.whl /tmp/uv-0.13.14.data")
+			t.fails(pre + ": no uv version in its RUN step, hack/versions.env has UV_VERSION=0.13.14\n")
+		})
 		It("fails when the client layer is missing", func() {
 			Expect(os.Remove(filepath.Join(t.root, uvClients))).To(Succeed())
 			t.fails(pre + " is missing: it holds the uv pin that UV_VERSION and UV_SHA256_* in hack/versions.env describe\n")
