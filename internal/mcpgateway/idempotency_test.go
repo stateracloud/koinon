@@ -74,6 +74,20 @@ func (fixedRecords) Finish(context.Context, mcpgateway.RecordKey, mcpgateway.Rec
 
 func (fixedRecords) Abandon(context.Context, mcpgateway.RecordKey) error { return nil }
 
+// outboundRefuser is a guard that refuses each tools/call to the target while refusing is set: the call never
+// leaves the gateway.
+type outboundRefuser struct {
+	recordingGuard
+	refusing atomic.Bool
+}
+
+func (g *outboundRefuser) Inspect(ctx context.Context, m mcpgateway.Message) mcpgateway.Verdict {
+	if m.Dir == mcpgateway.ToUpstream && m.Method == "tools/call" && g.refusing.Load() {
+		return mcpgateway.Verdict{Refuse: true, Reason: "refused: not now"}
+	}
+	return g.recordingGuard.Inspect(ctx, m)
+}
+
 // ADR 0029 "Repeating turns must be safe", issue #1899: a resumed run may repeat the turns after its last saved
 // turn, so the gateway runs each write of a run once.
 var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func() {
@@ -83,7 +97,7 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		run2JWT = "koinon_test_not-a-real-run2-jwt"
 	)
 
-	setup := func(ctx context.Context, records mcpgateway.Records) (*httptest.Server, *countingTarget) {
+	setupWith := func(ctx context.Context, records mcpgateway.Records, guard mcpgateway.Guard) (*httptest.Server, *countingTarget) {
 		GinkgoHelper()
 		target := &countingTarget{}
 		up := target.serve()
@@ -92,7 +106,7 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 			run1JWT: {Org: agent.Org, Agent: agent.Name, Run: "run-1"},
 			run2JWT: {Org: agent.Org, Agent: agent.Name, Run: "run-2"},
 		}
-		gw := mcpgateway.New(mcpgateway.Options{Audit: &auditLog{}, Guard: &recordingGuard{}, Actors: actors, Records: records})
+		gw := mcpgateway.New(mcpgateway.Options{Audit: &auditLog{}, Guard: guard, Actors: actors, Records: records})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -104,6 +118,10 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		}})
 		Expect(err).NotTo(HaveOccurred())
 		return front, target
+	}
+	setup := func(ctx context.Context, records mcpgateway.Records) (*httptest.Server, *countingTarget) {
+		GinkgoHelper()
+		return setupWith(ctx, records, &recordingGuard{})
 	}
 
 	call := func(ctx context.Context, s *mcp.ClientSession, tool, arg string) *mcp.CallToolResult {
@@ -201,6 +219,37 @@ var _ = Describe("per-run idempotency records of MCP writes (issue #1899)", func
 		res := call(ctx, s, "post_comment", "hello")
 		Expect(res.IsError).To(BeFalse(), text(res))
 		Expect(target.count("post_comment")).To(Equal(2), "the write that never reached the target is sent now")
+	})
+
+	// The guard refused the call before it left the gateway: the target did not run it, so the write keeps no record.
+	It("keeps no record of a write that the guard refused before it was sent", func(ctx SpecContext) {
+		guard := &outboundRefuser{}
+		guard.refusing.Store(true)
+		front, target := setupWith(ctx, mcpgateway.NewMemoryRecords(), guard)
+		s := connect(ctx, front.URL, run1JWT)
+		toolNames(ctx, s)
+		res := call(ctx, s, "post_comment", "hello")
+		Expect(res.IsError).To(BeTrue())
+		Expect(text(res)).To(Equal("refused: not now"))
+		Expect(target.count("post_comment")).To(BeZero())
+		guard.refusing.Store(false)
+		res = call(ctx, s, "post_comment", "hello")
+		Expect(res.IsError).To(BeFalse(), text(res))
+		Expect(target.count("post_comment")).To(Equal(1), "the write reached the target once the guard let it pass")
+	})
+
+	// The guard refused the target's answer: the target ran the write, so a repeat does not reach it again.
+	It("keeps the record of a write whose answer the guard refused", func(ctx SpecContext) {
+		guard := &recordingGuard{refuse: map[string]string{"post_comment hello": "refused: the answer"}}
+		front, target := setupWith(ctx, mcpgateway.NewMemoryRecords(), guard)
+		s := connect(ctx, front.URL, run1JWT)
+		toolNames(ctx, s)
+		res := call(ctx, s, "post_comment", "hello")
+		Expect(text(res)).To(Equal("refused: the answer"))
+		Expect(target.count("post_comment")).To(Equal(1))
+		res = call(ctx, s, "post_comment", "hello")
+		Expect(text(res)).To(ContainSubstring("already ran in this run"))
+		Expect(target.count("post_comment")).To(Equal(1), "the repeat did not reach the target")
 	})
 
 	It("keeps no record for a caller outside a run", func(ctx SpecContext) {

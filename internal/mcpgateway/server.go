@@ -622,6 +622,10 @@ func (g *Gateway) callTool(ctx context.Context, agent gateway.AgentRef, p *mcp.C
 	}
 	var je *jsonrpc.Error
 	if errors.As(err, &je) && je.Code == refusedCode && guarded.refused.Load() {
+		if guarded.unsent.Load() {
+			// The guard refused the request itself: the target did not run it, so it leaves no record.
+			sent = false
+		}
 		row.Verdict = je.Message
 		return end(OutcomeRefusedGuard, refusedResult(je.Message))
 	}
