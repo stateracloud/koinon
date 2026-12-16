@@ -19,11 +19,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+
+	"github.com/stateracloud/koinon/internal/keycache"
 )
 
 // The Substrate verifier checks the actor JWT that Substrate's ate-api-server mints
@@ -194,13 +195,8 @@ type substrateKeys struct {
 	discovery string
 	client    *http.Client
 	now       func() time.Time
-
-	mu          sync.Mutex
-	keys        map[string]jose.JSONWebKey
-	fetchedAt   time.Time     // when the fetch that gave keys started; zero if never
-	lastAttempt time.Time     // when the last fetch started; zero if never
-	lastErr     error         // the error of the last fetch, nil after a success
-	inflight    chan struct{} // closed when the fetch in flight ends; nil if none
+	// cache is the key-set cache (package keycache), filled by fetchKeys.
+	cache *keycache.Cache[jose.JSONWebKey]
 }
 
 // NewSubstrateVerifier returns a verifier for cfg. It does not contact the issuer: the first
@@ -226,16 +222,19 @@ func NewSubstrateVerifier(ctx context.Context, cfg SubstrateConfig) (*SubstrateV
 	if now == nil {
 		now = time.Now
 	}
-	return &SubstrateVerifier{
-		substrateKeys: &substrateKeys{
-			ctx:       ctx,
-			issuer:    cfg.Issuer,
-			discovery: strings.TrimSuffix(cfg.Issuer, "/") + wellKnownPath,
-			client:    newIssuerClient(pool, cfg.IssuerAddr),
-			now:       now,
-		},
-		audience: cfg.Audience,
-	}, nil
+	keys := &substrateKeys{
+		ctx:       ctx,
+		issuer:    cfg.Issuer,
+		discovery: strings.TrimSuffix(cfg.Issuer, "/") + wellKnownPath,
+		client:    newIssuerClient(pool, cfg.IssuerAddr),
+		now:       now,
+	}
+	keys.cache = keycache.New(keycache.Config[jose.JSONWebKey]{
+		// Each fetch runs on the verifier's ctx, not on the request's.
+		Fetch:           func(context.Context) (map[string]jose.JSONWebKey, error) { return keys.fetchKeys() },
+		RefetchInterval: KeyRefetchInterval, MaxAge: KeyMaxAge, Now: now,
+	})
+	return &SubstrateVerifier{substrateKeys: keys, audience: cfg.Audience}, nil
 }
 
 // WithAudience returns a verifier for the listener of audience that shares v's issuer and key cache.
@@ -462,51 +461,19 @@ func isNull(raw json.RawMessage) bool {
 // fetch runs without the lock, so requests with a known kid do not wait for it; a request that
 // needs the fetch in flight waits for it to end.
 func (v *substrateKeys) key(kid string) (jose.JSONWebKey, error) {
-	v.mu.Lock()
-	now := v.now()
-	if k, ok := v.keys[kid]; ok && v.freshLocked(now) {
-		v.mu.Unlock()
+	// A request waits for the fetch in flight until it ends: the fetch is bounded by fetchTimeout and v.ctx.
+	k, err := v.cache.Key(context.Background(), kid)
+	if err == nil {
 		return k, nil
 	}
-	switch wait := v.inflight; {
-	case wait != nil:
-		v.mu.Unlock()
-		<-wait
-	case v.lastAttempt.IsZero() || now.Sub(v.lastAttempt) >= KeyRefetchInterval:
-		v.lastAttempt = now
-		done := make(chan struct{})
-		v.inflight = done
-		v.mu.Unlock()
-		keys, err := v.fetchKeys()
-		v.mu.Lock()
-		if err == nil {
-			v.keys, v.fetchedAt = keys, now
-		}
-		v.lastErr = err
-		v.inflight = nil
-		close(done)
-		v.mu.Unlock()
-	default:
-		v.mu.Unlock()
+	// The cache returns ErrUnknownKey bare; an error of the key source that wraps it is a cause of ErrUnavailable.
+	if err == keycache.ErrUnknownKey { //nolint:errorlint // compared bare on purpose, see above
+		return jose.JSONWebKey{}, ErrUnknownKey
 	}
-
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.freshLocked(v.now()) {
-		if v.lastErr != nil {
-			return jose.JSONWebKey{}, fmt.Errorf("%w: %w", ErrUnavailable, v.lastErr)
-		}
-		return jose.JSONWebKey{}, ErrUnavailable
+	if cause := keycache.Cause(err); cause != nil {
+		return jose.JSONWebKey{}, fmt.Errorf("%w: %w", ErrUnavailable, cause)
 	}
-	if k, ok := v.keys[kid]; ok {
-		return k, nil
-	}
-	return jose.JSONWebKey{}, ErrUnknownKey
-}
-
-// freshLocked reports whether the cached keys are younger than KeyMaxAge. v.mu must be held.
-func (v *substrateKeys) freshLocked(now time.Time) bool {
-	return v.keys != nil && now.Sub(v.fetchedAt) < KeyMaxAge
+	return jose.JSONWebKey{}, ErrUnavailable
 }
 
 type discoveryDoc struct {
