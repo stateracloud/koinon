@@ -3,6 +3,8 @@
 package mcpsignin_test
 
 import (
+	"time"
+
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,6 +24,14 @@ var _ = Describe("the client identity of a sign-in", func() {
 	}
 	rsaClient := &mcpsignin.Client{
 		Issuer: issuer, Source: mcpsignin.SourceAdmin, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: mcpsignin.AssertionKeyRSA,
+	}
+	// lost is an admin-entered client whose secret was cleared with a lost gateway key (ADR 0097, amendment of
+	// 2026-12-17, item 6).
+	lostAt := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	lost := func(issuerOf, method string) *mcpsignin.Client {
+		c := admin(method)
+		c.Issuer, c.SecretLostAt = issuerOf, &lostAt
+		return c
 	}
 	dcr := &mcpsignin.Client{Issuer: issuer, Source: mcpsignin.SourceDCR, ClientID: "registered", AuthMethod: mcpsignin.AuthNone}
 
@@ -56,6 +66,9 @@ var _ = Describe("the client identity of a sign-in", func() {
 		Entry("a new DCR registration when there is nothing else",
 			oauthex.AuthServerMeta{RegistrationEndpoint: issuer + "/register"}, nil,
 			mcpsignin.ClientChoice{Kind: mcpsignin.ClientRegister}),
+		Entry("a lost mark on a client whose method has no secret: the mark does not refuse it (#1829)",
+			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"private_key_jwt"}}, lost(issuer, mcpsignin.AuthPrivateKeyJWT),
+			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT}),
 		Entry("private_key_jwt for a client that the admin entered with it (#1806)",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic", "private_key_jwt"}}, admin(mcpsignin.AuthPrivateKeyJWT),
 			mcpsignin.ClientChoice{Kind: mcpsignin.ClientStored, ClientID: "entered", AuthMethod: mcpsignin.AuthPrivateKeyJWT}),
@@ -89,6 +102,10 @@ var _ = Describe("the client identity of a sign-in", func() {
 			}, rsaClient, mcpsignin.ErrAssertionAlg),
 		Entry("a server that does not accept a public client",
 			oauthex.AuthServerMeta{TokenEndpointAuthMethodsSupported: []string{"client_secret_basic"}}, admin(mcpsignin.AuthNone), mcpsignin.ErrNoClientAuth),
+		Entry("an admin-entered client whose secret is lost with a lost gateway key (#1829)",
+			oauthex.AuthServerMeta{}, lost(issuer, mcpsignin.AuthClientSecretBasic), mcpsignin.ErrClientSecretLost),
+		Entry("a stored client of another issuer, before its lost secret (#1829)",
+			oauthex.AuthServerMeta{}, lost("https://other.example.com", mcpsignin.AuthClientSecretBasic), mcpsignin.ErrClientIssuer),
 		Entry("a stored client of another issuer",
 			oauthex.AuthServerMeta{}, &mcpsignin.Client{Issuer: "https://other.example.com", ClientID: "x", AuthMethod: mcpsignin.AuthNone}, mcpsignin.ErrClientIssuer),
 		Entry("a server with no CIMD and no DCR, and no stored client",

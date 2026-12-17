@@ -297,6 +297,39 @@ var _ = Describe("Reconciler latency defaults", func() {
 		Expect(reasonOf()).To(Equal(""))
 	})
 
+	// Substrate v1.1.0 refuses the resume of an actor that is larger than every eligible worker with FailedPrecondition
+	// (upstream #3600; before, ResourceExhausted). It is the same wait: the run stays queued and a larger worker can come.
+	It("records that it waits for a free worker while the sandbox is larger than every worker", func(ctx SpecContext) {
+		full := &atomic.Bool{}
+		refusing := &noRoomBackend{Compute: backend, full: full, refusal: status.Error(codes.FailedPrecondition, "the actor is larger than every eligible worker")}
+		var err error
+		r, err = reconciler.New(pool, refusing, mg, reconciler.KubeSecrets{Client: fake.NewClientset(), Namespace: namespace}, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		agent := newAgent(ctx, org, user)
+		pass(ctx)
+		coolDown(ctx, org, agent.ID)
+		advance(11 * time.Minute)
+		pass(ctx)
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseStopped))
+		now.Store(nil)
+
+		full.Store(true)
+		queueRun(ctx, org, user, agent.ID)
+		pass(ctx)
+		var reason, message string
+		Expect(pool.QueryRow(ctx, `SELECT reason, message FROM agent_sandboxes WHERE agent_id = $1`, agent.ID).Scan(&reason, &message)).To(Succeed())
+		Expect(reason).To(Equal(execution.NoWorkerRoomReason))
+		Expect(message).To(Equal("waiting for a free worker"))
+		var failed int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM runs WHERE org_id = $1 AND state = 'failed'`, org).Scan(&failed)).To(Succeed())
+		Expect(failed).To(BeZero(), "the run waits in the queue")
+
+		By("a later pass with a worker that is large enough places the agent")
+		full.Store(false)
+		pass(ctx)
+		Expect(phase(agent.ID)).To(Equal(execution.PhaseReady))
+	})
+
 	// Issue #1544: Substrate resumes a new actor inside the create. When no worker has room, the actor exists but
 	// stays stopped: the create is a wait, not a failure, and the next pass starts it (no second create).
 	It("records that it waits for a free worker when the first-boot resume of a create finds no room", func(ctx SpecContext) {
@@ -589,15 +622,21 @@ var _ = Describe("Reconciler latency defaults", func() {
 	})
 })
 
-// noRoomBackend refuses a sandbox start as Substrate does when no worker has room: ResourceExhausted.
+// noRoomBackend refuses a sandbox start as Substrate does when no worker has room: ResourceExhausted, or the
+// status in refusal when it is set.
 type noRoomBackend struct {
 	execution.Compute
-	full *atomic.Bool
+	full    *atomic.Bool
+	refusal error
 }
 
 func (b *noRoomBackend) StartSandbox(ctx context.Context, ws, name string) (execution.Sandbox, error) {
 	if b.full.Load() {
-		return execution.Sandbox{}, execution.GRPCError("StartSandbox", status.Error(codes.ResourceExhausted, "no worker has room"))
+		refusal := b.refusal
+		if refusal == nil {
+			refusal = status.Error(codes.ResourceExhausted, "no worker has room")
+		}
+		return execution.Sandbox{}, execution.GRPCError("StartSandbox", refusal)
 	}
 	return b.Compute.StartSandbox(ctx, ws, name)
 }

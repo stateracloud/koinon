@@ -194,8 +194,8 @@ type runner struct {
 	// sandboxID is the driver ID of the sandbox the run uses (the home generation is the
 	// home's lineage and outlives sandboxes restored from checkpoints).
 	sandboxID string
-	// envNotice is the notice of a failed environment replay in this sandbox (environment.go); empty
-	// when the replay worked or had nothing to do.
+	// envNotice is the notice of a failed environment replay in this sandbox, then the standing note of
+	// the guest environment (environmentNotice in environment.go); empty when there is neither.
 	envNotice string
 
 	// sum is the summary prompt in progress (summary.go), nil otherwise.
@@ -666,7 +666,7 @@ func (r *runner) execute(ctx context.Context) error {
 	if err != nil {
 		return r.execErr(ctx, "replay the agent environment", err)
 	}
-	r.envNotice = envNotice
+	r.envNotice = environmentNotice(envNotice, genv)
 
 	var stderr tail
 	proc, err := r.p.backend.Exec(ctx, workspace, sandbox, execution.ExecRequest{
@@ -1041,7 +1041,7 @@ func (r *runner) prompt(ctx context.Context, task store.Task, loaded, reset, res
 		}
 	}
 	if r.envNotice != "" {
-		// A failed environment replay opens the prompt of every kind of turn (environment.go).
+		// A failed environment replay and the standing note open the prompt of every kind of turn (environment.go).
 		notice = strings.TrimSpace(r.envNotice + "\n\n" + notice)
 	}
 	if restart {

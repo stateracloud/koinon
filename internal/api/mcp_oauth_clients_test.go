@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
@@ -288,7 +289,21 @@ var _ = Describe("McpOAuthClientService", func() {
 			Expect(pub.Type).To(Equal("PUBLIC KEY"))
 			Expect(pub.Bytes).To(Equal(cert.RawSubjectPublicKeyInfo), "the PEM key is the key of the certificate")
 			Expect(key.GetPublicKeyPem() + key.GetCertificatePem()).NotTo(ContainSubstring("PRIVATE"))
+
+			By("the time the key was made and, for the next key, the earliest time it becomes current: database times (#1964)")
+			var made time.Time
+			var due *time.Time
+			Expect(e.pool.QueryRow(ctx, `SELECT created_at, CASE WHEN state = 'next' THEN passport_signing_key_next_due(purpose, alg) END
+				FROM passport_signing_keys WHERE kid = $1`, key.GetKid()).Scan(&made, &due)).To(Succeed())
+			Expect(key.GetCreatedAt().AsTime()).To(BeTemporally("==", made))
+			if key.GetState() == "next" {
+				Expect(due).NotTo(BeNil())
+				Expect(key.GetEarliestCurrentAt().AsTime()).To(BeTemporally("==", *due))
+			} else {
+				Expect(key.GetEarliestCurrentAt()).To(BeNil())
+			}
 		}
+		Expect(listed.GetRsaKeys()).To(ContainElement(HaveField("State", "next")), "the gateway made a next key")
 
 		By("a replace is a full replacement: RSA stays only when it is sent again")
 		id := created.GetClient().GetId()

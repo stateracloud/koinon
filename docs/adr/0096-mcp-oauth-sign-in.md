@@ -8,7 +8,8 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14, 2026-12-15 and 2026-12-16 (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14, 2026-12-15, 2026-12-16 and 2026-12-17
+  (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -34,7 +35,8 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
   [0136](0136-url-policy-refuses-non-global-addresses.md) (the address blocks the URL policy refuses on every
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
-  2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931; amendment 2026-12-16: #1856
+  2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931; amendment 2026-12-16: #1856; amendment
+  2026-12-17: #1964
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -1171,10 +1173,14 @@ Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a d
    refresh lease, increases the refresh version and sets the last error. A token that can never open again has no
    use, and a copy that opened a token of the row drops it at once (A1.5). An error of this update is logged. It
    does not change the readiness of the copy, which depends on its keys only.
+   _(Changed by #1829: the `forget` action of the gateway key-admin Job retires a lost key while rows name
+   it, and marks its sign-ins `lost` itself; see the [ADR 0097 amendment of 2026-12-17](0097-koinon-owned-gateway.md#amendment-2026-12-17-a-lost-gateway-key-1829).)_
 5. **An OAuth client under a lost key.** A1.7 does not say. The smaller safe option: nothing writes the client.
    The gateway cannot open its secret, so it cannot authenticate as that client and sends no token request (fail
    closed). An org admin enters the secret again or deletes the client. A write would need a new rule for
    admin-entered clients, which the gateway may not change (the amendment for #1796, item 6).
+   _(Changed by #1829: after that action, the client secret of an admin-entered client is cleared and
+   `secret_lost_at` is set; a DCR client is deleted. See the same ADR 0097 amendment, item 6.)_
 6. **Counts.** `koinon-gateway keys status` runs as the key-admin role, which reads no sealed column and no
    sign-in table. A new function `gateway_recipient_key_usage(key)` (migration 00136, `SECURITY DEFINER`, EXECUTE
    for the key-admin role only) returns, for one key, the counts of MCP credentials, State envelopes, sign-ins
@@ -1771,6 +1777,9 @@ there). Keys that an admin brings from outside are not in scope.
    page lists the published RSA keys (`next`, `current` and `previous`) and the admin downloads each as a PEM public
    key (for Auth0) or as the certificate (for Entra ID). The admin uploads the key again after a rotation, and in
    Auth0 chooses PS256 as the algorithm of the credential.
+   _(Changed 2026-12-17, #1964: the page shows when each key was made and when the next key becomes current, and tells
+   the admin to upload the next key. See the
+   [amendment of 2026-12-17 for #1964](#amendment-2026-12-17-the-upload-of-the-next-rsa-key-1964).)_
 
 **Prior art.** Read on 2026-12-15 at the commits named in "Upstream verification".
 
@@ -1820,6 +1829,48 @@ koinon-api deletes its copy in every case.
 
 What Koinon does differently: the RFC does not say what a client does when the delete fails. Koinon deletes its row
 in every case and tells the admin to delete the client at the server by hand.
+
+## Amendment 2026-12-17: the upload of the next RSA key (#1964)
+
+Issue #1964 makes sure that an admin uploads the next RSA client-assertion key before it signs. An authorization
+server that takes only an uploaded key (Auth0, Microsoft Entra ID) refuses the client assertions of a key that it does
+not have, so the sign-ins and the token refreshes of the client fail until the admin uploads it. It adds to item 7 of
+the [amendment of 2026-12-15 for #1931](#amendment-2026-12-15-rsa-client-assertion-keys-1931) (marker there). The
+rotation of ADR 0073 P1.7 and P1.9 does not change.
+
+1. **When the next key becomes current.** A new database function, `passport_signing_key_next_due(purpose, alg)`,
+   gives the earliest time at which the next key of the purpose and the algorithm becomes current, by the rule of the
+   rotate function: when no key is current, the time at which the next key was made; when the current key is sealed to
+   a gateway key that is not the active one, 24 hours after the next key was made; else the later of 24 hours after
+   the next key was made and 30 days after the current key became current. A next key that the rotation replaces
+   (sealed to a gateway key that is not the active one) has no time. The rotation makes the key current at its first
+   run at or after that time. The function is `SECURITY DEFINER`, because the rule reads which gateway key each
+   envelope is sealed to, and koinon_app may not read that column (ADR 0073 P1.3); it gives a time and nothing of the
+   envelope. koinon_app may run it.
+2. **The times on the page.** `ListOAuthClients` gives each published RSA key its `created_at`, and the next key its
+   `earliest_current_at`. Both are times of the database, never of the browser. The OAuth clients page shows them.
+3. **The notice.** While at least one client of the org has the RSA key type and a next RSA key exists, the page
+   shows a notice: upload the next key, named by its algorithm and its `x5t#S256`, to the authorization server of each
+   such client before its `earliest_current_at`. An emergency rotation (P1.9) makes a key current at once, so no
+   notice can come before it; the page then lists the new current key.
+4. **A refused key.** When the token endpoint answers a token request of a client with an RSA key with
+   `invalid_client` (RFC 6749 section 5.2), the gateway refuses the redeem call with the reason
+   `client_key_refused` and the `x5t#S256` of the key that signed. The callback shows the result `key_refused` with
+   that thumbprint, which is public, and a link to the OAuth clients page. The page shows only a value in the form of
+   an `x5t#S256`. A refresh that the server refuses has no person to show it to: the gateway log names the key.
+5. **The admin documentation.** The pages for Auth0 and Entra ID (koinon-docs, ADR 0108) say to upload the next key
+   before the time on the page, and to keep the current key at the server until the next key is current. Auth0 keeps
+   at most two credentials for a client, so there the admin removes the previous key first.
+
+**Prior art.** Read on 2026-12-17 on the main branch of each repository. RFC 6749 section 5.2: `invalid_client` means
+that the client authentication failed. RFC 7515 section 4.1.8: `x5t#S256` names a certificate by its SHA-256
+thumbprint. Microsoft Entra ID (MicrosoftDocs/entra-docs, `certificate-credentials.md`): the assertion header names the
+certificate by `x5t#S256`, and `keyCredentials` takes more than one certificate, so an admin can add the next one
+before the rotation. Auth0 (auth0/terraform-provider-auth0, `resource_credentials_schema.go`): a `private_key_jwt`
+client has at most two credentials, each with its own key ID.
+
+What Koinon does differently: the servers expect the owner of the key to rotate it by hand. Koinon rotates the key
+itself, so it tells the admin which key to upload and by when.
 
 ## Upstream verification
 

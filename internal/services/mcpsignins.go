@@ -21,7 +21,7 @@ import (
 // what a server sent.
 var signInReasons = []error{
 	mcpsignin.ErrServerRemoved, mcpsignin.ErrCallbackURL, mcpsignin.ErrAuthorizationURL, mcpsignin.ErrNoCodeFlow,
-	mcpsignin.ErrGatewayRefused, mcpsignin.ErrNotHTTPS, mcpsignin.ErrNoResourceMetadata, mcpsignin.ErrResourceMismatch,
+	mcpsignin.ErrGatewayRefused, mcpsignin.ErrClientSecretLost, mcpsignin.ErrNotHTTPS, mcpsignin.ErrNoResourceMetadata, mcpsignin.ErrResourceMismatch,
 	mcpsignin.ErrNoAuthServer, mcpsignin.ErrNoAuthServerMetadata, mcpsignin.ErrIssuerMismatch, mcpsignin.ErrNoPKCE,
 }
 

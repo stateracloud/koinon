@@ -3,7 +3,7 @@
 The default shared WorkerPool of the Substrate driver (ate.dev/v1; D6: shared pools on vm). ate-setup
 and the installer create no pool, and the preflight needs one per sandbox class, so the chart owns it
 (issue #1089): on by default. helm upgrade changes
-its size, helm uninstall removes it. The generated spec follows Substrate v1.0.1's WorkerPoolSpec:
+its size, helm uninstall removes it. The generated spec follows Substrate v1.1.0's WorkerPoolSpec:
 workerImage (koinon.substrate.workerPoolImage: the pinned release image of the class unless the values
 name one), replicas, sandboxClasses (exactly one entry, immutable) and
 spec.template.{nodeSelector,tolerations,serviceAccountName,resources}. The spec has no
@@ -18,7 +18,9 @@ The WorkerPool CRD must exist (Substrate is a prerequisite); only the installer 
 {{- $s := .Values.execution.substrate }}
 {{- $p := $s.workerPool }}
 {{- if eq $s.namespace $s.workerNamespace }}{{- fail "execution.substrate.workerNamespace must differ from execution.substrate.namespace" }}{{- end }}
-{{- $name := default (printf "koinon-%s" $p.sandboxClass) $p.name }}
+{{- $pools := include "koinon.substrate.chartPools" . | fromJsonArray }}
+{{- if ne (len $pools) 1 }}{{- fail "koinon.substrate.chartPools: the chart makes one WorkerPool" }}{{- end }}
+{{- $name := index $pools 0 }}
 {{- $userSA := dig "template" "serviceAccountName" "" ($p.spec | default dict) }}
 {{- if dig "template" "resources" nil ($p.spec | default dict) }}{{- fail "execution.substrate.workerPool.spec.template.resources is not used: set execution.substrate.workerPool.resources (both requests and limits), or set it to null for the workerLimits defaults" }}{{- end }}
 {{- $image := include "koinon.substrate.workerPoolImage" . }}
@@ -104,7 +106,7 @@ metadata:
   namespace: {{ $s.workerNamespace | quote }}
   labels:
     {{- include "koinon.commonLabels" . | nindent 4 }}
-    {{- /* Substrate v1.0.1 copies the WorkerPool labels to every Worker record (workersync/syncer.go:368), and
+    {{- /* Substrate v1.1.0 copies the WorkerPool labels to every Worker record (workersync/syncer.go:353,387-389), and
     the substrate driver selects workers on this label with the runtime class of the sandbox
     (internal/execution/substrate/template.go RuntimeClassSelector). */}}
     {{- with .Values.execution.runtimeClassName }}

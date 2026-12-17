@@ -2134,6 +2134,7 @@ type GatewayRecipientKey struct {
 	ActivatedAt pgtype.Timestamptz
 	RetiringAt  pgtype.Timestamptz
 	RetiredAt   pgtype.Timestamptz
+	LostAt      pgtype.Timestamptz
 }
 
 type GatewayRecipientKeyLoad struct {
@@ -2505,6 +2506,7 @@ type McpOauthClient struct {
 	UpdatedAt               pgtype.Timestamptz
 	AssertionAudience       string
 	AssertionKey            string
+	SecretLostAt            pgtype.Timestamptz
 }
 
 type McpServer struct {

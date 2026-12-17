@@ -2,10 +2,11 @@
 
 // Package fakeate is an in-process Agent Substrate for tests: the control API (ateapi), the atenet
 // router and the in-guest ProcessService and FileSystemService, with the Substrate behaviour the
-// driver depends on (v1.0.0, protos in third_party/substrate):
+// driver depends on (v1.1.0, protos in third_party/substrate):
 //
 //   - actors boot to RUNNING after Latency and suspend synchronously; a suspend drops every open
-//     guest stream and keeps the processes and files, as a memory snapshot does;
+//     guest stream and keeps the processes and files, as a memory snapshot does; a resume without
+//     memory (ResumeNextWithoutMemory) keeps the files only, and the guest front starts with no pin;
 //   - any guest request for a SUSPENDED actor resumes it, and counts in RouterResumes (the proven
 //     router behaviour; the driver must never cause one);
 //   - a guest request for an actor that is still RESUMING fails with Unavailable (the guest daemon
@@ -481,6 +482,30 @@ func (c *Cluster) KillFront(atespace, name string) {
 	if a := c.actors[key{atespace, name}]; a != nil {
 		a.frontDead = true
 	}
+}
+
+// ResumeNextWithoutMemory makes the next resume of the suspended actor a resume without its memory, as Substrate
+// does on a resume on a disabled SandboxConfig version (substrateinstall.GVisorDisabledReleases): the guest boots
+// again from its files. Every process is gone, the guest front starts with no pin, and the
+// files stay. It applies to the next resume by ResumeActor or by a router request.
+func (c *Cluster) ResumeNextWithoutMemory(atespace, name string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a := c.actors[key{atespace, name}]; a != nil {
+		a.noMemory = true
+	}
+}
+
+// resumeLocked moves a SUSPENDED actor to state. A resume without memory (ResumeNextWithoutMemory) drops the
+// processes and the front's pin first. c.mu is held.
+func (c *Cluster) resumeLocked(a *actor, state ateapiv1.ActorState) {
+	if a.noMemory {
+		a.noMemory = false
+		a.procs = map[string]*fproc{}
+		a.auth = verifierOf(c.templates[a.template])
+		a.frontDead, a.frontHang = false, false
+	}
+	a.state = state
 }
 
 // ReviveFront ends KillFront and HangFront: the guest of the actor answers again, as when a router-side

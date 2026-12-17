@@ -25,6 +25,7 @@ import (
 	"github.com/stateracloud/koinon/internal/agentd"
 	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
@@ -33,20 +34,22 @@ import (
 // PEP 503 indexes stand in for the gateway route and for the agent's own index X. Each serves an old version
 // (upload time 30 days ago) and a new one (one hour ago) of one tiny wheel, so the installed version shows which
 // index uv used and that the minimum age (UV_EXCLUDE_NEWER) applied.
-var _ = Describe("the real uv in the agent environment (issue #1932)", func() {
+var _ = Describe("the real uv in the agent environment (issues #1932 and #1974)", func() {
 	var (
 		gateway, x *fakeIndex
 		env        []string
 		dir        string
+		g          agentd.GuestEnvironment
 	)
 
 	BeforeEach(func() {
 		testenv.Require(uvRequirement("uv"), testenv.Binary("python3"))
 		now := time.Now()
-		gateway = newFakeIndex("/egress/pypi.org/simple/", map[string]time.Time{"1.0": now.AddDate(0, 0, -30), "1.1": now.Add(-time.Hour)})
-		x = newFakeIndex("/simple/", map[string]time.Time{"2.0": now.AddDate(0, 0, -30), "2.1": now.Add(-time.Hour)})
+		gateway = newFakeIndex("/egress/pypi.org/simple/", "/egress/files.pythonhosted.org/packages/",
+			map[string]time.Time{"1.0": now.AddDate(0, 0, -30), "1.1": now.Add(-time.Hour)})
+		x = newFakeIndex("/simple/", "/files/", map[string]time.Time{"2.0": now.AddDate(0, 0, -30), "2.1": now.Add(-time.Hour)})
 		dir = GinkgoT().TempDir()
-		g := agentd.BuildGuestEnvironment(agentenv.LevelDefault, gateway.srv.URL, []string{"pypi.org"}, agentenv.Spec{}, now)
+		g = agentd.BuildGuestEnvironment(agentenv.LevelDefault, gateway.srv.URL, []string{"pypi.org"}, agentenv.Spec{}, now)
 		// Only the guest's variables, a PATH for uv and python3, and a home and cache of the test: no proxy, and
 		// no uv.toml of the machine.
 		env = append([]string{
@@ -91,10 +94,87 @@ var _ = Describe("the real uv in the agent environment (issue #1932)", func() {
 	It("installs the new version when the agent clears the minimum age", func() {
 		Expect(install([]string{"UV_EXCLUDE_NEWER=false"})).To(Equal("1.1"))
 	})
+
+	// Issue #1974: a project that sets its own default index wins over UV_INDEX_URL, so uv asks that index's host
+	// and fails. The note at the top of the agent's prompt names the flag that fixes it and the replacement that
+	// takes the gateway's address out of uv.lock. The spec runs the flag and the sed command as the note writes
+	// them. The fake gateway's file links are under /egress/files.pythonhosted.org/, as the gateway rewrites
+	// them, so every address uv writes into the lock is under the egress base.
+	It("locks a project with its own default index through the gateway with the note's flag, and the note's replacement gives https URLs", func() {
+		note := agentd.EnvironmentNotice("", g)
+		Expect(os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte(`[project]
+name = "demo"
+version = "0.1.0"
+requires-python = ">=3.8"
+dependencies = ["tinypkg"]
+
+[[tool.uv.index]]
+name = "corp"
+url = "https://corp.invalid/simple/"
+default = true
+`), 0o644)).To(Succeed())
+		sh := func(script string) (string, error) {
+			GinkgoHelper()
+			ctx, cancel := context.WithTimeout(context.Background(), racescale.D(2*time.Minute))
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+			cmd.Dir, cmd.Env = dir, env
+			out, err := cmd.CombinedOutput()
+			return string(out), err
+		}
+
+		out, err := sh("uv lock")
+		Expect(err).To(HaveOccurred(), "uv lock without the flag:\n%s", out)
+		Expect(out).To(And(ContainSubstring("Failed to fetch"), ContainSubstring("corp.invalid")))
+		Expect(gateway.hits()).To(BeZero(), "the project's index won over UV_INDEX_URL")
+
+		flag := regexp.MustCompile("`(--default-index \"\\$UV_INDEX_URL\")`").FindStringSubmatch(note)
+		Expect(flag).NotTo(BeNil(), "the note names the flag:\n%s", note)
+		out, err = sh("uv lock " + flag[1])
+		Expect(err).NotTo(HaveOccurred(), "uv lock %s:\n%s", flag[1], out)
+		lockFile := filepath.Join(dir, "uv.lock")
+		before, err := os.ReadFile(lockFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(before)).To(And(
+			ContainSubstring(`registry = "`+gateway.srv.URL+`/egress/pypi.org/simple"`),
+			ContainSubstring(gateway.srv.URL+"/egress/files.pythonhosted.org/packages/tinypkg-1.0-py3-none-any.whl")),
+			"uv resolved through the gateway, under the minimum age")
+		Expect(string(before)).NotTo(ContainSubstring(actortoken.Placeholder), "uv writes no password into the lock")
+		out, err = sh("uv sync --python python3 " + flag[1])
+		Expect(err).NotTo(HaveOccurred(), "uv sync %s:\n%s", flag[1], out)
+		Expect(filepath.Glob(filepath.Join(dir, ".venv", "lib", "python3*", "site-packages", "tinypkg-1.0.dist-info"))).To(HaveLen(1),
+			"uv sync installed the locked version through the gateway:\n%s", out)
+		// uv run locks again: without the flag it asks the project's index, with it the gateway.
+		const imp = ` python -c "import tinypkg; print(tinypkg.VERSION)"`
+		out, err = sh("uv run" + imp)
+		Expect(err).To(HaveOccurred(), "uv run without the flag:\n%s", out)
+		Expect(out).To(ContainSubstring("corp.invalid"))
+		out, err = sh("uv run " + flag[1] + imp)
+		Expect(err).NotTo(HaveOccurred(), "uv run %s:\n%s", flag[1], out)
+		Expect(out).To(HaveSuffix("1.0\n"))
+
+		sed := regexp.MustCompile("`(sed -i '[^']*' uv\\.lock)`").FindStringSubmatch(note)
+		Expect(sed).NotTo(BeNil(), "the note names the replacement:\n%s", note)
+		out, err = sh(sed[1])
+		Expect(err).NotTo(HaveOccurred(), "%s:\n%s", sed[1], out)
+		after, err := os.ReadFile(lockFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(after)).NotTo(ContainSubstring(strings.TrimPrefix(gateway.srv.URL, "http://")), "no gateway address is left:\n%s", after)
+		Expect(string(after)).To(And(
+			ContainSubstring(`registry = "https://pypi.org/simple"`),
+			ContainSubstring("https://files.pythonhosted.org/packages/tinypkg-1.0-py3-none-any.whl")))
+		frozen := regexp.MustCompile("`(uv run --frozen)`").FindStringSubmatch(note)
+		Expect(frozen).NotTo(BeNil(), "the note names uv run --frozen:\n%s", note)
+		out, err = sh(frozen[1] + imp)
+		Expect(err).NotTo(HaveOccurred(), "%s after the replacement:\n%s", frozen[1], out)
+		Expect(out).To(HaveSuffix("1.0\n"))
+	})
 })
 
-// fakeIndex is a PEP 503 simple index of the package tinypkg, with the PEP 700 upload time of each file in the
-// data-upload-time attribute of its link. It counts the requests and keeps the Basic credentials it sees.
+// fakeIndex is a PEP 503 simple index of the package tinypkg under prefix, with the PEP 700 upload time of each
+// file in the data-upload-time attribute of its link. Its file links are path-absolute under files, as the
+// gateway's link rewrite makes them (internal/gateway/egress/indexlinks.go). It counts the requests and keeps the
+// Basic credentials it sees.
 type fakeIndex struct {
 	srv *httptest.Server
 
@@ -103,16 +183,16 @@ type fakeIndex struct {
 	users []string
 }
 
-func newFakeIndex(prefix string, versions map[string]time.Time) *fakeIndex {
+func newFakeIndex(prefix, files string, versions map[string]time.Time) *fakeIndex {
 	GinkgoHelper()
 	wheels := map[string][]byte{}
 	var page strings.Builder
 	page.WriteString("<!DOCTYPE html><html><body>\n")
 	for v, uploaded := range versions {
 		name := "tinypkg-" + v + "-py3-none-any.whl"
-		wheels["/files/"+name] = tinyWheel(v)
-		fmt.Fprintf(&page, "<a href=\"/files/%s\" data-upload-time=\"%s\">%s</a>\n",
-			html.EscapeString(name), uploaded.UTC().Format(time.RFC3339), html.EscapeString(name))
+		wheels[files+name] = tinyWheel(v)
+		fmt.Fprintf(&page, "<a href=\"%s%s\" data-upload-time=\"%s\">%s</a>\n",
+			html.EscapeString(files), html.EscapeString(name), uploaded.UTC().Format(time.RFC3339), html.EscapeString(name))
 	}
 	page.WriteString("</body></html>\n")
 	f := &fakeIndex{}

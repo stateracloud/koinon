@@ -70,6 +70,8 @@ type actor struct {
 	failGets int
 	// refuseUpdate is the code the next UpdateActor fails with (RefuseNextUpdateActor); OK is none.
 	refuseUpdate codes.Code
+	// noMemory makes the next resume a resume without memory (ResumeNextWithoutMemory).
+	noMemory bool
 
 	// the guest: it survives a suspend, as the memory of a snapshotted VM does
 	// auth is the guest front's token check (internal/guestauth, issue #1309), from the template's
@@ -281,7 +283,7 @@ func (s *controlServer) CreateActor(_ context.Context, r *ateapiv1.CreateActorRe
 	in := r.GetActor()
 	k := key{in.GetMetadata().GetAtespace(), in.GetMetadata().GetName()}
 	if !shortName.MatchString(k.name) {
-		// A resource name is a DNS-1123 label, at most 63 characters (format k8s-short-name, Substrate 20778a6d).
+		// A resource name is a DNS-1123 label, at most 63 characters (format k8s-short-name, Substrate v1.1.0, 16a64bfc).
 		return nil, status.Errorf(codes.InvalidArgument, "metadata.name: %q is not a DNS-1123 label of at most 63 characters", k.name)
 	}
 	c.mu.Lock()
@@ -425,7 +427,7 @@ func (s *controlServer) SuspendActor(_ context.Context, r *ateapiv1.SuspendActor
 	if a.lateResumes > 0 && a.state == ateapiv1.ActorState_ACTOR_STATE_SUSPENDED {
 		a.lateResumes--
 		c.resumes[k]++
-		a.state = ateapiv1.ActorState_ACTOR_STATE_RUNNING
+		c.resumeLocked(a, ateapiv1.ActorState_ACTOR_STATE_RUNNING)
 	}
 	dl := c.delays[k]
 	if dl != nil && dl.taken {
@@ -516,7 +518,8 @@ func (s *controlServer) ResumeActor(_ context.Context, r *ateapiv1.ResumeActorRe
 			// Substrate resumes it; its guest then reaches nothing (issue #1444). Specs check the count.
 			c.calls["ResumeWithoutEgressPolicy"]++
 		}
-		a.state, resumed = ateapiv1.ActorState_ACTOR_STATE_RESUMING, true
+		c.resumeLocked(a, ateapiv1.ActorState_ACTOR_STATE_RESUMING)
+		resumed = true
 		c.bootLocked(k, a)
 	case ateapiv1.ActorState_ACTOR_STATE_RUNNING, ateapiv1.ActorState_ACTOR_STATE_RESUMING:
 	default:

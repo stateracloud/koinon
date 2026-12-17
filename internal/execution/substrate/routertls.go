@@ -17,7 +17,7 @@ import (
 )
 
 // The atenet router serves TLS only and wants a client certificate whose SPIFFE ID is on its allow-list
-// (Substrate v1.0.1 cmd/atenet/internal/router/README.md, "Ingress client authentication and
+// (Substrate v1.1.0 cmd/atenet/internal/router/README.md, "Ingress client authentication and
 // authorization"). The pod gets that certificate from a podCertificate projected volume and the CA of the
 // router's serving certificate from a clusterTrustBundle projected volume (the "Client in the cluster, pod
 // identity CA" recipe of the README). The kubelet rotates both files in place, so this file reads them

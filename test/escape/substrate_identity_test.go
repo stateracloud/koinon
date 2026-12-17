@@ -356,7 +356,7 @@ var _ = Describe("Substrate actor identity", Label("escape", "substrate", "live"
 		}
 	}, NodeTimeout(3*time.Minute))
 
-	// atenet-egress caches an actor JWT by actor name (Substrate v1.0.1 actorjwt.go:32-34), so a new actor under
+	// atenet-egress caches an actor JWT by actor name (Substrate v1.1.0 actorjwt.go:32-34), so a new actor under
 	// the name of a deleted one got the deleted actor's token (rc.33). The maintainer's decision of 2026-11-28
 	// (#1092): the driver refuses that name, fail closed. The actor that replaces the deleted one has a new name.
 	It("(f) the name of a deleted actor is refused, and its token does not work for the actor that replaces it (403)", func(ctx SpecContext) {

@@ -145,7 +145,7 @@ func (g *guestServer) target(ctx context.Context, method string) (*actor, error)
 		}
 	case ateapiv1.ActorState_ACTOR_STATE_SUSPENDED:
 		g.c.resumes[k]++
-		a.state = ateapiv1.ActorState_ACTOR_STATE_RUNNING
+		g.c.resumeLocked(a, ateapiv1.ActorState_ACTOR_STATE_RUNNING)
 	default:
 		return nil, status.Errorf(codes.Unavailable, "actor %s is %s", v[0], a.state)
 	}

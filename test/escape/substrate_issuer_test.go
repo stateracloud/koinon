@@ -64,8 +64,9 @@ func (f *fakeIssuer) verifier(ctx context.Context, audience string, now func() t
 	return v
 }
 
-// claims returns the claims that Substrate's MintActorJwt writes for one actor (Substrate v1.0.1
-// internal/actoridjwt/actoridjwt.go): aud an array, nbf 5 minutes before iat, the actor.ate.dev claim.
+// claims returns the claims that Substrate's MintActorJwt writes for one actor (Substrate v1.1.0
+// internal/actoridjwt/actoridjwt.go): aud an array, nbf 5 minutes before iat, the actor.ate.dev claim. The cnf claim
+// is only on a token of a rule that selects a client certificate, and no rule of Koinon does.
 func (f *fakeIssuer) claims(aud []string, iat time.Time, life time.Duration) map[string]any {
 	return map[string]any{
 		"iss": f.srv.URL,

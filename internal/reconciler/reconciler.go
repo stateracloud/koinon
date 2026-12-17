@@ -1611,6 +1611,13 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			names = w.names()
 			spec, hash = r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, r.sandboxResources(w))
 		}
+		// The sandbox may have gone away outside Koinon (issue #1991): the new one restores a
+		// checkpoint of the current home generation and keeps the home generation, and a lost home is audited (gone.go). A running
+		// run of the agent ran its harness in the gone sandbox.
+		if err := r.goneHome(ctx, w, act.HasRunning); err != nil {
+			release()
+			return err
+		}
 		if err := r.snapshotClock(ctx, w); err != nil { // the first-boot seal is a snapshot
 			release()
 			return err
