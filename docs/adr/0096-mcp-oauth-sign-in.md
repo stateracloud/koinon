@@ -1173,13 +1173,13 @@ Slice 8 (issue #1804) settles these points that A1.7 left open. None changes a d
    refresh lease, increases the refresh version and sets the last error. A token that can never open again has no
    use, and a copy that opened a token of the row drops it at once (A1.5). An error of this update is logged. It
    does not change the readiness of the copy, which depends on its keys only.
-   _(Proposed change, #1829: the `forget` action of the gateway key-admin Job retires a lost key while rows name
+   _(Changed by #1829: the `forget` action of the gateway key-admin Job retires a lost key while rows name
    it, and marks its sign-ins `lost` itself; see the [ADR 0097 amendment of 2026-12-17](0097-koinon-owned-gateway.md#amendment-2026-12-17-a-lost-gateway-key-1829).)_
 5. **An OAuth client under a lost key.** A1.7 does not say. The smaller safe option: nothing writes the client.
    The gateway cannot open its secret, so it cannot authenticate as that client and sends no token request (fail
    closed). An org admin enters the secret again or deletes the client. A write would need a new rule for
    admin-entered clients, which the gateway may not change (the amendment for #1796, item 6).
-   _(Proposed change, #1829: after that action, the client secret of an admin-entered client is cleared and
+   _(Changed by #1829: after that action, the client secret of an admin-entered client is cleared and
    `secret_lost_at` is set; a DCR client is deleted. See the same ADR 0097 amendment, item 6.)_
 6. **Counts.** `koinon-gateway keys status` runs as the key-admin role, which reads no sealed column and no
    sign-in table. A new function `gateway_recipient_key_usage(key)` (migration 00136, `SECURITY DEFINER`, EXECUTE

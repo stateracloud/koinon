@@ -42,6 +42,8 @@ type Admin struct {
 	Grace      time.Duration
 	Now        func() time.Time
 	Logf       func(format string, args ...any)
+	// Version is the koinon version that the install audit event of a forget records.
+	Version string
 }
 
 // ErrNotLoaded means a pending key is not yet loaded by every gateway process: activation waits.

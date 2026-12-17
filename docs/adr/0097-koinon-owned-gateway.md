@@ -980,7 +980,7 @@ claims "koinon-api cannot decrypt" on the `local` backend.
   identity (it needs the private key), with its own database login whose role has UPDATE on the
   `credential` column only (a column grant). The gateway's normal role has SELECT and no UPDATE. For each v2 value under a `retiring` key, it opens
   the value, seals it to the active key, and writes it with a compare-and-swap on the old bytes, so a
-  write by koinon-api in between is not lost. (4) When no row names the old key (`keys verify`), the old key becomes `retired`, after a wait longer than the reload interval of koinon-api, and the key-admin identity deletes its wrapped private key. The trigger above is the last guard. _(Proposed change, #1829: a key whose private key is lost is `retired` while rows name it, by the `forget` action of the key-admin Job; see the [amendment of 2026-12-17](#amendment-2026-12-17-a-lost-gateway-key-1829).)_ Rotation
+  write by koinon-api in between is not lost. (4) When no row names the old key (`keys verify`), the old key becomes `retired`, after a wait longer than the reload interval of koinon-api, and the key-admin identity deletes its wrapped private key. The trigger above is the last guard. _(Changed by #1829: a key whose private key is lost is `retired` while rows name it, by the `forget` action of the key-admin Job; see the [amendment of 2026-12-17](#amendment-2026-12-17-a-lost-gateway-key-1829).)_ Rotation
   re-seals; it never rewraps a DEK, because a DEK can be read only with the private key.
   _(Changed by 0096: the re-seal role also gets SELECT and UPDATE of the token columns of the sign-in table and of
   the client secret and registration access token columns of the client registration table; each of those tables
@@ -2549,7 +2549,7 @@ LiteLLM labels its metric of failed proxy requests with the exception status and
 
 ## Amendment 2026-12-17: a lost gateway key (#1829)
 
-- Status: **Proposed** (2026-12-17). The maintainer accepts or changes it before the code is built.
+- Status: **Accepted** (2026-12-17). The maintainer decided it on #1829.
 - It adds item 12.9 to decision 12. It changes 12.4 (a key retires only when no row names it) and item 4 of the
   ADR 0096 amendment of 2026-12-10 for #1804 (no command retires a key while a sealed row names it). The markers
   there point here.
