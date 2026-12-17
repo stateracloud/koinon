@@ -12,6 +12,11 @@ import (
 var ErrNotLost = errors.New("gatewaykeys: the key is not lost: its wrapped private key is still in the Secret. " +
 	"Correct the access to the KMS, or, when the KMS key is really gone, back up the entry, remove it from the Secret, and run the Job again")
 
+// ErrSecretUnreadable refuses a forget when the Job cannot read the Secret (not found, denied, an error): a read
+// that fails is not a missing entry.
+var ErrSecretUnreadable = errors.New("gatewaykeys: the gateway key Secret cannot be read; a read that fails is not a missing entry. " +
+	"When the Secret is really gone, make it again with the entries that a backup still has, or empty, then run the Job again")
+
 // ErrUnknownKey refuses a key ID that names no key row.
 var ErrUnknownKey = errors.New("gatewaykeys: no gateway key has this ID")
 

@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,7 +17,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
@@ -46,17 +52,19 @@ func (w kmsWrapper) Probe(context.Context) error { return w.err }
 // ADR 0097, amendment of 2026-12-17 (#1829): the forget action of the gateway key-admin Job.
 var _ = Describe("the forget of a lost gateway key", func() {
 	var (
-		pool  gatewaykeys.Pool
-		owner *pgxpool.Pool
-		sec   gatewaykeys.SecretStore
-		admin gatewaykeys.Admin
-		now   time.Time
-		org   pgtype.UUID
+		pool   gatewaykeys.Pool
+		owner  *pgxpool.Pool
+		sec    gatewaykeys.SecretStore
+		client *fake.Clientset
+		admin  gatewaykeys.Admin
+		now    time.Time
+		org    pgtype.UUID
 	)
 	BeforeEach(func(ctx SpecContext) {
 		pool = pgtest.Start(ctx)
 		owner = pool.(*pgxpool.Pool)
-		sec = gatewaykeys.SecretStore{Client: fake.NewClientset(), Namespace: "koinon", Name: "rel-gateway-recipient-key"}
+		client = fake.NewClientset()
+		sec = gatewaykeys.SecretStore{Client: client, Namespace: "koinon", Name: "rel-gateway-recipient-key"}
 		ws, err := secretstore.NewKeyAdminWrappers(secretstore.StaticBoundOnly(secretstore.BoundOnly{}), secretstore.Local{})
 		Expect(err).NotTo(HaveOccurred())
 		now = time.Now()
@@ -172,6 +180,35 @@ var _ = Describe("the forget of a lost gateway key", func() {
 			},
 			Entry("the KMS denies the decrypt", secretstore.ErrOpen),
 			Entry("the KMS is not reachable", secretstore.ErrUnreachable),
+		)
+
+		// The Job reads the Secret itself: a Secret that it cannot read is not a missing entry. Each case removes the
+		// entry first, so only the failed read stops the forget.
+		DescribeTable("is refused when the Secret cannot be read, and nothing changes",
+			func(ctx SpecContext, fail func(ctx SpecContext)) {
+				id := activate(ctx)
+				plant(ctx, id)
+				Expect(sec.Delete(ctx, id)).To(Succeed())
+				fail(ctx)
+				before := snapshot(ctx)
+				_, err := admin.Forget(ctx, id)
+				Expect(err).To(MatchError(gatewaykeys.ErrSecretUnreadable))
+				Expect(snapshot(ctx)).To(Equal(before))
+			},
+			Entry("the Secret is not found", func(ctx SpecContext) {
+				err := client.CoreV1().Secrets(sec.Namespace).Delete(ctx, sec.Name, metav1.DeleteOptions{})
+				Expect(err == nil || apierrors.IsNotFound(err)).To(BeTrue())
+			}),
+			Entry("the read is denied", func(SpecContext) {
+				client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, sec.Name, errors.New("koinon test: denied"))
+				})
+			}),
+			Entry("the read fails with another error", func(SpecContext) {
+				client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("koinon test: connection refused")
+				})
+			}),
 		)
 
 		It("is forgotten once its entry is removed (the control)", func(ctx SpecContext) {
