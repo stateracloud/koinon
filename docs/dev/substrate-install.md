@@ -886,14 +886,14 @@ upgrade from Substrate v1.0.1. On an install that runs v1.0.1, a Koinon release 
 - `helm upgrade` stops before the chart's preflight hook when the chart makes the WorkerPool
   (`execution.substrate.workerPool.enabled`, the default). The controller of v1.0.1 made the NetworkPolicy
   `substrate-<pool>` in the worker namespace, and the new chart makes a policy with the same name. Helm changes
-  nothing in the cluster and prints this error (Helm 4, `pkg/action/validate.go`):
+  nothing in the cluster and prints this error (Helm 4; `<release>` and `<release namespace>` are those of the Koinon
+  release):
 
   ```text
-  unable to continue with update: NetworkPolicy "substrate-<pool>" in namespace "<worker namespace>" exists and cannot be imported into the current release: invalid ownership metadata
+  Error: UPGRADE FAILED: unable to continue with update: NetworkPolicy "substrate-<pool>" in namespace "<worker namespace>" exists and cannot be imported into the current release: invalid ownership metadata; label validation error: missing key "app.kubernetes.io/managed-by": must be set to "Helm"; annotation validation error: missing key "meta.helm.sh/release-name": must be set to "<release>"; annotation validation error: missing key "meta.helm.sh/release-namespace": must be set to "<release namespace>"
   ```
 
-  On an install that runs v1.0.1, this error means: follow this section. Do not add Helm's labels or annotations
-  to the policy to continue.
+  On an install that runs v1.0.1, this error means: follow this section. Do not make Helm take over this policy.
 - `helm upgrade` without the chart's WorkerPool reaches the preflight hook. The hook fails, and its message names
   this section.
 
@@ -942,7 +942,8 @@ FULL=$REL             # the prefix of the release's objects: <release>, or <rele
 OLD_CHART=...         # the chart that the installed release came from (a directory, or the OCI reference)
 NEW_CHART=...         # the chart of the Koinon release that pins v1.1.0
 WORKER_NS=ate-workers # execution.substrate.workerNamespace of the release
-SHELL_IMAGE=...       # an image with sh and find (for example busybox), for the node cleanup of step 3
+SHELL_IMAGE=...       # an image with sh, awk and GNU find, pinned by digest (for example debian:12-slim@sha256:...),
+                      # for the node cleanup of step 3. Not busybox: its find -delete goes into other filesystems.
 K=(kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT")
 H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$NS")
 ```
@@ -978,7 +979,7 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
      "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys verify
      ```
 
-     `keys verify` must print `MCP credentials: 0 in v1`.
+     `keys verify` must print `MCP credentials: 0 in v1`. Add no MCP server credential until step 5 is done.
    - The values. The new chart refuses some values that the installed chart accepts (for example
      `gateway.model.koinon.drainTimeoutSeconds` below 600). Render the new chart with your values. The two
      `--api-versions` options stand for the monitoring CRDs, which the installed release already checked:
@@ -992,9 +993,26 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
      The command must print no error. When it fails, change the value in the installed release to one that both
      charts accept, and run the command again.
    - The options of step 4. Write down the options of the first install (see step 4).
+   - The Substrate source. The clone must hold the tag v1.1.0. The command must print
+     `16a64bfcacc70d0c151d3a4be810fe87632f34a5`:
 
-   The other checks of steps 4 and 5 (the Kubernetes version, the service-account issuer, the router, CloudNativePG)
-   are the same as in the release that you run now.
+     ```sh
+     git -C "$SUBSTRATE_SOURCE" rev-parse 'v1.1.0^{commit}'
+     ```
+
+   - The gVisor mirror, when the first install had `--gvisor-mirror`. Step 4 fetches gVisor release `20261207.3`
+     for both architectures from `<mirror>/20261207.3/<x86_64|aarch64>/gvisor.tar.zstd`, and checks the pinned
+     SHA-256. Both commands must succeed:
+
+     ```sh
+     MIRROR=...   # the --gvisor-mirror value of the first install, without a trailing slash
+     curl -fsI "$MIRROR/20261207.3/x86_64/gvisor.tar.zstd"
+     curl -fsI "$MIRROR/20261207.3/aarch64/gvisor.tar.zstd"
+     ```
+
+   Since Koinon v0.1.0-rc.41, the checks of steps 4 and 5 on the Kubernetes version, the service-account issuer,
+   the router and CloudNativePG did not change. When the installed release is older than v0.1.0-rc.41, read the
+   release notes of the releases between.
 2. While Substrate v1.0.1 runs, add `/var/lib/atelet` to `execution.substrate.workerPolicy.nodeAgent.allowedHostPaths`
    of the installed Koinon release. The atelet of v1.1.0 mounts this path, and the admission policy of the installed
    release does not admit it, so step 4 would fail. This step must come before step 3: the chart's preflight hook
@@ -1042,21 +1060,58 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
    old actors (home files, checkpoint memory and snapshots), and the cleanup deletes their contents:
 
    - `actors` and `snapshots`: one directory per actor.
-   - `snapshot-cache` and `snapshot-scratch`: snapshot files of v1.0.1.
+   - `snapshot-cache` and `snapshot-scratch`: snapshot files of v1.0.1. The cache also holds snapshots that actors
+     share, and a snapshot holds the memory of its actor.
 
    The other entries under `/var/lib/ate` (for example `image-cache` and `sandbox-asset-cache`) are only a cache
    and hold no actor data: keep them. `/var/lib/atelet` is new in v1.1.0.
 
    The cleanup is one Job per node, in a namespace of its own with Pod Security `privileged`. It mounts the host's
-   `/var/lib`, and needs no shell on the node. A node without `/var/lib/ate` has nothing to clear. `find -xdev`
-   does not go into another filesystem: a volume that is still mounted under these directories makes the Job fail.
-   Start it when the Substrate namespace and the worker pods are gone:
+   `/var/lib`, and needs no shell on the node. A node without `/var/lib/ate` has nothing to clear. The Job deletes
+   nothing and fails when a filesystem is mounted below one of these directories, or when `/var/lib/ate` or one of
+   these directories is a symbolic link or not a directory. A directory that is not there is skipped. Start it when
+   the Substrate namespace and the worker pods are gone:
 
    ```sh
    "${K[@]}" wait --for=delete namespace/ate-system --timeout 10m
-   "${K[@]}" -n "$WORKER_NS" get pods   # must list no pod
+   "${K[@]}" wait --for=delete pod -A -l ate.dev/worker-pool --timeout 10m
    "${K[@]}" create namespace koinon-node-cleanup
    "${K[@]}" label namespace koinon-node-cleanup pod-security.kubernetes.io/enforce=privileged
+   cat > clean-node.sh <<'EOF'
+   # Clears the actor data of Substrate v1.0.1 on one node. The host's /var/lib is at /host/var/lib.
+   set -eu
+   ate=/host/var/lib/ate
+   dirs="actors snapshots snapshot-cache snapshot-scratch"
+   if [ -L "$ate" ]; then
+     echo "/var/lib/ate is a symbolic link on this node"; exit 1
+   fi
+   if [ ! -e "$ate" ]; then
+     echo "no /var/lib/ate on this node: nothing to clear"; exit 0
+   fi
+   if [ ! -d "$ate" ]; then
+     echo "/var/lib/ate is not a directory on this node"; exit 1
+   fi
+   for d in $dirs; do
+     if [ -L "$ate/$d" ]; then
+       echo "/var/lib/ate/$d is a symbolic link on this node"; exit 1
+     fi
+     if [ -e "$ate/$d" ] && [ ! -d "$ate/$d" ]; then
+       echo "/var/lib/ate/$d is not a directory on this node"; exit 1
+     fi
+   done
+   # Field 5 of mountinfo is the mount point in this container.
+   mounts=$(awk '$5 ~ "^/host/var/lib/ate/(actors|snapshots|snapshot-cache|snapshot-scratch)/" {n++} END {print n + 0}' /proc/self/mountinfo)
+   if [ "$mounts" != 0 ]; then
+     echo "a filesystem is mounted below /var/lib/ate on this node: unmount it"; exit 1
+   fi
+   for d in $dirs; do
+     if [ -d "$ate/$d" ]; then
+       find "$ate/$d" -xdev -mindepth 1 -delete
+     fi
+   done
+   echo "cleared /var/lib/ate on this node"
+   EOF
+   "${K[@]}" -n koinon-node-cleanup create configmap clean-node --from-file=clean-node.sh
    i=0
    for node in $("${K[@]}" get nodes -o jsonpath='{.items[*].metadata.name}'); do
      i=$((i + 1))
@@ -1071,6 +1126,7 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
        spec:
          nodeName: $node
          restartPolicy: Never
+         automountServiceAccountToken: false
          tolerations:
            - operator: Exists
          containers:
@@ -1078,43 +1134,50 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
              image: $SHELL_IMAGE
              securityContext:
                privileged: true
-             command:
-               - sh
-               - -c
-               - |
-                 set -e
-                 cd /host/var/lib/ate 2>/dev/null || exit 0
-                 mkdir -p actors snapshots snapshot-cache snapshot-scratch
-                 find actors snapshots snapshot-cache snapshot-scratch -xdev -mindepth 1 -delete
+             command: ["sh", "/script/clean-node.sh"]
              volumeMounts:
                - name: var-lib
                  mountPath: /host/var/lib
+               - name: script
+                 mountPath: /script
+                 readOnly: true
          volumes:
            - name: var-lib
              hostPath:
                path: /var/lib
                type: Directory
+           - name: script
+             configMap:
+               name: clean-node
    EOF
    done
-   "${K[@]}" -n koinon-node-cleanup wait --for=condition=complete job --all --timeout 10m
-   "${K[@]}" delete namespace koinon-node-cleanup
+   # Wait until every Job is complete, or one Job failed.
+   for _ in $(seq 120); do
+     state=$("${K[@]}" -n koinon-node-cleanup get jobs -o json | jq -r '.items |
+       if any(.[]; (.status.failed // 0) > 0) then "failed"
+       elif all(.[]; (.status.succeeded // 0) > 0) then "complete" else "running" end')
+     [[ $state != running ]] && break
+     sleep 5
+   done
+   echo "node cleanup: $state"
    ```
 
-   When the wait fails, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and
-   read its log (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). Fix the cause on that node, delete the
-   namespace, and run the cleanup again.
+   When the state is `complete`, delete the namespace: `"${K[@]}" delete namespace koinon-node-cleanup`. When it is
+   not, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and read its log
+   (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). Fix the cause on that node, delete the namespace, and run
+   the cleanup again.
 4. Install Substrate v1.1.0 with `koinon-api substrate install` of the Koinon release that pins v1.1.0, with the
    options of the first install:
 
    ```sh
    koinon-api substrate install --substrate-source "$SUBSTRATE_SOURCE" --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT" \
      --probe-image "$PROBE_IMAGE" --storage-bucket "$BUCKET" --platform "$PLATFORM" \
-     --koinon-namespace "$NS" --koinon-release "$REL"
+     --koinon-namespace "$NS" --koinon-release "$REL" --substrate-worker-namespace "$WORKER_NS"
    ```
 
-   Give again every other option of the first install, also the class options. For example, on a cluster without
-   microVM nodes the first install had `--sandbox-classes gvisor --substrate-vm-tier=false`: without them, the
-   device probe fails.
+   Give again every other option of the first install, also the class options and `--gvisor-mirror`. For example,
+   on a cluster without microVM nodes the first install had `--sandbox-classes gvisor --substrate-vm-tier=false`:
+   without them, the device probe fails.
 
 5. `helm upgrade` Koinon to the release that pins v1.1.0, with the values that you set and without the defaults of
    the installed chart: `--reset-values` and a values file from `helm get values` (only the values that you set).
