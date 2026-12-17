@@ -161,3 +161,4 @@ are in [0046](0046-adr-conventions.md).
 | [0136](0136-url-policy-refuses-non-global-addresses.md) | The URL policy refuses addresses that IANA marks not globally reachable | Proposed |
 | [0137](0137-outside-contributions.md) | Outside contributions | Accepted (procoduck, 2026-12-07); amended by [0134](0134-retire-work-claims.md) (amendment of 2026-12-07) and [0133](0133-work-items-and-board-rules.md) (amendment of 2026-12-09) |
 | [0138](0138-ghcr-retention-rule.md) | GHCR retention rule and a cleanup tool for old package versions | Proposed |
+| [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md) | Package access at normal addresses: Substrate ends TLS, koinon-gateway decides | Accepted (2026-12-17, the maintainer decided on #1998). Not built yet: the old rules hold until the switch of this design is on |

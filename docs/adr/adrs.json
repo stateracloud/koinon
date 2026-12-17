@@ -836,7 +836,8 @@
     "related_by": [
       "0085",
       "0112",
-      "0129"
+      "0129",
+      "0139"
     ]
   },
   {
@@ -1755,7 +1756,8 @@
       "0062"
     ],
     "related_by": [
-      "0071"
+      "0071",
+      "0139"
     ]
   },
   {
@@ -2157,7 +2159,8 @@
     "amended_by": [
       "0119",
       "0120",
-      "0132"
+      "0132",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2334,7 +2337,8 @@
     "amends": [],
     "amended_by": [
       "0113",
-      "0119"
+      "0119",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2671,7 +2675,8 @@
     ],
     "amended_by": [
       "0092",
-      "0097"
+      "0097",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2709,7 +2714,8 @@
       "0091"
     ],
     "amended_by": [
-      "0132"
+      "0132",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -2877,7 +2883,8 @@
       "0096",
       "0119",
       "0120",
-      "0132"
+      "0132",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -3394,7 +3401,8 @@
     ],
     "amended_by": [
       "0119",
-      "0129"
+      "0129",
+      "0139"
     ],
     "supersedes": [],
     "superseded_by": [],
@@ -3572,7 +3580,9 @@
       "0112",
       "0113"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0139"
+    ],
     "supersedes": [
       "0077",
       "0078",
@@ -3618,7 +3628,8 @@
     ],
     "amended_by": [
       "0129",
-      "0132"
+      "0132",
+      "0139"
     ],
     "supersedes": [
       "0045",
@@ -3849,7 +3860,9 @@
       "0113",
       "0120"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0139"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -3974,7 +3987,9 @@
       "0107",
       "0120"
     ],
-    "amended_by": [],
+    "amended_by": [
+      "0139"
+    ],
     "supersedes": [],
     "superseded_by": [],
     "relates": [
@@ -4092,7 +4107,8 @@
       "0096"
     ],
     "related_by": [
-      "0096"
+      "0096",
+      "0139"
     ]
   },
   {
@@ -4144,6 +4160,41 @@
     "superseded_by": [],
     "relates": [
       "0049"
+    ],
+    "related_by": []
+  },
+  {
+    "number": "0139",
+    "file": "0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md",
+    "title": "Package access at normal addresses: Substrate ends TLS, koinon-gateway decides",
+    "status": "accepted",
+    "date": "2026-12-17",
+    "area": "runtime-sandbox",
+    "tags": [
+      "egress",
+      "sandbox",
+      "gateway",
+      "registry"
+    ],
+    "amends": [
+      "0075",
+      "0080",
+      "0091",
+      "0092",
+      "0097",
+      "0113",
+      "0119",
+      "0120",
+      "0129",
+      "0132"
+    ],
+    "amended_by": [],
+    "supersedes": [],
+    "superseded_by": [],
+    "relates": [
+      "0032",
+      "0063",
+      "0136"
     ],
     "related_by": []
   }

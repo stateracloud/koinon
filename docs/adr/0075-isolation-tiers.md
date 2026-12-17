@@ -9,7 +9,7 @@ relates: ["0002", "0006", "0023", "0025", "0042", "0076", "0077"]
 # 0075. Isolation tiers: vm, hardened and dev
 
 - Status: Accepted (pending qualification on Bottlerocket)
-- Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver)
+- Amended by: [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults), [0132](0132-remove-previous-gateway-driver.md) (decision 7: the clauses that named the previous gateway driver), [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-10-28
 - Area: runtime-sandbox
 - Tags: isolation, openshell, sandbox, kubernetes
@@ -277,6 +277,7 @@ _(Changed by [0120](0120-execution-hardening-defaults.md): the hardening of 0120
       yet, and no feature needs a wildcard. When a tier needs one, only `dev` may admit it, by an
       explicit setting that names the tier; the refusal message then names the tier and the setting
       (decision 8, "Refusals").
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the class of the agent decides, in each tier.)_
 
 ## Consequences
 
