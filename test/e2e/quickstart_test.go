@@ -691,7 +691,9 @@ var _ = Describe("the quickstart", Ordered, func() {
 		ap := got.GetApproval()
 		Expect(ap.GetConnector()).To(Equal("mcp"))
 		Expect(ap.GetTool()).To(Equal("write_item"))
-		Expect(ap.GetTarget()).To(Equal(scenarios.PullRequest.TrackerAskTarget))
+		// The agent in a run sees the ask tool behind approval and calls it: the approval names the approval proxy's
+		// target. The proxy gets the run's passport, so the tool is in the agent's list only inside a run.
+		Expect(ap.GetTarget()).To(Equal(scenarios.PullRequest.TrackerAskTarget), "the agent in the run called the ask tool")
 		Expect(ap.GetArgsJson()).To(Equal(scenarios.PullRequest.TrackerAskArgs))
 		Expect(ap.GetMcp().GetContentHash()).NotTo(BeEmpty())
 		Expect(ap.GetMcp().GetContentHash()).To(Equal(ap.GetMcp().GetCurrentContentHash()))

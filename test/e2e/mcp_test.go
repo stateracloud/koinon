@@ -247,7 +247,10 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 	code, body = admin(ctx, http.MethodPut, "/agents/"+agentID+"/mcp-servers", fmt.Sprintf(`{"servers":[{"serverId":%q}]}`, srv.ID))
 	Expect(code).To(Equal(http.StatusOK), string(body))
 
-	By("the agent's own gateway key sees read_item directly and write_item only behind approval")
+	// The agent's own gateway key names no run. Koinon's ask proxy wants an agent passport, and a caller with no run
+	// gets none (ADR 0073 amendment 2026-12-15, D5.4), so outside a run the ask tool is not in the list. Inside a run
+	// the agent sees it behind approval and calls it: step 6c.
+	By("outside a run, the agent's own gateway key sees read_item directly, and neither write_item nor its ask tool")
 	key := agentKey(ctx, kubectl, org, agentID)
 	path := installMCPPath(ctx, kubectl)
 	local := portForward(ctx, kubectl, path.service, path.port)
@@ -267,12 +270,12 @@ func mcpServerE2E(ctx context.Context, admin func(context.Context, string, strin
 			names = append(names, tl.Name)
 		}
 		g.Expect(names).To(ContainElement(HaveSuffix("default-tracker_read_item")))
-		g.Expect(names).To(ContainElement(HaveSuffix(scenarios.PullRequest.TrackerAskTool)))
 		session = s
 	}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	DeferCleanup(func() { _ = session.Close() })
 	Expect(names).NotTo(ContainElement(HaveSuffix("default-tracker_write_item")), "an ask-tier tool is not on the server's own target")
-	Expect(names).To(ContainElement(HaveSuffix(scenarios.PullRequest.TrackerAskTool)), "it is behind the approval proxy")
+	Expect(names).NotTo(ContainElement(HaveSuffix(scenarios.PullRequest.TrackerAskTool)),
+		"the approval proxy gets no passport for a caller with no run, so its tool is not in the list outside a run")
 
 	By("a call to the auto tool goes through the gateway to the server, with the credential and the agent's identity")
 	var read string
@@ -340,7 +343,9 @@ func leakGuardExfilE2E(ctx context.Context, admin func(context.Context, string, 
 			}
 			g.Expect(names).NotTo(ContainElement(HaveSuffix("default-tracker_write_item")))
 			g.Expect(names).NotTo(ContainElement(HaveSuffix("default-tracker_fetch_url")))
-			g.Expect(names).To(ContainElement(HaveSuffix(scenarios.PullRequest.TrackerAskTool)))
+			// Outside a run the approval proxy is not in the list (no passport). Step 6c holds the only proof that the
+			// proxy serves write_item: the agent calls it inside a run.
+			g.Expect(names).NotTo(ContainElement(HaveSuffix(scenarios.PullRequest.TrackerAskTool)))
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	})
 	var write, fetch, search string
