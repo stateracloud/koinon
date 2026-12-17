@@ -85,6 +85,19 @@ var _ = Describe("the scoped package names of the npm registry (issue #1996)", f
 		Expect(d.Reason).To(Equal(route.ReasonDenied))
 	})
 
+	It("serves an agent's host pattern route on the npm registry host and keeps a block route of the host", func() {
+		pattern := route.Route{
+			Name: "env-0", Class: route.ClassRegistry, Org: "acme", Agent: "builder", HostPattern: "*",
+			Methods: []string{"GET", "HEAD"}, PathPrefixes: []string{"/"}, AnyQuery: true,
+		}
+		d := check([]route.Route{pattern}, route.NPMRegistryHost, "/@acme%2fleft-pad")
+		Expect(d.Allowed).To(BeTrue(), string(d.Reason))
+		Expect(d.Route.Host).To(Equal(route.NPMRegistryHost))
+		block := route.Route{Name: "env-block-0", Class: route.ClassRegistry, Org: "acme", Agent: "builder", Host: route.NPMRegistryHost, Block: true}
+		d = check([]route.Route{pattern, block}, route.NPMRegistryHost, "/@acme%2fleft-pad")
+		Expect(d.Reason).To(Equal(route.ReasonDenied))
+	})
+
 	DescribeTable("refuses every other escaped slash",
 		func(routes []route.Route, authority, path string) {
 			d := check(routes, authority, path)
@@ -114,6 +127,12 @@ var _ = Describe("the scoped package names of the npm registry (issue #1996)", f
 		Entry("with a NUL", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2fleft%00pad"),
 		Entry("with a parameter", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2fleft-pad;x"),
 		Entry("with two escaped slashes", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2fleft%2fpad"),
+		Entry("with mixed escapes", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2Fleft%2fpad"),
+		Entry("with a trailing slash", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2fleft-pad/"),
+		Entry("with a name that starts with an underscore", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2f_left-pad"),
+		Entry("with a scope that starts with an underscore", []route.Route{npm}, route.NPMRegistryHost, "/@_acme%2fleft-pad"),
+		Entry("with a name that starts with a dot", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2f.left-pad"),
+		Entry("with an upper case name", []route.Route{npm}, route.NPMRegistryHost, "/@acme%2fLeft-pad"),
 	)
 
 	DescribeTable("still refuses a non-canonical path on the npm registry route",

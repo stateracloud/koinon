@@ -85,6 +85,16 @@ The costs of `UV_INDEX_URL`:
   that host directly, and the sandbox reaches no host directly, so the request fails. The agent can give
   the gateway route with `--default-index`. Issue #1974 tracks indexes of a project.
 
+The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
+Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
+registry request with the reason `no_egress_listener`.
+
+The kind e2e run installs the clients of E9 to E11 in an e2e-only layer on top of the harness overlay
+(`test/e2e/kind/clients/Dockerfile`, built by `test/e2e/kind/images.sh clients`). pip and uv are pinned by the
+sha256 of their wheels. curl and its libraries come from the pinned `harness-base-fetch` image, built from the
+same Ubuntu snapshot as the harness base, so the build makes no apt call. The product image does not get these
+clients.
+
 ### Scoped npm packages
 
 npm, pnpm and yarn ask the registry for the metadata of a scoped package with one escaped slash in the path
@@ -102,23 +112,17 @@ The rule (`npmScopedPath` in `internal/gateway/route`):
 - Scope and name are lower case letters, digits, `-`, `.` and `_`, and do not start with `.` or `_`.
 - The gate matches the routes on `/@<scope>/<name>`, the path of the package's tarballs, so a path or a
   deny route of a scope covers the metadata and the tarballs.
-- The upstream gets the path as the client wrote it. The gateway does not decode it or write it again.
+- The upstream gets the same bytes as the client sent.
 - An escaped slash on another host or port, after the name, or in another segment is refused with
   `bad_request`, as is a dot segment, a backslash or a NUL. The escaped form on another registry host, such
   as an org's own npm mirror, also gets 400: Koinon sets npm up for `registry.npmjs.org` only.
 
 The egress specs in `internal/gateway/egress/npmscope_test.go` install a scoped package with the real npm,
-pnpm and yarn through the gateway. Each spec skips when its client is not on `PATH`.
+pnpm and yarn through the gateway. Each spec skips when its client is not on `PATH`. yarn 2 and later
+was not run.
 
-The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
-Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
-registry request with the reason `no_egress_listener`.
-
-The kind e2e run installs the clients of E9 to E11 in an e2e-only layer on top of the harness overlay
-(`test/e2e/kind/clients/Dockerfile`, built by `test/e2e/kind/images.sh clients`). pip and uv are pinned by the
-sha256 of their wheels. curl and its libraries come from the pinned `harness-base-fetch` image, built from the
-same Ubuntu snapshot as the harness base, so the build makes no apt call. The product image does not get these
-clients.
+A command that puts the escaped name in a later segment, such as `npm dist-tag ls` (`/-/package/@s%2fn/dist-tags`),
+still gets 400. These are not install paths.
 
 ## Minimum package age
 
