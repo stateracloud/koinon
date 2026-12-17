@@ -150,7 +150,9 @@ const calloutFilter = `# Koinon: the egress callout (ADR 0139). See internal/sub
       disallow_is_error: true`
 
 // calloutClusterBlock is the cluster: ate-setup's emitAdditionalEgressExtprocCluster of v1.1.0, plus the health
-// check, the outlier detection, a faster DNS refresh and a panic threshold of 0. With the default threshold (50 %)
+// check, the outlier detection, a faster DNS refresh, ALPN h2 and a panic threshold of 0. ALPN: Substrate's cluster
+// offers none, and grpc-go (v1.67 and later) refuses a TLS client that negotiates no ALPN, so without it each
+// connection and each health check fails and every request is refused. With the default threshold (50 %)
 // Envoy sends to every copy when too few are healthy, also to a stuck or a draining one; with 0 it sends to no
 // unhealthy copy, and with no healthy copy the call fails, which is a refusal. The arguments are the address, the
 // port and the server name.
@@ -193,6 +195,7 @@ const calloutClusterBlock = `# Koinon: the egress callout (ADR 0139). See intern
       "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
       sni: %[3]s
       common_tls_context:
+        alpn_protocols: ["h2"]
         tls_params:
           tls_minimum_protocol_version: TLSv1_3
           tls_maximum_protocol_version: TLSv1_3

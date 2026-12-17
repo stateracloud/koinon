@@ -171,6 +171,13 @@ diagnostics() {
   # (kind/follow-logs.sh, #1792).
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=mcp-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-mcp-gateway.log" 2>&1 || true
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
+  # The egress callout (ADR 0139 slice 1, #2002): its decisions, the log of atenet-egress, and the Envoy stats of the
+  # callout cluster and the ext_proc filters (the metrics listener of atenet-egress, through the API server's proxy).
+  "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=gateway-callout --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-gateway-callout.log" 2>&1 || true
+  "${K[@]}" -n ate-system logs -l app=atenet-egress --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/atenet-egress.log" 2>&1 || true
+  for p in $("${K[@]}" -n ate-system get pod -l app=atenet-egress -o name 2>/dev/null); do
+    "${K[@]}" get --raw "/api/v1/namespaces/ate-system/pods/${p#pod/}:15090/proxy/stats/prometheus" >"$d/atenet-egress-stats-${p#pod/}.txt" 2>&1 || true
+  done
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=key-admin --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/key-admin-jobs.log" 2>&1 || true
   for c in fakemodel fakegithub fakemcp fakegitea fakepublic; do
