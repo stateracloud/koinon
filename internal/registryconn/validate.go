@@ -90,9 +90,10 @@ func checkHost(what, h string) error {
 		return invalid("%s %q is not a DNS name: use labels of a to z, 0 to 9 and \"-\", at most 63 characters each, "+
 			"with at least one dot", what, h)
 	}
-	// A last label of digits only is a short form of an IP address (for example 10.1 or 127.1): many clients read it
-	// as one.
-	if last := h[strings.LastIndexByte(h, '.')+1:]; strings.Trim(last, "0123456789") == "" {
+	// A last label of digits only, or of 0x and hex digits, is a short form of an IP address (for example 10.1, 127.1
+	// or 10.0x1): many clients read it as one.
+	if last := h[strings.LastIndexByte(h, '.')+1:]; strings.Trim(last, "0123456789") == "" ||
+		(strings.HasPrefix(last, "0x") && strings.Trim(last[2:], "0123456789abcdef") == "") {
 		return invalid("%s %q is a short form of an IP address: enter the DNS name of the registry", what, h)
 	}
 	return nil

@@ -60,8 +60,9 @@ function RegistryConnectionsContent() {
         description={
           <>
             <p>
-              Add the private registries that the agents of the org download packages from, for example Artifactory or Nexus. The agents run their normal install commands. When this is turned on, the gateway adds the login
-              to each request to the registry, outside the sandbox, so the agent never holds it. It does not do this yet.
+              Add the private registries that the agents of the org download packages from, for example Artifactory or Nexus. The agents run their normal install commands. In a later release, the gateway will add the login to
+              each request to the registry, outside the sandbox, so that the agent never holds it. Now, the gateway does
+              not add the login.
             </p>
             <p className="mt-2">
               Use a read-only login: a registry can return the login in an answer, and the agent can read every answer. A port other than 443, a private address and a company CA need the platform admin.

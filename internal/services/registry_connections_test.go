@@ -237,7 +237,7 @@ var _ = Describe("RegistryConnectionService", func() {
 			_, err := api().CreateRegistryConnection(as(ctx, adminA), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})
 			Expect(err).NotTo(HaveOccurred(), host)
 		}
-		for _, host := range []string{"10.0.0.5", "[fd00::1]", "localhost", "registry.localhost", "10.1", "127.1", "registry.127", "a_b.example.com", "-a.example.com"} {
+		for _, host := range []string{"10.0.0.5", "[fd00::1]", "localhost", "registry.localhost", "10.1", "127.1", "registry.127", "10.0x1", "1.2.3.0xa", "a_b.example.com", "-a.example.com"} {
 			in := input(plantedLoginA)
 			in.Host = host
 			_, err := api().CreateRegistryConnection(as(ctx, platform), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})

@@ -239,7 +239,7 @@ var _ = Describe("Registry connections", Ordered, func() {
 	})
 
 	It("refuses a host that is not a DNS name or is a short form of an IP address", func(ctx SpecContext) {
-		for _, host := range []string{"10.1", "127.1", "registry.127", "10.0.0.5", "a_b.example.com", "localhost"} {
+		for _, host := range []string{"10.1", "127.1", "registry.127", "10.0x1", "1.2.3.0xa", "10.0.0.5", "a_b.example.com", "localhost"} {
 			Expect(as(ctx, api, `INSERT INTO registry_connections (org_id, id, name, host, login_scheme, login)
 				VALUES ($1, gen_random_uuid(), 'r', $2, 'bearer', $3::jsonb)`,
 				[]any{org, host, v2(liveKey, host)})).To(MatchError(ContainSubstring("registry_connections_host")), host)
