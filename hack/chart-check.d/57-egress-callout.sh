@@ -31,6 +31,7 @@ lacks "egress callout mounts no ServiceAccount token" 'automountServiceAccountTo
 lacks "egress callout follows no State stream" '--state-url' "${eco_on[@]}" "${eco_only[@]}"
 
 eco_np=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: NetworkPolicy\n' | nocomment)
+[[ -n $eco_np ]] || fail "egress callout renders no NetworkPolicy"
 grep -Eq '^  egress: \[\]$' <<<"$eco_np" || fail "egress callout NetworkPolicy has egress rules: it must have no route at all"
 grep -Eq '^  policyTypes: \[Ingress, Egress\]$' <<<"$eco_np" || fail "egress callout NetworkPolicy does not fence egress"
 grep -Eq 'app: atenet-egress$' <<<"$eco_np" || fail "egress callout NetworkPolicy does not admit atenet-egress"
@@ -39,6 +40,7 @@ if grep -Eq 'ipBlock|0\.0\.0\.0/0' <<<"$eco_np"; then fail "egress callout Netwo
 # The Substrate control-plane fence lets atenet-egress reach the callout port, by name.
 eco_fence=$(render "${eco_on[@]}" --show-only templates/substrate-networkpolicy.yaml |
 	docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-control\n' | nocomment)
+[[ -n $eco_fence ]] || fail "the Substrate control-plane NetworkPolicy koinon-substrate-control does not render"
 grep -Eq 'component: gateway-callout$' <<<"$eco_fence" || fail "the Substrate fence does not let atenet-egress reach the egress callout"
 grep -Eq 'port: callout, protocol: TCP' <<<"$eco_fence" || fail "the Substrate fence does not name the callout port"
 
