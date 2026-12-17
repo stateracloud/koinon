@@ -112,6 +112,24 @@ the install when the pinned text is not there the expected number of times.
    On a cluster without an IPv6 route, a call can fail at random with `503 Network is unreachable`. The option sets
    `V4_PREFERRED`. It is a setting of the installer: Substrate is not part of the chart, so the chart has no value for it.
 
+3. **The egress callout** (`--egress-callout callout`, default `off`; ADR 0139 slice 1, issue
+   [#2002](https://github.com/stateracloud/koinon/issues/2002)). atenet-egress asks koinon-gateway about each request
+   of an actor before it connects, over mTLS: the `ext_proc` filter after Substrate's policy filter in the MITM and
+   the cleartext chains. The service is `<fullname>-gateway-callout` in the Koinon namespace on
+   `--egress-callout-port` (default 9443, the chart's `gateway.egressCallout.port`). No answer, a late answer and an
+   error are a refusal. The installer fills Substrate's two `#ATE_MITM_EXTPROC_FILTER` markers and its
+   `#ATE_MITM_EXTPROC_CLUSTER` marker itself (`internal/substrateinstall/egresscallout.go`), with the filter and the
+   cluster that `ate-setup --experimental-additional-egress-extproc-service` writes at v1.1.0, plus these settings,
+   so that a killed or a stuck copy does not stop all agents:
+   - a gRPC health check each second (2 failures make a copy unhealthy) and outlier detection on local errors;
+   - a retry of the stream on a refused or reset connection, on another copy;
+   - DNS of the headless Service every 2 s, so a new copy is used soon.
+
+   Exit condition: remove the edit and pass the `ate-setup` flag when Substrate's cluster has a health check and
+   outlier detection. Order: set `gateway.egressCallout.mode: callout` in the chart first, then run the install with
+   `callout`. To go back: run the install with `off` first, then set `off` in the chart. `--cluster-domain` (default
+   `cluster.local`) names the cluster's DNS domain for the address of the Service.
+
 `TestEgressCorrectionFitsThePinnedTree` checks the real pinned manifest. It needs a clone of Substrate in
 `KOINON_SUBSTRATE_SOURCE`, like the generic overlay test.
 
@@ -138,6 +156,7 @@ Options passed to `ate-setup` under the names the pinned `ate-setup` defines:
 | `--gcp-project-id`, `--snapshot-transfer-gsa-name` | the same names | `gke` only. |
 | `--setup-csi nfs\|none` | `--setup-csi` | A CSI driver should be installed with Substrate (default `none`). `hostpath` and `both` are for kind only; `generic` refuses them. |
 | `--gvisor-mirror <base-url>` | none (Koinon step) | The installer host cannot reach `storage.googleapis.com`. See [gVisor tarball in the cluster object store](#gvisor-tarball-in-the-cluster-object-store). |
+| `--egress-callout off\|callout`, `--egress-callout-port`, `--cluster-domain` | none (Koinon edit) | The chart runs the egress callout (`gateway.egressCallout.mode: callout`). See [Egress gateway corrections](#egress-gateway-corrections). |
 | `--egress-dns-v4-preferred` | none (Koinon edit) | The cluster has no IPv6 route and egress calls fail at random with 503. See [Egress gateway corrections](#egress-gateway-corrections). |
 | `--expected-jwt-issuer <url>` | `--ateapi-expected-jwt-issuer` | See [Service-account issuer](#service-account-issuer). |
 
