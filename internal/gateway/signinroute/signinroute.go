@@ -96,11 +96,16 @@ const (
 	ReasonNoClient = "no_client"
 	// ReasonNoGatewayKey: no gateway key is active, so nothing can be sealed.
 	ReasonNoGatewayKey = "no_gateway_key"
+	// ReasonClientKeyRefused: the token endpoint refused the client assertion of an RSA key with invalid_client.
+	// The answer names the key by the x5t#S256 of its certificate (Response.Key), which is public (#1964).
+	ReasonClientKeyRefused = "client_key_refused"
 )
 
 // Response is the answer of a refused call.
 type Response struct {
 	Reason string `json:"reason"`
+	// Key is the x5t#S256 of an RSA client-assertion key, with ReasonClientKeyRefused only.
+	Key string `json:"key,omitempty"`
 }
 
 // RedeemRequest is the code exchange (ADR 0096 A6.2): the org and the pending flow, and the code and the PKCE
@@ -204,6 +209,8 @@ type Backend interface {
 type Refusal struct {
 	Status int
 	Reason string
+	// Key is the x5t#S256 of the refused RSA client-assertion key, with ReasonClientKeyRefused only.
+	Key string
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("the sign-in call was refused (%s)", r.Reason) }
@@ -317,7 +324,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if ref, ok := errors.AsType[*Refusal](err); ok {
-			writeJSON(w, ref.Status, ref.Reason)
+			writeAnswer(w, ref.Status, Response{Reason: ref.Reason, Key: ref.Key})
 			return
 		}
 		// The text of the error can name what an authorization server sent; it stays out of the answer and
@@ -358,10 +365,14 @@ func (h *Handler) authorized(hd http.Header) bool {
 }
 
 func writeJSON(w http.ResponseWriter, status int, reason string) {
+	writeAnswer(w, status, Response{Reason: reason})
+}
+
+func writeAnswer(w http.ResponseWriter, status int, r Response) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(Response{Reason: reason})
+	_ = json.NewEncoder(w).Encode(r)
 }
 
 // ClientConfig configures a Client.
@@ -422,7 +433,9 @@ type CallError struct {
 	// Status is the HTTP status of the answer; 0 when the gateway did not answer.
 	Status int
 	Reason string
-	Err    error
+	// Key is the Key of the answer (Response.Key), with ReasonClientKeyRefused only.
+	Key string
+	Err error
 }
 
 func (e *CallError) Error() string {
@@ -473,7 +486,7 @@ func (c *Client) Call(ctx context.Context, path string, in, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		var r Response
 		_ = json.NewDecoder(body).Decode(&r)
-		return &CallError{Status: resp.StatusCode, Reason: r.Reason}
+		return &CallError{Status: resp.StatusCode, Reason: r.Reason, Key: r.Key}
 	}
 	if out == nil {
 		return nil

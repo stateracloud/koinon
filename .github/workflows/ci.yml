@@ -1110,6 +1110,8 @@ jobs:
         run: hack/agent-state-test.sh
       - if: contains(steps.select.outputs.run, ',hack/backup-restore-mode-test.sh,')
         run: hack/backup-restore-mode-test.sh
+      - if: contains(steps.select.outputs.run, ',hack/upgrade-substrate-pin-test.sh,')
+        run: hack/upgrade-substrate-pin-test.sh
       - if: contains(steps.select.outputs.run, ',hack/release-gate-test.sh,')
         run: hack/release-gate-test.sh
       - if: contains(steps.select.outputs.run, ',hack/board-test.sh,')

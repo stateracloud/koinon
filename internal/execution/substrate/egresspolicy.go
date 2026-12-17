@@ -35,7 +35,7 @@ import (
 // the absence of one, for a short time (--egress-policy-cache-ttl, 10 s by default): a policy written before the
 // resume is the one the guest sees, and an update in place reaches a running guest within that time. The driver
 // never deletes the policy: Substrate stores it in a row with a foreign key to the actor and ON DELETE CASCADE
-// (cmd/ateapi/internal/store/atepg/migrations/000001_initial.sql, v1.0.1), so DeleteActor removes it.
+// (cmd/ateapi/internal/store/atepg/migrations/000001_initial.sql, v1.1.0), so DeleteActor removes it.
 
 // egressPolicyName is the name of the singleton policy under an actor.
 const egressPolicyName = "default"

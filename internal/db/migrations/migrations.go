@@ -192,6 +192,10 @@ const PassportKeyStoreFunction = `passport_signing_key_store(text, jsonb, jsonb,
 // amendments for #1806 and #1931), with its argument types: only GatewayRole may execute it (ADR 0073 P1.3, P1.7).
 const PassportKeyRotateFunction = `passport_signing_key_rotate(text, text, text, jsonb, jsonb, bytea, text)`
 
+// PassportKeyNextDueFunction gives the earliest time at which the next key of a purpose and an algorithm becomes
+// current (issue #1964). koinon-api runs it for the OAuth clients page; it gives a time, never an envelope column.
+const PassportKeyNextDueFunction = `passport_signing_key_next_due(text, text)`
+
 // GatewayKeyAdminRole is the NOLOGIN group role of the gateway key-admin Job's login (ADR 0097 12.3,
 // 12.4). It is the only role that may INSERT a public key or move its state. It has no read of the
 // sealed credential column: it asks gateway_recipient_key_in_use for a count.
@@ -212,6 +216,8 @@ var gatewayKeyAdminGrants = []string{
 	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) TO ` + GatewayKeyAdminRole,
 	// The counts of keys status: what names a key, by kind (migration 00136), never a value.
 	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_usage(text) TO ` + GatewayKeyAdminRole,
+	// The forget of a lost gateway key (ADR 0097, amendment of 2026-12-17): one definer function makes every change.
+	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) TO ` + GatewayKeyAdminRole,
 }
 
 var gatewayResealGrants = []string{
@@ -244,6 +250,7 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON gateway_recipient_key_loads FROM koinon_app`,
 			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) FROM koinon_app`,
 			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_usage(text) FROM koinon_app`,
+			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM koinon_app`,
 		} {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
 				return granted, err
@@ -297,6 +304,7 @@ var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at", "claime
 var AppOAuthClientColumns = []string{
 	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience",
 	"assertion_key", "client_secret_expires_at", "registration_client_uri", "created_by", "created_at", "updated_at",
+	"secret_lost_at",
 }
 
 // AppOAuthClientInsertColumns and AppOAuthClientUpdateColumns are what koinon-api writes of an admin-entered
@@ -368,7 +376,8 @@ var appPassportKeyGrants = []appColumnGrant{
 }
 
 // grantAppPassportKeys gives the shared application role its privileges on the passport signing keys (ADR 0073
-// P1.3): SELECT of the public columns and UPDATE of the state column, and nothing else. It is the only place that
+// P1.3): SELECT of the public columns, UPDATE of the state column and EXECUTE of the next-key time function
+// (PassportKeyNextDueFunction), and nothing else. It is the only place that
 // sets them: migration 00139 grants that role nothing, and default privileges give it DML on the table, so this
 // narrows it again on every migrate. koinon-api, the reconciler and koinon-agentd share the role, so none of them
 // can add a key, read an envelope or run the store or rotate function.
@@ -377,6 +386,7 @@ func grantAppPassportKeys(ctx context.Context, db Execer) error {
 		`REVOKE DELETE, TRUNCATE, REFERENCES, TRIGGER ON passport_signing_keys FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyRotateFunction + ` FROM ` + AppRole,
+		`GRANT EXECUTE ON FUNCTION ` + PassportKeyNextDueFunction + ` TO ` + AppRole,
 	}, appPassportKeyGrants)
 }
 

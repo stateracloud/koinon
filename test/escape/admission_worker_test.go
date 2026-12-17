@@ -90,9 +90,13 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 	)
 
 	isTrue := true
-	// The shape that Substrate sets on the worker container (workerpool_apply.go:377-468): the gVisor class by default.
-	gvisorCaps := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "NET_RAW", "SETFCAP"}
-	microvmCaps := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "MKNOD", "SETFCAP", "FSETID", "SETPCAP"}
+	// The shape that Substrate sets on the worker container (workerpool_apply.go:402-501 at v1.1.0): the gVisor class by
+	// default.
+	gvisorCaps := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "NET_RAW", "SETFCAP", "IPC_LOCK"}
+	microvmCaps := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "SETFCAP", "FSETID", "SETPCAP"}
+	// The sets of Substrate v1.0.1: the pin is v1.1.0, so they are not admitted.
+	gvisorCapsV101 := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "NET_RAW", "SETFCAP"}
+	microvmCapsV101 := []corev1.Capability{"NET_ADMIN", "SYS_ADMIN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "CHOWN", "MKNOD", "SETFCAP", "FSETID", "SETPCAP"}
 	shape := func(add []corev1.Capability) *corev1.SecurityContext {
 		root, no := int64(0), false
 		return &corev1.SecurityContext{
@@ -366,12 +370,20 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 		sc := func(f func(*corev1.SecurityContext)) func(*corev1.Pod) {
 			return func(p *corev1.Pod) { f(p.Spec.Containers[0].SecurityContext) }
 		}
-		// Both classes of Substrate v1.0.1.
+		// Both classes of Substrate v1.1.0.
 		Expect(create(ctx, replicaSetController, workerNamespace, worker("shape-gvisor"))).To(Succeed())
 		Expect(create(ctx, replicaSetController, workerNamespace, worker("shape-microvm", func(p *corev1.Pod) {
 			p.Spec.Containers[0].Image = microvmDigest
 			p.Spec.Containers[0].SecurityContext.Capabilities.Add = microvmCaps
 		}))).To(Succeed())
+		// The sets of Substrate v1.0.1 are not the sets of the pin.
+		denied(create(ctx, replicaSetController, workerNamespace, worker("shape-gvisor-v101", sc(func(c *corev1.SecurityContext) {
+			c.Capabilities.Add = gvisorCapsV101
+		}))))
+		denied(create(ctx, replicaSetController, workerNamespace, worker("shape-microvm-v101", func(p *corev1.Pod) {
+			p.Spec.Containers[0].Image = microvmDigest
+			p.Spec.Containers[0].SecurityContext.Capabilities.Add = microvmCapsV101
+		})))
 		// The capability set is the set of the class of the image (#1176): not the set of the other class.
 		denied(create(ctx, replicaSetController, workerNamespace, worker("gvisor-image-microvm-caps", sc(func(c *corev1.SecurityContext) {
 			c.Capabilities.Add = microvmCaps
@@ -497,13 +509,14 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 		It("admits the atelet pod: the DaemonSet controller, a DaemonSet owner, the atelet ServiceAccount, an allowed hostPath (control)", func(ctx SpecContext) {
 			Expect(create(ctx, daemonSetController, controlNamespace, atelet("atelet"))).To(Succeed())
 		})
-		It("admits each hostPath of the atelet manifest (Substrate v1.0.1 atelet.yaml), and no worker device for the node agent", func(ctx SpecContext) {
-			for i, path := range []string{"/var/lib/ate", "/var/lib/kubelet/plugins", "/var/lib/kubelet/device-plugins", "/dev", "/home/kubernetes/bin", "/etc/srv/kubernetes/cri_auth_config.yaml"} {
+		It("admits each hostPath of the atelet manifest (Substrate v1.1.0 atelet.yaml), and no worker device for the node agent", func(ctx SpecContext) {
+			for i, path := range []string{"/var/lib/ate", "/var/lib/atelet", "/var/lib/kubelet/plugins", "/var/lib/kubelet/device-plugins", "/dev", "/home/kubernetes/bin", "/etc/srv/kubernetes/cri_auth_config.yaml"} {
 				Expect(create(ctx, daemonSetController, controlNamespace, atelet(fmt.Sprintf("atelet-path-%d", i), func(p *corev1.Pod) { p.Spec.Volumes[0].HostPath.Path = path }))).To(Succeed())
 			}
 			// The worker list is not the node agent's list, and the reverse also holds.
 			denied(create(ctx, replicaSetController, workerNamespace, worker("worker-dev", func(p *corev1.Pod) { p.Spec.Volumes[0].HostPath.Path = "/dev" })))
 			denied(create(ctx, replicaSetController, workerNamespace, worker("worker-kubelet", func(p *corev1.Pod) { p.Spec.Volumes[0].HostPath.Path = "/var/lib/kubelet/plugins" })))
+			denied(create(ctx, replicaSetController, workerNamespace, worker("worker-atelet-base", func(p *corev1.Pod) { p.Spec.Volumes[0].HostPath.Path = "/var/lib/atelet" })))
 		})
 		It("denies the same pod from another identity, with another owner or ServiceAccount, or with a hostPath outside its list", func(ctx SpecContext) {
 			denied(create(ctx, workerController, controlNamespace, atelet("by-ate-controller")))
@@ -851,6 +864,16 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 			denied(write(workerController, np))
 			Expect(write("admin", np)).To(Succeed(), name+": the installer is not limited")
 		}
+		// The per-pool policy that the Substrate v1.1.0 controller applies has a DNS rule without `to`: port 53 to any
+		// address. The chart refuses it, and the chart's own policy stays the worker fence. With a DNS peer in
+		// kube-system the same policy is admitted, so only that rule is the cause.
+		denied(write(workerController, substratePoolNetpol("pool-v110", controlNamespace, nil)))
+		Expect(write(workerController, substratePoolNetpol("pool-v110-dns-peer", controlNamespace, []networkingv1.NetworkPolicyPeer{toDNS()}))).To(Succeed())
+		// An update of an existing per-pool policy to that shape is refused too.
+		toV110 := current(poolNetpol)
+		toV110.Spec = substratePoolNetpol(poolNetpol, controlNamespace, nil).Spec
+		denied(update(workerController, toV110))
+
 		// An update that widens a policy is denied too.
 		widened := current(poolNetpol)
 		widened.Spec.Egress = append(widened.Spec.Egress, networkingv1.NetworkPolicyEgressRule{})
@@ -884,13 +907,14 @@ var _ = Describe("Worker pod admission policy", Label("escape", "admission", "su
 
 // renderWorkerPolicy renders the chart's worker policies with the Substrate driver, or skips the
 // calling container while the chart has no such template. A skip becomes a failure under
-// KOINON_REQUIRE=substrate-policy.
-func renderWorkerPolicy(ctx context.Context) ([]*admissionv1.ValidatingAdmissionPolicy, []*admissionv1.ValidatingAdmissionPolicyBinding) {
+// KOINON_REQUIRE=substrate-policy. extra are more helm flags, after the defaults below (a later --set wins).
+func renderWorkerPolicy(ctx context.Context, extra ...string) ([]*admissionv1.ValidatingAdmissionPolicy, []*admissionv1.ValidatingAdmissionPolicyBinding) {
 	GinkgoHelper()
 	helm, err := exec.LookPath(envOr("HELM", "helm"))
 	Expect(err).NotTo(HaveOccurred(), "helm renders the chart's policies")
 	var out, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, helm, "template", "koinon", "../../charts/koinon", "--namespace", "koinon",
+	args := []string{
+		"template", "koinon", "../../charts/koinon", "--namespace", "koinon",
 		"--set", "execution.driver=substrate",
 		"--set", "execution.substrate.controlAddress=api.ate-system.svc:443",
 		"--set", "execution.substrate.routerAddress=atenet-router.ate-system.svc:443",
@@ -899,15 +923,16 @@ func renderWorkerPolicy(ctx context.Context) ([]*admissionv1.ValidatingAdmission
 		"--set", "execution.substrate.workerNetworkPolicy.enabled=false",
 		"--set", "execution.substrate.defaultTier=dev",
 		// The default exempts the platform controllers from the digest rule (worker images are tags in
-		// Substrate v1.0.1, #1140). The specs test the rule itself, so they exempt nobody.
+		// Substrate v1.1.0, #1140). The specs test the rule itself, so they exempt nobody.
 		"--set", "execution.substrate.workerPolicy.digestExemptIdentities={}",
 		// The default WorkerPool has a tag image, which the chart refuses without the exemption; the specs
 		// test the policy, not the pool.
 		"--set", "execution.substrate.workerPool.enabled=false",
-		"--set", "execution.substrate.workerPolicy.workerShapes.gvisor.images={"+workerDigest+"}",
-		"--set", "execution.substrate.workerPolicy.workerShapes.microvm.images={"+microvmDigest+"}",
-
-		"--show-only", workerPolicyTemplate)
+		"--set", "execution.substrate.workerPolicy.workerShapes.gvisor.images={" + workerDigest + "}",
+		"--set", "execution.substrate.workerPolicy.workerShapes.microvm.images={" + microvmDigest + "}",
+		"--show-only", workerPolicyTemplate,
+	}
+	cmd := exec.CommandContext(ctx, helm, append(args, extra...)...)
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		if strings.Contains(stderr.String(), "could not find template") {
@@ -982,6 +1007,40 @@ func netpolEgress(name string, peers ...networkingv1.NetworkPolicyPeer) *network
 			PodSelector: metav1.LabelSelector{},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
 			Egress:      []networkingv1.NetworkPolicyEgressRule{{To: peers}},
+		},
+	}
+}
+
+// substratePoolNetpol is the NetworkPolicy that the Substrate v1.1.0 controller applies for a WorkerPool
+// (cmd/atecontroller/internal/controllers/networkpolicy_controller.go:150-217 at the pinned commit): ingress from
+// atenet-router on TCP 443 and 8443, egress to atenet-egress on TCP 443 and 8443, and DNS on UDP and TCP 53. Upstream
+// gives the DNS rule no `to` (dnsPeers nil); a spec sets dnsPeers to show that only this rule is refused.
+func substratePoolNetpol(pool, systemNamespace string, dnsPeers []networkingv1.NetworkPolicyPeer) *networkingv1.NetworkPolicy {
+	tcp, udp := corev1.ProtocolTCP, corev1.ProtocolUDP
+	port := func(proto *corev1.Protocol, n int32) networkingv1.NetworkPolicyPort {
+		p := intstr.FromInt32(n)
+		return networkingv1.NetworkPolicyPort{Protocol: proto, Port: &p}
+	}
+	system := func(app string) networkingv1.NetworkPolicyPeer {
+		return networkingv1.NetworkPolicyPeer{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": systemNamespace}},
+			PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": app}},
+		}
+	}
+	selector := map[string]string{"ate.dev/worker-pool": pool}
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "substrate-" + pool, Labels: selector},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: selector},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{
+				From:  []networkingv1.NetworkPolicyPeer{system("atenet-router")},
+				Ports: []networkingv1.NetworkPolicyPort{port(&tcp, 443), port(&tcp, 8443)},
+			}},
+			Egress: []networkingv1.NetworkPolicyEgressRule{
+				{To: []networkingv1.NetworkPolicyPeer{system("atenet-egress")}, Ports: []networkingv1.NetworkPolicyPort{port(&tcp, 443), port(&tcp, 8443)}},
+				{To: dnsPeers, Ports: []networkingv1.NetworkPolicyPort{port(&udp, 53), port(&tcp, 53)}},
+			},
 		},
 	}
 }

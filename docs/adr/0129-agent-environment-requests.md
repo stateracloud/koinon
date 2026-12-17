@@ -9,6 +9,7 @@ relates: ["0032", "0042", "0065", "0075", "0080", "0091", "0119"]
 # 0129. Agent environment requests and network patterns
 
 - Status: Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5
+- Amended by: [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-11-30
 - Area: runtime-sandbox
 - Tags: egress, sandbox, mcp, approvals, agent-home, registry
@@ -43,6 +44,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    `example.com` itself. `*` matches every host. A pattern has no port, path, IP literal or other wildcard. The
    default stays deny: an agent with no pattern reaches no host. A pattern gives the methods GET and HEAD on
    every path of the host. A write method needs an explicit rule and a human decision.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the default is the class of the agent; a listed agent has exact names only.)_
 2. **All traffic still goes through the gateway.** A pattern is a gateway route (ADR 0120 section 2 item 5 and
    [0080](0080-tool-set-matches-egress-and-escape-hosts.md)): logged, with L7 rules, method and path enforced, the
    refusal header `Koinon-Egress-Refusal`, and the existing URL policy at the dial (no loopback, link-local,
@@ -50,6 +52,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    reaches only the gateway, so the wildcard-host refusal at L4 holds. A pattern is a match rule inside the
    gateway, not an L4 destination. This amends ADR 0120 section 2 item 1 in text only: "wildcard hosts stay
    refused" applies to L4 and to credentialed routes, and no longer to a gateway route without a credential.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): decisions 2 and 3.)_
 3. **A pattern never carries a credential.** A credentialed route stays an exact host. `route.Compile` refuses a
    pattern route with a credential. When an exact route and a pattern both match a request, the exact route
    decides, so the credential of the exact route is attached and the pattern never changes that. **The refusal
@@ -62,6 +65,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    block routes in its route decision before it consults any pattern, so an approved `*` or `*.example.com`
    never reaches `bad.example.com` when the block list names it. A block route does not refuse a request that
    an exact-host route serves: the block list limits patterns, not the org's own registry and forge grants.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): where the refusal of an exact route is final.)_
 4. **The agent asks at run time with an MCP tool `environment_request`** on the Koinon MCP listener of the
    gateway (every actor already reaches it). One call carries one request of one kind:
    - `network`: host patterns and, optionally, extra methods, with a purpose text;
@@ -78,6 +82,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    (`GatewayEnvironmentService`, behind the gateway bearer token, like the approval route). The gateway database
    login has no right on the spec or approval tables. koinon-api reads the org and the agent itself and refuses a
    request for an agent that is not active.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the kind `registry` ends.)_
 5. **The Koinon API decides, never the guest** (ADR 0120 section 3). The policy is a pure function of the
    request, the agent's [0113](0113-agent-package-access.md) level and the platform ceiling:
    - auto: a preset or an exact host or suffix glob inside the level (Default: the default list; Default plus
@@ -115,6 +120,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    `agentEnvironment.blockedHosts` and `agentEnvironment.unrestrictedEnabled` become flags of koinon-api and of the
    reconciler (platform settings of ADR 0100 are Helm-set flags, so the flags are recorded there). The values are
    validated by the chart schema and again at start. Only a platform admin changes them.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): which host needs a request: decisions 6 to 8.)_
 6. **Operator settings per agent.** An org admin edits the same record by hand: host patterns, non-secret
    environment variables and one setup script. This is a human decision, so it needs no ask, but it is bound by
    the ceiling of decision 5 (an operator sets `*` only when the platform enabled Unrestricted) and it is audited.
@@ -144,9 +150,11 @@ policy of the sandbox allows only Koinon's gateway listeners
    and no host, so the agent can ask and learns nothing about the routes of others.
    _(Changed 2026-12-15, issue #1932: uv gets `UV_INDEX_URL` in place of `UV_DEFAULT_INDEX`, so a `--index-url`
    flag of the agent wins. See `docs/dev/egress-clients.md`.)_
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the package manager settings end.)_
 8. **Applied live.** An approved pattern becomes a route of that agent in the State stream and the gateway
    applies it without a sandbox restart. The actor egress policy does not change, because it already allows the
    gateway. A route that fails to compile closes the org routes, as before (ADR 0120 section 2 item 2).
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): an approved host also changes the actor policy.)_
 9. **`*` and the leak guard.** An agent with `*` is outside the destination model of the leak guard
    ([0091](0091-leak-guard-by-destination.md) has no fixed sinks to reason about for it). The agent shows the badge of
    [0113](0113-agent-package-access.md) decision 6, and each grant of `*` is audited. Credentials stay out of
@@ -154,6 +162,7 @@ policy of the sandbox allows only Koinon's gateway listeners
    _(Changed 2026-12-14, issue #1748: the badge is the field `unrestricted_network` that the server computes.
    It is true for an active `*` entry while the platform enables the unrestricted level, at every level but off.
    See the amendment of 2026-12-14 in [0113](0113-agent-package-access.md).)_
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): decision 6.)_
 10. **Promotion.** An org admin can promote an agent's spec into a template or the org default (ADR 0015 keeps
     this), and sees which requests were auto-approved most.
 
@@ -163,6 +172,7 @@ policy of the sandbox allows only Koinon's gateway listeners
     never a path and never a credential. A request for a preset that is not in the list is denied with the
     reason `unknown_preset`. A platform setting for extra presets is not part of this ADR; the platform ceiling
     (decision 5) is the way to extend it.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the known-host list, decision 7.)_
 12. **Block list by path per registry is not a v0.1 control.** The platform block list names hosts and host
     globs only (decision 5, `ReasonBlocked`). A route that allows a whole registry host cannot hide one
     package or one path on it. An operator who needs that keeps the registry out of the ceiling and uses an
@@ -173,6 +183,7 @@ policy of the sandbox allows only Koinon's gateway listeners
     pattern (decision 1) or an exact route with a credential (decision 3); the platform allows its internal
     address through `--egress-allowed-hosts`. That allowance never reaches a pattern route: a route that only a
     pattern allowed dials with a URL policy that has no allowed internal hosts (decision 2).
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): a registry connection, decision 9.)_
 14. **Downloads go through the gateway too, with L7 on every route.** A package manager reads an index on
     one host and downloads from another. No raw CONNECT tunnel is opened for that (ADR 0120). Per manager:
     - pip and uv: a PyPI simple index (PEP 503 HTML, PEP 691 JSON) links to absolute
@@ -208,6 +219,7 @@ policy of the sandbox allows only Koinon's gateway listeners
     0120, amendment of 2026-12-01), and koinon-agentd now writes the placeholder as the password of the pip and
     uv index URL, and `PIP_TRUSTED_HOST` for pip (pip ignores a plain-http index on a host it does not trust). The egress listener is on by default. With it off, a network or registry request is denied with
     the reason `no_egress_listener`.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): ends with the last slice.)_
 
 ### Amendments to earlier ADRs
 

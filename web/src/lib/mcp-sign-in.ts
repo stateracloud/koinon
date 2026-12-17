@@ -4,7 +4,7 @@ import type { Server, SignIn } from '@/gen/koinon/mcpserver/v1alpha1/mcpserver_p
 import { formatTime } from '@/lib/providers'
 
 /** The results the MCP sign-in callback sends back in ?mcp_sign_in= (internal/mcpsignin, ResultParam). */
-export type McpSignInResult = 'signed_in' | 'signin' | 'expired' | 'denied' | 'issuer_mismatch' | 'revoked' | 'refused' | 'failed'
+export type McpSignInResult = 'signed_in' | 'signin' | 'expired' | 'denied' | 'issuer_mismatch' | 'revoked' | 'refused' | 'failed' | 'key_refused'
 
 export const mcpSignInResultText: Record<McpSignInResult, string> = {
   signed_in: 'The sign-in is stored. Agents in this org with a grant to the server call it with this account.',
@@ -15,6 +15,13 @@ export const mcpSignInResultText: Record<McpSignInResult, string> = {
   revoked: 'The sign-in of this server was revoked while you signed in. Remove the revoked sign-in, then start again.',
   refused: 'The authorization server refused the sign-in. Try again, or ask the administrator of the server.',
   failed: 'Koinon could not store the sign-in. Try again later.',
+  key_refused:
+    'The authorization server refused the client assertion: it does not have the RSA key of Koinon that signed it. Upload that key to the authorization server, then sign in again.',
+}
+
+/** parseX5tS256 accepts only an x5t#S256: the base64url SHA-256 of a certificate (#1964; KeyParam in internal/mcpsignin). */
+export function parseX5tS256(v: unknown): string | undefined {
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v) ? v : undefined
 }
 
 /** parseMcpSignInResult accepts only the known results of the callback. */

@@ -22,7 +22,7 @@ import { McpServerService, type Server, type SignIn, type Tool } from '@/gen/koi
 import { OutwardTargetKind } from '@/gen/koinon/outward/v1alpha1/outward_pb'
 import { dataTableColumns, type DataTableColumn } from '@/lib/data-table'
 import { sourceLabel, summarizeTools, summaryText, tierExplanation, toolsOf, waitingNotice } from '@/lib/mcp-servers'
-import { mcpSignInResultText, signInsByServer } from '@/lib/mcp-sign-in'
+import { mcpSignInResultText, parseX5tS256, signInsByServer } from '@/lib/mcp-sign-in'
 import { useOrg } from '@/lib/org-context'
 import { availabilityMinutes } from '@/lib/providers'
 
@@ -52,7 +52,10 @@ function ServersContent() {
   const servers = useQuery(McpServerService.method.listServers, { orgId })
   const tools = useQuery(McpServerService.method.listTools, { orgId, serverId: '' })
   // The result of an MCP sign-in: the callback sends the browser back here (internal/mcpsignin).
-  const { mcp_sign_in: signInResult } = route.useSearch()
+  const search = route.useSearch()
+  const signInResult = search.mcp_sign_in
+  // The key is checked again here: a page reads the search of its route with the raw search of its parents.
+  const refusedKey = signInResult === 'key_refused' ? parseX5tS256(search.mcp_sign_in_key) : undefined
   // One read of the sign-ins for the whole table: each row gets the sign-in of its server.
   const signIns = useQuery(McpServerService.method.listSignIns, { orgId })
   const rows = useMemo<ServerRow[]>(() => {
@@ -147,7 +150,24 @@ function ServersContent() {
       />
       {signInResult && (
         <Alert variant={signInResult === 'signed_in' ? 'default' : 'destructive'} role={signInResult === 'signed_in' ? 'status' : 'alert'}>
-          <AlertDescription>{mcpSignInResultText[signInResult]}</AlertDescription>
+          <AlertDescription>
+            {mcpSignInResultText[signInResult]}
+            {signInResult === 'key_refused' && (
+              <>
+                {refusedKey && (
+                  <>
+                    {' '}
+                    The key: x5t#S256 <span className="font-mono break-all">{refusedKey}</span>.
+                  </>
+                )}{' '}
+                Download it on the{' '}
+                <Link to="/mcp-servers/oauth-clients" className="underline">
+                  OAuth clients
+                </Link>{' '}
+                page.
+              </>
+            )}
+          </AlertDescription>
         </Alert>
       )}
       <RevocationWarnings orgId={orgId} />

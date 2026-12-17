@@ -214,15 +214,28 @@ var _ = Describe("passport signing key rotation", func() {
 			up, err := passportkeys.Table{DB: api, Purpose: passportkeys.PurposeClientAssertion}.UploadKeys(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(up).To(HaveLen(2))
-			var cur passportkeys.UploadKey
+			var cur, next passportkeys.UploadKey
 			for _, u := range up {
 				Expect(u.Alg).To(Equal(alg))
 				Expect(u.PublicKeyPEM + u.CertificatePEM).NotTo(ContainSubstring("PRIVATE"))
-				if u.State == passportkeys.Current {
+				switch u.State {
+				case passportkeys.Current:
 					cur = u
+				case passportkeys.Next:
+					next = u
 				}
 			}
 			Expect(cur.Kid).To(Equal(signer.KeyID()))
+
+			By("the time each key was made, and the earliest time at which the next key becomes current (#1964): database times, by the rule of the rotation")
+			var curMade, nextMade, due time.Time
+			Expect(pool.QueryRow(ctx, `SELECT c.created_at, n.created_at, greatest(n.created_at + interval '24 hours', c.current_at + interval '30 days')
+				FROM passport_signing_keys c, passport_signing_keys n
+				WHERE c.kid = $1 AND n.kid = $2`, cur.Kid, next.Kid).Scan(&curMade, &nextMade, &due)).To(Succeed())
+			Expect(cur.CreatedAt).To(BeTemporally("==", curMade))
+			Expect(next.CreatedAt).To(BeTemporally("==", nextMade))
+			Expect(next.EarliestCurrentAt).To(BeTemporally("==", due), "30 days after the current key became current")
+			Expect(cur.EarliestCurrentAt.IsZero()).To(BeTrue(), "only the next key has the time")
 			_, err = api.Exec(ctx, `SELECT envelope FROM passport_signing_keys LIMIT 1`)
 			Expect(err).To(HaveOccurred(), "koinon-api cannot read a private key")
 

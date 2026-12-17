@@ -120,7 +120,17 @@ func RowWaitCause(reason string) SandboxWaitCause {
 }
 
 // NoCapacity reports whether a backend error says that no worker has room now: Substrate answers
-// ResourceExhausted. The error still matches [ErrUnavailable] (retrying later may succeed).
+// ResourceExhausted, or FailedPrecondition for an actor that is larger than every eligible worker (see
+// actorLargerThanEveryWorker). The error still matches [ErrUnavailable] (retrying later may succeed).
 func NoCapacity(err error) bool {
-	return err != nil && status.Code(err) == codes.ResourceExhausted
+	return err != nil && (status.Code(err) == codes.ResourceExhausted || actorLargerThanEveryWorker(err))
+}
+
+// actorLargerThanEveryWorker reports the refusal of a resume of an actor that is larger than every eligible
+// worker, even an empty one (Substrate v1.1.0 ateapi workflow_resume.go errActorDoesNotFit, upstream #3600; v1.0.1
+// answered ResourceExhausted). It is a wait for a larger worker, not a refusal of the request. Only
+// FailedPrecondition with that message matches; every other FailedPrecondition stays a precondition failure.
+func actorLargerThanEveryWorker(err error) bool {
+	s, ok := status.FromError(err)
+	return ok && s.Code() == codes.FailedPrecondition && strings.Contains(s.Message(), "the actor is larger than every eligible worker")
 }

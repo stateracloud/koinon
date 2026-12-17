@@ -80,7 +80,7 @@ func substrateCRD(name string) *unstructured.Unstructured {
 	return crd(name, "v1")
 }
 
-// workerPool is a WorkerPool of Substrate v1.0.1: status carries replicas and readyReplicas, not conditions.
+// workerPool is a WorkerPool of Substrate v1.1.0: status carries replicas and readyReplicas, not conditions.
 // ready is "True" (all workers ready), "False" (none) or "" (no status yet).
 func workerPool(name string, ready string) *unstructured.Unstructured {
 	pool := &unstructured.Unstructured{Object: map[string]any{
@@ -127,8 +127,8 @@ func healthySubstrate() *substrateCluster {
 		atefs:  fakeAteFS{nodes: []preflight.NodeAteFS{{Node: "w"}}},
 	}
 	c.kube = []runtime.Object{
-		deployment("ate-api-server", "ghcr.io/agent-substrate/substrate/ateapi:v1.0.1", nil, 1),
-		deployment("atenet-router", "example.com/ate/router:v1.0.1", []string{"--ingress-allowed-spiffe-ids=" + preflight.SubstrateRouterSPIFFEID("ate-system")}, 1),
+		deployment("ate-api-server", "ghcr.io/agent-substrate/substrate/ateapi:v1.1.0", nil, 1),
+		deployment("atenet-router", "example.com/ate/router:v1.1.0", []string{"--ingress-allowed-spiffe-ids=" + preflight.SubstrateRouterSPIFFEID("ate-system")}, 1),
 	}
 	for _, name := range preflight.SubstrateCRDs {
 		c.dynamic = append(c.dynamic, substrateCRD(name))
@@ -220,11 +220,19 @@ var _ = Describe("Substrate checks", func() {
 		c.kube = c.kube[1:]
 		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("not found"))
 		c = healthySubstrate()
-		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 0)
+		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 0)
 		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("no ready replica"))
 		c = healthySubstrate()
 		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.0", nil, 1)
-		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("v1.0.0 is not the pinned release v1.0.1"))
+		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("v1.0.0 is not the pinned release v1.1.0"))
+		// Koinon has no in-place upgrade from Substrate v1.0.1: the check names the section that moves an install.
+		c = healthySubstrate()
+		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
+		moved := find(c.run(ctx), "Agent Substrate")
+		Expect(moved.Status).To(Equal(preflight.Fail))
+		Expect(moved.Message).To(ContainSubstring("v1.0.1 is not the pinned release v1.1.0"))
+		Expect(moved.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
+		Expect(moved.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
 		c = healthySubstrate()
 		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server", nil, 1)
 		untagged := find(c.run(ctx), "Agent Substrate")
@@ -232,15 +240,37 @@ var _ = Describe("Substrate checks", func() {
 		Expect(untagged.Message).To(ContainSubstring("no tag"))
 		// The api server is found by container name, not by position: a sidecar first does not hide it.
 		c = healthySubstrate()
-		d := deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
+		d := deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 1)
 		d.Spec.Template.Spec.Containers = append([]corev1.Container{{Name: "objectstore-plugin", Image: "example.com/ate/plugin:v9"}}, d.Spec.Template.Spec.Containers...)
 		c.kube[0] = d
 		Expect(find(c.run(ctx), "Agent Substrate").Status).To(Equal(preflight.Pass))
 	})
 
+	// The installer runs the same refusal before it applies anything: it refuses only Substrate v1.0.1, and it runs
+	// again on an install of the pin and on a cluster without Substrate.
+	It("refuses an installed Substrate v1.0.1 with the same result as the chart's preflight", func(ctx SpecContext) {
+		installed := func(kube ...runtime.Object) preflight.Result {
+			checker := &preflight.Checker{Kube: fake.NewClientset(kube...), Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}}}
+			return checker.SubstrateInstalledRelease(ctx)
+		}
+		old := installed(deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1))
+		Expect(old.Status).To(Equal(preflight.Fail))
+		Expect(old.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
+		Expect(old.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
+		c := healthySubstrate()
+		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
+		chart := find(c.run(ctx), "Agent Substrate")
+		Expect([]string{chart.Message, chart.Fix}).To(Equal([]string{old.Message, old.Fix}), "one refusal for the installer and the chart's preflight")
+
+		Expect(installed(deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 1)).Status).To(Equal(preflight.Pass), "an install of the pin runs again")
+		empty := installed()
+		Expect(empty.Status).To(Equal(preflight.Pass), "a cluster without Substrate")
+		Expect(empty.Message).To(ContainSubstring("not found"))
+	})
+
 	It("fails when the router does not allow the atenet client", func(ctx SpecContext) {
 		c := healthySubstrate()
-		c.kube[1] = deployment("atenet-router", "example.com/ate/router:v1.0.1", nil, 1)
+		c.kube[1] = deployment("atenet-router", "example.com/ate/router:v1.1.0", nil, 1)
 		r := find(c.run(ctx), "Substrate router")
 		Expect(r.Status).To(Equal(preflight.Fail))
 		Expect(r.Fix).To(ContainSubstring("--ingress-allowed-spiffe-ids="))
@@ -250,7 +280,7 @@ var _ = Describe("Substrate checks", func() {
 		c := healthySubstrate()
 		Expect(find(c.run(ctx), "Substrate router").Message).To(ContainSubstring("ns/ate-system/sa/atenet-client"))
 		c.config.Substrate.Namespace = "substrate-prod"
-		moved := deployment("atenet-router", "example.com/ate/router:v1.0.1", []string{"--ingress-allowed-spiffe-ids=" + preflight.SubstrateRouterSPIFFEID("ate-system")}, 1)
+		moved := deployment("atenet-router", "example.com/ate/router:v1.1.0", []string{"--ingress-allowed-spiffe-ids=" + preflight.SubstrateRouterSPIFFEID("ate-system")}, 1)
 		moved.Namespace = "substrate-prod"
 		c.kube = append(c.kube, moved)
 		r := find(c.run(ctx), "Substrate router")
@@ -268,7 +298,7 @@ var _ = Describe("Substrate checks", func() {
 
 		c = healthySubstrate()
 		c.config.Substrate.AgentdNamespace, c.config.Substrate.AgentdServiceAccount = "koinon", "koinon-agentd"
-		c.kube[1] = deployment("atenet-router", "example.com/ate/router:v1.0.1", []string{"--ingress-allowed-spiffe-ids=" +
+		c.kube[1] = deployment("atenet-router", "example.com/ate/router:v1.1.0", []string{"--ingress-allowed-spiffe-ids=" +
 			preflight.SubstrateRouterSPIFFEID("ate-system") + "," + preflight.SubstrateAgentdSPIFFEID("koinon", "koinon-agentd")}, 1)
 		Expect(find(c.run(ctx), "Substrate router").Status).To(Equal(preflight.Pass))
 	})

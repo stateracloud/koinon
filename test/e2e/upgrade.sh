@@ -20,10 +20,12 @@
 # (ADR 0085, ADR 0099: no schema or upgrade promise before v0.3, so a red result before v0.3 is information).
 #
 # Skip, not guess: `upgrade.sh check` exits 77 with the reason when this machine cannot pull the N-1 chart or its
-# images, or cannot get the tag. run.sh turns 77 into a skip (exit 0), or a failure when KOINON_REQUIRE lists
-# e2e-upgrade or all (testenv semantics).
+# images, or cannot get the tag, or when the tag pins another Substrate release than this build. run.sh turns 77
+# into a skip (exit 0), or a failure when KOINON_REQUIRE lists e2e-upgrade or all (testenv semantics).
 #
-# The N-1 install runs on the Substrate that run.sh installed (the installer of this build); N-1 must be a Substrate release.
+# The N-1 install runs on the Substrate that run.sh installed (the installer of this build); N-1 must be a Substrate release
+# that pins the same Substrate release as this build. `check` skips (77) when the pins differ, and names the section
+# "Move to Substrate v1.1.0" of docs/dev/substrate-install.md.
 #
 # Needs from run.sh (see its header): OUT (bin/kubectl and bin/helm pinned to the kind context, quickstart/values.yaml,
 # bin/e2e.test built from this tree, faketls/), CLUSTER, the ports, FAKES and the fakes deployed.
@@ -43,6 +45,22 @@ REL=koinon
 
 [[ $V =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "UPGRADE_FROM must look like v0.1.0-rc.27, got: $V" >&2; exit 2; }
 
+# substrate_pin <file>: the Substrate release that a substratepin.go pins (SubstratePinnedVersion), or nothing.
+substrate_pin() {
+  sed -nE 's/^[[:space:]]*SubstratePinnedVersion[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$1"
+}
+
+# same_substrate_pin <pin of N-1> <pin of this build>: 0 when they are the same. Otherwise 77 (skip) with the reason:
+# the N-1 install runs on the Substrate that run.sh installed for this build, and the preflight of a Koinon release
+# accepts only its own pin.
+same_substrate_pin() {
+  if [[ -z $1 ]]; then echo "SKIP: $V names no Substrate pin (internal/preflight/substratepin.go)"; return 77; fi
+  [[ $1 == "$2" ]] && return 0
+  echo "SKIP: $V pins Substrate $1 and this build pins $2: the upgrade e2e runs on one Substrate install." \
+    "To move an install, follow \"Move to Substrate v1.1.0\" in docs/dev/substrate-install.md"
+  return 77
+}
+
 # check: can this machine run the test? Exit 77 (skip) with the reason on the first thing it cannot do.
 check() {
   local work err
@@ -54,6 +72,8 @@ check() {
   git -C "$root" rev-parse -q --verify "refs/tags/$V^{commit}" >/dev/null 2>&1 ||
     git -C "$root" fetch --quiet --no-tags origin "refs/tags/$V:refs/tags/$V" 2>"$work/git.err" ||
     { echo "SKIP: tag $V is not in this clone and cannot be fetched: $(head -c 300 "$work/git.err")"; return 77; }
+  git -C "$root" show "refs/tags/$V:internal/preflight/substratepin.go" >"$work/substratepin.go" 2>/dev/null || :
+  same_substrate_pin "$(substrate_pin "$work/substratepin.go")" "$(substrate_pin "$root/internal/preflight/substratepin.go")" || return 77
   # kind/up.sh pulls the network-policy images from registry.k8s.io (some lane VMs cannot reach it).
   curl -sS -m 15 -o /dev/null "https://registry.k8s.io/v2/" 2>"$work/curl.err" ||
     { echo "SKIP: registry.k8s.io is not reachable from this machine, so kind/up.sh cannot start the cluster: $(head -c 200 "$work/curl.err")"; return 77; }

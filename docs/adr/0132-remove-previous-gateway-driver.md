@@ -13,6 +13,7 @@ relates: ["0119", "0120"]
   koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
   2026-12-14 accepted (procoduck, 2026-12-15, #1918, below: a per-agent tool surface, `full` or `progressive`); note
   of 2026-12-14 (#1838, below: koinon-gateway exports its own traces when an operator turns it on)
+- Amended by: [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
@@ -515,7 +516,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      (`gen_ai.usage.cost`, `koinon.cost_usd`) only. The attribute `koinon.gateway_cost_usd` is gone from
      `internal/tracing/semconv` and the trace router (issue #1668).
    - **ADR 0075, the egress rule.** Egress leaves only through the egress path of the execution layer
-     (atenet-egress, ADR 0119) and koinon-gateway.
+     (atenet-egress, ADR 0119) and koinon-gateway. _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): atenet-egress also connects to a host that koinon-gateway permitted.)_
    - **ADR 0079, the platform pins.** The platform pins that cooldown covers are such as OpenShell, Agent Sandbox
      and CNPG; the old driver is no longer one.
    - **ADR 0081 decision 3, the run's spend limit at the gateway.** While a run with a spend limit is active, the

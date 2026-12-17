@@ -739,6 +739,27 @@ var _ = Describe("Pool", func() {
 		Expect(history).To(Equal([][]byte{nil}), "the CA file is removed, never written")
 	})
 
+	// Issue #1974: when the gateway sets uv's index, the standing uv note opens the agent's prompt.
+	It("opens the prompt with the uv note when the agent may reach pypi.org through the gateway", func(ctx SpecContext) {
+		e := newEnv(ctx, harness.OpenCode)
+		_, err := db.Exec(ctx, `INSERT INTO gateway_agent_forge (org_id, agent_id, state_revision, served_at, failure)
+			VALUES ($1, $2, 1, now(), '')`, e.org, e.agent.ID)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.Exec(ctx, `INSERT INTO agent_environment_entries (org_id, agent_id, kind, source, state, value)
+			VALUES ($1, $2, 'network', 'operator', 'active', '{"host":"pypi.org"}')`, e.org, e.agent.ID)
+		Expect(err).NotTo(HaveOccurred())
+		// The package manager settings put an env prefix before the harness (withEnvironment).
+		e.gw.Handle("/usr/bin/env", e.harness.command)
+		t := e.task(ctx, "hello")
+		r := e.enqueue(ctx, t)
+		e.pool("agentd-a", func(c *agentd.Config) { c.EgressURL = "http://gw.koinon.invalid:8443" })
+		Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
+		prompts, _, _, _ := e.harness.snapshot()
+		Expect(prompts).To(HaveLen(1))
+		// The notice opens the prompt after the task line, as the replay notice does.
+		Expect(prompts[0]).To(And(HavePrefix("Task: "+t.Title+"\n\nNote on uv:"), HaveSuffix("hello"), ContainSubstring("s#http://gw.koinon.invalid:8443/egress/#https://#g")))
+	})
+
 	It("ends what an earlier run left running before the harness starts, and records it", func(ctx SpecContext) {
 		e := newEnv(ctx, harness.OpenCode)
 		e.files.sweep = func() (string, int) { return "ended: 41 57\n", 0 }

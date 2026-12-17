@@ -16,6 +16,7 @@ import (
 	"github.com/stateracloud/koinon/internal/execution/substrate/fakeate"
 	"github.com/stateracloud/koinon/internal/guestauth"
 	"github.com/stateracloud/koinon/internal/harness"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 // The guest API token (issue #1309): the driver signs every guest call, and the guest front of an
@@ -230,6 +231,40 @@ var _ = Describe("the guest API token", func() {
 		Expect(run(ctx, d, "c")).To(Succeed())
 		Expect(cl.Pin(ws, "c")).To(Equal(aud("c")))
 		Expect(cl.Calls("Unauthenticated")).To(BeZero())
+	})
+
+	// A resume on a disabled SandboxConfig version (substrateinstall.GVisorDisabledReleases) is a resume without
+	// memory. The guest front starts again with no pin, and the processes of the guest are gone.
+	Describe("a resume without memory", func() {
+		It("ends the old process as a closed stream, and the restarted front accepts the next call", func(ctx SpecContext) {
+			d, cl := newDriver()
+			ready(ctx, d, "sb")
+			Expect(run(ctx, d, "sb")).To(Succeed())
+			p, err := d.Exec(ctx, ws, "sb", execution.ExecRequest{Command: []string{"cat"}})
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(p.Close)
+			_, err = d.SuspendSandbox(ctx, ws, "sb")
+			Expect(err).NotTo(HaveOccurred())
+
+			cl.ResumeNextWithoutMemory(ws, "sb")
+			_, err = d.ResumeSandbox(ctx, ws, "sb")
+			Expect(err).NotTo(HaveOccurred())
+			_, err = d.WaitPhase(ctx, ws, "sb", execution.PhaseReady)
+			Expect(err).NotTo(HaveOccurred())
+
+			// The process of the run is gone: its stream ends without an exit status. agentd takes that as a
+			// lost harness: it interrupts the run and starts it again later (internal/agentd run.go execErr).
+			waited := make(chan error, 1)
+			go func() { _, err := p.Wait(); waited <- err }()
+			var waitErr error
+			Eventually(waited).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(&waitErr))
+			Expect(waitErr).To(MatchError(execution.ErrStreamClosed))
+
+			// The restarted front takes the next signed call and pins the sandbox again.
+			Expect(run(ctx, d, "sb")).To(Succeed())
+			Expect(cl.Pin(ws, "sb")).To(Equal(aud("sb")))
+			Expect(cl.Calls("Unauthenticated")).To(BeZero())
+		})
 	})
 
 	Describe("on a guest without the guest front", func() {

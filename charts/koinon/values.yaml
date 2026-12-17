@@ -444,9 +444,13 @@ gateway:
           # init (the default): make the first key when there is none, and activate it once every gateway
           # pod loaded it. rotate: add a new key; it needs a rotationId, and you set action back to init after the rotation (the Job runs again on any change of its pod template, an image bump too). Change rotationId to rotate again. retire: retire each
           # retiring key whose wait is over and that no stored credential names (it deletes its wrapped
-          # private key). The Job runs again whenever its inputs change; each run is idempotent.
+          # private key). forget: give up a lost key whose entry you removed from the Secret (it needs forgetKeyId;
+          # docs/dev/gateway-recipient-key.md, "A lost gateway key and MCP sign-ins"). The Job runs again whenever
+          # its inputs change; each run is idempotent, and forget does nothing more for a key it forgot.
           action: init
           rotationId: ""
+          # The ID (gk-…) of the lost key for action=forget. It is the confirmation.
+          forgetKeyId: ""
           # How long the Job waits for every gateway pod to load a new key before it leaves it pending.
           waitLoaded: 10m
           resources:
@@ -912,7 +916,7 @@ execution:
     # TLS handshake.
     controlAddress: api.ate-system.svc:443
     # The atenet router's host:port of a default Substrate install. The router serves TLS on 443
-    # only (Substrate v1.0.1 has no plain listener) and requires a client certificate: koinon-agentd, the one
+    # only (Substrate v1.1.0 has no plain listener) and requires a client certificate: koinon-agentd, the one
     # component that calls it, gets a pod certificate (a podCertificate projected volume) and the CA of the
     # router's certificate (a clusterTrustBundle volume), and the installer puts agentd's SPIFFE ID on the router
     # allow-list (koinon-api substrate install --koinon-namespace and --koinon-release; issue #1446).
@@ -1031,7 +1035,7 @@ execution:
         configMapKey: ca.crt
       # The NetworkPolicy egress rule of the gateway to the issuer: the ate-idp-server pods in
       # execution.substrate.namespace, on their pod port (8443, named https; the Service port 443 maps to it).
-      # From Substrate v1.0.1 manifests/ate-install/ate-idp-server.yaml.
+      # From Substrate v1.1.0 manifests/ate-install/ate-idp-server.yaml:41,53.
       idpPodSelector:
         matchLabels:
           app: ate-idp-server
@@ -1081,7 +1085,7 @@ execution:
         - system:kube-controller-manager
       # Identities whose pods may use a tag instead of a digest. This list is used as written, so an
       # empty list means every image needs a digest.
-      # Interim: Substrate v1.0.1 publishes tags only. Exit condition: ate-setup deploys by digest;
+      # Interim: Substrate v1.1.0 publishes tags only. Exit condition: ate-setup deploys by digest;
       # then set this to [] (the chart check pins the default) and pin the default WorkerPool image by digest
       # (the chart refuses a tag pool image without the ReplicaSet controller here). Tracking issue: #1140.
       digestExemptIdentities:
@@ -1101,7 +1105,7 @@ execution:
         - /var/lib/ate
       # The exact shape that Substrate sets on the worker container, per sandbox class: runAsUser 0, runAsGroup 0,
       # privileged false, allowPrivilegeEscalation false, drop ALL, and these added capabilities; seccomp and
-      # AppArmor Unconfined (cmd/atecontroller/internal/controllers/workerpool_apply.go:377-468 at the pinned
+      # AppArmor Unconfined (cmd/atecontroller/internal/controllers/workerpool_apply.go:402-501 at the pinned
       # commit, preflight.SubstratePinnedCommit). The namespace has no wider ceiling. A Go spec compares these lists with the
       # vendored source of that commit and fails when the pin moves and the source changes
       # (internal/preflight/substrate_workershape_test.go). Do not widen them.
@@ -1117,25 +1121,27 @@ execution:
       workerShapes:
         gvisor:
           images: []
-          capabilities: [NET_ADMIN, SYS_ADMIN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, CHOWN, NET_RAW, SETFCAP]
+          capabilities: [NET_ADMIN, SYS_ADMIN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, CHOWN, NET_RAW, SETFCAP, IPC_LOCK]
         microvm:
           images: []
-          capabilities: [NET_ADMIN, SYS_ADMIN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, CHOWN, MKNOD, SETFCAP, FSETID, SETPCAP]
+          capabilities: [NET_ADMIN, SYS_ADMIN, SETUID, SETGID, DAC_OVERRIDE, FOWNER, CHOWN, SETFCAP, FSETID, SETPCAP]
       # The node agent (atelet) in the control-plane namespace: the one pod there that may mount a
       # hostPath. The DaemonSet controller must create it for a DaemonSet, and it must run as this
       # ServiceAccount. The list is atelet's own, not the worker list: the hostPath volumes of
-      # Substrate v1.0.1 manifests/ate-install/atelet.yaml (20778a6d) lines 394-430. The last two are
+      # Substrate v1.1.0 manifests/ate-install/atelet.yaml (16a64bfc) lines 396-445. The last two are
       # the GKE credential-provider paths; remove them on a platform without GKE.
       nodeAgent:
-        serviceAccount: atelet  # atelet.yaml:145
+        serviceAccount: atelet  # atelet.yaml:147
         allowedHostPaths:
           - /var/lib/ate
+          # atelet's own base directory (volume atelet-base), new in Substrate v1.1.0.
+          - /var/lib/atelet
           - /var/lib/kubelet/plugins
           - /var/lib/kubelet/device-plugins
           - /dev
           - /home/kubernetes/bin
           - /etc/srv/kubernetes/cri_auth_config.yaml
-      # Who may write WorkerPool, SandboxConfig, CSIDriverConfig and the workload kinds (Deployment,
+      # Who may write WorkerPool, SandboxConfig and the workload kinds (Deployment,
       # ReplicaSet, DaemonSet, StatefulSet, Job, CronJob) in the namespaces: the installer (ate-setup and
       # `helm upgrade`), by user name or by group. The default groups are the cluster admins' own
       # (system:masters; kubeadm and kind admins are in kubeadm:cluster-admins). Set the group or user
@@ -1150,14 +1156,14 @@ execution:
     # so keep the list in step with the Substrate manifests.
     workerNetworkPolicy:
       enabled: true
-      # `app` label values of the control-plane pods, from the pod templates of Substrate v1.0.1
-      # (20778a6d) manifests/ate-install: atelet.yaml:140, ate-controller.yaml:99, ate-api-server.yaml:77,
-      # atenet-router.yaml:189, atenet-egress.yaml:1211. A missing pod keeps the cluster default
+      # `app` label values of the control-plane pods, from the pod templates of Substrate v1.1.0
+      # (16a64bfc) manifests/ate-install: atelet.yaml:142, ate-controller.yaml:99, ate-api-server.yaml:87,
+      # atenet-router.yaml:188, atenet-egress.yaml:1486. A missing pod keeps the cluster default
       # network rules; confirmed on kind at the READY head.
       controlPlaneApps: [atelet, ate-controller, ate-api-server, atenet-router, atenet-egress]
       # The container ports of the control-plane pods that Koinon's namespace may reach (issue #1446): 443 is
-      # ate-api-server (the Service api, ate-api-server.yaml:281,420) and 8443 is the TLS listener of atenet-router (the
-      # Service atenet-router port 443 targets it, atenet-router.yaml:344,427). The ingress of the control policy for
+      # ate-api-server (the Service api, ate-api-server.yaml:298,452-453) and 8443 is the TLS listener of atenet-router (the
+      # Service atenet-router port 443 targets it, atenet-router.yaml:349,447-448). The ingress of the control policy for
       # Koinon's namespace lists only these, not every port of every control-plane pod.
       koinonIngressPorts: [443, 8443]
       # The control-plane namespace has one default-deny egress policy, so the pods that call nothing have no egress and
@@ -1168,7 +1174,7 @@ execution:
       # applies k8s-credential-provider with a credential provider only; a policy that selects no pod does nothing.
       apiOnlyApps: [k8s-credential-provider]
       # The Job pods that have no `app` label, selected by `batch.kubernetes.io/job-name`: the object store
-      # bucket-init Job (kind/rustfs.yaml:93-133). They get DNS and the object store S3 port only.
+      # bucket-init Job (kind/rustfs.yaml:95-136 at Substrate v1.1.0). They get DNS and the object store S3 port only.
       # The ONE image source of the node agent (ADR 0120 section 6, issue 1089): the pods in `apps` (atelet) get egress
       # to it and to no other registry at the image source rule; atelet can still open TCP on apiServerPorts (443) to any
       # address, so a TLS registry on 443 is reachable at L3 and only the image rewrite and the SandboxConfig source limit it
@@ -1188,21 +1194,21 @@ execution:
       bucketInitJobs: [rustfs-bucket-init]
       objectStoreApp: rustfs
       objectStorePort: 9000
-      # The pods that carry worker traffic out (atenet-egress, atenet-egress.yaml:1211), in the
+      # The pods that carry worker traffic out (atenet-egress, atenet-egress.yaml:1486 at v1.1.0), in the
       # control-plane namespace.
       atenetEgressSelector:
         matchLabels:
           app: atenet-egress
       # The control-plane pods that call the Kubernetes API server: only these get the apiServerPorts route. Keep a
-      # pod out of this list unless it needs it. Evidence, Substrate v1.0.1 (20778a6d):
+      # pod out of this list unless it needs it. Evidence, Substrate v1.1.0 (16a64bfc):
       #  - atenet-router DOES call it: ingress mode builds a client-go clientset for the EndpointSlice resolver
-      #    (cmd/atenet/internal/router/router.go:73-95, "Only ingress needs Kubernetes"). Its manifest has
+      #    (cmd/atenet/internal/router/router.go:81-104, "Only ingress needs Kubernetes"). Its manifest has
       #    ServiceAccount atenet-router, Role atenet-router-endpointslices (endpointslices get, list, watch) and a
-      #    RoleBinding (manifests/ate-install/atenet-router.yaml:16-50, serviceAccountName at :194), and no
-      #    automountServiceAccountToken override, so the token is mounted.
+      #    RoleBinding (manifests/ate-install/atenet-router.yaml:16-50, serviceAccountName at :193). The pod sets
+      #    automountServiceAccountToken false and mounts the token in a projected volume (:195-196, :321, :419).
       #  - atenet-egress does NOT: ServiceAccount only, "No RBAC is bound ... on purpose ... no Kubernetes access"
-      #    (atenet-egress.yaml:30-38, serviceAccountName at :1213), and --mode=egress builds no client
-      #    (router.go:75-79). It stays out: it carries worker traffic out and gets no TCP route to any address.
+      #    (atenet-egress.yaml:28-39, serviceAccountName at :1488), and --mode=egress builds no client
+      #    (router.go:83-88). It stays out: it carries worker traffic out and gets no TCP route to any address.
       apiServerApps: [atelet, ate-controller, ate-api-server, atenet-router]
       # TCP ports of the Kubernetes API server. The pods that call the API server (the apiServerApps, the
       # apiOnlyApps, the podcert controller, Prometheus of otel-system) may open these ports to ANY address, and no
@@ -1217,12 +1223,12 @@ execution:
       # Extra egress rules for the control-plane pods, in networking.k8s.io/v1 form, for an object store
       # or database outside the cluster.
       extraEgress: []
-      # The route of the control-plane pods (controlPlaneApps) to the telemetry collector. Without it the default-deny
+      # The route of the control-plane pods (controlPlaneApps and apiOnlyApps) to the telemetry collector. Without it the default-deny
       # egress policy blocks atelet's OTLP export ("OpenTelemetry SDK error ... deadline exceeded"). Substrate's
       # ate-otel-config points OTEL_EXPORTER_OTLP_ENDPOINT at opentelemetry-collector.otel-system.svc:4317 on the
       # kind route (kind/ate-otel-config.yaml:45). Only the OTLP ports are open, to the collector pods only. Set the
       # namespace and selector when your cluster has another collector, or enabled=false when it has none. On the GKE
-      # route Substrate's base ate-otel-config points at opentelemetry-collector.gke-managed-otel.svc (ate-otel-config.yaml:38):
+      # route Substrate's base ate-otel-config points at opentelemetry-collector.gke-managed-otel.svc (ate-otel-config.yaml:41 at v1.1.0):
       # set namespace gke-managed-otel and the selector of that collector, and otelSystem.enabled=false (no otel-system there).
       telemetry:
         enabled: true
@@ -1231,7 +1237,7 @@ execution:
           matchLabels:
             app: opentelemetry-collector
         ports: [4317, 4318]
-      # Fence of the otel-system namespace (kind/otel-collector.yaml, kind/prometheus.yaml of Substrate v1.0.1): default
+      # Fence of the otel-system namespace (kind/otel-collector.yaml, kind/prometheus.yaml of Substrate v1.1.0): default
       # deny, then one policy per app. Set enabled=false when the namespace does not exist (a cluster that has a managed
       # collector in another namespace): a NetworkPolicy in a missing namespace fails the install.
       otelSystem:
@@ -1350,7 +1356,7 @@ execution:
     # The default WorkerPool (ate.dev/v1): one shared pool per sandbox class (D6). ate-setup and
     # `koinon-api substrate install` create no pool, and the preflight needs one per sandbox class, so the
     # chart owns it (issue #1089):. helm upgrade changes the size, helm uninstall removes the pool. Set enabled=false to manage the
-    # pools yourself. The fields follow Substrate v1.0.1's WorkerPoolSpec: sandboxClasses takes exactly one
+    # pools yourself. The fields follow Substrate v1.1.0's WorkerPoolSpec: sandboxClasses takes exactly one
     # class (immutable), and node placement, resources and the pull ServiceAccount live under spec.template.
     # Node cost of the default: one worker pod that requests 500m CPU and 1Gi memory (the idle cost), with
     # limits of 4 CPU and 8704Mi, on one node that runs the gvisor class. To run the largest sandbox, that
@@ -1364,8 +1370,8 @@ execution:
       name: ""
       replicas: 1
       # Empty: the worker image of the pinned Substrate release for sandboxClass,
-      # ghcr.io/agent-substrate/substrate/ateworker-<sandboxClass>:v1.0.1 (registry mirrors apply). Substrate
-      # v1.0.1 publishes tags only; to pin a digest, set the image here (name@sha256:...).
+      # ghcr.io/agent-substrate/substrate/ateworker-<sandboxClass>:v1.1.0 (registry mirrors apply). Substrate
+      # v1.1.0 publishes tags only; to pin a digest, set the image here (name@sha256:...).
       workerImage: ""
       # The one sandbox class of the pool: gvisor or microvm. It must be a class the Substrate install
       # has (ate-setup --sandbox-classes; the generic platform and kind install gvisor only).

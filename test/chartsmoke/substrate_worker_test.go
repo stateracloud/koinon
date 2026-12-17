@@ -59,11 +59,13 @@ var _ = Describe("substrate worker namespace", func() {
 		Expect(policy.Ignored).To(HaveKeyWithValue("ValidatingAdmissionPolicy", 5))
 		Expect(policy.Ignored).To(HaveKeyWithValue("ValidatingAdmissionPolicyBinding", 5))
 		netpol := helmRenderWith(ctx, values, showOnly("templates/substrate-networkpolicy.yaml")...)
-		// Seven policies, asserted by name so that a later extra policy fails with its name in the message.
-		// substrate-api-server is the ports-only rule for the Kubernetes API server (issue #1172).
-		Expect(netpol.Ignored).To(HaveKeyWithValue("NetworkPolicy", 7))
+		// Eight policies, asserted by name so that a later extra policy fails with its name in the message.
+		// substrate-api-server is the ports-only rule for the Kubernetes API server (issue #1172). substrate-koinon-gvisor
+		// holds the name of the per-pool policy of Substrate's controller for the chart's pool.
+		Expect(netpol.Ignored).To(HaveKeyWithValue("NetworkPolicy", 8))
 		Expect(netpol.IgnoredNames["NetworkPolicy"]).To(ConsistOf(
 			"koinon-substrate-workers",
+			"substrate-koinon-gvisor",
 			"koinon-substrate-control",
 			"koinon-substrate-default-deny-egress",
 			"koinon-substrate-api-server",

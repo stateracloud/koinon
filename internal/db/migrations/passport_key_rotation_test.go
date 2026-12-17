@@ -331,6 +331,128 @@ var _ = Describe("passport signing key rotation", Ordered, func() {
 		})
 	})
 
+	// The earliest time at which the next key becomes current (issue #1964): koinon-api reads it for the admin
+	// page. It is the rule of the rotate function, so each case checks both sides of its boundary against a
+	// rotation.
+	Describe("the earliest time at which the next key becomes current", func() {
+		// due reads the time as koinon_app, and says whether it is not later than now().
+		due := func(ctx context.Context) (*time.Time, bool) {
+			GinkgoHelper()
+			c, err := pool.Acquire(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			defer c.Release()
+			_, err = c.Exec(ctx, `SET ROLE `+api)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _, _ = c.Exec(context.Background(), `RESET ROLE`) }()
+			var (
+				at  *time.Time
+				now bool
+			)
+			Expect(c.QueryRow(ctx, `SELECT passport_signing_key_next_due('passport', 'ES256'),
+				coalesce(passport_signing_key_next_due('passport', 'ES256') <= now(), false)`).Scan(&at, &now)).To(Succeed())
+			return at, now
+		}
+		// timeOf is a database time of a key column plus an interval.
+		timeOf := func(ctx context.Context, kid, col, plus string) time.Time {
+			GinkgoHelper()
+			var t time.Time
+			Expect(pool.QueryRow(ctx, `SELECT `+col+` + interval '`+plus+`' FROM passport_signing_keys WHERE kid = $1`, kid).Scan(&t)).To(Succeed())
+			return t
+		}
+		reset := func(ctx context.Context) {
+			GinkgoHelper()
+			_, err := pool.Exec(ctx, `DELETE FROM passport_signing_keys`)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("is 30 days after the current key became current, when that is after the 24 hours of the next key", func(ctx SpecContext) {
+			cur := key(ctx, "current", liveKey, map[string]string{"current_at": "29 days 23 hours 59 minutes", "created_at": "31 days"})
+			next := key(ctx, "next", liveKey, map[string]string{"created_at": "2 days"})
+			at, now := due(ctx)
+			Expect(at).NotTo(BeNil())
+			Expect(*at).To(BeTemporally("==", timeOf(ctx, cur, "current_at", "30 days")))
+			Expect(now).To(BeFalse())
+			Expect(step(ctx).current).To(Equal(cur), "the rotation keeps the current key")
+			Expect(stateOf(ctx, next)).To(Equal("next"))
+
+			reset(ctx)
+			key(ctx, "current", liveKey, map[string]string{"current_at": "30 days 1 second", "created_at": "31 days"})
+			next = key(ctx, "next", liveKey, map[string]string{"created_at": "2 days"})
+			_, now = due(ctx)
+			Expect(now).To(BeTrue())
+			Expect(step(ctx).current).To(Equal(next), "the rotation makes the next key current")
+		})
+
+		It("is 24 hours after the next key was made, when that is after the 30 days of the current key", func(ctx SpecContext) {
+			cur := key(ctx, "current", liveKey, map[string]string{"current_at": "40 days", "created_at": "41 days"})
+			next := key(ctx, "next", liveKey, map[string]string{"created_at": "23 hours 59 minutes"})
+			at, now := due(ctx)
+			Expect(*at).To(BeTemporally("==", timeOf(ctx, next, "created_at", "24 hours")))
+			Expect(now).To(BeFalse())
+			Expect(step(ctx).current).To(Equal(cur))
+
+			reset(ctx)
+			key(ctx, "current", liveKey, map[string]string{"current_at": "40 days", "created_at": "41 days"})
+			next = key(ctx, "next", liveKey, map[string]string{"created_at": "24 hours 1 second"})
+			_, now = due(ctx)
+			Expect(now).To(BeTrue())
+			Expect(step(ctx).current).To(Equal(next))
+		})
+
+		It("is 24 hours after the next key was made when the current key is sealed to an older gateway key, and 30 days after it became current when it is not", func(ctx SpecContext) {
+			cur := key(ctx, "current", oldKey, map[string]string{"current_at": "3 days"})
+			next := key(ctx, "next", liveKey, map[string]string{"created_at": "23 hours"})
+			at, now := due(ctx)
+			Expect(*at).To(BeTemporally("==", timeOf(ctx, next, "created_at", "24 hours")))
+			Expect(now).To(BeFalse())
+			Expect(step(ctx).current).To(Equal(cur))
+
+			reset(ctx)
+			key(ctx, "current", oldKey, map[string]string{"current_at": "3 days"})
+			next = key(ctx, "next", liveKey, map[string]string{"created_at": "24 hours 1 second"})
+			_, now = due(ctx)
+			Expect(now).To(BeTrue())
+			Expect(step(ctx).current).To(Equal(next))
+
+			By("the same keys with the current key sealed to the active gateway key")
+			reset(ctx)
+			cur = key(ctx, "current", liveKey, map[string]string{"current_at": "3 days"})
+			key(ctx, "next", liveKey, map[string]string{"created_at": "24 hours 1 second"})
+			at, now = due(ctx)
+			Expect(*at).To(BeTemporally("==", timeOf(ctx, cur, "current_at", "30 days")))
+			Expect(now).To(BeFalse())
+			Expect(step(ctx).current).To(Equal(cur))
+		})
+
+		It("lists pg_temp last in its search_path, and is closed to PUBLIC", func(ctx SpecContext) {
+			var setting string
+			var public bool
+			Expect(pool.QueryRow(ctx, `SELECT coalesce((SELECT c FROM unnest(proconfig) c WHERE c LIKE 'search_path=%'), ''),
+				coalesce((SELECT bool_or(a.grantee = 0) FROM pg_proc p2, aclexplode(p2.proacl) a WHERE p2.oid = p.oid AND a.privilege_type = 'EXECUTE'), true)
+				FROM pg_proc p WHERE p.oid = '`+migrations.PassportKeyNextDueFunction+`'::regprocedure`).Scan(&setting, &public)).To(Succeed())
+			Expect(setting).To(Equal("search_path=pg_catalog, public, pg_temp"))
+			Expect(public).To(BeFalse(), "only koinon_app may run it")
+		})
+
+		It("is now when no key is current, and there is none without a next key or for a next key that the rotation replaces", func(ctx SpecContext) {
+			next := key(ctx, "next", liveKey, map[string]string{"created_at": "1 minute"})
+			_, now := due(ctx)
+			Expect(now).To(BeTrue())
+			Expect(step(ctx).current).To(Equal(next))
+
+			reset(ctx)
+			key(ctx, "current", liveKey, map[string]string{"current_at": "1 day"})
+			at, _ := due(ctx)
+			Expect(at).To(BeNil(), "no next key")
+
+			reset(ctx)
+			key(ctx, "current", oldKey, map[string]string{"current_at": "1 day"})
+			key(ctx, "next", oldKey, map[string]string{"created_at": "2 days"})
+			at, _ = due(ctx)
+			Expect(at).To(BeNil(), "a next key sealed to an older gateway key never becomes current: the rotation replaces it")
+		})
+	})
+
 	Describe("a key with no current and no next key", func() {
 		It("adds the offered key as current at once when only previous keys are published: they never sign again", func(ctx SpecContext) {
 			prev := key(ctx, "previous", liveKey, map[string]string{"current_at": "31 days", "previous_at": "100 seconds"})

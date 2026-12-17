@@ -145,7 +145,7 @@ var _ = Describe("the actor token effect of the gateway rules", func() {
 	})
 })
 
-// The fake enforces what ateapi enforces for these rules (Substrate 20778a6d, apivalidation and ateapi.proto).
+// The fake enforces what ateapi enforces for these rules (Substrate v1.1.0, 16a64bfc, apivalidation and ateapi.proto).
 // The actor JWT may go only to a gateway listener, with that listener's own effect (issues #1386 and #1489, seen
 // on a test cluster): atenet-egress also replaces the header on an https (MITM) rule, and then the upstream host
 // sees the token.
@@ -270,6 +270,8 @@ var _ = Describe("the fake Substrate admission of effects and actor names", func
 		Entry("a bad header name", &ateapiv1.CredentialHeader{Header: "Bad Header", ActorJwt: &ateapiv1.ActorJwtSource{Audiences: []string{"x"}, ExpirationSeconds: 900}}, false),
 		Entry("no source", &ateapiv1.CredentialHeader{Header: "Koinon-Actor-Token"}, false),
 		Entry("two sources", &ateapiv1.CredentialHeader{Header: "X", CredentialUri: "ate-secret://a/b/c", ActorJwt: &ateapiv1.ActorJwtSource{Audiences: []string{"x"}, ExpirationSeconds: 900}}, false),
+		Entry("an actor JWT and a token exchange", &ateapiv1.CredentialHeader{Header: "X", ActorJwt: &ateapiv1.ActorJwtSource{Audiences: []string{"x"}, ExpirationSeconds: 900}, TokenExchange: &ateapiv1.TokenExchangeSource{}}, false),
+		Entry("a credential URI and a token exchange", &ateapiv1.CredentialHeader{Header: "X", CredentialUri: "ate-secret://a/b/c", TokenExchange: &ateapiv1.TokenExchangeSource{}}, false),
 	)
 
 	It("admits two rules on one host with disjoint ports, and refuses a tie", func(ctx SpecContext) {

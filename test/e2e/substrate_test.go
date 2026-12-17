@@ -17,6 +17,7 @@ import (
 	approvalv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/approval/v1alpha1"
 	runv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1"
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/test/e2e/e2eclient"
 	"github.com/stateracloud/koinon/test/scenarios"
 )
@@ -39,7 +40,7 @@ func substrateTaskRun(ctx context.Context, c *e2eclient.Client, org, agentID, ti
 //
 //   - the control plane: every WorkerPool of the cluster runs the sandbox class gvisor and nothing else. An
 //     actor runs only on a worker of a pool, and a pool has exactly one class (WorkerPool.spec.sandboxClasses,
-//     maxItems 1, Substrate v1.0.1 manifests/ate-install/generated/ate.dev_workerpools.yaml), so no actor of
+//     maxItems 1, Substrate v1.1.0 manifests/ate-install/generated/ate.dev_workerpools.yaml), so no actor of
 //     this install can run under another runtime. GKE Sandbox calls the control plane's record the more
 //     trustworthy check, because a guest can fake what it reports about itself;
 //   - the guest, from the agent's own shell in the actor of the run: the kernel release that gVisor reports
@@ -60,6 +61,22 @@ func substrateGVisorE2E(ctx context.Context, c *e2eclient.Client, kubectl, org, 
 	Expect(pools).NotTo(BeEmpty(), "the chart makes the default WorkerPool")
 	for _, p := range pools {
 		Expect(p).To(HaveSuffix("=gvisor"), "a pool with another class could run an actor outside gVisor")
+	}
+
+	// The chart holds the name of the per-pool NetworkPolicy of Substrate's controller (substrate-<pool>), so the
+	// controller never makes that policy, and the chart's worker policy is the fence of the pool. The pool is ready all
+	// the same, and the run below proves that its actor reaches the gateway.
+	By("the per-pool NetworkPolicy is the chart's, which allows nothing, and every pool is ready")
+	for _, p := range pools {
+		ns, name, _ := strings.Cut(strings.TrimSuffix(p, "=gvisor"), "/")
+		out, err := exec.CommandContext(ctx, kubectl, "get", "networkpolicy", "-n", ns, "substrate-"+name, "-o",
+			`jsonpath={.metadata.labels.app\.kubernetes\.io/managed-by}|{.metadata.ownerReferences}|{.metadata.labels.ate\.dev/worker-pool}|{.spec.ingress}|{.spec.egress}`).CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "kubectl get networkpolicy substrate-%s: %s", name, out)
+		Expect(string(out)).To(Equal("Helm||||"), "substrate-%s is the chart's policy: no owner, no pool label, no rule", name)
+		Eventually(func() string {
+			out, _ := exec.CommandContext(ctx, kubectl, "get", "workerpools.ate.dev", "-n", ns, name, "-o", "jsonpath={.status.readyReplicas}").CombinedOutput()
+			return strings.TrimSpace(string(out))
+		}, racescale.D(5*time.Minute), 5*time.Second).Should(MatchRegexp(`^[1-9][0-9]*$`), "the pool %s has a ready worker", p)
 	}
 
 	By("the guest: the agent's shell in the actor of a run reads a gVisor kernel and the launcher's controls")

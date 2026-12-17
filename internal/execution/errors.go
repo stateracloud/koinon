@@ -135,6 +135,9 @@ func GRPCError(op string, err error) error {
 		kind = ErrInvalid
 	case codes.FailedPrecondition:
 		kind = ErrFailedPrecondition
+		if actorLargerThanEveryWorker(err) {
+			kind = ErrUnavailable
+		}
 	case codes.PermissionDenied, codes.Unauthenticated:
 		kind = ErrPermissionDenied
 	case codes.Unavailable, codes.ResourceExhausted:

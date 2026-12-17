@@ -28,7 +28,7 @@ identity with no exemption (a process started that way is outside the guest laun
 controls). Control-plane namespace: the pod and service proxies are denied to every identity, and exec, attach and
 port-forward are allowed to the installer identities only (workerPolicy.installerIdentities or installerGroups); each
 request carries an audit annotation. Break-glass is not an exemption: a cluster admin suspends the binding, which shows in the
-audit log and as GitOps drift. The workload kinds, WorkerPool and CSIDriverConfig are written only by
+audit log and as GitOps drift. The workload kinds, WorkerPool and SandboxConfig are written only by
 the installer (workerPolicy.installerIdentities or installerGroups, default system:masters) and by
 Kubernetes' own controllers. Without this, anyone who can write a Deployment would get a privileged
 pod past the pod rules. A CEL error denies under failurePolicy Fail.
@@ -37,7 +37,10 @@ workers more egress than the chart's policy allows. Only the installer, the Subs
 controllers may write them. The controller's policies (the per-pool policy) may allow egress only to the control-plane
 namespace and to DNS (kube-system, port 53): an egress rule needs a `to` list, no peer is an ipBlock, a same-namespace
 peer or a selector that is not a plain namespace name, and a DNS peer needs ports that are all 53. The controller
-may not write or delete the chart's own policy (<fullname>-substrate-workers). Its ingress may come only from the control-plane
+may not write or delete the chart's own policies (<fullname>-substrate-workers, and substrate-<pool> of each pool that the
+chart makes; substrate-networkpolicy.yaml). The per-pool policy of Substrate v1.1.0 has a
+DNS rule without `to`, so this policy refuses it, and the controller logs a retrying error (docs/dev/substrate-install.md,
+"The per-pool NetworkPolicy"). Its ingress may come only from the control-plane
 namespace and Koinon's namespace. Open point: the controller may still change or delete other policies of the namespace, such as an
 operator's own fence (workerNetworkPolicy.enabled=false); the controller's policies carry no marker that the rule can key on. Kubernetes' own controllers may delete a policy and
 change its metadata (garbage collection, namespace deletion), never its spec.
@@ -142,7 +145,7 @@ spec:
       message: privileged containers and an unmasked /proc are not allowed in the worker namespace (the capability ceiling is the limit)
     - expression: "variables.allContainers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0))"
       message: hostPort is not allowed in the worker namespace
-    # The worker container is the one that Substrate's controller shapes (cmd/atecontroller workerpool_apply.go:377-468):
+    # The worker container is the one that Substrate's controller shapes (cmd/atecontroller workerpool_apply.go:402-501):
     # a main container (not an init container) named `worker` whose image is one of the worker images. Only it may have an
     # Unconfined profile and added capabilities, and only the shape that Substrate sets for the class of its image. Every
     # other container has neither.
@@ -297,7 +300,7 @@ spec:
       - apiGroups: [ate.dev]
         apiVersions: ["*"]
         operations: [CREATE, UPDATE, DELETE]
-        resources: [workerpools, sandboxconfigs, csidriverconfigs]
+        resources: [workerpools, sandboxconfigs]
       - apiGroups: [apps]
         apiVersions: ["*"]
         operations: [CREATE, UPDATE, DELETE]
@@ -315,7 +318,7 @@ spec:
       expression: {{ printf "request.userInfo.username in %s || request.userInfo.groups.exists(g, g in %s)" (toJson $w.installerIdentities) (toJson $w.installerGroups) | quote }}
     - name: kube
       expression: {{ printf "request.userInfo.username in %s" (toJson $kube) | quote }}
-    # A cluster-scoped object (SandboxConfig, CSIDriverConfig) has no request.namespace key in CEL: the read
+    # A cluster-scoped object (SandboxConfig) has no request.namespace key in CEL: the read
     # fails with "no such key". The variable is the empty string for such an object.
     - name: reqNamespace
       expression: "has(request.namespace) ? request.namespace : ''"
@@ -323,7 +326,7 @@ spec:
     # apply creates and updates it) and deletes it. It may not write any other workload kind, or
     # anything in the control-plane namespace. The pod template follows the pod rules already at the
     # Deployment, so a bad template fails here and not only when the ReplicaSet makes the pod. The
-    # digest rule cannot hold here: worker images are tags (Substrate v1.0.1), and the ReplicaSet
+    # digest rule cannot hold here: worker images are tags (Substrate v1.1.0), and the ReplicaSet
     # controller is digest-exempt (digestExemptIdentities, tracking issue #1140).
     - name: controllerOwn
       expression: {{ printf "request.userInfo.username in %s && variables.reqNamespace == %s && request.resource.group == 'apps' && request.resource.resource == 'deployments' && (request.operation == 'DELETE' || (!has(object.spec.template.spec.hostNetwork) || !object.spec.template.spec.hostNetwork) && (!has(object.spec.template.spec.hostPID) || !object.spec.template.spec.hostPID) && (!has(object.spec.template.spec.hostIPC) || !object.spec.template.spec.hostIPC) && (!has(object.spec.template.spec.automountServiceAccountToken) || !object.spec.template.spec.automountServiceAccountToken) && object.spec.template.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(object.spec.template.spec.initContainers) || object.spec.template.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)) && (!has(object.spec.template.spec.volumes) || object.spec.template.spec.volumes.all(v, !has(v.hostPath) || v.hostPath.path in %s)))" (toJson $controllers) ($wns | quote) (toJson $w.allowedHostPaths) | quote }}
@@ -390,9 +393,14 @@ spec:
       expression: {{ printf "request.userInfo.username in %s" (toJson (list "system:serviceaccount:kube-system:generic-garbage-collector" "system:serviceaccount:kube-system:namespace-controller" "system:kube-controller-manager")) | quote }}
     - name: specUnchanged
       expression: "request.operation == 'UPDATE' && object.spec == oldObject.spec"
-    # The policy of the chart is the floor of the namespace: the controller does not write or delete it.
+    # The policy of the chart is the floor of the namespace: the controller does not write or delete it, nor the policy
+    # substrate-<pool> of each pool that the chart makes (koinon.substrate.chartPools, substrate-networkpolicy.yaml).
+    {{- $chartNetpols := list (printf "%s-substrate-workers" (include "koinon.fullname" .)) }}
+    {{- range $pool := include "koinon.substrate.chartPools" . | fromJsonArray }}
+    {{- $chartNetpols = append $chartNetpols (printf "substrate-%s" $pool) }}
+    {{- end }}
     - name: chartPolicy
-      expression: {{ printf "request.name == %s" (printf "%s-substrate-workers" (include "koinon.fullname" .) | toJson) | quote }}
+      expression: {{ printf "request.name in %s" (toJson $chartNetpols) | quote }}
   validations:
     - expression: "variables.installer || variables.controller || (variables.kube && (request.operation == 'DELETE' || variables.specUnchanged))"
       messageExpression: "'only the installer and the Substrate controller may ' + (request.operation == 'DELETE' ? 'delete' : 'write') + ' a NetworkPolicy in the worker namespace, not ' + request.userInfo.username"

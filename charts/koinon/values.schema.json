@@ -438,8 +438,9 @@
                       "type": "object",
                       "additionalProperties": false,
                       "properties": {
-                        "action": {"enum": ["init", "rotate", "retire"]},
+                        "action": {"enum": ["init", "rotate", "retire", "forget"]},
                         "rotationId": {"type": "string", "pattern": "^[A-Za-z0-9._-]{0,63}$"},
+                        "forgetKeyId": {"type": "string", "pattern": "^(gk-[0-9a-f]{16})?$"},
                         "waitLoaded": {"type": "string", "pattern": "^[0-9]+(s|m|h)$"},
                         "resources": {"$ref": "#/definitions/resources"}
                       }

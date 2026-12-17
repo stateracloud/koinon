@@ -3729,6 +3729,7 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
 | assertion_audience | 9 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others. |
 | assertion_key | 10 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others. |
+| secret_lost_at | 11 | `google.protobuf.Timestamp` | singular |  | secret_lost_at is set when the client secret was cleared because the gateway key that sealed it is lost (ADR 0097, amendment of 2026-12-17). An admin enters the secret again; until then a sign-in at this issuer is refused. |
 
 ### Message RSAKey
 
@@ -3744,6 +3745,8 @@ authorization server. It holds no private key: the private key never leaves koin
 | certificate_pem | 5 | `string` | singular |  | certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID. |
 | x5t_s256 | 6 | `string` | singular |  | x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its x5t#S256 header. |
 | not_after | 7 | `google.protobuf.Timestamp` | singular |  | not_after is the end of the validity of the certificate. |
+| created_at | 8 | `google.protobuf.Timestamp` | singular |  | created_at is when koinon-gateway made the key, by the clock of the database. |
+| earliest_current_at | 9 | `google.protobuf.Timestamp` | singular |  | earliest_current_at is set for the "next" key only: the earliest time at which it becomes "current" and signs every client assertion of the RSA clients, by the rule of the key rotation (ADR 0073 P1.7) and the clock of the database. Upload the key to the authorization server before then: after it, the server refuses the client assertions of a client whose server does not have the key. |
 
 ### Message ReplaceOAuthClientRequest
 
