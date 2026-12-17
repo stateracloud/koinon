@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package koinon.gateway.v1alpha1;
+
+option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1;gatewayv1alpha1";
+
+// EgressRegistryConnection is one grant of a registry connection to one agent (ADR 0139 decision 9, issue
+// #2005): the private registry of the org and the name of its login in EgressState.credentials. The login is an
+// EgressCredential of kind "registry": a sealed envelope that only the gateway key opens, never a value. No route
+// names it yet: a later slice of #1998 adds the login to requests.
+message EgressRegistryConnection {
+  // id is the UUID of the connection.
+  string id = 1;
+  // org is the org slug and org_id its UUID; agent is the agent's name at the gateway.
+  string org = 2;
+  string org_id = 3;
+  string agent = 4;
+  // host and port are where the registry is. port 0 means 443.
+  string host = 5;
+  int32 port = 6;
+  repeated string path_prefixes = 7;
+  // formats are the package formats in lower case, for example "maven" or "npm".
+  repeated string formats = 8;
+  repeated string download_hosts = 9;
+  repeated string go_hosts = 10;
+  repeated string placeholders = 11;
+  // credential is the name of the login in EgressState.credentials (kind "registry").
+  string credential = 12;
+}

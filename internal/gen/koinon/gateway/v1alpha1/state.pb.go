@@ -2043,9 +2043,12 @@ type EgressState struct {
 	Actors []*EgressActor `protobuf:"bytes,3,rep,name=actors,proto3" json:"actors,omitempty"`
 	// ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786).
 	// A route whose bundle is not here, or whose bundle does not have its hash, closes the org routes.
-	CaBundles     []*EgressCABundle `protobuf:"bytes,4,rep,name=ca_bundles,json=caBundles,proto3" json:"ca_bundles,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CaBundles []*EgressCABundle `protobuf:"bytes,4,rep,name=ca_bundles,json=caBundles,proto3" json:"ca_bundles,omitempty"`
+	// registry_connections are the grants of registry connections to agents (ADR 0139 decision 9). Each names its
+	// login in credentials. No route uses one yet.
+	RegistryConnections []*EgressRegistryConnection `protobuf:"bytes,5,rep,name=registry_connections,json=registryConnections,proto3" json:"registry_connections,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *EgressState) Reset() {
@@ -2102,6 +2105,13 @@ func (x *EgressState) GetActors() []*EgressActor {
 func (x *EgressState) GetCaBundles() []*EgressCABundle {
 	if x != nil {
 		return x.CaBundles
+	}
+	return nil
+}
+
+func (x *EgressState) GetRegistryConnections() []*EgressRegistryConnection {
+	if x != nil {
+		return x.RegistryConnections
 	}
 	return nil
 }
@@ -2286,7 +2296,11 @@ type EgressCredential struct {
 	CredentialId string `protobuf:"bytes,7,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	Hash         string `protobuf:"bytes,8,opt,name=hash,proto3" json:"hash,omitempty"`
 	// org_id is the org's UUID (the envelope is bound to it); org above is the slug.
-	OrgId         string `protobuf:"bytes,9,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	OrgId string `protobuf:"bytes,9,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	// kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from
+	// before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR
+	// 0139 decision 9). Code that looks for one kind never matches another.
+	Kind          string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2380,6 +2394,13 @@ func (x *EgressCredential) GetHash() string {
 func (x *EgressCredential) GetOrgId() string {
 	if x != nil {
 		return x.OrgId
+	}
+	return ""
+}
+
+func (x *EgressCredential) GetKind() string {
+	if x != nil {
+		return x.Kind
 	}
 	return ""
 }
@@ -2578,7 +2599,7 @@ var File_koinon_gateway_v1alpha1_state_proto protoreflect.FileDescriptor
 
 const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\n" +
-	"#koinon/gateway/v1alpha1/state.proto\x12\x17koinon.gateway.v1alpha1\"d\n" +
+	"#koinon/gateway/v1alpha1/state.proto\x12\x17koinon.gateway.v1alpha1\x1a&koinon/gateway/v1alpha1/registry.proto\"d\n" +
 	"\x12StreamStateRequest\x12\x17\n" +
 	"\acopy_id\x18\x01 \x01(\tR\x06copyId\x125\n" +
 	"\x06halves\x18\x02 \x03(\x0e2\x1d.koinon.gateway.v1alpha1.HalfR\x06halves\"|\n" +
@@ -2737,13 +2758,14 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\tToolGrant\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x14\n" +
 	"\x05tools\x18\x02 \x03(\tR\x05tools\x12\x10\n" +
-	"\x03all\x18\x03 \x01(\bR\x03all\"\x9e\x02\n" +
+	"\x03all\x18\x03 \x01(\bR\x03all\"\x84\x03\n" +
 	"\vEgressState\x12<\n" +
 	"\x06routes\x18\x01 \x03(\v2$.koinon.gateway.v1alpha1.EgressRouteR\x06routes\x12K\n" +
 	"\vcredentials\x18\x02 \x03(\v2).koinon.gateway.v1alpha1.EgressCredentialR\vcredentials\x12<\n" +
 	"\x06actors\x18\x03 \x03(\v2$.koinon.gateway.v1alpha1.EgressActorR\x06actors\x12F\n" +
 	"\n" +
-	"ca_bundles\x18\x04 \x03(\v2'.koinon.gateway.v1alpha1.EgressCABundleR\tcaBundles\"6\n" +
+	"ca_bundles\x18\x04 \x03(\v2'.koinon.gateway.v1alpha1.EgressCABundleR\tcaBundles\x12d\n" +
+	"\x14registry_connections\x18\x05 \x03(\v21.koinon.gateway.v1alpha1.EgressRegistryConnectionR\x13registryConnections\"6\n" +
 	"\x0eEgressCABundle\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x10\n" +
 	"\x03pem\x18\x02 \x01(\tR\x03pem\"\xa0\x01\n" +
@@ -2754,7 +2776,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x03org\x18\x04 \x01(\tR\x03org\x12\x14\n" +
 	"\x05agent\x18\x05 \x01(\tR\x05agent\x12\x10\n" +
 	"\x03run\x18\x06 \x01(\tR\x03run\x12\x15\n" +
-	"\x06org_id\x18\a \x01(\tR\x05orgId\"\xde\x01\n" +
+	"\x06org_id\x18\a \x01(\tR\x05orgId\"\xf2\x01\n" +
 	"\x10EgressCredential\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03org\x18\x02 \x01(\tR\x03org\x12\x14\n" +
@@ -2764,7 +2786,9 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x04user\x18\x06 \x01(\tR\x04user\x12#\n" +
 	"\rcredential_id\x18\a \x01(\tR\fcredentialId\x12\x12\n" +
 	"\x04hash\x18\b \x01(\tR\x04hash\x12\x15\n" +
-	"\x06org_id\x18\t \x01(\tR\x05orgId\"\xc5\x04\n" +
+	"\x06org_id\x18\t \x01(\tR\x05orgId\x12\x12\n" +
+	"\x04kind\x18\n" +
+	" \x01(\tR\x04kind\"\xc5\x04\n" +
 	"\vEgressRoute\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05class\x18\x02 \x01(\tR\x05class\x12\x10\n" +
@@ -2823,39 +2847,40 @@ func file_koinon_gateway_v1alpha1_state_proto_rawDescGZIP() []byte {
 var file_koinon_gateway_v1alpha1_state_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_koinon_gateway_v1alpha1_state_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
 var file_koinon_gateway_v1alpha1_state_proto_goTypes = []any{
-	(Half)(0),                   // 0: koinon.gateway.v1alpha1.Half
-	(FaultReason)(0),            // 1: koinon.gateway.v1alpha1.FaultReason
-	(*StreamStateRequest)(nil),  // 2: koinon.gateway.v1alpha1.StreamStateRequest
-	(*AckRevisionRequest)(nil),  // 3: koinon.gateway.v1alpha1.AckRevisionRequest
-	(*AckRevisionResponse)(nil), // 4: koinon.gateway.v1alpha1.AckRevisionResponse
-	(*HalfApplied)(nil),         // 5: koinon.gateway.v1alpha1.HalfApplied
-	(*ReportRequest)(nil),       // 6: koinon.gateway.v1alpha1.ReportRequest
-	(*CredentialFault)(nil),     // 7: koinon.gateway.v1alpha1.CredentialFault
-	(*HalfFaults)(nil),          // 8: koinon.gateway.v1alpha1.HalfFaults
-	(*ReportResponse)(nil),      // 9: koinon.gateway.v1alpha1.ReportResponse
-	(*StateUpdate)(nil),         // 10: koinon.gateway.v1alpha1.StateUpdate
-	(*AgentRef)(nil),            // 11: koinon.gateway.v1alpha1.AgentRef
-	(*Key)(nil),                 // 12: koinon.gateway.v1alpha1.Key
-	(*ModelState)(nil),          // 13: koinon.gateway.v1alpha1.ModelState
-	(*AgentLimit)(nil),          // 14: koinon.gateway.v1alpha1.AgentLimit
-	(*Limit)(nil),               // 15: koinon.gateway.v1alpha1.Limit
-	(*Provider)(nil),            // 16: koinon.gateway.v1alpha1.Provider
-	(*Model)(nil),               // 17: koinon.gateway.v1alpha1.Model
-	(*Thinking)(nil),            // 18: koinon.gateway.v1alpha1.Thinking
-	(*Price)(nil),               // 19: koinon.gateway.v1alpha1.Price
-	(*PriceTier)(nil),           // 20: koinon.gateway.v1alpha1.PriceTier
-	(*AgentModels)(nil),         // 21: koinon.gateway.v1alpha1.AgentModels
-	(*MCPState)(nil),            // 22: koinon.gateway.v1alpha1.MCPState
-	(*MCPTarget)(nil),           // 23: koinon.gateway.v1alpha1.MCPTarget
-	(*RemoteAgent)(nil),         // 24: koinon.gateway.v1alpha1.RemoteAgent
-	(*AgentTools)(nil),          // 25: koinon.gateway.v1alpha1.AgentTools
-	(*ToolGrant)(nil),           // 26: koinon.gateway.v1alpha1.ToolGrant
-	(*EgressState)(nil),         // 27: koinon.gateway.v1alpha1.EgressState
-	(*EgressCABundle)(nil),      // 28: koinon.gateway.v1alpha1.EgressCABundle
-	(*EgressActor)(nil),         // 29: koinon.gateway.v1alpha1.EgressActor
-	(*EgressCredential)(nil),    // 30: koinon.gateway.v1alpha1.EgressCredential
-	(*EgressRoute)(nil),         // 31: koinon.gateway.v1alpha1.EgressRoute
-	nil,                         // 32: koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	(Half)(0),                        // 0: koinon.gateway.v1alpha1.Half
+	(FaultReason)(0),                 // 1: koinon.gateway.v1alpha1.FaultReason
+	(*StreamStateRequest)(nil),       // 2: koinon.gateway.v1alpha1.StreamStateRequest
+	(*AckRevisionRequest)(nil),       // 3: koinon.gateway.v1alpha1.AckRevisionRequest
+	(*AckRevisionResponse)(nil),      // 4: koinon.gateway.v1alpha1.AckRevisionResponse
+	(*HalfApplied)(nil),              // 5: koinon.gateway.v1alpha1.HalfApplied
+	(*ReportRequest)(nil),            // 6: koinon.gateway.v1alpha1.ReportRequest
+	(*CredentialFault)(nil),          // 7: koinon.gateway.v1alpha1.CredentialFault
+	(*HalfFaults)(nil),               // 8: koinon.gateway.v1alpha1.HalfFaults
+	(*ReportResponse)(nil),           // 9: koinon.gateway.v1alpha1.ReportResponse
+	(*StateUpdate)(nil),              // 10: koinon.gateway.v1alpha1.StateUpdate
+	(*AgentRef)(nil),                 // 11: koinon.gateway.v1alpha1.AgentRef
+	(*Key)(nil),                      // 12: koinon.gateway.v1alpha1.Key
+	(*ModelState)(nil),               // 13: koinon.gateway.v1alpha1.ModelState
+	(*AgentLimit)(nil),               // 14: koinon.gateway.v1alpha1.AgentLimit
+	(*Limit)(nil),                    // 15: koinon.gateway.v1alpha1.Limit
+	(*Provider)(nil),                 // 16: koinon.gateway.v1alpha1.Provider
+	(*Model)(nil),                    // 17: koinon.gateway.v1alpha1.Model
+	(*Thinking)(nil),                 // 18: koinon.gateway.v1alpha1.Thinking
+	(*Price)(nil),                    // 19: koinon.gateway.v1alpha1.Price
+	(*PriceTier)(nil),                // 20: koinon.gateway.v1alpha1.PriceTier
+	(*AgentModels)(nil),              // 21: koinon.gateway.v1alpha1.AgentModels
+	(*MCPState)(nil),                 // 22: koinon.gateway.v1alpha1.MCPState
+	(*MCPTarget)(nil),                // 23: koinon.gateway.v1alpha1.MCPTarget
+	(*RemoteAgent)(nil),              // 24: koinon.gateway.v1alpha1.RemoteAgent
+	(*AgentTools)(nil),               // 25: koinon.gateway.v1alpha1.AgentTools
+	(*ToolGrant)(nil),                // 26: koinon.gateway.v1alpha1.ToolGrant
+	(*EgressState)(nil),              // 27: koinon.gateway.v1alpha1.EgressState
+	(*EgressCABundle)(nil),           // 28: koinon.gateway.v1alpha1.EgressCABundle
+	(*EgressActor)(nil),              // 29: koinon.gateway.v1alpha1.EgressActor
+	(*EgressCredential)(nil),         // 30: koinon.gateway.v1alpha1.EgressCredential
+	(*EgressRoute)(nil),              // 31: koinon.gateway.v1alpha1.EgressRoute
+	nil,                              // 32: koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	(*EgressRegistryConnection)(nil), // 33: koinon.gateway.v1alpha1.EgressRegistryConnection
 }
 var file_koinon_gateway_v1alpha1_state_proto_depIdxs = []int32{
 	0,  // 0: koinon.gateway.v1alpha1.StreamStateRequest.halves:type_name -> koinon.gateway.v1alpha1.Half
@@ -2892,18 +2917,19 @@ var file_koinon_gateway_v1alpha1_state_proto_depIdxs = []int32{
 	30, // 31: koinon.gateway.v1alpha1.EgressState.credentials:type_name -> koinon.gateway.v1alpha1.EgressCredential
 	29, // 32: koinon.gateway.v1alpha1.EgressState.actors:type_name -> koinon.gateway.v1alpha1.EgressActor
 	28, // 33: koinon.gateway.v1alpha1.EgressState.ca_bundles:type_name -> koinon.gateway.v1alpha1.EgressCABundle
-	32, // 34: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
-	2,  // 35: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
-	3,  // 36: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
-	6,  // 37: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
-	10, // 38: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
-	4,  // 39: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
-	9,  // 40: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
-	38, // [38:41] is the sub-list for method output_type
-	35, // [35:38] is the sub-list for method input_type
-	35, // [35:35] is the sub-list for extension type_name
-	35, // [35:35] is the sub-list for extension extendee
-	0,  // [0:35] is the sub-list for field type_name
+	33, // 34: koinon.gateway.v1alpha1.EgressState.registry_connections:type_name -> koinon.gateway.v1alpha1.EgressRegistryConnection
+	32, // 35: koinon.gateway.v1alpha1.EgressRoute.query_values:type_name -> koinon.gateway.v1alpha1.EgressRoute.QueryValuesEntry
+	2,  // 36: koinon.gateway.v1alpha1.GatewayStateService.StreamState:input_type -> koinon.gateway.v1alpha1.StreamStateRequest
+	3,  // 37: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:input_type -> koinon.gateway.v1alpha1.AckRevisionRequest
+	6,  // 38: koinon.gateway.v1alpha1.GatewayStateService.Report:input_type -> koinon.gateway.v1alpha1.ReportRequest
+	10, // 39: koinon.gateway.v1alpha1.GatewayStateService.StreamState:output_type -> koinon.gateway.v1alpha1.StateUpdate
+	4,  // 40: koinon.gateway.v1alpha1.GatewayStateService.AckRevision:output_type -> koinon.gateway.v1alpha1.AckRevisionResponse
+	9,  // 41: koinon.gateway.v1alpha1.GatewayStateService.Report:output_type -> koinon.gateway.v1alpha1.ReportResponse
+	39, // [39:42] is the sub-list for method output_type
+	36, // [36:39] is the sub-list for method input_type
+	36, // [36:36] is the sub-list for extension type_name
+	36, // [36:36] is the sub-list for extension extendee
+	0,  // [0:36] is the sub-list for field type_name
 }
 
 func init() { file_koinon_gateway_v1alpha1_state_proto_init() }
@@ -2911,6 +2937,7 @@ func file_koinon_gateway_v1alpha1_state_proto_init() {
 	if File_koinon_gateway_v1alpha1_state_proto != nil {
 		return
 	}
+	file_koinon_gateway_v1alpha1_registry_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

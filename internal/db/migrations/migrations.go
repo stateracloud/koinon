@@ -223,6 +223,9 @@ var gatewayResealGrants = []string{
 	`GRANT UPDATE (access_token, refresh_token) ON mcp_sign_ins TO ` + GatewayResealRole,
 	`GRANT SELECT (org_id, id, client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
 	`GRANT UPDATE (client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
+	// The sealed login of a registry connection (ADR 0139 decision 9, migration 00162).
+	`GRANT SELECT (org_id, id, login) ON registry_connections TO ` + GatewayResealRole,
+	`GRANT UPDATE (login) ON registry_connections TO ` + GatewayResealRole,
 }
 
 // GrantGatewayKeyRoles gives GatewayKeyAdminRole and GatewayResealRole their privileges and returns the

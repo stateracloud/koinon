@@ -11246,6 +11246,7 @@
         "koinon/gateway/v1alpha1/credential.proto",
         "koinon/gateway/v1alpha1/environment.proto",
         "koinon/gateway/v1alpha1/passport.proto",
+        "koinon/gateway/v1alpha1/registry.proto",
         "koinon/gateway/v1alpha1/state.proto"
       ],
       "services": [
@@ -11733,6 +11734,132 @@
               "oneof": "",
               "deprecated": false,
               "description": "org_id is the org's UUID (the envelope is bound to it); org above is the slug."
+            },
+            {
+              "name": "kind",
+              "number": 10,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "kind is what the credential is, and so how the gateway opens it: \"forge\" (also when empty: a revision from\nbefore the field) is the code-host token of an agent, \"registry\" the login of a registry connection (ADR\n0139 decision 9). Code that looks for one kind never matches another."
+            }
+          ]
+        },
+        {
+          "name": "EgressRegistryConnection",
+          "fullName": "koinon.gateway.v1alpha1.EgressRegistryConnection",
+          "file": "koinon/gateway/v1alpha1/registry.proto",
+          "description": "EgressRegistryConnection is one grant of a registry connection to one agent (ADR 0139 decision 9, issue\n#2005): the private registry of the org and the name of its login in EgressState.credentials. The login is an\nEgressCredential of kind \"registry\": a sealed envelope that only the gateway key opens, never a value. No route\nnames it yet: a later slice of #1998 adds the login to requests.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "id is the UUID of the connection."
+            },
+            {
+              "name": "org",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org is the org slug and org_id its UUID; agent is the agent's name at the gateway."
+            },
+            {
+              "name": "org_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent",
+              "number": 4,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "host",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "host and port are where the registry is. port 0 means 443."
+            },
+            {
+              "name": "port",
+              "number": 6,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "path_prefixes",
+              "number": 7,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "formats",
+              "number": 8,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "formats are the package formats in lower case, for example \"maven\" or \"npm\"."
+            },
+            {
+              "name": "download_hosts",
+              "number": 9,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "go_hosts",
+              "number": 10,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "placeholders",
+              "number": 11,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "credential",
+              "number": 12,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "credential is the name of the login in EgressState.credentials (kind \"registry\")."
             }
           ]
         },
@@ -11940,6 +12067,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786).\nA route whose bundle is not here, or whose bundle does not have its hash, closes the org routes."
+            },
+            {
+              "name": "registry_connections",
+              "number": 5,
+              "type": "koinon.gateway.v1alpha1.EgressRegistryConnection",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "registry_connections are the grants of registry connections to agents (ADR 0139 decision 9). Each names its\nlogin in credentials. No route uses one yet."
             }
           ]
         },
@@ -21421,6 +21557,690 @@
               "number": 15,
               "deprecated": false,
               "description": "The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096\nA3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "koinon.registry.v1alpha1",
+      "files": [
+        "koinon/registry/v1alpha1/registry.proto"
+      ],
+      "services": [
+        {
+          "name": "RegistryConnectionService",
+          "fullName": "koinon.registry.v1alpha1.RegistryConnectionService",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "RegistryConnectionService manages the registry connections of an org (ADR 0139 decision 9, issue #2005): a\nprivate package registry, such as Artifactory, at one host and port. An agent gets a connection only by a grant.\nAdmins and owners only: a member gets PERMISSION_DENIED. A connection of another org is NOT_FOUND.\n\nThe login is write-only. koinon-api seals it to the active gateway key in the request that saves it and stores\nonly the sealed envelope; only koinon-gateway can open it. No call, log or audit record returns it: a connection\nshows only the scheme and the user name of a basic login. Use a login that only reads: a registry can return\nthe login in an answer.\n\nWhat needs the platform admin: a port other than 443 (only a platform admin may save one), a private address (a\nhost that is an IP address, or a name of a private network, is refused here; the platform admin permits the\nrange of the install), and a company CA (the CA file is one for the install).\n\nNothing uses a connection for a request yet: a later slice of #1998 adds the login to requests.",
+          "deprecated": false,
+          "methods": [
+            {
+              "name": "CreateRegistryConnection",
+              "description": "CreateRegistryConnection adds a connection. A second connection of the org at the same host and port fails\nwith ALREADY_EXISTS. With no active gateway key it fails with UNAVAILABLE, and nothing is stored. Audited as\nregistry_connection.create, with no login.",
+              "requestType": "koinon.registry.v1alpha1.CreateRegistryConnectionRequest",
+              "responseType": "koinon.registry.v1alpha1.CreateRegistryConnectionResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "DeleteRegistryConnection",
+              "description": "DeleteRegistryConnection removes a connection and its grants. Audited as registry_connection.delete.",
+              "requestType": "koinon.registry.v1alpha1.DeleteRegistryConnectionRequest",
+              "responseType": "koinon.registry.v1alpha1.DeleteRegistryConnectionResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "GrantRegistryConnection",
+              "description": "GrantRegistryConnection gives an agent of the org a connection. Audited as registry_connection.grant.",
+              "requestType": "koinon.registry.v1alpha1.GrantRegistryConnectionRequest",
+              "responseType": "koinon.registry.v1alpha1.GrantRegistryConnectionResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "ListRegistryConnections",
+              "description": "",
+              "requestType": "koinon.registry.v1alpha1.ListRegistryConnectionsRequest",
+              "responseType": "koinon.registry.v1alpha1.ListRegistryConnectionsResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "RevokeRegistryConnection",
+              "description": "RevokeRegistryConnection takes the grant back. Audited as registry_connection.revoke.",
+              "requestType": "koinon.registry.v1alpha1.RevokeRegistryConnectionRequest",
+              "responseType": "koinon.registry.v1alpha1.RevokeRegistryConnectionResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "UpdateRegistryConnection",
+              "description": "UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,\nunless the scheme or the user name changes: then a new login is required. Audited as\nregistry_connection.update.",
+              "requestType": "koinon.registry.v1alpha1.UpdateRegistryConnectionRequest",
+              "responseType": "koinon.registry.v1alpha1.UpdateRegistryConnectionResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            }
+          ]
+        }
+      ],
+      "messages": [
+        {
+          "name": "CreateRegistryConnectionRequest",
+          "fullName": "koinon.registry.v1alpha1.CreateRegistryConnectionRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "connection",
+              "number": 2,
+              "type": "koinon.registry.v1alpha1.RegistryConnectionInput",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "CreateRegistryConnectionResponse",
+          "fullName": "koinon.registry.v1alpha1.CreateRegistryConnectionResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "connection",
+              "number": 1,
+              "type": "koinon.registry.v1alpha1.RegistryConnection",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DeleteRegistryConnectionRequest",
+          "fullName": "koinon.registry.v1alpha1.DeleteRegistryConnectionRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "DeleteRegistryConnectionResponse",
+          "fullName": "koinon.registry.v1alpha1.DeleteRegistryConnectionResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
+        },
+        {
+          "name": "GrantRegistryConnectionRequest",
+          "fullName": "koinon.registry.v1alpha1.GrantRegistryConnectionRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GrantRegistryConnectionResponse",
+          "fullName": "koinon.registry.v1alpha1.GrantRegistryConnectionResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
+        },
+        {
+          "name": "ListRegistryConnectionsRequest",
+          "fullName": "koinon.registry.v1alpha1.ListRegistryConnectionsRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "ListRegistryConnectionsResponse",
+          "fullName": "koinon.registry.v1alpha1.ListRegistryConnectionsResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "connections",
+              "number": 1,
+              "type": "koinon.registry.v1alpha1.RegistryConnection",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RegistryConnection",
+          "fullName": "koinon.registry.v1alpha1.RegistryConnection",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "RegistryConnection is a private registry of the org. It never holds the login.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "name",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "host",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "host is a DNS name in lower case, never an IP address."
+            },
+            {
+              "name": "port",
+              "number": 4,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "port is 443, or another port that a platform admin saved."
+            },
+            {
+              "name": "path_prefixes",
+              "number": 5,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "path_prefixes are the paths of the registry that the login is for. Each starts with \"/\". Empty: every path."
+            },
+            {
+              "name": "formats",
+              "number": 6,
+              "type": "koinon.registry.v1alpha1.RegistryFormat",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "download_hosts",
+              "number": 7,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "download_hosts are the hosts that the registry redirects a download to. The agent reaches them with no login."
+            },
+            {
+              "name": "go_hosts",
+              "number": 8,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "go_hosts are the module path prefixes that Go treats as private (GOPRIVATE)."
+            },
+            {
+              "name": "placeholders",
+              "number": 9,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "placeholders are the names of the variables that a project reads its registry token from. The sandbox gets a\npublic placeholder under each name, never the login."
+            },
+            {
+              "name": "login_scheme",
+              "number": 10,
+              "type": "koinon.registry.v1alpha1.LoginScheme",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "login_user",
+              "number": 11,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "login_user is the user name of a BASIC login. It is not secret."
+            },
+            {
+              "name": "agent_ids",
+              "number": 12,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "agent_ids are the agents of the org that have a grant of the connection."
+            },
+            {
+              "name": "created_at",
+              "number": 13,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "updated_at",
+              "number": 14,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RegistryConnectionInput",
+          "fullName": "koinon.registry.v1alpha1.RegistryConnectionInput",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "RegistryConnectionInput is what an admin enters.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "name",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "host",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "port",
+              "number": 3,
+              "type": "int32",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "port 0 is 443."
+            },
+            {
+              "name": "path_prefixes",
+              "number": 4,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "formats",
+              "number": 5,
+              "type": "koinon.registry.v1alpha1.RegistryFormat",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "download_hosts",
+              "number": 6,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "go_hosts",
+              "number": 7,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "placeholders",
+              "number": 8,
+              "type": "string",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "login_scheme",
+              "number": 9,
+              "type": "koinon.registry.v1alpha1.LoginScheme",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "login_user",
+              "number": 10,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "login_secret",
+              "number": 11,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "login_secret is the password or token. Required on create."
+            }
+          ]
+        },
+        {
+          "name": "RevokeRegistryConnectionRequest",
+          "fullName": "koinon.registry.v1alpha1.RevokeRegistryConnectionRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "RevokeRegistryConnectionResponse",
+          "fullName": "koinon.registry.v1alpha1.RevokeRegistryConnectionResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": []
+        },
+        {
+          "name": "UpdateRegistryConnectionRequest",
+          "fullName": "koinon.registry.v1alpha1.UpdateRegistryConnectionRequest",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "connection",
+              "number": 3,
+              "type": "koinon.registry.v1alpha1.RegistryConnectionInput",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "UpdateRegistryConnectionResponse",
+          "fullName": "koinon.registry.v1alpha1.UpdateRegistryConnectionResponse",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "connection",
+              "number": 1,
+              "type": "koinon.registry.v1alpha1.RegistryConnection",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        }
+      ],
+      "enums": [
+        {
+          "name": "LoginScheme",
+          "fullName": "koinon.registry.v1alpha1.LoginScheme",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "LoginScheme is how the login goes to the registry in the Authorization header.",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "LOGIN_SCHEME_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "LOGIN_SCHEME_BASIC",
+              "number": 1,
+              "deprecated": false,
+              "description": "BASIC: a user name and a password or token."
+            },
+            {
+              "name": "LOGIN_SCHEME_BEARER",
+              "number": 2,
+              "deprecated": false,
+              "description": "BEARER: a token."
+            }
+          ]
+        },
+        {
+          "name": "RegistryFormat",
+          "fullName": "koinon.registry.v1alpha1.RegistryFormat",
+          "file": "koinon/registry/v1alpha1/registry.proto",
+          "description": "RegistryFormat is a package format that a registry serves.",
+          "deprecated": false,
+          "values": [
+            {
+              "name": "REGISTRY_FORMAT_UNSPECIFIED",
+              "number": 0,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_MAVEN",
+              "number": 1,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_NPM",
+              "number": 2,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_PYPI",
+              "number": 3,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_GO",
+              "number": 4,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_CARGO",
+              "number": 5,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_NUGET",
+              "number": 6,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_RUBYGEMS",
+              "number": 7,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_COMPOSER",
+              "number": 8,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_OCI",
+              "number": 9,
+              "deprecated": false,
+              "description": "OCI: container images and other OCI artifacts."
+            },
+            {
+              "name": "REGISTRY_FORMAT_HELM",
+              "number": 10,
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "REGISTRY_FORMAT_GENERIC",
+              "number": 11,
+              "deprecated": false,
+              "description": "GENERIC: files at plain paths."
             }
           ]
         }

@@ -4,6 +4,8 @@ syntax = "proto3";
 
 package koinon.gateway.v1alpha1;
 
+import "koinon/gateway/v1alpha1/registry.proto";
+
 option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1;gatewayv1alpha1";
 
 // GatewayStateService is the State stream of ADR 0097 decision 2.1: koinon-api sends a gateway copy
@@ -340,6 +342,9 @@ message EgressState {
   // ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786).
   // A route whose bundle is not here, or whose bundle does not have its hash, closes the org routes.
   repeated EgressCABundle ca_bundles = 4;
+  // registry_connections are the grants of registry connections to agents (ADR 0139 decision 9). Each names its
+  // login in credentials. No route uses one yet.
+  repeated EgressRegistryConnection registry_connections = 5;
 }
 
 // EgressCABundle is the CA bundle of a code-host connection: PEM certificates that also verify the
@@ -393,6 +398,10 @@ message EgressCredential {
   string hash = 8;
   // org_id is the org's UUID (the envelope is bound to it); org above is the slug.
   string org_id = 9;
+  // kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from
+  // before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR
+  // 0139 decision 9). Code that looks for one kind never matches another.
+  string kind = 10;
 }
 
 // EgressRoute is one org route (gateway route.Route). It names a credential, never its value.
