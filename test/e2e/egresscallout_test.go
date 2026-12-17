@@ -27,6 +27,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
@@ -262,10 +263,16 @@ func calloutProbeAgent(ctx context.Context, c *e2eclient.Client, org string) str
 	})
 	Expect(err).NotTo(HaveOccurred())
 	// The probe calls the model once a second through the agent's key, and each call counts against the run's
-	// request limit (200 by default). At 80 % of it agentd would cancel the probe's turn with a wrap-up prompt.
+	// request limit (the template's). At 80 % of it agentd would cancel the probe's turn with a wrap-up prompt.
+	// The other limits stay the template's: the update replaces all of them.
+	limits := proto.Clone(ag.GetAgent().GetRunLimits()).(*templatev1alpha1.RunLimits)
+	if limits == nil {
+		limits = &templatev1alpha1.RunLimits{}
+	}
+	limits.MaxModelRequests = calloutProbeRequests
 	up, err := c.Agents.UpdateAgent(ctx, &agentv1alpha1.UpdateAgentRequest{
 		OrgId: org, AgentId: ag.GetAgent().GetId(), BaseVersion: ag.GetAgent().GetLatestVersion(),
-		Definition: &agentv1alpha1.AgentDefinition{RunLimits: &templatev1alpha1.RunLimits{MaxModelRequests: calloutProbeRequests}},
+		Definition: &agentv1alpha1.AgentDefinition{RunLimits: limits},
 		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"run_limits"}},
 	})
 	Expect(err).NotTo(HaveOccurred())
