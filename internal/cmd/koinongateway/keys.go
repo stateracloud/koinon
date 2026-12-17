@@ -344,8 +344,11 @@ func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Wr
 				continue
 			}
 		}
-		if errors.Is(err, gatewaykeys.ErrNotLoaded) && o.waitLoaded > 0 {
-			return fmt.Errorf("the new gateway key %s stays pending after %s; run the Job again: %w", id, o.waitLoaded, err)
+		if errors.Is(err, gatewaykeys.ErrNotLoaded) {
+			// Unlike init, no key is active now: koinon-api seals no new MCP credential and a sign-in cannot start.
+			// The Job fails, so the operator sees it and runs it again.
+			_, _ = fmt.Fprintf(out, "gateway key %s stays pending: %v\n", id, err)
+			return fmt.Errorf("no gateway key is active: the new key %s stays pending after %s; run the Job again: %w", id, o.waitLoaded, err)
 		}
 		return reportActivation(out, id, err)
 	}
@@ -353,8 +356,13 @@ func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Wr
 
 // printForget is the report of a forget: what changed, and which logins the admins and the people enter again.
 func printForget(out io.Writer, res gatewaykeys.ForgetResult) {
+	if res.NewKeyID != "" {
+		defer func() {
+			_, _ = fmt.Fprintf(out, "No gateway key was active: gateway key %s is the new key, and it becomes active once every gateway pod loaded it.\n", res.NewKeyID)
+		}()
+	}
 	if res.Already {
-		_, _ = fmt.Fprintf(out, "gateway key %s is forgotten already: nothing changed\n", res.KeyID)
+		_, _ = fmt.Fprintf(out, "gateway key %s is forgotten already: nothing else changed\n", res.KeyID)
 		return
 	}
 	u := res.Usage

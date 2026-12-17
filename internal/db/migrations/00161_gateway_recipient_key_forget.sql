@@ -14,8 +14,15 @@
 --    new State revision (the resync is the guarantee).
 --
 -- Only the key-admin role has EXECUTE (migrations.go). The guard of the key table allows `active` to `retired` and
--- a write of `lost_at` only from this function: the writer is the table owner and the transaction-local setting
--- koinon.gateway_key_forget names the row. A second call for a key that it forgot changes nothing.
+-- a write of `lost_at` only when two things hold: the writer has the rights of the table owner, and the
+-- transaction-local setting koinon.gateway_key_forget names the row. This function is the only code that sets that
+-- setting; it runs as the table owner. The guard trusts the table owner, as the guard of 00098 does: a role with the
+-- owner's rights can also turn the trigger off, so the guard limits the application roles, not the owner. The
+-- key-admin role has no UPDATE of lost_at and cannot act as the owner, so it changes a key only by the moves of
+-- 00098 or through this function. A second call for a key that it forgot changes nothing.
+--
+-- The refusals of the function have their own codes, which the Job maps to its errors (gatewaykeys.Forget):
+-- KG001 no key has the ID; KG002 the key is pending; KG003 the key was retired by a rotation.
 --
 -- Expand only (ADR 0085): new nullable columns, a new function, a guard that allows one more move. An N-1 binary
 -- ignores them.
@@ -60,8 +67,8 @@ BEGIN
         RAISE EXCEPTION 'gateway_recipient_keys rows are never deleted: a key is retired, not removed (ADR 0097 12.4)'
             USING ERRCODE = 'insufficient_privilege';
     END IF;
-    -- The forget of a lost key (amendment of 2026-12-17): the definer function runs as the table owner and names
-    -- the row in a setting that ends with its transaction.
+    -- The forget of a lost key (amendment of 2026-12-17): gateway_recipient_key_forget runs as the table owner and
+    -- names the row in a setting that ends with its transaction. The owner is trusted (see the header).
     forget := pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'USAGE')
         AND coalesce(current_setting('koinon.gateway_key_forget', true), '') = OLD.key_id;
     IF NEW.key_id IS DISTINCT FROM OLD.key_id
@@ -116,16 +123,19 @@ DECLARE
 BEGIN
     SELECT * INTO k FROM gateway_recipient_keys WHERE key_id = p_key_id FOR UPDATE;
     IF NOT FOUND THEN
-        RAISE EXCEPTION 'no gateway key has the ID %', p_key_id USING ERRCODE = 'no_data_found';
+        RAISE EXCEPTION 'no gateway key has the ID %', p_key_id USING ERRCODE = 'KG001';
     END IF;
     IF k.state = 'retired' AND k.lost_at IS NOT NULL THEN
         -- Forgotten by an earlier run: nothing changes, and no event is written.
         RETURN QUERY SELECT 'retired'::text, true, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint;
         RETURN;
     END IF;
-    IF k.state NOT IN ('active', 'retiring') THEN
-        RAISE EXCEPTION 'a % gateway key is not forgotten (ADR 0097, amendment of 2026-12-17)', k.state
-            USING ERRCODE = 'check_violation';
+    IF k.state = 'pending' THEN
+        RAISE EXCEPTION 'a pending gateway key is not forgotten: init and rotate retire it' USING ERRCODE = 'KG002';
+    END IF;
+    IF k.state = 'retired' THEN
+        RAISE EXCEPTION 'the gateway key % was retired by a rotation: nothing names it, so there is nothing to forget', p_key_id
+            USING ERRCODE = 'KG003';
     END IF;
 
     SELECT * INTO u FROM gateway_recipient_key_usage(p_key_id);

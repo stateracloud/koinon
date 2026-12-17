@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrNotLost refuses a key whose wrapped private key is still in the Secret, whatever the KMS answers (ADR 0097,
@@ -81,7 +83,7 @@ func (a Admin) Forget(ctx context.Context, keyID string) (ForgetResult, error) {
 				revoked_sign_ins, oauth_clients, passport_keys FROM gateway_recipient_key_forget($1, $2)`, keyID, a.Version).
 			Scan(&before, &res.Already, &u.MCPCredentials, &u.StateEnvelopes, &u.SignIns, &u.RevokedSignIns,
 				&u.OAuthClients, &u.PassportKeys); err != nil {
-			return res, fmt.Errorf("gatewaykeys: forget %s: %w", keyID, err)
+			return res, forgetError(keyID, err)
 		}
 		res.StateBefore, res.Usage = State(before), u
 		if !res.Already {
@@ -91,6 +93,30 @@ func (a Admin) Forget(ctx context.Context, keyID string) (ForgetResult, error) {
 		}
 	}
 	return a.ensureActive(ctx, res)
+}
+
+// The SQLSTATE codes of the refusals of gateway_recipient_key_forget (migration 00161). The Job checks the same
+// states first; the codes map a change between that check and the function to the same errors.
+const (
+	codeUnknownKey = "KG001"
+	codePending    = "KG002"
+	codeRetired    = "KG003"
+)
+
+// forgetError maps a refusal of the database function to the error of the same check in Forget.
+func forgetError(keyID string, err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case codeUnknownKey:
+			return fmt.Errorf("%w: %s", ErrUnknownKey, keyID)
+		case codePending:
+			return fmt.Errorf("%w: %s", ErrPendingNotLost, keyID)
+		case codeRetired:
+			return fmt.Errorf("%w: %s", ErrRetiredNotLost, keyID)
+		}
+	}
+	return fmt.Errorf("gatewaykeys: forget %s: %w", keyID, err)
 }
 
 // ensureActive adds and activates a new key when no key is active, as init does (item 9 of the amendment).
