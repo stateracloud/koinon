@@ -174,6 +174,32 @@ var _ = Describe("McpOAuthClientService", func() {
 		Expect(listed.GetClients()[0].GetClientId()).To(Equal("koinon"), "the member changed nothing")
 	})
 
+	It("deletes a DCR client only for an admin of its org, and says when the gateway could not delete it at its server (#1856)", func(ctx SpecContext) {
+		var id string
+		Expect(e.pool.QueryRow(ctx, `INSERT INTO mcp_oauth_clients (org_id, issuer, source, client_id, token_endpoint_auth_method)
+			VALUES ($1, 'https://dcr.example.com', 'dcr', 'koinon-dcr-client', 'none') RETURNING id::text`, org).Scan(&id)).To(Succeed())
+		_, err := member.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		otherOrg, _ := e.newTeamOrg(ctx)
+		otherAdmin := e.userIn(ctx, otherOrg, store.OrgRoleAdmin)
+		_, err = otherAdmin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: otherOrg, Id: id})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "the client of another org is not found")
+		_, err = otherAdmin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "an org that the caller is not in is not found")
+		Expect(count(ctx)).To(Equal(1), "no refused call deleted the client")
+
+		res, err := admin.oauthClients.DeleteOAuthClient(ctx, &mcpserverv1alpha1.DeleteOAuthClientRequest{OrgId: org, Id: id})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.GetDeregistration()).To(Equal(mcpserverv1alpha1.ClientDeregistration_CLIENT_DEREGISTRATION_FAILED),
+			"this install has no sign-in listener of koinon-gateway")
+		Expect(count(ctx)).To(BeZero(), "Koinon deletes its copy in every case")
+		var n int
+		Expect(e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'mcp_oauth_client.delete'
+			AND target_id = $2 AND summary->'after'->>'deregistration' = 'gateway_unavailable' AND summary->'before'->>'issuer' = 'https://dcr.example.com'`,
+			org, id).Scan(&n)).To(Succeed())
+		Expect(n).To(Equal(1))
+	})
+
 	It("stores no secret while no gateway key is active", func(ctx SpecContext) {
 		_, err := gatewaykeys.Move(ctx, e.pool, gk.ID(), gatewaykeys.Active, gatewaykeys.Retiring)
 		Expect(err).NotTo(HaveOccurred())

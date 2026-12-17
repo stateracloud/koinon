@@ -3370,7 +3370,7 @@ shows only that a secret is set.
 | Method | Request | Response | Streaming | Description |
 | --- | --- | --- | --- | --- |
 | CreateOAuthClient | `koinon.mcpserver.v1alpha1.CreateOAuthClientRequest` | `koinon.mcpserver.v1alpha1.CreateOAuthClientResponse` | - | CreateOAuthClient enters a client for an issuer. A second client for the same issuer fails with ALREADY_EXISTS. A secret with no active gateway key fails with UNAVAILABLE, and nothing is stored. Audited as mcp_oauth_client.create. |
-| DeleteOAuthClient | `koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest` | `koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse` | - | DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. |
+| DeleteOAuthClient | `koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest` | `koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse` | - | DeleteOAuthClient deletes a client of either source. Audited as mcp_oauth_client.delete. The next sign-in at the issuer of a deleted DCR client registers a new client. For a DCR client, koinon-gateway first deletes the client at its authorization server (RFC 7592) when the server gave a registration access token and a client configuration endpoint; Koinon deletes its copy in every case, and the answer says what happened at the server (ADR 0096, amendment of 2026-12-16 for #1856). |
 | DiscoverOAuthClient | `koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest` | `koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse` | - | DiscoverOAuthClient reads the authorization server of a remote MCP server (RFC 9728, RFC 8414) and says how a sign-in would identify Koinon to it. It first sends the server one anonymous MCP initialize request, so a resource metadata URL that the server names only in its 401 is found. It changes nothing. A discovery that fails gives the identity UNKNOWN with a fixed reason, which quotes nothing the server sent. |
 | ListOAuthClients | `koinon.mcpserver.v1alpha1.ListOAuthClientsRequest` | `koinon.mcpserver.v1alpha1.ListOAuthClientsResponse` | - | ListOAuthClients returns the org's clients: those an admin entered and those the gateway registered by DCR. |
 | ReplaceOAuthClient | `koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest` | `koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse` | - | ReplaceOAuthClient replaces the client ID, the client authentication and the secret of a client that an admin entered. The issuer does not change: a client of another issuer is a new client. A client that the gateway registered by DCR fails with FAILED_PRECONDITION. Audited as mcp_oauth_client.replace. |
@@ -3482,7 +3482,9 @@ Allowance is a server an agent may use, optionally narrowed to some of its tools
 
 ### Message DeleteOAuthClientResponse
 
-No fields.
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| deregistration | 1 | `koinon.mcpserver.v1alpha1.ClientDeregistration` | singular |  | deregistration is what happened to a DCR client at its authorization server. UNSPECIFIED for a client that an admin entered. |
 
 ### Message DeleteServerRequest
 
@@ -4059,6 +4061,17 @@ ClientAuthMethod is the client authentication of a client at the token endpoint 
 | CLIENT_AUTH_METHOD_CLIENT_SECRET_BASIC | 2 | CLIENT_SECRET_BASIC: the client ID and the secret in the Authorization header (RFC 6749 section 2.3.1). |
 | CLIENT_AUTH_METHOD_CLIENT_SECRET_POST | 3 | CLIENT_SECRET_POST: the client ID and the secret in the body of the token request. |
 | CLIENT_AUTH_METHOD_PRIVATE_KEY_JWT | 4 | PRIVATE_KEY_JWT: a client assertion signed with a client-assertion key of Koinon (RFC 7523). The client has no secret; the authorization server reads the public keys at ListOAuthClientsResponse.client_jwks_url. |
+
+### Enum ClientDeregistration
+
+ClientDeregistration is the result of the delete of a DCR client at its authorization server (RFC 7592).
+
+| Value | Number | Description |
+| --- | --- | --- |
+| CLIENT_DEREGISTRATION_UNSPECIFIED | 0 |  |
+| CLIENT_DEREGISTRATION_DELETED | 1 | DELETED: the authorization server confirmed the delete. |
+| CLIENT_DEREGISTRATION_NOT_OFFERED | 2 | NOT_OFFERED: the authorization server gave no registration access token or no client configuration endpoint, so Koinon cannot delete the client there. Delete it at the server by hand when Koinon must not keep it there. |
+| CLIENT_DEREGISTRATION_FAILED | 3 | FAILED: the authorization server could not be reached, refused the delete, or koinon-gateway did not answer. The client may still exist at the server: delete it there by hand. |
 
 ### Enum Health
 

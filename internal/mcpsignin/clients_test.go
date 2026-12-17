@@ -150,7 +150,9 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 		_, err = clients().Enter(ctx, org, actor, user, in)
 		Expect(err).To(MatchError(mcpsignin.ErrConflict))
 
-		Expect(clients().Delete(ctx, org, actor, first.ID)).To(Succeed())
+		result, err := clients().Delete(ctx, org, actor, first.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(BeEmpty(), "an admin-entered client is deleted only in Koinon")
 		_, err = clients().Enter(ctx, org, actor, user, in)
 		Expect(err).NotTo(HaveOccurred(), "a deleted client frees its issuer")
 	})

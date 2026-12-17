@@ -403,6 +403,38 @@ func (q *Queries) GetMCPOAuthClientByIssuer(ctx context.Context, arg GetMCPOAuth
 	return i, err
 }
 
+const getMCPOAuthClientForDeregistration = `-- name: GetMCPOAuthClientForDeregistration :one
+SELECT source, issuer, registration_access_token, registration_client_uri
+FROM mcp_oauth_clients
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPOAuthClientForDeregistrationParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+type GetMCPOAuthClientForDeregistrationRow struct {
+	Source                  string
+	Issuer                  string
+	RegistrationAccessToken []byte
+	RegistrationClientUri   pgtype.Text
+}
+
+// The gateway reads a client by the org and the row ID that koinon-api names, to delete it at its authorization
+// server (RFC 7592, #1856).
+func (q *Queries) GetMCPOAuthClientForDeregistration(ctx context.Context, arg GetMCPOAuthClientForDeregistrationParams) (GetMCPOAuthClientForDeregistrationRow, error) {
+	row := q.db.QueryRow(ctx, getMCPOAuthClientForDeregistration, arg.OrgID, arg.ID)
+	var i GetMCPOAuthClientForDeregistrationRow
+	err := row.Scan(
+		&i.Source,
+		&i.Issuer,
+		&i.RegistrationAccessToken,
+		&i.RegistrationClientUri,
+	)
+	return i, err
+}
+
 const getMCPOAuthClientForGateway = `-- name: GetMCPOAuthClientForGateway :one
 SELECT org_id, id, issuer, source, client_id, token_endpoint_auth_method, assertion_audience, assertion_key, client_secret
 FROM mcp_oauth_clients
@@ -490,6 +522,26 @@ func (q *Queries) GetMCPOAuthClientForUpdate(ctx context.Context, arg GetMCPOAut
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getMCPOAuthClientSource = `-- name: GetMCPOAuthClientSource :one
+SELECT source
+FROM mcp_oauth_clients
+WHERE org_id = $1 AND id = $2
+`
+
+type GetMCPOAuthClientSourceParams struct {
+	OrgID pgtype.UUID
+	ID    pgtype.UUID
+}
+
+// The source of a client that a delete removes: koinon-api asks the gateway to delete a DCR client at its
+// authorization server first (#1856).
+func (q *Queries) GetMCPOAuthClientSource(ctx context.Context, arg GetMCPOAuthClientSourceParams) (string, error) {
+	row := q.db.QueryRow(ctx, getMCPOAuthClientSource, arg.OrgID, arg.ID)
+	var source string
+	err := row.Scan(&source)
+	return source, err
 }
 
 const getMCPServerNameForSignIn = `-- name: GetMCPServerNameForSignIn :one

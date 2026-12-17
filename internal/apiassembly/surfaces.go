@@ -99,8 +99,8 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		Hub: pre.Hub, WatchPollInterval: set.WatchPoll, WatchHeartbeatInterval: set.WatchHeartbeat, WatchCancelGrace: set.WatchCancelGrace, Keys: d.keys, Tokens: d.tokens, Hosts: d.hosts, Approvals: d.approvals, GitHubLinks: links, Catalog: d.catalog, MCP: d.mcp, RemoteAgents: d.remoteAgents, Notifier: pre.Notifier, DirectMessages: pre.DirectMessages, RunNow: pre.RunNow, URLPolicy: d.urlPolicy, Prices: pricing.Embedded(), Logger: out.Logger,
 		GatewayProbe: set.GatewayProbe, SignIns: signIns,
 		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
-		// an MCP credential. Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
-		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
+		// an MCP credential. The gateway deletes a DCR client at its authorization server (#1856). Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
+		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient).WithGateway(set.GatewaySignIn), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
 		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL), ClientJWKSURL: mcpsignin.ClientJWKSURL(set.PublicURL),
 		RSAKeys: passportkeys.Table{DB: out.Pool, Purpose: passportkeys.PurposeClientAssertion},
 	})
