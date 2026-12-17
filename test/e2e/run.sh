@@ -284,7 +284,14 @@ for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e
   grep -qE "^$want=.+" "$substrate_tools/vars" || { echo "run.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
 done
 step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
-"${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
+if grep -qxF '  egressCallout: {mode: callout}' "$values_src"; then
+  # The kind values turn the egress callout on (ADR 0139 slice 1, #2002): the guide's block, with the flag that makes
+  # atenet-egress ask it. The block itself stays the one that the guide shows, where the callout is off.
+  block="$(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install) --egress-callout callout"
+  (cd "$OUT/quickstart" && env "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" bash -euo pipefail -c "$block") 2>&1 | tee "$OUT/substrate-install.log"
+else
+  "${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
+fi
 done_step "Substrate: harness overlay and its e2e client layer pushed, koinon-api substrate install --platform kind (gvisor)"
 
 step "fakes ($FAKES)"

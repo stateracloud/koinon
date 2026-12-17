@@ -842,6 +842,10 @@ var _ = Describe("the quickstart", Ordered, func() {
 		egressCloneE2E(ctx, c, org)
 	})
 
+	It("8. (not part of the quickstart, after its time check) with the egress callout on, model, MCP and git calls go on while one copy is killed, stuck or rolled, and are refused while no copy is left (#2002)", Label("egress-callout"), func(ctx SpecContext) {
+		egressCalloutE2E(ctx, c, org)
+	})
+
 	It("8. (not part of the quickstart, after its time check) explicit thinking on and off crosses the real gateway to the strict fake model (rc.7, old issue 240, old issue 316)", func(ctx SpecContext) {
 		t.begin()
 		// The fake model server runs with -strict-messages (test/e2e/kind/fakes.yaml): it answers 400
