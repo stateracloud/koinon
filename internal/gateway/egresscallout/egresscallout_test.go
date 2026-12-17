@@ -34,7 +34,7 @@ const (
 	atenetID    = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"
 	actorID     = "spiffe://substrate-actor.local/worker-for-actor/org-a-ws/actor-1"
 	modelHost   = "koinon-model-gateway.koinon.svc.cluster.local"
-	fakeToken   = "koinon_test_not-a-real-token" //nolint:gosec // an obviously fake test value
+	fakeToken   = "koinon_test_not-a-real-token"
 	secretPath  = "/v1/messages?koinon_test_query=not-a-real-secret"
 	filterName  = "envoy.filters.http.ext_proc"
 	testTimeout = 5 * time.Second
@@ -65,7 +65,7 @@ func startHarness() *harness {
 		ClientIDs:        []string{atenetID},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	Expect(err).NotTo(HaveOccurred())
 	h.addr = lis.Addr().String()
 	h.listener = srv.NewListener(tc)

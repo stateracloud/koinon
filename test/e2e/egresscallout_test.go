@@ -34,6 +34,7 @@ import (
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
 	"github.com/stateracloud/koinon/internal/harness"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 	"github.com/stateracloud/koinon/test/e2e/e2eclient"
 )
 
@@ -95,7 +96,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	whole := func(n int) {
 		GinkgoHelper()
 		k("rollout", "status", "deployment", calloutDeployment, "--timeout=3m")
-		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, 3*time.Minute, time.Second).Should(Equal(n), "%d running copies", n)
+		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, racescale.D(3*time.Minute), time.Second).Should(Equal(n), "%d running copies", n)
 	}
 	whole(2)
 
@@ -111,7 +112,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	Expect(err).NotTo(HaveOccurred())
 	runID := res.GetRun().GetId()
 	w := watchRun(context.WithoutCancel(ctx), c, org, runID, 0)
-	Eventually(func() int { return len(fakeGiteaGit(ctx, kubectl)) - before }, 8*time.Minute, time.Second).
+	Eventually(func() int { return len(fakeGiteaGit(ctx, kubectl)) - before }, racescale.D(8*time.Minute), time.Second).
 		Should(BeNumerically(">=", 3), "the probe's git ls-remote reaches the fake Gitea")
 	probeStarted := time.Now()
 	time.Sleep(10 * time.Second)
@@ -161,7 +162,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	var goneFrom, goneTo time.Time
 	phase("both copies gone", func() {
 		k("scale", "deployment", calloutDeployment, "--replicas=0")
-		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, 2*time.Minute, time.Second).Should(BeZero())
+		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, racescale.D(2*time.Minute), time.Second).Should(BeZero())
 		goneFrom = time.Now()
 		time.Sleep(12 * time.Second)
 		goneTo = time.Now()
