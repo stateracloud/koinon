@@ -391,7 +391,7 @@ func uvIndexNote(vars []string) string {
 		return ""
 	}
 	// The base stands between single quotes in the sed command, so a quote in it is written for the shell.
-	quoted := strings.ReplaceAll(base, "'", `'\\''`)
+	quoted := strings.ReplaceAll(base, "'", `'\''`)
 	return "Note on uv: UV_INDEX_URL sends uv to PyPI through the gateway. A project that sets its own default index " +
 		"([[tool.uv.index]] with default = true) wins over it, and uv fails with " +
 		"\"Failed to fetch: <the project's index URL><package>/\" and a DNS or connect error.\n" +
