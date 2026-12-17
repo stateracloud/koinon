@@ -31,7 +31,7 @@ import (
 //     connection, and a way to run a command that the spec chooses in its sandbox, with the agent's run (org, agent
 //     and run ID, for the log of decision 12). Today a command reaches an agent's sandbox only through a scripted
 //     turn of the fake model (environment_story_test.go), and the driver's exec is not open to the e2e suite
-//     (substrate_test.go). The slice that turns the first spec on gives it.
+//     (substrate_test.go). Slice 2 needs it first; the session of #2002 or of slice 2 adds it.
 //   - answerDeployment: the Deployment of the part that answers Agent Substrate (decision 5).
 //
 // The probes run curl in the sandbox. Slice 2 alone puts no CA in the sandbox (that is slice 3, decision 4); a
@@ -447,9 +447,8 @@ const (
 	orgB = "b"
 	// koinonNamespace is the namespace of the install on kind (the quickstart's).
 	koinonNamespace = "koinon"
-	// answerDeployment is the Deployment of the part that answers Agent Substrate (ADR 0139 decision 5). Slice 1
-	// (#2002) names it; the spec that it turns on checks this name first.
-	answerDeployment = "koinon-gateway-answer"
+	// answerDeployment is the Deployment of the part that answers Agent Substrate (ADR 0139 decision 5, #2002).
+	answerDeployment = "koinon-gateway-callout"
 )
 
 // registryConnection is a registry connection of an org (ADR 0139 decision 9): one host and port, the paths, the
@@ -481,7 +480,7 @@ type egressAgent struct {
 var startEgressAgent = func(_ context.Context, spec egressAgentSpec) egressAgent {
 	GinkgoHelper()
 	Fail(fmt.Sprintf("startEgressAgent(%+v): the e2e suite cannot yet run a command of a spec's choice in an agent's sandbox; "+
-		"the slice that turns on the first spec of egress0139_test.go gives one", spec))
+		"slice 2 adds it, before it turns on the first spec of egress0139_test.go", spec))
 	return egressAgent{}
 }
 
