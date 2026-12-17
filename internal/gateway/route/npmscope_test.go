@@ -65,7 +65,7 @@ var _ = Describe("the scoped package names of the npm registry (issue #1996)", f
 		Expect(d.Reason).To(Equal(route.ReasonPath))
 	})
 
-	It("does not read a double escape as a scoped name", func() {
+	It("reads only %2f and %2F as the slash of a scoped name", func() {
 		scoped := route.Route{
 			Name: "registry", Class: route.ClassRegistry, Host: route.NPMRegistryHost,
 			Methods: []string{"GET"}, PathPrefixes: []string{"/@acme"},

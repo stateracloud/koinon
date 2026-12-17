@@ -104,7 +104,8 @@ The rule (`npmScopedPath` in `internal/gateway/route`):
   deny route of a scope covers the metadata and the tarballs.
 - The upstream gets the path as the client wrote it. The gateway does not decode it or write it again.
 - An escaped slash on another host or port, after the name, or in another segment is refused with
-  `bad_request`, as is a dot segment, a backslash or a NUL.
+  `bad_request`, as is a dot segment, a backslash or a NUL. The escaped form on another registry host, such
+  as an org's own npm mirror, also gets 400: Koinon sets npm up for `registry.npmjs.org` only.
 
 The egress specs in `internal/gateway/egress/npmscope_test.go` install a scoped package with the real npm,
 pnpm and yarn through the gateway. Each spec skips when its client is not on `PATH`.

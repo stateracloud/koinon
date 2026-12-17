@@ -73,8 +73,8 @@ var _ = Describe("a scoped npm package through the npm registry route (issue #19
 			mu.Lock()
 			paths = append(paths, r.URL.EscapedPath())
 			mu.Unlock()
-			switch p := r.URL.EscapedPath(); {
-			case p == "/@acme%2fleft-pad" || p == "/@acme%2Fleft-pad":
+			switch r.URL.EscapedPath() {
+			case "/@acme%2fleft-pad", "/@acme%2Fleft-pad":
 				// The registry names the tarball with a literal slash; the client asks the gateway for it.
 				tarball := gwSrv.URL + "/egress/" + route.NPMRegistryHost + "/@acme/left-pad/-/left-pad-1.0.0.tgz"
 				w.Header().Set("Content-Type", "application/json")
@@ -85,7 +85,7 @@ var _ = Describe("a scoped npm package through the npm registry route (issue #19
 						"dist": map[string]string{"tarball": tarball, "integrity": integrity},
 					}},
 				})
-			case p == "/@acme/left-pad/-/left-pad-1.0.0.tgz":
+			case "/@acme/left-pad/-/left-pad-1.0.0.tgz":
 				_, _ = w.Write(tgz)
 			default:
 				http.NotFound(w, r)
