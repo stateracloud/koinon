@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The known-host list of ADR 0139 decision 7: package registries, toolchain download sites, code hosts and
+# documentation sites that a listed agent reaches. It replaces the presets of ADR 0129 decision 11 in a
+# later slice of #1998; nothing uses it yet.
+#
+# Rules (the specs of internal/egressclass check them):
+# - Each entry is one exact host name. No wildcard.
+# - No public suffix and no cloud domain whose names belong to many owners, so no host where anybody can
+#   make a bucket or a page (github.io, s3.amazonaws.com, storage.googleapis.com, pages.dev).
+# - Each entry names its source: the file of the tool that uses the host, at the version that was read,
+#   or the observed answer of the service. Add a host only from a source that you read.
+#
+# A platform admin adds hosts to this list or replaces it (chart: agentEnvironment.knownHosts).
+hosts:
+  - host: pypi.org
+    kind: registry
+    source: 'pip 24.0, src/pip/_internal/models/index.py: PyPI = PackageIndex("https://pypi.org/", file_storage_domain="files.pythonhosted.org")'
+  - host: files.pythonhosted.org
+    kind: registry
+    source: 'pip 24.0, src/pip/_internal/models/index.py: the file_storage_domain of PyPI'
+  - host: registry.npmjs.org
+    kind: registry
+    source: 'npm 10.9.9, @npmcli/config lib/definitions/definitions.js: the default of the "registry" setting is https://registry.npmjs.org/'
+  - host: registry.yarnpkg.com
+    kind: registry
+    source: 'corepack 0.36.0, dist/lib/corepack.cjs: Yarn 1 downloads from https://registry.yarnpkg.com/yarn/-/yarn-{}.tgz'
+  - host: repo.yarnpkg.com
+    kind: registry
+    source: 'corepack 0.36.0, dist/lib/corepack.cjs: Yarn 2 and later download from https://repo.yarnpkg.com/{}/packages/yarnpkg-cli/bin/yarn.js'
+  - host: proxy.golang.org
+    kind: registry
+    source: 'Go 1.27.5, go.env: GOPROXY=https://proxy.golang.org,direct'
+  - host: sum.golang.org
+    kind: registry
+    source: 'Go 1.27.5, src/cmd/go/internal/modfetch/sumdb.go: the default GOSUMDB is sum.golang.org'
+  - host: crates.io
+    kind: registry
+    source: 'cargo 0.86.0, src/cargo/sources/registry/mod.rs: CRATES_IO_DOMAIN = "crates.io"'
+  - host: index.crates.io
+    kind: registry
+    source: 'cargo 0.86.0, src/cargo/sources/registry/mod.rs: CRATES_IO_HTTP_INDEX = "sparse+https://index.crates.io/"'
+  - host: static.crates.io
+    kind: registry
+    source: 'https://index.crates.io/config.json, read on 2026-12-17: "dl": "https://static.crates.io/crates"'
+  - host: repo.maven.apache.org
+    kind: registry
+    source: 'maven-model-builder 3.9.9, org/apache/maven/model/pom-4.0.0.xml: the central repository is https://repo.maven.apache.org/maven2'
+  - host: api.nuget.org
+    kind: registry
+    source: 'NuGet.Configuration 6.12.1, the default NuGet.Config in the assembly: source nuget.org is https://api.nuget.org/v3/index.json'
+  - host: rubygems.org
+    kind: registry
+    source: 'bundler 2.5.23, lib/bundler/cli.rb: Source::Rubygems::Remote.new(Gem::URI("https://rubygems.org"))'
+  - host: index.rubygems.org
+    kind: registry
+    source: 'bundler 2.5.23, lib/bundler/fetcher/base.rb: the compact index of rubygems.org is fetched from index.rubygems.org'
+  - host: nodejs.org
+    kind: toolchain
+    source: 'Node.js v22.23.5, process.release.sourceUrl: https://nodejs.org/download/release/v22.23.5/node-v22.23.5.tar.gz'
+  - host: release-assets.githubusercontent.com
+    kind: toolchain
+    source: 'github.com, read on 2026-12-17: GET https://github.com/cli/cli/releases/download/v2.60.0/gh_2.60.0_checksums.txt redirects to https://release-assets.githubusercontent.com/'
+  - host: github.com
+    kind: code_host
+    source: 'Go 1.27.5, src/cmd/go/internal/vcs/vcs.go: vcsPaths has pathPrefix "github.com"'
+  - host: bitbucket.org
+    kind: code_host
+    source: 'Go 1.27.5, src/cmd/go/internal/vcs/vcs.go: vcsPaths has pathPrefix "bitbucket.org"'
+  - host: docs.python.org
+    kind: documentation
+    source: 'CPython 3.13.18, Lib/pydoc.py: the default of PYTHONDOCS is https://docs.python.org/%d.%d/library'

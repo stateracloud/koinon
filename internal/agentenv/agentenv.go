@@ -539,3 +539,22 @@ type Pattern struct {
 	Host    string
 	Methods []string
 }
+
+// ValidExactHost reports whether h is one exact host name that a route can name: no glob, no IP literal
+// check (see PrivateName).
+func ValidExactHost(h string) bool { return validExact(h) }
+
+// PrivateName reports a name that no host entry may name: an IP literal, localhost, a name under a private
+// zone, or a name without a dot.
+func PrivateName(h string) bool { return isPrivateName(h) }
+
+// MultiTenantName reports whether h is, or is under, a cloud domain whose names belong to many owners
+// ("amazonaws.com", "windows.net"): see multiTenantParents.
+func MultiTenantName(h string) bool {
+	for _, m := range multiTenantParents {
+		if h == m || strings.HasSuffix(h, "."+m) {
+			return true
+		}
+	}
+	return false
+}

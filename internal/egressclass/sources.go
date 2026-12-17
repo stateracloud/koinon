@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package egressclass
+
+import (
+	"slices"
+
+	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/templates"
+)
+
+// Links are the sources of private data that are stored apart from the agent version: an admin edits
+// them on the agent directly. Each slice holds names for a person.
+type Links struct {
+	// MCPServers are the org MCP servers that the agent can call (agent_mcp_servers).
+	MCPServers []string
+	// RemoteAgents are the remote agents that the agent can call (agent_remote_agents).
+	RemoteAgents []string
+	// RegistryConnections are the registry connections of the agent (ADR 0139 decision 9). Issue #2005
+	// adds them; empty until then.
+	RegistryConnections []string
+	// SharedMemories are the memories that the agent shares with others (ADR 0033). Koinon has none yet.
+	SharedMemories []string
+}
+
+// SourcesOf gives the sources of private data of an agent from the config of its active version and its
+// links. isCodeHost reports whether a connector type is a code host (providers.Default().Get). The result
+// is sorted and has no duplicates.
+func SourcesOf(cfg agentconfig.Config, isCodeHost func(connector string) bool, l Links) []Source {
+	var out []Source
+	connector := func(c string) {
+		if c == "" {
+			return
+		}
+		kind := SourceConnector
+		if isCodeHost != nil && isCodeHost(c) {
+			kind = SourceCodeHost
+		}
+		out = append(out, Source{Kind: kind, Name: c})
+	}
+	// A binding with no grant still ties the agent to a connection: it counts too.
+	for _, g := range cfg.Grants {
+		connector(g.Connector)
+	}
+	for _, b := range cfg.Bindings {
+		connector(b.Connector)
+	}
+	for _, t := range cfg.Triggers {
+		if t.Type == templates.TriggerDirectMessage {
+			out = append(out, Source{Kind: SourceUnidentifiedSender, Name: string(t.Type)})
+		}
+	}
+	add := func(kind SourceKind, names []string) {
+		for _, n := range names {
+			out = append(out, Source{Kind: kind, Name: n})
+		}
+	}
+	add(SourceMCPServer, l.MCPServers)
+	add(SourceRemoteAgent, l.RemoteAgents)
+	add(SourceRegistryConnection, l.RegistryConnections)
+	add(SourceSharedMemory, l.SharedMemories)
+	slices.SortFunc(out, func(a, b Source) int {
+		if a.Kind != b.Kind {
+			if a.Kind < b.Kind {
+				return -1
+			}
+			return 1
+		}
+		switch {
+		case a.Name < b.Name:
+			return -1
+		case a.Name > b.Name:
+			return 1
+		}
+		return 0
+	})
+	return slices.Compact(out)
+}
