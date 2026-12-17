@@ -129,8 +129,9 @@ type ForgeCredential struct {
 	Scheme, User string
 }
 
-// RegistryGrant is one registry connection of an agent: the registry and its sealed login. The State names the
-// envelope by org ID, credential ID and hash; the plan never sees the value or the envelope.
+// RegistryGrant is one registry connection of an agent: the registry and a reference to its sealed login. The State
+// names the login by org ID, credential ID and hash; the envelope stays in registry_connections, where only a gateway
+// copy reads it. The plan never sees the value or the envelope.
 type RegistryGrant struct {
 	// Credential is the name of the login in the State (one for each agent and connection).
 	Credential string

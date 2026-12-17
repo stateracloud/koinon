@@ -31,8 +31,9 @@ var (
 	// ErrNoGatewayKey: no gateway key is active, so a login cannot be sealed. Nothing is stored.
 	ErrNoGatewayKey = errors.New("no gateway recipient key is active, so the login cannot be sealed to koinon-gateway; " +
 		"after an install, the gateway recipient key Job activates one within minutes: try again then")
-	// ErrNewLogin: the scheme or the user name changed, so the stored login does not fit: enter it again.
-	ErrNewLogin = &InvalidError{Msg: "the login scheme or user name changed: enter the password or token again"}
+	// ErrNewLogin: the host, the port, the scheme or the user name changed, so the stored login does not fit: enter
+	// it again. A login entered for one registry never goes to another host or port.
+	ErrNewLogin = &InvalidError{Msg: "the host, the port, the login scheme or the user name changed: enter the password or token again"}
 )
 
 // RecipientSource gives the public key of the gateway to seal a login to: the newest `active` one.
@@ -169,15 +170,14 @@ func (s *Store) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 	return r.connection(nil), nil
 }
 
-// Update replaces every field of connection id. An empty Secret keeps the stored login, unless the scheme or the
-// user name changed (ErrNewLogin).
+// Update replaces every field of connection id. An empty Secret keeps the stored login, unless the host, the port,
+// the scheme or the user name changed (ErrNewLogin): the admin entered that login for that registry only.
 func (s *Store) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string, platformAdmin bool, in Input) (Connection, error) {
 	cid, err := parseUUID(id)
 	if err != nil {
 		return Connection{}, ErrNotFound
 	}
-	// The port is checked against the stored row below: an org admin may keep a port that a platform admin saved.
-	in, err = Normalize(in, true, true)
+	in, err = Normalize(in, platformAdmin, true)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -194,21 +194,21 @@ func (s *Store) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 		if err != nil {
 			return err
 		}
-		// A port other than 443 that a platform admin saved stays when an org admin changes something else, but
-		// only at the same host: the platform admin permitted that port for that registry.
-		if in.Port != DefaultPort && !platformAdmin && (int(old.Port) != in.Port || old.Host != in.Host) {
-			return ErrPlatformAdmin
-		}
-		if login == nil && (old.LoginScheme != in.Scheme || old.LoginUser != in.User) {
+		if login == nil && (old.Host != in.Host || int(old.Port) != in.Port || old.LoginScheme != in.Scheme || old.LoginUser != in.User) {
 			return ErrNewLogin
 		}
 		c, err := q.UpdateRegistryConnection(ctx, store.UpdateRegistryConnectionParams{
 			OrgID: org, ID: cid, Name: in.Name, Host: in.Host, Port: int32(in.Port), //nolint:gosec // Normalize bounds it
 			PathPrefixes: in.PathPrefixes, Formats: in.Formats, DownloadHosts: in.DownloadHosts, GoHosts: in.GoHosts,
-			Placeholders: in.Placeholders, LoginScheme: in.Scheme, LoginUser: in.User, SetLogin: login != nil, Login: login,
+			Placeholders: in.Placeholders, LoginScheme: in.Scheme, LoginUser: in.User,
 		})
 		if err != nil {
 			return err
+		}
+		if login != nil {
+			if _, err := q.SetRegistryConnectionLogin(ctx, store.SetRegistryConnectionLoginParams{OrgID: org, ID: cid, Login: login}); err != nil {
+				return err
+			}
 		}
 		r = row(c)
 		after := r.summary()

@@ -332,8 +332,9 @@ func status(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
-			r.KeyID, r.Recipient, r.State, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
+		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d registry-logins=%d\n",
+			r.KeyID, r.Recipient, r.State, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys,
+			u.RegistryLogins)
 	}
 	return nil
 }

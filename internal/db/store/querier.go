@@ -365,9 +365,9 @@ type Querier interface {
 	// SPDX-License-Identifier: Apache-2.0
 	//
 	// Registry connections: the private package registries of an org, and the grants of the org's agents (ADR 0139
-	// decision 9, issue #2005). login is an envelope v2 sealed to the gateway key (internal/registryconn); no query
-	// opens it. The admin reads (ListRegistryConnections, GetRegistryConnection) never select it: only the reconciler,
-	// which puts the ciphertext in the gateway State, reads it (ListGrantedRegistryConnections).
+	// decision 9, issue #2005). login is an envelope v2 sealed to the gateway key (internal/registryconn). These queries
+	// run as koinon-api's and the reconciler's role, which can write the login but not read it (migration 00163): no
+	// query here selects it. A gateway copy reads it with its own role.
 	//
 	// Every query on an org-owned table takes @org_id and filters on it (TestQueriesAreOrgScoped).
 	CreateRegistryConnection(ctx context.Context, arg CreateRegistryConnectionParams) (CreateRegistryConnectionRow, error)
@@ -1192,9 +1192,8 @@ type Querier interface {
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
-	// The reconciler: each grant of the org with its connection and the sealed login, for the gateway State. The login
-	// is ciphertext that only the gateway key opens; login_key_id is the gateway key that the envelope names (the
-	// key check trigger keeps it a v2 envelope sealed to an active or retiring key), so the reconciler never parses it.
+	// The reconciler: each grant of the org with its connection, for the gateway State. It never reads the login:
+	// login_hash names the stored envelope, which a gateway copy reads and opens itself.
 	ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error)
 	// The agents of the org that have a held trigger, for the sweep (runpark.ResolveUsableServers).
 	ListHeldAgentsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
@@ -2141,6 +2140,8 @@ type Querier interface {
 	SetProviderCostKey(ctx context.Context, arg SetProviderCostKeyParams) (Provider, error)
 	SetProviderDisabled(ctx context.Context, arg SetProviderDisabledParams) error
 	SetRecoveryResult(ctx context.Context, arg SetRecoveryResultParams) error
+	// A new sealed login (the trigger sets login_hash).
+	SetRegistryConnectionLogin(ctx context.Context, arg SetRegistryConnectionLoginParams) (int64, error)
 	// Records, before the prompt is sent, the task timeline seq through which
 	// the task's messages are in it.
 	SetRunPromptThrough(ctx context.Context, arg SetRunPromptThroughParams) (Run, error)
@@ -2289,8 +2290,10 @@ type Querier interface {
 	// Setting the key, or removing it, ends a lost key (#85): the trigger credential_lost_clear covers
 	// a stored key, this a removed one.
 	UpdateProvider(ctx context.Context, arg UpdateProviderParams) (Provider, error)
-	// login is written only when @set_login is true: an admin who changes the paths does not enter the login again.
-	// A change of the scheme needs a new login (the service checks it).
+	// Everything but the login: an admin who changes the paths does not enter the login again. A change of the host,
+	// the port, the scheme or the user needs a new login (the service checks it), which SetRegistryConnectionLogin
+	// writes in the same transaction. koinon-api's role cannot read the login, so no query of it names the column but
+	// to write it.
 	UpdateRegistryConnection(ctx context.Context, arg UpdateRegistryConnectionParams) (UpdateRegistryConnectionRow, error)
 	// A change of the URL is a different agent: the pin moves to the card that was read at the new URL (@set_card),
 	// and health starts over. A change of the credential or of the TLS trust starts health over too: the new

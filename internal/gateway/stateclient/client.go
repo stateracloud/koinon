@@ -836,7 +836,9 @@ func (c *Client) handle(ctx context.Context, u *gwv1.StateUpdate) error {
 func credentialRefs(creds []route.Credential) []gateway.SealedRef {
 	refs := make([]gateway.SealedRef, 0, len(creds))
 	for _, cr := range creds {
-		if cr.ID != "" {
+		// Only a forge credential is fetched from koinon-api. A registry login is read from registry_connections
+		// with the gateway's own role (ADR 0139 decision 9, migration 00163).
+		if cr.ID != "" && cr.IsKind(route.KindForge) {
 			refs = append(refs, cr.Ref())
 		}
 	}

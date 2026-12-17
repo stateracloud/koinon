@@ -25,6 +25,8 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1/gatewayv1alpha1connect"
 	outwardv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/outward/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/outward/v1alpha1/outwardv1alpha1connect"
+	registryv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/ticket/v1alpha1/ticketv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/services"
 )
@@ -52,6 +54,21 @@ var platformConditionalCalls = map[string][]func(ctx context.Context, c *client,
 			_, err := c.outward.SetOutwardTargetDisabled(ctx, &outwardv1alpha1.SetOutwardTargetDisabledRequest{
 				OrgId: org, Kind: outwardv1alpha1.OutwardTargetKind_OUTWARD_TARGET_KIND_PLATFORM_TRACE_DESTINATION, Disabled: true,
 			})
+			return err
+		},
+	},
+	// A registry connection on a port other than 443 (ADR 0139 decision 3, #2005).
+	registryv1alpha1connect.RegistryConnectionServiceCreateRegistryConnectionProcedure: {
+		func(ctx context.Context, c *client, org string) error {
+			_, err := registryv1alpha1connect.NewRegistryConnectionServiceClient(c.cc()).CreateRegistryConnection(ctx,
+				&registryv1alpha1.CreateRegistryConnectionRequest{OrgId: org, Connection: &registryv1alpha1.RegistryConnectionInput{Port: 8443}})
+			return err
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceUpdateRegistryConnectionProcedure: {
+		func(ctx context.Context, c *client, org string) error {
+			_, err := registryv1alpha1connect.NewRegistryConnectionServiceClient(c.cc()).UpdateRegistryConnection(ctx,
+				&registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: org, Id: guuid.NewString(), Connection: &registryv1alpha1.RegistryConnectionInput{Port: 8443}})
 			return err
 		},
 	},

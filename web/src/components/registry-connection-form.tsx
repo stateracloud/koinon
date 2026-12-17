@@ -116,7 +116,7 @@ export function RegistryConnectionForm({ connection, platformAdmin, actions, onD
           'registry-host',
           'Host',
           <Input id="registry-host" value={f.host} onChange={(e) => set({ host: e.target.value })} placeholder="artifactory.example.com" autoComplete="off" spellCheck={false} {...described('registry-host', err('host'))} />,
-          'The DNS name that the package managers use. A private address (an IP address, or a name such as .internal or .svc) needs the platform admin.',
+          'The DNS name that the package managers use, not an IP address. A name at a private address works only in a range that the platform admin permits for the install.',
           err('host'),
         )}
         {field(

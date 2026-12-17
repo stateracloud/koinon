@@ -2865,8 +2865,10 @@ stays, because fields are only added.
 
 EgressRegistryConnection is one grant of a registry connection to one agent (ADR 0139 decision 9, issue
 #2005): the private registry of the org and the name of its login in EgressState.credentials. The login is an
-EgressCredential of kind "registry": a sealed envelope that only the gateway key opens, never a value. No route
-names it yet: a later slice of #1998 adds the login to requests.
+EgressCredential of kind "registry": a reference (org ID, ID and hash) to the login that is sealed in the
+connection's own row. A gateway copy reads that envelope with its own database role, and only the gateway key
+opens it. The State holds neither the value nor the envelope. No route names it yet: a later slice of #1998 adds
+the login to requests.
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -5210,8 +5212,8 @@ shows only the scheme and the user name of a basic login. Use a login that only 
 the login in an answer.
 
 What needs the platform admin: a port other than 443 (only a platform admin may save one), a private address (a
-host that is an IP address, or a name of a private network, is refused here; the platform admin permits the
-range of the install), and a company CA (the CA file is one for the install).
+host name that resolves to one is accepted, but the agent reaches it only inside a range that the platform admin
+names for the install; an IP address is refused), and a company CA (the CA file is one for the install).
 
 Nothing uses a connection for a request yet: a later slice of #1998 adds the login to requests.
 

@@ -65,25 +65,19 @@ func invalid(format string, args ...any) error {
 	return &InvalidError{Msg: fmt.Sprintf(format, args...)}
 }
 
-// privateSuffixes are names of a private network: a registry there has a private address, which only the platform
-// admin permits (ADR 0139 decision 3). The NetworkPolicy of atenet-egress is the fence; this check tells the admin
-// early. A public name that resolves to a private address is stopped by that policy, not here.
-var privateSuffixes = []string{".localhost", ".local", ".internal", ".lan", ".home.arpa", ".svc", ".cluster.local"}
-
-// errPrivate is the refusal of a host or a download host that is an IP address or a name of a private network.
-func errPrivate(what, h string) error {
-	return invalid("%s %q is an IP address or a name of a private network: a registry at a private address needs "+
-		"the platform admin, who permits its address range for the install (ADR 0139 decision 3)", what, h)
-}
-
-// checkHost checks an exact public host name: lower case, fully qualified, no IP address, no wildcard.
+// checkHost checks an exact host name: lower case, fully qualified, no IP address, no wildcard. A name that resolves
+// to a private address is accepted, because a company registry is often on an internal name (for example
+// artifactory.corp.internal). The agent reaches it only inside a range that the platform admin names for the install
+// (ADR 0139 decision 3): the NetworkPolicy of the egress path is the fence, not this check. An IP literal is refused,
+// and so is a loopback name.
 func checkHost(what, h string) error {
-	if h == "localhost" || slices.ContainsFunc(privateSuffixes, func(s string) bool { return strings.HasSuffix(h, s) }) {
-		return errPrivate(what, h)
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return invalid("%s %q is a loopback name: a registry is never on the loopback address", what, h)
 	}
 	if err := route.ValidHost(h); err != nil {
 		if strings.Contains(err.Error(), "IP literal") {
-			return errPrivate(what, h)
+			return invalid("%s %q is an IP address: enter the DNS name of the registry. A registry at a private "+
+				"address works only inside a range that the platform admin names for the install (ADR 0139 decision 3)", what, h)
 		}
 		return invalid("%s: %v", what, err)
 	}

@@ -94,6 +94,19 @@ func (a registryAPI) caller(ctx context.Context, orgID string) (caller, error) {
 	return c, nil
 }
 
+// registryPortCheck is the platform-scope part of a create or an update (platformAdminRPCs): a port other than 443
+// needs the platform admin (ADR 0139 decision 3). It runs before the org check and before anything is read, and it
+// reports whether the caller passed it.
+func registryPortCheck(ctx context.Context, c *registryv1alpha1.RegistryConnectionInput) (platformAdmin bool, err error) {
+	if p := c.GetPort(); p == 0 || p == registryconn.DefaultPort {
+		return false, nil
+	}
+	if _, err := requirePlatformAdmin(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // registryError maps the errors of the store. Their messages are safe to show and never quote a login.
 func (a registryAPI) registryError(err error) error {
 	var inv *registryconn.InvalidError
@@ -134,6 +147,10 @@ func (a registryAPI) ListRegistryConnections(ctx context.Context, req *registryv
 // CreateRegistryConnection implements RegistryConnectionService. Admins and owners; a port other than 443 needs
 // the platform admin.
 func (a registryAPI) CreateRegistryConnection(ctx context.Context, req *registryv1alpha1.CreateRegistryConnectionRequest) (*registryv1alpha1.CreateRegistryConnectionResponse, error) {
+	platformAdmin, err := registryPortCheck(ctx, req.GetConnection())
+	if err != nil {
+		return nil, err
+	}
 	c, err := a.caller(ctx, req.GetOrgId())
 	if err != nil {
 		return nil, err
@@ -142,15 +159,20 @@ func (a registryAPI) CreateRegistryConnection(ctx context.Context, req *registry
 	if err != nil {
 		return nil, err
 	}
-	rc, err := a.s.registryConns.Create(requestCtx(ctx), c.org, c.auditActor(), c.p.UserID, c.p.PlatformAdmin, in)
+	rc, err := a.s.registryConns.Create(requestCtx(ctx), c.org, c.auditActor(), c.p.UserID, platformAdmin, in)
 	if err != nil {
 		return nil, a.registryError(err)
 	}
 	return &registryv1alpha1.CreateRegistryConnectionResponse{Connection: registryConnectionProto(rc)}, nil
 }
 
-// UpdateRegistryConnection implements RegistryConnectionService. Admins and owners.
+// UpdateRegistryConnection implements RegistryConnectionService. Admins and owners; a port other than 443 needs
+// the platform admin.
 func (a registryAPI) UpdateRegistryConnection(ctx context.Context, req *registryv1alpha1.UpdateRegistryConnectionRequest) (*registryv1alpha1.UpdateRegistryConnectionResponse, error) {
+	platformAdmin, err := registryPortCheck(ctx, req.GetConnection())
+	if err != nil {
+		return nil, err
+	}
 	c, err := a.caller(ctx, req.GetOrgId())
 	if err != nil {
 		return nil, err
@@ -159,7 +181,7 @@ func (a registryAPI) UpdateRegistryConnection(ctx context.Context, req *registry
 	if err != nil {
 		return nil, err
 	}
-	rc, err := a.s.registryConns.Update(requestCtx(ctx), c.org, c.auditActor(), req.GetId(), c.p.PlatformAdmin, in)
+	rc, err := a.s.registryConns.Update(requestCtx(ctx), c.org, c.auditActor(), req.GetId(), platformAdmin, in)
 	if err != nil {
 		return nil, a.registryError(err)
 	}

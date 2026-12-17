@@ -188,13 +188,30 @@ var _ = Describe("RegistryConnectionService", func() {
 		Expect(openLogin(recipient, orgA.String(), ca.GetId(), storedLogin(ctx, orgA, ca.GetId()))).To(Equal(plantedLoginB))
 	})
 
+	It("does not move a stored login to another host: a new host needs the login again", func(ctx SpecContext) {
+		ca := create(ctx, adminA, orgA, plantedLoginA)
+		before := storedLogin(ctx, orgA, ca.GetId())
+		in := input("")
+		in.Host = "nexus.example.test"
+		_, err := api().UpdateRegistryConnection(as(ctx, adminA), &registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: orgA.String(), Id: ca.GetId(), Connection: in})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		Expect(err.Error()).NotTo(ContainSubstring(plantedLoginA))
+		Expect(storedLogin(ctx, orgA, ca.GetId())).To(Equal(before))
+
+		in.LoginSecret = plantedLoginB
+		res, err := api().UpdateRegistryConnection(as(ctx, adminA), &registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: orgA.String(), Id: ca.GetId(), Connection: in})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.GetConnection().GetHost()).To(Equal("nexus.example.test"))
+		Expect(openLogin(recipient, orgA.String(), ca.GetId(), storedLogin(ctx, orgA, ca.GetId()))).To(Equal(plantedLoginB))
+	})
+
 	It("refuses a second connection at the same host and port in one org", func(ctx SpecContext) {
 		create(ctx, adminA, orgA, plantedLoginA)
 		_, err := api().CreateRegistryConnection(as(ctx, adminA), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: input(plantedLoginB)})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
 	})
 
-	It("leaves a port other than 443 to the platform admin, and refuses a private address", func(ctx SpecContext) {
+	It("leaves a port other than 443 to the platform admin, takes an internal name and refuses an IP address", func(ctx SpecContext) {
 		in := input(plantedLoginA)
 		in.Port = 8443
 		_, err := api().CreateRegistryConnection(as(ctx, adminA), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})
@@ -205,20 +222,27 @@ var _ = Describe("RegistryConnectionService", func() {
 		res, err := api().CreateRegistryConnection(as(ctx, platform), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.GetConnection().GetPort()).To(Equal(int32(8443)))
-		// The org admin may change another field and keep the port, but not move it to another host.
+		// Every change of a connection on such a port needs the platform admin too.
 		in.LoginSecret, in.Name = "", "Artifactory 2"
 		_, err = api().UpdateRegistryConnection(as(ctx, adminA), &registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: orgA.String(), Id: res.GetConnection().GetId(), Connection: in})
-		Expect(err).NotTo(HaveOccurred())
-		in.Host = "other.example.com"
-		_, err = api().UpdateRegistryConnection(as(ctx, adminA), &registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: orgA.String(), Id: res.GetConnection().GetId(), Connection: in})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
+		_, err = api().UpdateRegistryConnection(as(ctx, platform), &registryv1alpha1.UpdateRegistryConnectionRequest{OrgId: orgA.String(), Id: res.GetConnection().GetId(), Connection: in})
+		Expect(err).NotTo(HaveOccurred())
 
-		for _, host := range []string{"10.0.0.5", "registry.internal", "nexus.svc.cluster.local", "localhost"} {
+		// A company registry is often on an internal name: an org admin saves it, and the agent reaches it only
+		// inside a range that the platform admin names (ADR 0139 decision 3).
+		for _, host := range []string{"artifactory.corp.internal", "nexus.tools.svc.cluster.local"} {
+			in := input(plantedLoginA)
+			in.Host = host
+			_, err := api().CreateRegistryConnection(as(ctx, adminA), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})
+			Expect(err).NotTo(HaveOccurred(), host)
+		}
+		for _, host := range []string{"10.0.0.5", "[fd00::1]", "localhost", "registry.localhost"} {
 			in := input(plantedLoginA)
 			in.Host = host
 			_, err := api().CreateRegistryConnection(as(ctx, platform), &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: orgA.String(), Connection: in})
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), host)
-			Expect(err.Error()).To(ContainSubstring("platform admin"), host)
+			Expect(err.Error()).NotTo(ContainSubstring(plantedLoginA), host)
 		}
 	})
 

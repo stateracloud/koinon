@@ -18,8 +18,8 @@ option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/registry
 // the login in an answer.
 //
 // What needs the platform admin: a port other than 443 (only a platform admin may save one), a private address (a
-// host that is an IP address, or a name of a private network, is refused here; the platform admin permits the
-// range of the install), and a company CA (the CA file is one for the install).
+// host name that resolves to one is accepted, but the agent reaches it only inside a range that the platform admin
+// names for the install; an IP address is refused), and a company CA (the CA file is one for the install).
 //
 // Nothing uses a connection for a request yet: a later slice of #1998 adds the login to requests.
 service RegistryConnectionService {

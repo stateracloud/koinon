@@ -131,15 +131,12 @@ func validCopyID(id string) error {
 	return nil
 }
 
-// kindServed says whether a copy may fetch a credential of kind, by the halves it serves. A forge credential and
-// the login of a registry connection belong to the MCP half, with the egress routes. A kind that this build does
+// kindServed says whether a copy may fetch a credential of kind, by the halves it serves. A forge credential belongs
+// to the MCP half, with the egress routes. No other kind is stored with the State: a registry login stays in
+// registry_connections, where the gateway reads it with its own role (migration 00163). A kind that this build does
 // not know is never served.
 func kindServed(kind string, servesMCP bool) bool {
-	switch kind {
-	case gateway.KindForge, gateway.KindRegistry:
-		return servesMCP
-	}
-	return false
+	return kind == gateway.KindForge && servesMCP
 }
 
 func (h rpcHandler) FetchCredentials(ctx context.Context, req *gwv1.FetchCredentialsRequest) (*gwv1.FetchCredentialsResponse, error) {

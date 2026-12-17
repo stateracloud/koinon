@@ -25,8 +25,10 @@ const (
 
 // EgressRegistryConnection is one grant of a registry connection to one agent (ADR 0139 decision 9, issue
 // #2005): the private registry of the org and the name of its login in EgressState.credentials. The login is an
-// EgressCredential of kind "registry": a sealed envelope that only the gateway key opens, never a value. No route
-// names it yet: a later slice of #1998 adds the login to requests.
+// EgressCredential of kind "registry": a reference (org ID, ID and hash) to the login that is sealed in the
+// connection's own row. A gateway copy reads that envelope with its own database role, and only the gateway key
+// opens it. The State holds neither the value nor the envelope. No route names it yet: a later slice of #1998 adds
+// the login to requests.
 type EgressRegistryConnection struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// id is the UUID of the connection.

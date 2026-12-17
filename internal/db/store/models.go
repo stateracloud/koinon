@@ -3144,6 +3144,7 @@ type RegistryConnection struct {
 	LoginScheme   string
 	LoginUser     string
 	Login         []byte
+	LoginHash     string
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz

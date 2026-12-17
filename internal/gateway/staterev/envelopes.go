@@ -37,8 +37,9 @@ var ErrEnvelopeMissing = errors.New("staterev: the state names a sealed credenti
 // the State gives it. The value of the credential is never here, only ciphertext.
 type Envelope struct {
 	Ref gateway.SealedRef
-	// Kind is gateway.KindForge or gateway.KindRegistry. An ID of a registry login (registryconn.ID) has kind
-	// registry and no other, so a forge lookup never matches a registry login.
+	// Kind is gateway.KindForge, the only kind whose envelope the State stores. A registry login (kind registry)
+	// stays in registry_connections, where a gateway copy reads it with its own role (migration 00163): no envelope
+	// of it is stored here, and an ID of a registry login (registryconn.ID) is refused.
 	Kind string
 	// RecipientKeyID is the gateway key that the envelope is sealed to.
 	RecipientKeyID string
@@ -51,10 +52,10 @@ type Envelope struct {
 // key inside the envelope, or the key-admin Job could retire a key that a stored envelope needs.
 func (e Envelope) Validate() error {
 	switch {
-	case e.Kind != gateway.KindForge && e.Kind != gateway.KindRegistry:
-		return fmt.Errorf("staterev: unknown credential kind %q", e.Kind)
-	case isRegistryID(e.Ref.ID) != (e.Kind == gateway.KindRegistry):
-		return fmt.Errorf("staterev: a sealed envelope of kind %q has the ID of another kind", e.Kind)
+	case e.Kind != gateway.KindForge:
+		return fmt.Errorf("staterev: the State stores no sealed envelope of kind %q", e.Kind)
+	case isRegistryID(e.Ref.ID):
+		return errors.New("staterev: a sealed envelope of kind forge has the ID of a registry login")
 	case len(e.Bytes) == 0 || len(e.Bytes) > MaxEnvelopeBytes:
 		return errors.New("staterev: a sealed envelope has 1 to 65536 bytes")
 	case forgecredfile.Hash(e.Bytes) != e.Ref.Hash:
@@ -122,6 +123,10 @@ func storeEnvelopes(ctx context.Context, q *store.Queries, creds []route.Credent
 	for _, c := range creds {
 		if err := ValidRef(c.Ref()); err != nil {
 			return nil, fmt.Errorf("credential %q: %w", c.Name, err)
+		}
+		// A registry login has no stored envelope: a gateway copy reads it from registry_connections.
+		if !c.IsKind(route.KindForge) {
+			continue
 		}
 		k := RefKey(c.Ref())
 		if e, ok := byRef[k]; ok {

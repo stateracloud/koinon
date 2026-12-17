@@ -776,7 +776,7 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 	}
 	// The registry connections of the agents' grants (ADR 0139 decision 9). A read that fails leaves the
 	// connections of that org out of the State; nothing uses them for a request yet.
-	regGrants, regEnvs, regErr := r.registryGrants(ctx, items)
+	regGrants, regErr := r.registryGrants(ctx, items)
 	if regErr != nil {
 		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
 		errs = append(errs, regErr)
@@ -787,7 +787,6 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			agents[i].Registry = regGrants[agentKey{w.org.ID, w.agent.ID}]
 		}
 	}
-	envelopes = append(envelopes, regEnvs...)
 	orgRefs := make([]gatewayplan.Org, len(orgs))
 	for i, o := range orgs {
 		orgRefs[i] = gatewayplan.Org{ID: o.ID, Slug: o.Slug}

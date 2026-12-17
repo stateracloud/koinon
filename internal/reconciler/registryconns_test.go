@@ -15,6 +15,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/execution"
+	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/egress"
 	"github.com/stateracloud/koinon/internal/gateway/route"
@@ -90,11 +91,22 @@ var _ = Describe("The registry connections of an agent's grants", func() {
 		}
 		return out
 	}
-	envelopeOf := func(ctx SpecContext, c route.Credential) (kind string, b []byte) {
+	// envelopeOf reads the sealed login that c names the way a gateway copy does: from registry_connections, as
+	// text (migration 00163). The State carries the reference only; no envelope of it is in
+	// gateway_sealed_envelopes.
+	envelopeOf := func(ctx SpecContext, c route.Credential) []byte {
 		GinkgoHelper()
-		Expect(pool.QueryRow(ctx, `SELECT kind, envelope FROM gateway_sealed_envelopes WHERE org_id = $1 AND id = $2 AND hash = $3`,
-			c.OrgID, c.ID, c.Hash).Scan(&kind, &b)).To(Succeed())
-		return kind, b
+		conn, ok := registryconn.ParseID(c.ID)
+		Expect(ok).To(BeTrue())
+		var login, hash string
+		Expect(pool.QueryRow(ctx, `SELECT login::text, login_hash FROM registry_connections WHERE org_id = $1 AND id = $2`,
+			c.OrgID, conn).Scan(&login, &hash)).To(Succeed())
+		Expect(hash).To(Equal(c.Hash))
+		Expect(forgecredfile.Hash([]byte(login))).To(Equal(hash))
+		var stored int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM gateway_sealed_envelopes WHERE id = $1`, c.ID).Scan(&stored)).To(Succeed())
+		Expect(stored).To(BeZero())
+		return []byte(login)
 	}
 	keys := func() *secretstore.RecipientKeyring { return secretstore.NewRecipientKeyring(gk) }
 
@@ -126,11 +138,10 @@ var _ = Describe("The registry connections of an agent's grants", func() {
 			And(HaveField("ID", connB), HaveField("OrgID", orgB.String()), HaveField("Host", host), HaveField("Credential", b.Name)),
 		))
 
-		// The stored envelopes are of kind registry, and only the gateway key opens them, each as its own org's
-		// login. An envelope under the name of the other org's login does not open.
-		kindA, envA := envelopeOf(ctx, a)
-		_, envB := envelopeOf(ctx, b)
-		Expect(kindA).To(Equal(gateway.KindRegistry))
+		// The credentials are of kind registry. Each names the sealed login in its own org's row by its hash, and
+		// only the gateway key opens it, as that org's login. A login under the name of the other org's does not open.
+		Expect(a.Kind).To(Equal(gateway.KindRegistry))
+		envA, envB := envelopeOf(ctx, a), envelopeOf(ctx, b)
 		v, err := egress.OpenEnvelope(keys(), a.Ref(), envA)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v).To(Equal(loginA))
@@ -158,7 +169,7 @@ var _ = Describe("The registry connections of an agent's grants", func() {
 			Expect(rt.Credential).NotTo(Equal(c.Name), "route %s", rt.Name)
 		}
 		// The opener of a request refuses it, though the gateway key would open the envelope.
-		_, env := envelopeOf(ctx, c)
+		env := envelopeOf(ctx, c)
 		_, err := egress.SealedCredentials{Keys: keys(), Envelopes: staticEnvelope(env)}.Open(c)
 		var oe *egress.OpenError
 		Expect(err).To(BeAssignableToTypeOf(oe))
