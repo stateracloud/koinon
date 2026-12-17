@@ -190,6 +190,28 @@ func (q *Queries) MarkHomePrivateData(ctx context.Context, arg MarkHomePrivateDa
 	return i, err
 }
 
+const markHomeRestoringFrom = `-- name: MarkHomeRestoringFrom :exec
+UPDATE agent_sandboxes
+SET private_data_held = NULL
+WHERE org_id = $1 AND agent_id = $2 AND private_data_held = false
+  AND nullif($3::text, '') IS DISTINCT FROM home_generation
+`
+
+type MarkHomeRestoringFromParams struct {
+	OrgID      pgtype.UUID
+	AgentID    pgtype.UUID
+	Generation string
+}
+
+// koinon-agentd restores a checkpoint of home generation @generation into the agent's home. It restores the newest
+// checkpoint that restores, of any home generation, so it writes this before the first byte of each one reaches
+// the sandbox. A checkpoint of another home can hold what that home held: a clean mark becomes unknown
+// (internal/egressclass.HomeMark.RestoreFrom), as in SetSandboxRestore and RestoreFromMark.
+func (q *Queries) MarkHomeRestoringFrom(ctx context.Context, arg MarkHomeRestoringFromParams) error {
+	_, err := q.db.Exec(ctx, markHomeRestoringFrom, arg.OrgID, arg.AgentID, arg.Generation)
+	return err
+}
+
 const setAgentEgressClassStrict = `-- name: SetAgentEgressClassStrict :one
 UPDATE agents
 SET egress_class_strict = $1::bool

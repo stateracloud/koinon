@@ -67,7 +67,13 @@ func (r *Reconciler) startEmptyHome(ctx context.Context, w *work) error {
 	listed := !w.homeKnown || w.homeListed
 	sb, err := r.q.StartEmptyHomeMark(ctx, store.StartEmptyHomeMarkParams{OrgID: w.org.ID, AgentID: w.agent.ID, Listed: listed})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // a restore is pending in the row: the new sandbox keeps the home and its mark
+		// The query writes no row when a restore is pending: the new sandbox keeps the home and its mark. Any
+		// other cause of no row stops the create.
+		cur, rerr := r.q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: w.org.ID, AgentID: w.agent.ID})
+		if rerr == nil && cur.RestoreCheckpointID.Valid {
+			return nil
+		}
+		return fmt.Errorf("start the home mark of agent %s: no restore is pending and no row was written: %w", execution.UUIDString(w.agent.ID.Bytes), errors.Join(err, rerr))
 	}
 	if err != nil {
 		return fmt.Errorf("start the home mark of agent %s: %w", execution.UUIDString(w.agent.ID.Bytes), err)

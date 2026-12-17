@@ -663,6 +663,63 @@ var _ = Describe("home checkpoints", func() {
 		Expect(restoreOf(ctx).Valid).To(BeFalse())
 	})
 
+	// ADR 0139 decision 6 (issue #2004): the home mark follows the checkpoint that agentd restores, which is the
+	// newest one that restores, of any home generation of the agent.
+	It("takes a clean home mark as unknown when the checkpoint that restores is of another home", func(ctx SpecContext) {
+		t := e.task(ctx, "first")
+		stop := e.pool("agentd-a")
+		r1 := e.enqueue(ctx, t)
+		Eventually(runState(ctx, r1)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
+		stop()
+
+		take := func(files map[string]string) pgtype.UUID {
+			home.set(files)
+			id := request(ctx, store.CheckpointReasonStop)
+			stopW := e.pool("agentd-w", cps(ctx))
+			Eventually(status(checkpointOf(ctx, id))).WithTimeout(racescale.D(20 * time.Second)).Should(Equal(store.CheckpointStatusComplete))
+			stopW()
+			return id
+		}
+		older := take(map[string]string{"notes/v.md": "old"})
+		newer := take(map[string]string{"notes/v.md": "new"})
+		_, err := db.Exec(ctx, `UPDATE home_checkpoints SET generation = 'an-older-home' WHERE org_id = $1 AND id = $2`, e.org, older)
+		Expect(err).NotTo(HaveOccurred())
+		held := func() pgtype.Bool {
+			sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: e.org, AgentID: e.agent.ID})
+			Expect(err).NotTo(HaveOccurred())
+			return sb.PrivateDataHeld
+		}
+		clean := func() {
+			_, err := db.Exec(ctx, `UPDATE agent_sandboxes SET private_data_held = false, private_data_generation = home_generation
+				WHERE org_id = $1 AND agent_id = $2`, e.org, e.agent.ID)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		By("the newest checkpoint, of this home, restores: the clean mark stays")
+		reconcilerRecreates(ctx, newer)
+		clean()
+		e.message(ctx, t, "second")
+		r2 := e.enqueue(ctx, t)
+		stopB := e.pool("agentd-b", cps(ctx))
+		Eventually(runState(ctx, r2)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateSucceeded))
+		stopB()
+		Expect(home.get()).To(HaveKeyWithValue("notes/v.md", "new"))
+		Expect(held()).To(Equal(pgtype.Bool{Bool: false, Valid: true}))
+
+		By("the newest checkpoint does not restore, and the older one, of another home, does: the mark is unknown")
+		reconcilerRecreates(ctx, newer)
+		clean()
+		bad := checkpointOf(ctx, newer)().SnapshotID.String
+		e.message(ctx, t, "third")
+		r3 := e.enqueue(ctx, t)
+		e.pool("agentd-c", cps(ctx, func(c *agentd.Checkpoints) {
+			c.Store = failingStore{HomeStore: writer, failRestore: bad}
+		}))
+		Eventually(runState(ctx, r3)).WithTimeout(racescale.D(15 * time.Second)).Should(Equal(store.RunStateSucceeded))
+		Expect(home.get()).To(HaveKeyWithValue("notes/v.md", "old"))
+		Expect(held().Valid).To(BeFalse(), "a checkpoint of another home can hold what that home held")
+	})
+
 	It("writes to the current repository epoch and restores each checkpoint from the one it was written to", func(ctx SpecContext) {
 		t := e.task(ctx, "first")
 		stop := e.pool("agentd-a")

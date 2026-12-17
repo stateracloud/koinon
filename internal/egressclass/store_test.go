@@ -83,10 +83,10 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		_, err := q.StartEmptyHomeMark(ctx, store.StartEmptyHomeMarkParams{OrgID: r.org, AgentID: r.agent, Listed: listed})
 		if r.restore {
 			Expect(err).To(MatchError(pgx.ErrNoRows), "a restore is pending: the home stays")
-			return
+		} else {
+			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(err).NotTo(HaveOccurred())
-		r.model = r.model.EmptyHomeStarts(listed)
+		r.model = r.model.MakesSandbox(listed, r.restore)
 	}
 	// observe records a sandbox: the same one again, or a new one (a new ID).
 	observe := func(ctx SpecContext, r *row, newSandbox bool) {
@@ -141,6 +141,12 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		r.model = r.model.RestoreFrom(generation, r.generation)
 		r.restore, r.from = true, generation
+	}
+	// restoring is koinon-agentd starting the restore of a checkpoint of generation (MarkHomeRestoringFrom).
+	restoring := func(ctx SpecContext, r *row, generation string) {
+		GinkgoHelper()
+		Expect(q.MarkHomeRestoringFrom(ctx, store.MarkHomeRestoringFromParams{OrgID: r.org, AgentID: r.agent, Generation: generation})).To(Succeed())
+		r.model = r.model.RestoreFrom(generation, r.generation)
 	}
 	nextTask := func(ctx SpecContext, r *row) {
 		GinkgoHelper()
@@ -275,7 +281,7 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		propseed.ForEach(func(rng *rand.Rand) {
 			r := newRow(ctx)
 			for step := range 25 {
-				switch rng.Intn(9) {
+				switch rng.Intn(10) {
 				case 0, 1:
 					mark(ctx, r)
 				case 2:
@@ -307,6 +313,14 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 							from = "another-home"
 						}
 						restoreAgain(ctx, r, from)
+					}
+				case 9:
+					if r.restore {
+						from := r.from
+						if rng.Intn(2) == 0 {
+							from = "a-fallback-home"
+						}
+						restoring(ctx, r, from)
 					}
 				}
 				Expect(stored(ctx, r)).To(Equal(r.model.State(r.generation)), "step %d", step)

@@ -66,3 +66,13 @@ SELECT a.org_id, a.agent_id, 'remote_agent'::text AS kind, r.name::text AS name
 FROM agent_remote_agents a
 JOIN remote_agents r ON r.org_id = a.org_id AND r.id = a.remote_agent_id
 ORDER BY org_id, agent_id, kind, name;
+
+-- name: MarkHomeRestoringFrom :exec
+-- koinon-agentd restores a checkpoint of home generation @generation into the agent's home. It restores the newest
+-- checkpoint that restores, of any home generation, so it writes this before the first byte of each one reaches
+-- the sandbox. A checkpoint of another home can hold what that home held: a clean mark becomes unknown
+-- (internal/egressclass.HomeMark.RestoreFrom), as in SetSandboxRestore and RestoreFromMark.
+UPDATE agent_sandboxes
+SET private_data_held = NULL
+WHERE org_id = @org_id AND agent_id = @agent_id AND private_data_held = false
+  AND nullif(@generation::text, '') IS DISTINCT FROM home_generation;
