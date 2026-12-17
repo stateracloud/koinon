@@ -7,8 +7,8 @@ package e2e_test
 // before it connects, also about the calls to Koinon's own listeners: the model, MCP and git. So a fault of the
 // callout is a fault of every agent. These cases prove that model, MCP and git calls go on while one copy is
 // killed, while one copy is stuck and while the copies roll, and that each call is refused when no copy is left.
-// The negative controls kill and stop the only copy: they must show failures, else the probe could not see that
-// fault at all. A roll has no such control: with maxUnavailable 0 a roll of one copy keeps a ready copy too.
+// The negative controls kill and stop the only copy. The kill must restart the container, which shows that the
+// signal reached the serving process; the stop must show failures, else the probe could not see a fault at all. A roll has no such control: with maxUnavailable 0 a roll of one copy keeps a ready copy too.
 //
 // The probe is the agent's own shell in the actor of a real run (test/fakemodel/scripts/repo-helper.yaml,
 // "egress callout probe"): once a second it calls the model listener, the MCP listener and git through the
@@ -136,7 +136,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 
 	// SIGKILL from the kind node: a pod delete, even forced, sends SIGTERM first, and the copy then drains.
 	phase("one copy killed", func() {
-		calloutSignal(ctx, docker, calloutPods(ctx, kubectl)[0], "KILL")
+		calloutKill(ctx, kubectl, docker, calloutPods(ctx, kubectl)[0])
 	}, func() {
 		time.Sleep(5 * time.Second)
 		whole(2)
@@ -161,8 +161,10 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	k("scale", "deployment", calloutDeployment, "--replicas=1")
 	whole(1)
 	time.Sleep(5 * time.Second)
+	// The kubelet restarts a killed container at once, so the calls of one tick may all miss the gap. calloutKill
+	// shows that the kill took effect; the stuck control below shows that the probe sees a refused call.
 	phase("negative control: the only copy killed", func() {
-		calloutSignal(ctx, docker, calloutPods(ctx, kubectl)[0], "KILL")
+		calloutKill(ctx, kubectl, docker, calloutPods(ctx, kubectl)[0])
 	}, func() {
 		time.Sleep(5 * time.Second)
 		whole(1)
@@ -214,13 +216,15 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 			AddReportEntry(fmt.Sprintf("egress callout: %s: %s", p.name, target),
 				fmt.Sprintf("failed for %s; recovered %s after the fault", failed, recovery))
 			GinkgoWriter.Printf("   %s, %s: failed for %s, recovered %s after the fault\n", p.name, target, failed, recovery)
-			switch {
-			case p.name == "one copy stuck":
+			switch p.name {
+			case "one copy stuck":
 				Expect(recovery).To(BeNumerically("<", calloutStopRule),
 					"%s still failed %s after one copy got stuck: this is a stop rule of ADR 0139 (decision 15)", target, recovery)
-			case strings.HasPrefix(p.name, "negative control"):
+			case "negative control: the only copy killed":
+				// Reported only: see the phase.
+			case "negative control: the only copy stuck":
 				Expect(failed).To(BeNumerically(">", 0), "%s did not fail while its only callout copy was stuck: the probe cannot see a fault", target)
-			case p.name == "both copies gone":
+			case "both copies gone":
 				// Each call is refused while no copy is left. A call that started in the 2 s after the last copy
 				// went can still be on a connection that is being closed.
 				Expect(calloutCovered(windows, target, goneFrom.Add(2*time.Second), goneTo)).To(BeTrue(),
@@ -407,6 +411,24 @@ func calloutPods(ctx context.Context, kubectl string) []calloutPod {
 		pods = append(pods, calloutPod{name: f[0], node: f[1], container: id})
 	}
 	return pods
+}
+
+// calloutKill sends SIGKILL to the copy and waits until its container was restarted, which shows that the kill
+// reached the serving process.
+func calloutKill(ctx context.Context, kubectl, docker string, p calloutPod) {
+	GinkgoHelper()
+	restarts := func() int {
+		out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", p.name, "-o",
+			"jsonpath={.status.containerStatuses[0].restartCount}").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "kubectl get pod %s: %s", p.name, out)
+		n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		Expect(err).NotTo(HaveOccurred(), "restartCount of %s: %q", p.name, out)
+		return n
+	}
+	before := restarts()
+	calloutSignal(ctx, docker, p, "KILL")
+	Eventually(restarts, racescale.D(30*time.Second), 200*time.Millisecond).Should(BeNumerically(">", before),
+		"the container of %s was not restarted after SIGKILL", p.name)
 }
 
 // calloutSignal sends sig to the process of the pod's container, from its kind node: crictl gives the process ID
