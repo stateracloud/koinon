@@ -293,8 +293,6 @@ func (f *Flows) client(ctx context.Context, org, flowID pgtype.UUID, d Discovery
 	var stored *Client
 	c, err := NewClients(f.cfg.DB, nil).ForIssuer(ctx, org, d.Issuer)
 	switch {
-	case err == nil && c.SecretLostAt != nil && c.HasSecret():
-		return ClientChoice{}, ErrClientSecretLost
 	case err == nil:
 		stored = &c
 	case !errors.Is(err, ErrNotFound):

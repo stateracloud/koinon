@@ -135,6 +135,22 @@ var _ = Describe("gateway key forget function", Ordered, ContinueOnFailure, func
 		Expect(as(ctx, admin, forget, id)).To(Succeed())
 	})
 
+	// The refusals have their own codes, which gatewaykeys.Forget maps to its errors.
+	It("refuses an unknown, a pending and a rotated-out key with its own code", func(ctx SpecContext) {
+		Expect(codeOf(as(ctx, admin, forget, "gk-00000000000fffff"))).To(Equal("KG001"))
+		pending := fmt.Sprintf("gk-%016x", forgetRoleSeq.Add(1)+0xf000)
+		_, err := pool.Exec(ctx, `INSERT INTO gateway_recipient_keys (key_id, recipient, public_key, state)
+			VALUES ($1, 'hpke-aaaa-bbbb-cccc', 'koinon_test_not-a-real-public-key-0001-padding'::bytea, 'pending')`, pending)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(codeOf(as(ctx, admin, forget, pending))).To(Equal("KG002"))
+		rotated := key(ctx, "retiring")
+		_, err = pool.Exec(ctx, `UPDATE gateway_recipient_keys SET state = 'retired', retired_at = now() WHERE key_id = $1`, rotated)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(codeOf(as(ctx, admin, forget, rotated))).To(Equal("KG003"))
+		By("the control: a retiring key is forgotten")
+		Expect(as(ctx, admin, forget, key(ctx, "retiring"))).To(Succeed())
+	})
+
 	It("sets lost_at only inside the function", func(ctx SpecContext) {
 		id := key(ctx, "retiring")
 		_, err := pool.Exec(ctx, `UPDATE gateway_recipient_keys SET lost_at = now() WHERE key_id = $1`, id)
