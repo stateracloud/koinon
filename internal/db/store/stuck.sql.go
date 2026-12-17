@@ -549,7 +549,7 @@ const markAgentUnhealthy = `-- name: MarkAgentUnhealthy :one
 UPDATE agents
 SET unhealthy_at = now(), unhealthy_reason = $1::text
 WHERE org_id = $2 AND id = $3 AND unhealthy_at IS NULL
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface, egress_class_strict
 `
 
 type MarkAgentUnhealthyParams struct {
@@ -594,6 +594,7 @@ func (q *Queries) MarkAgentUnhealthy(ctx context.Context, arg MarkAgentUnhealthy
 		&i.ArchiveForcedAt,
 		&i.EnvironmentLevel,
 		&i.ToolSurface,
+		&i.EgressClassStrict,
 	)
 	return i, err
 }
@@ -603,7 +604,7 @@ const markSandboxUnhealthy = `-- name: MarkSandboxUnhealthy :one
 UPDATE agent_sandboxes
 SET unhealthy_at = now(), unhealthy_reason = $1::text, unhealthy_generation = coalesce(nullif($2::text, ''), sandbox_id, home_generation, '')
 WHERE org_id = $3 AND agent_id = $4
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type MarkSandboxUnhealthyParams struct {
@@ -668,6 +669,9 @@ func (q *Queries) MarkSandboxUnhealthy(ctx context.Context, arg MarkSandboxUnhea
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -748,7 +752,7 @@ const resumeAgent = `-- name: ResumeAgent :one
 UPDATE agents
 SET unhealthy_at = NULL, unhealthy_reason = NULL, resumed_at = now()
 WHERE org_id = $1 AND id = $2 AND unhealthy_at IS NOT NULL
-RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface
+RETURNING org_id, id, display_name, status, harness, template_id, active_version_id, latest_version, epoch, created_by, activated_by, activated_at, archived_at, created_at, updated_at, unhealthy_at, unhealthy_reason, resumed_at, model, thinking, keep_warm, sandbox_cpu_request, sandbox_cpu_limit, sandbox_memory_request, sandbox_memory_limit, keep_warm_granted, team, reports_to_agent_id, reports_to_user_id, archive_forced_at, environment_level, tool_surface, egress_class_strict
 `
 
 type ResumeAgentParams struct {
@@ -793,6 +797,7 @@ func (q *Queries) ResumeAgent(ctx context.Context, arg ResumeAgentParams) (Agent
 		&i.ArchiveForcedAt,
 		&i.EnvironmentLevel,
 		&i.ToolSurface,
+		&i.EgressClassStrict,
 	)
 	return i, err
 }

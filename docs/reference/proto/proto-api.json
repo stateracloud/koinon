@@ -4,7 +4,8 @@
     {
       "name": "koinon.agent.v1alpha1",
       "files": [
-        "koinon/agent/v1alpha1/agent.proto"
+        "koinon/agent/v1alpha1/agent.proto",
+        "koinon/agent/v1alpha1/egress_class.proto"
       ],
       "services": [
         {
@@ -73,6 +74,15 @@
               "description": "GetAgent returns one agent. Viewers and above.",
               "requestType": "koinon.agent.v1alpha1.GetAgentRequest",
               "responseType": "koinon.agent.v1alpha1.GetAgentResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "GetAgentEgressClass",
+              "description": "GetAgentEgressClass returns the class of the agent (ADR 0139 decision 6): listed or open, the\nreasons, and the known-host list in effect. Admins and owners only.",
+              "requestType": "koinon.agent.v1alpha1.GetAgentEgressClassRequest",
+              "responseType": "koinon.agent.v1alpha1.GetAgentEgressClassResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -163,6 +173,15 @@
               "description": "RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would\nat a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.\nAdmins and owners only.",
               "requestType": "koinon.agent.v1alpha1.RunAgentTriggerRequest",
               "responseType": "koinon.agent.v1alpha1.RunAgentTriggerResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "SetAgentEgressClassStrict",
+              "description": "SetAgentEgressClassStrict makes the agent listed, or takes that choice back. Audited. Admins and\nowners only.",
+              "requestType": "koinon.agent.v1alpha1.SetAgentEgressClassStrictRequest",
+              "responseType": "koinon.agent.v1alpha1.SetAgentEgressClassStrictResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -739,6 +758,69 @@
           ]
         },
         {
+          "name": "AgentEgressClass",
+          "fullName": "koinon.agent.v1alpha1.AgentEgressClass",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "AgentEgressClass is the class of an agent, why, and the known-host list in effect.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "class",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "class is \"listed\" or \"open\"."
+            },
+            {
+              "name": "reasons",
+              "number": 2,
+              "type": "koinon.agent.v1alpha1.EgressClassReason",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "admin_opened",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "admin_opened marks an agent with private data that an org admin opened at the unrestricted level."
+            },
+            {
+              "name": "strict",
+              "number": 4,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "strict is the choice of an org admin to make the agent listed."
+            },
+            {
+              "name": "known_hosts",
+              "number": 5,
+              "type": "koinon.agent.v1alpha1.KnownHost",
+              "label": "repeated",
+              "oneof": "",
+              "deprecated": false,
+              "description": "known_hosts is the known-host list in effect for the install. A listed agent reaches these hosts."
+            },
+            {
+              "name": "unrestricted_enabled",
+              "number": 6,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "unrestricted_enabled says that the platform admin enabled the unrestricted level, the only way to\nopen an agent with private data."
+            }
+          ]
+        },
+        {
           "name": "AgentEnvironment",
           "fullName": "koinon.agent.v1alpha1.AgentEnvironment",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1288,6 +1370,42 @@
           ]
         },
         {
+          "name": "EgressClassReason",
+          "fullName": "koinon.agent.v1alpha1.EgressClassReason",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "EgressClassReason is one reason of a class.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "code",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "code is \"source\", \"sources_unknown\", \"home_held\", \"home_unknown\", \"admin_stricter\", \"admin_opened\" or\n\"no_private_data\"."
+            },
+            {
+              "name": "source_kind",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "source_kind and source_name are set for the code \"source\". source_kind is \"code_host\",\n\"registry_connection\", \"mcp_server\", \"connector\", \"shared_memory\", \"remote_agent\", \"listed_agent\" or\n\"unidentified_sender\"."
+            },
+            {
+              "name": "source_name",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
           "name": "EnvironmentCeiling",
           "fullName": "koinon.agent.v1alpha1.EnvironmentCeiling",
           "file": "koinon/agent/v1alpha1/agent.proto",
@@ -1514,6 +1632,51 @@
               "name": "value",
               "number": 2,
               "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetAgentEgressClassRequest",
+          "fullName": "koinon.agent.v1alpha1.GetAgentEgressClassRequest",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "GetAgentEgressClassResponse",
+          "fullName": "koinon.agent.v1alpha1.GetAgentEgressClassResponse",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "egress_class",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEgressClass",
               "label": "singular",
               "oneof": "",
               "deprecated": false,
@@ -1788,6 +1951,42 @@
               "oneof": "",
               "deprecated": false,
               "description": "For GitHub: repositories as owner/name. Their number must be within the\ntemplate grant's targets min and max, and the connection's installation\nmust be able to access each of them."
+            }
+          ]
+        },
+        {
+          "name": "KnownHost",
+          "fullName": "koinon.agent.v1alpha1.KnownHost",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "KnownHost is one entry of the known-host list.",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "host",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "kind",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "kind is \"registry\", \"toolchain\", \"code_host\" or \"documentation\"; empty for a host of the platform admin."
+            },
+            {
+              "name": "source",
+              "number": 3,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "source says where the host was read, or \"platform admin\"."
             }
           ]
         },
@@ -2368,6 +2567,60 @@
               "name": "provider",
               "number": 2,
               "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentEgressClassStrictRequest",
+          "fullName": "koinon.agent.v1alpha1.SetAgentEgressClassStrictRequest",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "agent_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "strict",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetAgentEgressClassStrictResponse",
+          "fullName": "koinon.agent.v1alpha1.SetAgentEgressClassStrictResponse",
+          "file": "koinon/agent/v1alpha1/egress_class.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "egress_class",
+              "number": 1,
+              "type": "koinon.agent.v1alpha1.AgentEgressClass",
               "label": "singular",
               "oneof": "",
               "deprecated": false,

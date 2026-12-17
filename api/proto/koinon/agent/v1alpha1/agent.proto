@@ -6,6 +6,7 @@ package koinon.agent.v1alpha1;
 
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
+import "koinon/agent/v1alpha1/egress_class.proto";
 import "koinon/run/v1alpha1/run.proto";
 import "koinon/template/v1alpha1/template.proto";
 
@@ -116,6 +117,16 @@ service AgentService {
   // RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
   // trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
   rpc RevokeAgentEnvironmentEntry(RevokeAgentEnvironmentEntryRequest) returns (RevokeAgentEnvironmentEntryResponse);
+
+  // GetAgentEgressClass returns the class of the agent (ADR 0139 decision 6): listed or open, the
+  // reasons, and the known-host list in effect. Admins and owners only.
+  rpc GetAgentEgressClass(GetAgentEgressClassRequest) returns (GetAgentEgressClassResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // SetAgentEgressClassStrict makes the agent listed, or takes that choice back. Audited. Admins and
+  // owners only.
+  rpc SetAgentEgressClassStrict(SetAgentEgressClassStrictRequest) returns (SetAgentEgressClassStrictResponse);
 
   // RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
   // at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.

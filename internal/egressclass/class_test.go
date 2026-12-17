@@ -71,7 +71,9 @@ func (s *sim) pass() {
 func (s *sim) restart() { s.mark = s.mark.Recorded(s.generation, s.generation) }
 
 // restoreDatabase is a restore of the database from a backup taken now: the row comes back as it was.
-func (s *sim) restoreDatabase() { s.mark = egressclass.HomeMark{Held: s.mark.Held, HeldGeneration: s.mark.HeldGeneration, Next: s.mark.Next} }
+func (s *sim) restoreDatabase() {
+	s.mark = egressclass.HomeMark{Held: s.mark.Held, HeldGeneration: s.mark.HeldGeneration, Next: s.mark.Next}
+}
 
 // newEmptyHome is a recreation with no checkpoint to restore: the pass renders the sources into a new
 // sandbox, whose ID the next observation records as a new generation.
@@ -144,7 +146,14 @@ var _ = Describe("the class of an agent", func() {
 		m := egressclass.HomeMark{}.EmptyHomeStarts(false).Recorded("", "home-1")
 		Expect(m.State("home-1")).To(Equal(egressclass.HomeClean))
 		Expect(m.State("home-2")).To(Equal(egressclass.HomeUnknown))
+		m.Next = egressclass.MarkUnknown
 		Expect(m.State("")).To(Equal(egressclass.HomeUnknown))
+	})
+
+	It("takes a home that is being made with no source as clean, and one with a source as held", func() {
+		Expect(egressclass.HomeMark{}.EmptyHomeStarts(false).State("")).To(Equal(egressclass.HomeClean))
+		Expect(egressclass.HomeMark{}.EmptyHomeStarts(false).Rendered(true, "").State("")).To(Equal(egressclass.HomeHeld))
+		Expect(egressclass.HomeMark{}.State("")).To(Equal(egressclass.HomeUnknown), "a row from before the mark")
 	})
 
 	It("takes the home as unknown after a restore of a checkpoint of another generation", func() {

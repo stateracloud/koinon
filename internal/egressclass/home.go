@@ -47,6 +47,11 @@ func (m HomeMark) State(generation string) HomeState {
 		return HomeHeld
 	case m.Held == MarkNo && generation != "" && m.HeldGeneration == generation:
 		return HomeClean
+	case generation == "" && m.Next == MarkNo:
+		// No sandbox of this lineage was observed yet, and the reconciler made the sandbox with no home to
+		// restore and rendered no source into it: the first home of the agent, or the home of a new task of an
+		// ephemeral agent (the sandbox of the old task is deleted first). It is empty.
+		return HomeClean
 	}
 	return HomeUnknown
 }
