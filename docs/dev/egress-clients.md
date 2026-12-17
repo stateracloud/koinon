@@ -85,6 +85,30 @@ The costs of `UV_INDEX_URL`:
   that host directly, and the sandbox reaches no host directly, so the request fails. The agent can give
   the gateway route with `--default-index`. Issue #1974 tracks indexes of a project.
 
+### Scoped npm packages
+
+npm, pnpm and yarn ask the registry for the metadata of a scoped package with one escaped slash in the path
+(issue #1996). The gateway accepts this one form, and no other escaped slash:
+
+| Client | Metadata path | Tarball path |
+| --- | --- | --- |
+| npm 10.9.9 | `/@acme%2fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+| pnpm 12.29.0 | `/@acme%2Fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+| yarn 1.22.22 | `/@acme%2fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+
+The rule (`npmScopedPath` in `internal/gateway/route`):
+
+- The path is exactly `/@<scope>%2f<name>` or `/@<scope>%2F<name>`, on `registry.npmjs.org` at port 443.
+- Scope and name are lower case letters, digits, `-`, `.` and `_`, and do not start with `.` or `_`.
+- The gate matches the routes on `/@<scope>/<name>`, the path of the package's tarballs, so a path or a
+  deny route of a scope covers the metadata and the tarballs.
+- The upstream gets the path as the client wrote it. The gateway does not decode it or write it again.
+- An escaped slash on another host or port, after the name, or in another segment is refused with
+  `bad_request`, as is a dot segment, a backslash or a NUL.
+
+The egress specs in `internal/gateway/egress/npmscope_test.go` install a scoped package with the real npm,
+pnpm and yarn through the gateway. Each spec skips when its client is not on `PATH`.
+
 The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
 Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
 registry request with the reason `no_egress_listener`.
