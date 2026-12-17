@@ -124,6 +124,29 @@ SET state = @state::sandbox_state,
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
 
+-- name: LockAgentSandbox :one
+-- The row, locked until the end of the transaction (issue #1991): the reconciler decides the home of a gone
+-- sandbox from the row as it is, while a run that enters or leaves running waits.
+SELECT * FROM agent_sandboxes
+WHERE org_id = @org_id AND agent_id = @agent_id
+FOR UPDATE;
+
+-- name: NoteSandboxGone :one
+-- The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
+-- caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
+-- keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
+-- home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. No
+-- row: a restore is owed, or the row names another sandbox.
+UPDATE agent_sandboxes
+SET restore_checkpoint_id = sqlc.narg('checkpoint_id')::uuid,
+    restore_claimed_at = NULL,
+    sandbox_id = NULL,
+    home_dirtied_at = NULL
+WHERE org_id = @org_id AND agent_id = @agent_id
+  AND restore_checkpoint_id IS NULL
+  AND sandbox_id = @sandbox_id::text
+RETURNING *;
+
 -- name: MarkSandboxArchived :one
 -- The sandbox and its volume were deleted for the archive tier; the home is in the checkpoint
 -- that restore_checkpoint_id names.

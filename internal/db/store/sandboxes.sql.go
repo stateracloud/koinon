@@ -577,6 +577,65 @@ func (q *Queries) ListOrgsToReconcile(ctx context.Context) ([]ListOrgsToReconcil
 	return items, nil
 }
 
+const lockAgentSandbox = `-- name: LockAgentSandbox :one
+SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at FROM agent_sandboxes
+WHERE org_id = $1 AND agent_id = $2
+FOR UPDATE
+`
+
+type LockAgentSandboxParams struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+}
+
+// The row, locked until the end of the transaction (issue #1991): the reconciler decides the home of a gone
+// sandbox from the row as it is, while a run that enters or leaves running waits.
+func (q *Queries) LockAgentSandbox(ctx context.Context, arg LockAgentSandboxParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, lockAgentSandbox, arg.OrgID, arg.AgentID)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
 const markSandboxArchived = `-- name: MarkSandboxArchived :one
 UPDATE agent_sandboxes
 SET archived_at = now()
@@ -593,6 +652,81 @@ type MarkSandboxArchivedParams struct {
 // that restore_checkpoint_id names.
 func (q *Queries) MarkSandboxArchived(ctx context.Context, arg MarkSandboxArchivedParams) (AgentSandbox, error) {
 	row := q.db.QueryRow(ctx, markSandboxArchived, arg.OrgID, arg.AgentID)
+	var i AgentSandbox
+	err := row.Scan(
+		&i.OrgID,
+		&i.AgentID,
+		&i.Workspace,
+		&i.SandboxName,
+		&i.ProviderName,
+		&i.KeySecretName,
+		&i.GatewayKeyID,
+		&i.GatewayKeyHash,
+		&i.State,
+		&i.Phase,
+		&i.Message,
+		&i.SpecHash,
+		&i.StartedAt,
+		&i.StoppedAt,
+		&i.ObservedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.HomeGeneration,
+		&i.UnhealthyAt,
+		&i.UnhealthyReason,
+		&i.UnhealthyGeneration,
+		&i.WokenAt,
+		&i.SandboxID,
+		&i.RestoreCheckpointID,
+		&i.RestoreClaimedAt,
+		&i.ArchivedAt,
+		&i.Reason,
+		&i.HomeDirtiedAt,
+		&i.Enforcement,
+		&i.ActorName,
+		&i.ActorUid,
+		&i.RestoredSandboxID,
+		&i.RestoredCheckpointID,
+		&i.RestoredAt,
+		&i.LastSnapshotAt,
+		&i.RevertCount,
+		&i.RevertedAt,
+		&i.RevertSnapshotAt,
+	)
+	return i, err
+}
+
+const noteSandboxGone = `-- name: NoteSandboxGone :one
+UPDATE agent_sandboxes
+SET restore_checkpoint_id = $1::uuid,
+    restore_claimed_at = NULL,
+    sandbox_id = NULL,
+    home_dirtied_at = NULL
+WHERE org_id = $2 AND agent_id = $3
+  AND restore_checkpoint_id IS NULL
+  AND sandbox_id = $4::text
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+`
+
+type NoteSandboxGoneParams struct {
+	CheckpointID pgtype.UUID
+	OrgID        pgtype.UUID
+	AgentID      pgtype.UUID
+	SandboxID    string
+}
+
+// The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
+// caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
+// keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
+// home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. No
+// row: a restore is owed, or the row names another sandbox.
+func (q *Queries) NoteSandboxGone(ctx context.Context, arg NoteSandboxGoneParams) (AgentSandbox, error) {
+	row := q.db.QueryRow(ctx, noteSandboxGone,
+		arg.CheckpointID,
+		arg.OrgID,
+		arg.AgentID,
+		arg.SandboxID,
+	)
 	var i AgentSandbox
 	err := row.Scan(
 		&i.OrgID,

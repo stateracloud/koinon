@@ -1254,11 +1254,27 @@ kopia, not from the snapshots in the Substrate bucket.
 - To keep the Substrate state, the operator must back up `atepg` and the snapshot bucket, and restore
   them together. A restore of one without the other gives a mismatch between the actors and their
   snapshots. Use `pg_dump` of `atepg` or a volume snapshot of the `postgres` claim.
-- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon makes a new
-  sandbox for an agent on its next run. When the sandbox of the agent has no restore (it is not archived and does
-  not wait for a restore), the new sandbox has an empty home and a new home generation: Koinon does not restore
-  the home checkpoints of that agent ([#1991](https://github.com/stateracloud/koinon/issues/1991)). An archived
-  sandbox restores its home from the newest complete home checkpoint.
+- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon then
+  restores the homes from kopia in new sandboxes, as follows.
+
+When the sandbox of an agent is gone, the reconciler creates a new sandbox when the agent next needs one.
+Before it creates the sandbox, it sets the restore pointer. The pointer is set only for a checkpoint of the
+current home generation:
+
+- When that checkpoint is of the current home generation, the new sandbox restores it before the harness
+  starts, and the home generation does not change. The restore-only mode (`checkpoints.readOnly`) also
+  restores.
+- When the home was written after the checkpoint started, the work after that time is lost. The audit
+  event `agent.sandbox_gone_restore_older` on the agent gives the time of the checkpoint, the time of the
+  last write and the ID of the old sandbox. While a run of the agent is running, its harness writes the
+  home all the time, so the time of the last write is the time of the decision.
+- When the pointer is not set (no checkpoint of the current home generation), the new sandbox starts with an empty home and a new home generation. When a harness wrote
+  the old home, the audit event `agent.sandbox_gone_home_empty` on the agent says so.
+- A restore that is not done yet stays: the new sandbox restores the checkpoint that it names. An archived
+  agent has such a restore.
+- An ephemeral agent, and an agent with checkpoints off, start with an empty home and get no event.
+
+Each loss gets one audit event, also when the create fails and the next pass tries again.
 
 ### Storage of the Substrate database
 
