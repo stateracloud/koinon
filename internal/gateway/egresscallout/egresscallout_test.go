@@ -9,6 +9,8 @@ import (
 	"crypto/x509"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -243,6 +245,18 @@ var _ = Describe("the egress callout (ADR 0139 slice 1)", func() {
 		resp, err := ask(h.atenet(), headers(actorID, "http", modelHost+":8080"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.GetRequestHeaders()).NotTo(BeNil())
+		Expect(h.logs.String()).To(ContainSubstring("loaded the TLS file again"))
+	})
+
+	It("logs the TLS file as loaded again when it comes back unchanged after a read error", func() {
+		ca := filepath.Join(h.serverDir, "client-ca.pem")
+		Expect(os.Remove(ca)).To(Succeed())
+		_, err := ask(h.atenet(), headers(actorID, "http", modelHost+":8080"))
+		Expect(err).NotTo(HaveOccurred(), "the last good CA still verifies the client")
+		Expect(h.logs.String()).To(ContainSubstring("keeps the last good TLS file"))
+		writeFile(h.serverDir, "client-ca.pem", h.clientCA.pem)
+		_, err = ask(h.atenet(), headers(actorID, "http", modelHost+":8080"))
+		Expect(err).NotTo(HaveOccurred())
 		Expect(h.logs.String()).To(ContainSubstring("loaded the TLS file again"))
 	})
 
