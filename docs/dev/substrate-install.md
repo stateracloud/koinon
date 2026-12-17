@@ -1054,9 +1054,9 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
 
    With an external snapshot bucket (`gke`), also empty the bucket.
 
-   The move ends with no data of old actors on the nodes. `ate-setup delete` does not clear the node directories,
-   and the atelet of v1.1.0 does not delete the directories of actors that it does not know. So clear them on each
-   node now, after the delete above and before step 4. These directories under `/var/lib/ate` hold the data of the
+   The move ends with no data of old actors on the nodes. `ate-setup delete` does not clear the node directories.
+   Do not wait for the atelet of v1.1.0 to clear them: it gives no time for that. So clear them on each node now,
+   after the delete above and before step 4. These directories under `/var/lib/ate` hold the data of the
    old actors (home files, checkpoint memory and snapshots), and the cleanup deletes their contents:
 
    - `actors` and `snapshots`: one directory per actor.
