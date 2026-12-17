@@ -279,7 +279,8 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 - the cluster runs Kubernetes below 1.37,
 - the Substrate CRDs are missing,
 - `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release (on
-  Substrate v1.0.1 the message names [Move to Substrate v1.1.0](#move-to-substrate-v110)),
+  Substrate v1.0.1 the message names [Move to Substrate v1.1.0](#move-to-substrate-v110); with the chart's
+  WorkerPool, Helm stops before the hook on v1.0.1, see that section),
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
@@ -879,8 +880,22 @@ The worker's pprof port (6060) is off by default and has no rule in either polic
 
 The move loses the home of each agent (its files, sessions and memory), also when the agent has home checkpoints,
 unless its sandbox has a restore: an archived sandbox, or a sandbox that waits for a restore. Koinon has no in-place
-upgrade from Substrate v1.0.1. The preflight of a Koinon release that pins v1.1.0, and `koinon-api substrate
-install` of that release, fail on an install that runs v1.0.1 and name this section.
+upgrade from Substrate v1.0.1. On an install that runs v1.0.1, a Koinon release that pins v1.1.0 stops as follows:
+
+- `koinon-api substrate install` fails before it builds or applies anything, and its message names this section.
+- `helm upgrade` stops before the chart's preflight hook when the chart makes the WorkerPool
+  (`execution.substrate.workerPool.enabled`, the default). The controller of v1.0.1 made the NetworkPolicy
+  `substrate-<pool>` in the worker namespace, and the new chart makes a policy with the same name. Helm changes
+  nothing in the cluster and prints this error (Helm 4, `pkg/action/validate.go`):
+
+  ```text
+  unable to continue with update: NetworkPolicy "substrate-<pool>" in namespace "<worker namespace>" exists and cannot be imported into the current release: invalid ownership metadata
+  ```
+
+  On an install that runs v1.0.1, this error means: follow this section. Do not add Helm's labels or annotations
+  to the policy to continue.
+- `helm upgrade` without the chart's WorkerPool reaches the preflight hook. The hook fails, and its message names
+  this section.
 
 What stays:
 
@@ -926,6 +941,8 @@ FULL=$REL             # the prefix of the release's objects: <release>, or <rele
                       # has no "koinon" in it; the fullnameOverride when you set one
 OLD_CHART=...         # the chart that the installed release came from (a directory, or the OCI reference)
 NEW_CHART=...         # the chart of the Koinon release that pins v1.1.0
+WORKER_NS=ate-workers # execution.substrate.workerNamespace of the release
+SHELL_IMAGE=...       # an image with sh and find (for example busybox), for the node cleanup of step 3
 K=(kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT")
 H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$NS")
 ```
@@ -946,6 +963,38 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
 
    Each line must show a state other than `pending`, `starting`, `ready` and `stopping`, and the status `complete`. An
    ephemeral agent has no home checkpoint (`none`). Copy out the homes that you want to keep now (see above).
+
+   Then make sure that steps 4 and 5 will not refuse. Do these checks now: after step 3, you cannot go back to
+   v1.0.1.
+
+   - The MCP credentials. The migration Job of step 5 refuses while a stored MCP credential is in envelope v1
+     ([Move the credentials to v2](gateway-recipient-key.md#move-the-credentials-to-v2)). Move them with the
+     installed release. `keys seal-mcp` needs an active gateway recipient key
+     (`gateway.mcp.koinon.recipientKey.enabled=true`, the default):
+
+     ```sh
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys seal-mcp --dry-run
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys seal-mcp
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys verify
+     ```
+
+     `keys verify` must print `MCP credentials: 0 in v1`.
+   - The values. The new chart refuses some values that the installed chart accepts (for example
+     `gateway.model.koinon.drainTimeoutSeconds` below 600). Render the new chart with your values. The two
+     `--api-versions` options stand for the monitoring CRDs, which the installed release already checked:
+
+     ```sh
+     "${H[@]}" get values "$REL" -o json > koinon-values-check.json
+     "${H[@]}" template "$REL" "$NEW_CHART" -f koinon-values-check.json \
+       --api-versions monitoring.coreos.com/v1/PrometheusRule --api-versions monitoring.coreos.com/v1/ServiceMonitor > /dev/null
+     ```
+
+     The command must print no error. When it fails, change the value in the installed release to one that both
+     charts accept, and run the command again.
+   - The options of step 4. Write down the options of the first install (see step 4).
+
+   The other checks of steps 4 and 5 (the Kubernetes version, the service-account issuer, the router, CloudNativePG)
+   are the same as in the release that you run now.
 2. While Substrate v1.0.1 runs, add `/var/lib/atelet` to `execution.substrate.workerPolicy.nodeAgent.allowedHostPaths`
    of the installed Koinon release. The atelet of v1.1.0 mounts this path, and the admission policy of the installed
    release does not admit it, so step 4 would fail. This step must come before step 3: the chart's preflight hook
@@ -986,6 +1035,74 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
    ```
 
    With an external snapshot bucket (`gke`), also empty the bucket.
+
+   The move ends with no data of old actors on the nodes. `ate-setup delete` does not clear the node directories,
+   and the atelet of v1.1.0 does not delete the directories of actors that it does not know. So clear them on each
+   node now, after the delete above and before step 4. These directories under `/var/lib/ate` hold the data of the
+   old actors (home files, checkpoint memory and snapshots), and the cleanup deletes their contents:
+
+   - `actors` and `snapshots`: one directory per actor.
+   - `snapshot-cache` and `snapshot-scratch`: snapshot files of v1.0.1.
+
+   The other entries under `/var/lib/ate` (for example `image-cache` and `sandbox-asset-cache`) are only a cache
+   and hold no actor data: keep them. `/var/lib/atelet` is new in v1.1.0.
+
+   The cleanup is one Job per node, in a namespace of its own with Pod Security `privileged`. It mounts the host's
+   `/var/lib`, and needs no shell on the node. A node without `/var/lib/ate` has nothing to clear. `find -xdev`
+   does not go into another filesystem: a volume that is still mounted under these directories makes the Job fail.
+   Start it when the Substrate namespace and the worker pods are gone:
+
+   ```sh
+   "${K[@]}" wait --for=delete namespace/ate-system --timeout 10m
+   "${K[@]}" -n "$WORKER_NS" get pods   # must list no pod
+   "${K[@]}" create namespace koinon-node-cleanup
+   "${K[@]}" label namespace koinon-node-cleanup pod-security.kubernetes.io/enforce=privileged
+   i=0
+   for node in $("${K[@]}" get nodes -o jsonpath='{.items[*].metadata.name}'); do
+     i=$((i + 1))
+     "${K[@]}" -n koinon-node-cleanup apply -f - <<EOF
+   apiVersion: batch/v1
+   kind: Job
+   metadata:
+     name: clean-$i
+   spec:
+     backoffLimit: 0
+     template:
+       spec:
+         nodeName: $node
+         restartPolicy: Never
+         tolerations:
+           - operator: Exists
+         containers:
+           - name: clean
+             image: $SHELL_IMAGE
+             securityContext:
+               privileged: true
+             command:
+               - sh
+               - -c
+               - |
+                 set -e
+                 cd /host/var/lib/ate 2>/dev/null || exit 0
+                 mkdir -p actors snapshots snapshot-cache snapshot-scratch
+                 find actors snapshots snapshot-cache snapshot-scratch -xdev -mindepth 1 -delete
+             volumeMounts:
+               - name: var-lib
+                 mountPath: /host/var/lib
+         volumes:
+           - name: var-lib
+             hostPath:
+               path: /var/lib
+               type: Directory
+   EOF
+   done
+   "${K[@]}" -n koinon-node-cleanup wait --for=condition=complete job --all --timeout 10m
+   "${K[@]}" delete namespace koinon-node-cleanup
+   ```
+
+   When the wait fails, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and
+   read its log (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). Fix the cause on that node, delete the
+   namespace, and run the cleanup again.
 4. Install Substrate v1.1.0 with `koinon-api substrate install` of the Koinon release that pins v1.1.0, with the
    options of the first install:
 
@@ -994,6 +1111,10 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
      --probe-image "$PROBE_IMAGE" --storage-bucket "$BUCKET" --platform "$PLATFORM" \
      --koinon-namespace "$NS" --koinon-release "$REL"
    ```
+
+   Give again every other option of the first install, also the class options. For example, on a cluster without
+   microVM nodes the first install had `--sandbox-classes gvisor --substrate-vm-tier=false`: without them, the
+   device probe fails.
 
 5. `helm upgrade` Koinon to the release that pins v1.1.0, with the values that you set and without the defaults of
    the installed chart: `--reset-values` and a values file from `helm get values` (only the values that you set).
