@@ -526,6 +526,40 @@ gateway:
       tolerations: []
       affinity: {}
 
+  # The egress callout (ADR 0139 decisions 2 and 5, slice 1): koinon-gateway in a mode and a Deployment of its own
+  # that Agent Substrate asks about each request of an actor before it connects. No answer, a late answer (2 s) and an
+  # error are a refusal. This slice permits only Koinon's gateway listeners (model, MCP and egress) and refuses all
+  # else, so it changes no behaviour of an agent; it proves that model, MCP and git calls survive a fault in it.
+  egressCallout:
+    # The step: off (default; nothing renders and Substrate asks no one), callout (the Deployment, its Service, its
+    # PodDisruptionBudget and its NetworkPolicy) or on (refused until slice 2). Order: set callout here first, then run
+    # `koinon-api substrate install --egress-callout=callout`. To go back: run the install with
+    # --egress-callout=off first, then set off here. Substrate refuses every request of an actor while it asks a
+    # callout that is not there.
+    mode: "off"
+    image:
+      repository: gateway
+      tag: ""
+      digest: ""
+    # Two or more (ADR 0139 decision 5). A copy is stateless; the chart refuses fewer than 2.
+    replicas: 2
+    # The port of the mTLS listener (gRPC). It must equal `koinon-api substrate install --egress-callout-port`.
+    port: 9443
+    # On SIGTERM a copy reports NOT_SERVING and not ready, and still answers for this long, so atenet-egress moves its
+    # new requests to another copy before this one closes.
+    drainDelaySeconds: 15
+    # The SPIFFE IDs of atenet-egress. Empty: spiffe://cluster.local/ns/<execution.substrate.namespace>/sa/atenet-egress.
+    clientIDs: []
+    podDisruptionBudget:
+      maxUnavailable: 1
+    resources:
+      requests: {cpu: 50m, memory: 32Mi}
+      limits: {memory: 128Mi}
+    podAnnotations: {}
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
   # The gateway's own traces (issue #1838, ADR 0132 note of 2026-12-14). Off by default. When on, both gateway
   # Deployments send sampled spans over OTLP/HTTP to the platform's own trace receiver in this cluster, and to
   # nowhere else: one span per model call and one per MCP tool call. A span names the agent, the run and the request

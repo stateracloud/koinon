@@ -1,0 +1,231 @@
+{{- /* SPDX-License-Identifier: Apache-2.0 */ -}}
+{{- /*
+The egress callout of koinon-gateway (ADR 0139 decisions 2 and 5, slice 1, issue #2002). Agent Substrate's egress
+gateway (atenet-egress) asks it about each request of an actor before it connects. This slice permits only Koinon's
+gateway listeners (the model, MCP and egress listeners) and refuses all else.
+
+gateway.egressCallout.mode is the step: off (the default: nothing here renders, and Substrate asks no one), callout
+(these objects; then run `koinon-api substrate install --egress-callout=callout`) and on (refused until slice 2).
+
+It is koinon-gateway in a mode and a Deployment of its own: two or more copies, spread over nodes, a
+PodDisruptionBudget, and a NetworkPolicy with no egress at all, so no route to the internet. It needs no State
+stream, no database and no Kubernetes API: its decision is its flags. It serves mTLS only: a podCertificate of
+Substrate's servicedns signer (the signer names the Services that select the pod, so the headless Service below
+gives it <service>.<namespace>.svc, the name atenet-egress checks) and the ClusterTrustBundle of the podidentity
+signer, which verifies the client certificate of atenet-egress. Any other client fails the handshake.
+
+The Service is headless: atenet-egress resolves one address for each ready copy and checks the gRPC health of each
+(internal/substrateinstall/egresscallout.go), so a stuck or draining copy gets no new request.
+*/ -}}
+{{- $c := .Values.gateway.egressCallout }}
+{{- $mode := toString $c.mode }}
+{{- if not (has $mode (list "off" "callout" "on")) }}
+{{- fail (printf "gateway.egressCallout.mode is %q: want off, callout or on" $mode) }}
+{{- end }}
+{{- if eq $mode "on" }}
+{{- fail "gateway.egressCallout.mode on is not built yet (ADR 0139 slice 2): use callout or off" }}
+{{- end }}
+{{- if eq $mode "callout" }}
+{{- if lt (int $c.replicas) 2 }}
+{{- fail "gateway.egressCallout.replicas must be at least 2 (ADR 0139 decision 5): with one copy, a fault in it stops every agent" }}
+{{- end }}
+{{- $name := include "koinon.componentName" (list . "egress-callout") }}
+{{- $port := int $c.port }}
+{{- $clientIDs := $c.clientIDs }}
+{{- if not $clientIDs }}
+{{- /* The podidentity signer issues spiffe://cluster.local/ns/<namespace>/sa/<ServiceAccount> (Substrate v1.1.0
+internal/installdefaults/installdefaults.go SPIFFEID); atenet-egress runs as the ServiceAccount atenet-egress. */ -}}
+{{- $clientIDs = list (printf "spiffe://cluster.local/ns/%s/sa/atenet-egress" .Values.execution.substrate.namespace) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+spec:
+  replicas: {{ int $c.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "koinon.labels" (list . "egress-callout") | nindent 8 }}
+      {{- with $c.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # The drain delay (NOT_SERVING and not ready, while the copy still answers), the drain timeout (5 s), then 10 s.
+      terminationGracePeriodSeconds: {{ add (int $c.drainDelaySeconds) 15 }}
+      {{- with include "koinon.imagePullSecrets" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      securityContext:
+        {{- include "koinon.podSecurityContext" . | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 14 }}
+      containers:
+        - name: koinon-gateway
+          image: {{ include "koinon.image" (list . $c.image) }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - egress-callout
+            - --listen-addr=:{{ $port }}
+            - --health-addr=:15021
+            - --metrics-addr=:15020
+            # The Koinon gateway listeners: the only requests that this slice permits.
+            - --gateway-listener={{ include "koinon.modelGatewayHost" . }}:{{ int .Values.gateway.model.koinon.port }}
+            - --gateway-listener={{ include "koinon.mcpGatewayHost" . }}:{{ int .Values.gateway.mcp.koinon.port }}
+            {{- if include "koinon.egressListener" . }}
+            - --gateway-listener={{ include "koinon.mcpGatewayHost" . }}:{{ int .Values.gateway.mcp.koinon.egress.port }}
+            {{- end }}
+            - --credential-bundle=/etc/koinon/egress-callout/credential-bundle.pem
+            - --client-ca=/etc/koinon/egress-callout/client-ca.pem
+            {{- range $clientIDs }}
+            - --client-id={{ . }}
+            {{- end }}
+            - --drain-delay={{ int $c.drainDelaySeconds }}s
+            - --drain-timeout=5s
+          env:
+            - name: KOINON_MEMORY_LIMIT_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+                  divisor: "1"
+          ports:
+            - name: callout
+              containerPort: {{ $port }}
+            - name: stats
+              containerPort: 15020
+            - name: health
+              containerPort: 15021
+          # Readiness takes a copy out of the headless Service at the second failure in a row (1 s apart, 1 s each).
+          # atenet-egress does not wait for it: its own gRPC health check of each copy ejects a stuck copy first.
+          # Liveness restarts a copy that gives no answer for 6 s.
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: health}
+            periodSeconds: 1
+            timeoutSeconds: 1
+            failureThreshold: 2
+          securityContext:
+            {{- include "koinon.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml $c.resources | nindent 12 }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/koinon/egress-callout
+              readOnly: true
+      volumes:
+        - name: tls
+          projected:
+            defaultMode: 0440
+            sources:
+              # The serving certificate: the servicedns signer puts the DNS names of the Services that select this pod in it.
+              - podCertificate:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              # The CA of the client certificate of atenet-egress.
+              - clusterTrustBundle:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: client-ca.pem
+      {{- with $c.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+# Headless: one address for each ready copy, so atenet-egress checks and balances over the copies.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: false
+  selector:
+    {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 4 }}
+  ports:
+    - name: callout
+      port: {{ $port }}
+      targetPort: callout
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+spec:
+  maxUnavailable: {{ int $c.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+---
+# No egress at all (ADR 0139 decision 5: no route to the internet; the decision needs no other service). Ingress:
+# atenet-egress on the callout port, and the metrics scraper that networkPolicy.metricsFrom names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - ports:
+        - port: callout
+      from:
+        {{- include "koinon.atenetEgressPeer" . | nindent 8 }}
+    {{- with .Values.networkPolicy.metricsFrom }}
+    - ports:
+        - port: stats
+      from:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+{{- end }}
