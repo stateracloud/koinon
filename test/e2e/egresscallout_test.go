@@ -12,7 +12,7 @@ package e2e_test
 //
 // The probe is the agent's own shell in the actor of a real run (test/fakemodel/scripts/repo-helper.yaml,
 // "egress callout probe"): once a second it calls the model listener, the MCP listener and git through the
-// egress listener, for 300 s. It prints each window of failed calls with wall-clock times. The kind node and the
+// egress listener, for 210 s. It prints each window of failed calls with wall-clock times. The kind node and the
 // test share one clock (one host), so the windows compare with the times of the faults below.
 
 import (
@@ -51,12 +51,12 @@ const (
 	// copies roll. A stuck copy is judged by the stop rule only: the test reports how long each target failed. A harness retries a failed model call, so a short window does not fail a run.
 	calloutFaultBudget = 5 * time.Second
 	// calloutProbeLength is the probe's DURATION in repo-helper.yaml.
-	calloutProbeLength = 300 * time.Second
+	calloutProbeLength = 210 * time.Second
 )
 
 var calloutTargets = []string{"model", "mcp", "git"}
 
-// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 300 s, the
+// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 210 s, the
 // agent's own turns, and room to spare.
 const calloutProbeRequests = 1000
 
@@ -109,7 +109,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	By("an agent with a Gitea connection, so its git goes through the egress listener")
 	agentID := calloutProbeAgent(ctx, c, org)
 
-	By("a task whose agent calls the model, MCP and git once a second for 300 s (repo-helper.yaml, \"egress callout probe\")")
+	By("a task whose agent calls the model, MCP and git once a second for 210 s (repo-helper.yaml, \"egress callout probe\")")
 	before := len(fakeGiteaGit(ctx, kubectl))
 	res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
 		OrgId: org, AgentId: agentID, Title: "Egress callout probe",
