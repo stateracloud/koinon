@@ -57,7 +57,7 @@ koinon-gateway, a stand-in private registry) gave:
    HTTPS to the names that decision 6 gives the agent, on port 443 or on the port of a registry connection. The execution layer
    resolves only those names. A NetworkPolicy stops atenet-egress from private, node and cluster addresses and from each range that
    [0136](0136-url-policy-refuses-non-global-addresses.md) refuses, apart from a range that a platform admin names for a private
-   registry. This policy is a first fence here, so it is a condition: on a cluster that does not enforce it, or with it switched off,
+   registry. A platform admin permits each port other than 443 in it. This policy is a first fence here, so it is a condition: on a cluster that does not enforce it, or with it switched off,
    Koinon writes no `https` rule and the preflight says why.
 
 4. **Keys.** Koinon holds no key that can sign for a host. The CA key stays with Agent Substrate, outside the sandbox. The sandbox
@@ -68,16 +68,18 @@ koinon-gateway, a stand-in private registry) gave:
    or more copies and a PodDisruptionBudget. It has no route to the internet. It passes a call to a Koinon gateway listener
    unchanged and logs no header value.
 
-6. **What an agent may reach follows from what it can read.** A pure function of the agent's grants gives one of two classes. The
+6. **What an agent may reach follows from what it can read.** A pure function of the agent's grants, of what its present home has held and of
+   the choice of an admin gives one of two classes. The
    platform computes it and shows it. The agent cannot change it.
    - **Listed:** the agent has a source of private data. It reaches the known-host list, the hosts of its grants and the hosts that a
      person approved. For another host it asks, and its run goes on. Each entry is an exact name. A request or an operator entry with a
      wildcard is refused. Substrate gets these names, so another name does not resolve.
    - **Open:** the agent has no source of private data. It reaches any public host.
    - A source of private data is each grant to a code host, a registry connection, an MCP server of the org, a connector, a shared
-     memory and each agent of the class listed that can send it work. When Koinon cannot tell, the class is listed.
+     memory, and each agent that is listed or remote and that it can call or that can send it work. When Koinon cannot tell, the class is listed.
    - A new source starts only after the stricter policy is in effect at Substrate and at each copy of decision 5.
-   - An agent that was listed stays listed until it has a new, empty home, because the home keeps what the agent read.
+   - An agent that was listed stays listed until it has a new, empty home, because the home keeps what the agent read. Only the choice of
+     an admin below can open it earlier.
    - Text and files that a person or a trigger sends do not change the class. The UI says this where an open agent gets them.
    - An org admin can make an agent or the org stricter. An org admin can choose open for an agent with private data only when the
      platform admin enabled the unrestricted level. This is audited, and the agent shows the badge of
@@ -104,12 +106,13 @@ koinon-gateway, a stand-in private registry) gave:
      uses.
    - The CA file is one for the install. A company CA in it counts for each org, so only a platform admin adds one.
 
-10. **The sandbox's own `Authorization` header** passes on a host with no registry connection, so an anonymous image pull works. On a host with a
-    connection Koinon replaces it.
+10. **The sandbox's own `Authorization` header** passes on a host with no registry connection, so an anonymous image pull works. On the host
+    and paths of a registry connection Koinon replaces it.
 
-11. **Code hosts keep their route.** Git for a repository of the agent's grant goes through the `/egress/` path of koinon-gateway, because
-    that login can write and the gateway must see the answer. Git for another repository on that host, for example a public submodule, is a direct
-    read under decision 8 with no login. So is a download of a release file.
+11. **Code hosts keep their route.** All git traffic to the host of the agent's grant goes through the `/egress/` path of koinon-gateway, because that
+    login can write and the gateway must see the answer. koinon-gateway adds the login only for a repository of the grant. For another
+    repository on that host, for example a public submodule, it permits only the read step of git and adds no login. A download of a release file
+    goes direct, under decision 8, with no login.
 
 12. **Log.** koinon-gateway logs each decision with the org, the agent, the run, the host, the method and the reason, before the request leaves.
     It logs no path, query or header value. It does not see the status or the size of the answer, and the documents say so.
@@ -164,8 +167,8 @@ Each line gives the whole rule after this ADR.
   request to any public host."
 - [0080](0080-tool-set-matches-egress-and-escape-hosts.md) and [0113](0113-agent-package-access.md) decision 7: "The built-in web tools of a harness are offered to an
   open agent only."
-- [0092](0092-leak-guard-judge-model.md), the guarantee, and [0091](0091-leak-guard-by-destination.md) decision 8 stay for MCP calls. Only the last item of "Not guaranteed"
-  changes: "Traffic outside MCP follows the class of the agent. A listed agent reaches only the hosts on its list. An agent that an admin opened reaches any
+- [0092](0092-leak-guard-judge-model.md), the guarantee, and [0091](0091-leak-guard-by-destination.md) decision 8 stay for MCP calls. Only the words on traffic outside
+  MCP in "Not guaranteed" change: "Traffic outside MCP follows the class of the agent. A listed agent reaches only the hosts on its list. An agent that an admin opened reaches any
   public host. Koinon does not check the text of a request to a permitted host."
 - [0097](0097-koinon-owned-gateway.md), record of 2026-11-24, #1086 part A, the sentence on TLS: "Koinon ends no TLS for a host that it does not own, and holds no key
   that can sign for one. Agent Substrate ends the TLS of the sandbox. The path form `/egress/` is for code hosts." Its other rules stay.
@@ -184,9 +187,12 @@ Each line gives the whole rule after this ADR.
 - [0129](0129-agent-environment-requests.md):
   - Decision 1: the default is the class of the agent. An entry of a listed agent is an exact name.
   - Decision 2: replaced by decisions 2 and 3 of this ADR.
-  - Decision 3: "The refusal of an exact route is final on the `/egress/` path, and for a host and path of a registry connection." The rest stays.
+  - Decision 3: "The refusal of an exact route is final for a repository of the grant, and for a host and path of a registry connection. It does not
+    refuse the read step of git, without a login, for another repository, or a direct download under decision 8." The rest stays.
   - Decision 4: the request kind `registry` ends.
-  - Decisions 5, 9 and 11: decisions 6, 7 and 8 of this ADR decide what needs a request.
+  - Decision 5: decisions 6, 7 and 8 of this ADR decide which host needs a request. Its rules for write methods, tools, variables and setup steps, and its
+    refusals, stay.
+  - Decisions 9 and 11: replaced by decisions 6 and 7 of this ADR.
   - Decisions 7 (package managers) and 14: end with the last slice.
   - Decision 8: "An approved host also changes the actor policy. It applies with no restart, in about 10 s."
   - Decision 13: a registry connection replaces the pattern of an org mirror.
