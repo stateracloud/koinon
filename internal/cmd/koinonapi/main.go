@@ -653,6 +653,14 @@ func serve(ctx context.Context, cfg config) error {
 		// past their wall clock and expire approvals and questions by time, and a restored backlog is older
 		// than its clock; the DBOS runtime would fire schedules and recover pending workflows.
 		slog.Warn("restore-hold: schedules, the DBOS runtime, the sweepers, the price refresh and the code-host scope refresh are off until the hold is released (restoreHold=false in the chart)")
+		// A restored database can be older than what a home read since the backup: its clean home marks say
+		// nothing, so each agent stays listed until it has a new, empty home (ADR 0139 decision 6,
+		// egressclass.HomeMark.DatabaseRestored). It fails the start, so the hold is never released with them.
+		n, err := store.New(pool).ForgetCleanHomeMarks(ctx)
+		if err != nil {
+			return fmt.Errorf("restore-hold: forget the clean home marks: %w", err)
+		}
+		slog.Info("restore-hold: forgot the clean home marks of the restored database", "homes", n)
 	} else {
 		safego.GoOrStop(bgCtx, slog.Default(), "scheduler-sweeper", stop, func(ctx context.Context) {
 			scheduler.Sweeper(ctx, pool, cfg.sweepInterval, slog.Default())

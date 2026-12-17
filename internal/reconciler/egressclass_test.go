@@ -132,6 +132,63 @@ var _ = Describe("the home mark of the egress class", func() {
 		Expect(egressclass.HomeOfRow(row(ctx, plain.ID))).To(Equal(egressclass.HomeHeld), "the home keeps what the agent read")
 	})
 
+	// The reconciler marks the home from the same sources as the API (egressclass.SourcesOf of the active version
+	// and the links), so a source that only the API counted could end with the home left clean. Each source kind
+	// that Koinon stores today: a registry connection (issue #2005) and a shared memory (ADR 0033) do not exist yet.
+	DescribeTable("marks the home for each source of private data that Koinon stores",
+		func(ctx SpecContext, config string, link func(ctx context.Context, agent store.Agent) func(ctx context.Context)) {
+			a := newAgent(ctx, org, user)
+			pass(ctx)
+			Expect(egressclass.HomeOfRow(row(ctx, a.ID))).To(Equal(egressclass.HomeClean), "a first, empty home with no source")
+			generation := row(ctx, a.ID).HomeGeneration
+
+			unlink := func(context.Context) {}
+			if config != "" {
+				_, err := pool.Exec(ctx, `UPDATE agent_versions v SET config = $3 FROM agents a
+					WHERE a.org_id = $1 AND a.id = $2 AND v.org_id = a.org_id AND v.id = a.active_version_id`, org, a.ID, config)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			if link != nil {
+				unlink = link(ctx, a)
+			}
+			pass(ctx)
+			Expect(row(ctx, a.ID).HomeGeneration).To(Equal(generation), "the same home")
+			Expect(egressclass.HomeOfRow(row(ctx, a.ID))).To(Equal(egressclass.HomeHeld))
+
+			By("the source ends")
+			if config != "" {
+				_, err := pool.Exec(ctx, `UPDATE agent_versions v SET config = '{"instructions":"help"}' FROM agents a
+					WHERE a.org_id = $1 AND a.id = $2 AND v.org_id = a.org_id AND v.id = a.active_version_id`, org, a.ID)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			unlink(ctx)
+			pass(ctx)
+			Expect(egressclass.HomeOfRow(row(ctx, a.ID))).To(Equal(egressclass.HomeHeld), "the home keeps what the agent read")
+		},
+		Entry("a code-host grant", `{"instructions":"help","grants":[{"connector":"github","scopes":["contents:read"],"preset":"read"}]}`, nil),
+		Entry("the direct_message trigger", `{"instructions":"help","triggers":[{"id":"dm","type":"direct_message","instruction":"answer"}]}`, nil),
+		Entry("an org MCP server, also one that says it exposes no private data", "", func(ctx context.Context, a store.Agent) func(context.Context) {
+			var server pgtype.UUID
+			Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, id, name, url, exposes_private_data, created_by)
+				VALUES ($1, uuidv7(), 'crm', 'https://crm.example.test/mcp', false, $2) RETURNING id`, org, user).Scan(&server)).To(Succeed())
+			Expect(q.InsertAgentMCPServer(ctx, store.InsertAgentMCPServerParams{OrgID: org, AgentID: a.ID, ServerID: server, Tools: []string{}})).To(Succeed())
+			return func(ctx context.Context) {
+				_, err := pool.Exec(ctx, `DELETE FROM agent_mcp_servers WHERE org_id = $1 AND agent_id = $2`, org, a.ID)
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}),
+		Entry("a remote agent", "", func(ctx context.Context, a store.Agent) func(context.Context) {
+			var remote pgtype.UUID
+			Expect(pool.QueryRow(ctx, `INSERT INTO remote_agents (org_id, id, name, card_url, card_hash, card, created_by)
+				VALUES ($1, uuidv7(), 'helper', 'https://helper.example.test/card', repeat('0', 64), '{}', $2) RETURNING id`, org, user).Scan(&remote)).To(Succeed())
+			Expect(q.InsertAgentRemoteAgent(ctx, store.InsertAgentRemoteAgentParams{OrgID: org, AgentID: a.ID, RemoteAgentID: remote})).To(Succeed())
+			return func(ctx context.Context) {
+				_, err := pool.Exec(ctx, `DELETE FROM agent_remote_agents WHERE org_id = $1 AND agent_id = $2`, org, a.ID)
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}),
+	)
+
 	It("changes nothing for a running agent: its sandbox spec and its gateway state stay the same whatever the class", func(ctx SpecContext) {
 		for _, config := range []string{
 			`{"instructions":"help","triggers":[{"id":"dm","type":"direct_message","instruction":"answer"}]}`,

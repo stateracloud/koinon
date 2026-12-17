@@ -100,6 +100,8 @@ var crossOrgQueries = map[string]string{
 	"templates.sql:UpsertTemplate":                          "startup sync: records a platform template (org_id NULL) shipped in the binary",
 	"templates.sql:GetTemplate":                             "reads a template by the ID an agent of the caller's org holds; a request's template ID goes through GetTemplateForOrg",
 	"templates.sql:ListCurrentTemplates":                    "lists the platform templates (org_id IS NULL), shared by every org",
+	"egress_class.sql:ListEgressLinkedAgents":               "reconciler pass: reads the linked sources of private data of every agent, to mark their homes (ADR 0139 decision 6)",
+	"egress_class.sql:ForgetCleanHomeMarks":                 "restore hold at startup: forgets the clean home marks of every org after a database restore (ADR 0139 decision 6)",
 	"auth.sql:ListEffectiveMemberships":                     "session: lists the orgs the user belongs to, to pick one; scoped by user_id",
 }
 

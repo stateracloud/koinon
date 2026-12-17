@@ -145,6 +145,10 @@ var recordedSettings = []platformSetting{
 	// prices
 	setting("unpriced-fallback-price", kindValue),
 
+	// the known-host list of the agent class (ADR 0139 decision 7): exact host names, no credential
+	setting("known-hosts-add", kindValue),
+	setting("known-hosts-replace", kindValue),
+
 	// telemetry and scheduling
 	setting("otlp-addr", kindValue),
 	{Flag: "gateway-token-audience", Key: "gateway-audience", Kind: kindValue},

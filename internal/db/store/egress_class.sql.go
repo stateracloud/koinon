@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const forgetCleanHomeMarks = `-- name: ForgetCleanHomeMarks :execrows
+UPDATE agent_sandboxes
+SET private_data_held = CASE WHEN private_data_held THEN true END,
+    private_data_next = CASE WHEN private_data_next THEN true END
+WHERE private_data_held IS FALSE OR private_data_next IS FALSE
+`
+
+// ForgetCleanHomeMarks is egressclass.HomeMark.DatabaseRestored for every home: koinon-api runs it when it
+// starts in restore hold. A clean mark becomes unknown (NULL); a held mark stays.
+func (q *Queries) ForgetCleanHomeMarks(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetCleanHomeMarks)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listAgentEgressLinks = `-- name: ListAgentEgressLinks :many
 SELECT 'mcp_server'::text AS kind, s.name::text AS name
 FROM agent_mcp_servers a
@@ -47,6 +64,51 @@ func (q *Queries) ListAgentEgressLinks(ctx context.Context, arg ListAgentEgressL
 	for rows.Next() {
 		var i ListAgentEgressLinksRow
 		if err := rows.Scan(&i.Kind, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEgressLinkedAgents = `-- name: ListEgressLinkedAgents :many
+SELECT a.org_id, a.agent_id, 'mcp_server'::text AS kind, s.name::text AS name
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+WHERE s.removed_at IS NULL
+UNION ALL
+SELECT a.org_id, a.agent_id, 'remote_agent'::text AS kind, r.name::text AS name
+FROM agent_remote_agents a
+JOIN remote_agents r ON r.org_id = a.org_id AND r.id = a.remote_agent_id
+ORDER BY org_id, agent_id, kind, name
+`
+
+type ListEgressLinkedAgentsRow struct {
+	OrgID   pgtype.UUID
+	AgentID pgtype.UUID
+	Kind    string
+	Name    string
+}
+
+// ListEgressLinkedAgents is ListAgentEgressLinks for every agent of every org, for one reconciler pass.
+func (q *Queries) ListEgressLinkedAgents(ctx context.Context) ([]ListEgressLinkedAgentsRow, error) {
+	rows, err := q.db.Query(ctx, listEgressLinkedAgents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEgressLinkedAgentsRow
+	for rows.Next() {
+		var i ListEgressLinkedAgentsRow
+		if err := rows.Scan(
+			&i.OrgID,
+			&i.AgentID,
+			&i.Kind,
+			&i.Name,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

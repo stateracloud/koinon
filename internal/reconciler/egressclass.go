@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/egressclass"
 	"github.com/stateracloud/koinon/internal/execution"
@@ -20,16 +19,37 @@ import (
 // its sandbox (the gateway state of the pass and its sandbox work), so it writes the mark there. It changes no
 // route and no policy: nothing reads the class for them yet.
 
-// markHomes writes the home mark of each active agent that the pass renders a source of private data for: a
-// grant or a binding of its active version, its direct_message trigger, or an MCP server of its allowlist.
+// markHomes writes the home mark of each active agent that has a source of private data: the same sources that
+// the API counts (egressclass.SourcesOf of its active version and its links), and also an MCP server of the
+// allowlist that the pass renders.
 // allowances is what the gateway plan of the pass reads. A failed write returns an error: the caller stops the
 // pass before the gateway state is applied, so no new source reaches a sandbox unmarked.
 func (r *Reconciler) markHomes(ctx context.Context, items []*work, allowances map[string]map[pgtype.UUID][]gatewayplan.Allowed) error {
+	rows, err := r.q.ListEgressLinkedAgents(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: read the linked sources of the agents: %w", errAbortPass, err)
+	}
+	links := map[pgtype.UUID]*egressclass.Links{}
+	unknown := map[pgtype.UUID]bool{}
+	for _, row := range rows {
+		l := links[row.AgentID]
+		if l == nil {
+			l = &egressclass.Links{}
+			links[row.AgentID] = l
+		}
+		if !l.Add(row.Kind, row.Name) {
+			unknown[row.AgentID] = true
+		}
+	}
 	for _, w := range items {
 		if w.agent.Status != store.AgentStatusActive {
 			continue
 		}
-		listed := len(egressclass.SourcesOf(w.cfg, isCodeHost, egressclass.Links{})) > 0 || len(allowances[w.org.Slug][w.agent.ID]) > 0
+		var l egressclass.Links
+		if p := links[w.agent.ID]; p != nil {
+			l = *p
+		}
+		listed := unknown[w.agent.ID] || len(egressclass.SourcesOf(w.cfg, egressclass.IsCodeHost, l)) > 0 || len(allowances[w.org.Slug][w.agent.ID]) > 0
 		w.homeKnown, w.homeListed = true, listed
 		if !listed || (w.sb.PrivateDataHeld.Valid && w.sb.PrivateDataHeld.Bool && w.sb.PrivateDataNext.Valid && w.sb.PrivateDataNext.Bool) {
 			continue
@@ -57,10 +77,4 @@ func (r *Reconciler) startEmptyHome(ctx context.Context, w *work) error {
 	}
 	w.sb.PrivateDataNext = sb.PrivateDataNext
 	return nil
-}
-
-// isCodeHost reports whether a connector type is a code host.
-func isCodeHost(connector string) bool {
-	_, ok := providers.Default().Get(connector)
-	return ok
 }

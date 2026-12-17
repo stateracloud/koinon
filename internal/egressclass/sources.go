@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/stateracloud/koinon/internal/agentconfig"
+	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/templates"
 )
 
@@ -21,6 +22,31 @@ type Links struct {
 	RegistryConnections []string
 	// SharedMemories are the memories that the agent shares with others (ADR 0033). Koinon has none yet.
 	SharedMemories []string
+}
+
+// Add adds a link of the kind that ListAgentEgressLinks and ListEgressLinkedAgents give. It reports false
+// for a kind it does not know: the caller then takes the sources as unknown.
+func (l *Links) Add(kind, name string) bool {
+	switch SourceKind(kind) {
+	case SourceMCPServer:
+		l.MCPServers = append(l.MCPServers, name)
+	case SourceRemoteAgent:
+		l.RemoteAgents = append(l.RemoteAgents, name)
+	case SourceRegistryConnection:
+		l.RegistryConnections = append(l.RegistryConnections, name)
+	case SourceSharedMemory:
+		l.SharedMemories = append(l.SharedMemories, name)
+	default:
+		return false
+	}
+	return true
+}
+
+// IsCodeHost reports whether a connector type is a code host of the shipped providers. The service and the
+// reconciler both pass it to SourcesOf, so they count the same sources.
+func IsCodeHost(connector string) bool {
+	_, ok := providers.Default().Get(connector)
+	return ok
 }
 
 // SourcesOf gives the sources of private data of an agent from the config of its active version and its

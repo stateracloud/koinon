@@ -43,3 +43,23 @@ FROM agent_remote_agents a
 JOIN remote_agents r ON r.org_id = a.org_id AND r.id = a.remote_agent_id
 WHERE a.org_id = @org_id AND a.agent_id = @agent_id
 ORDER BY kind, name;
+
+-- name: ForgetCleanHomeMarks :execrows
+-- ForgetCleanHomeMarks is egressclass.HomeMark.DatabaseRestored for every home: koinon-api runs it when it
+-- starts in restore hold. A clean mark becomes unknown (NULL); a held mark stays.
+UPDATE agent_sandboxes
+SET private_data_held = CASE WHEN private_data_held THEN true END,
+    private_data_next = CASE WHEN private_data_next THEN true END
+WHERE private_data_held IS FALSE OR private_data_next IS FALSE;
+
+-- name: ListEgressLinkedAgents :many
+-- ListEgressLinkedAgents is ListAgentEgressLinks for every agent of every org, for one reconciler pass.
+SELECT a.org_id, a.agent_id, 'mcp_server'::text AS kind, s.name::text AS name
+FROM agent_mcp_servers a
+JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
+WHERE s.removed_at IS NULL
+UNION ALL
+SELECT a.org_id, a.agent_id, 'remote_agent'::text AS kind, r.name::text AS name
+FROM agent_remote_agents a
+JOIN remote_agents r ON r.org_id = a.org_id AND r.id = a.remote_agent_id
+ORDER BY org_id, agent_id, kind, name;

@@ -556,6 +556,9 @@ type Querier interface {
 	// A platform admin's one-shot request to archive an archived agent without its final home backup
 	// (#1568). No row: the agent is not archived, or the request was already made.
 	ForceArchiveAgent(ctx context.Context, arg ForceArchiveAgentParams) (Agent, error)
+	// ForgetCleanHomeMarks is egressclass.HomeMark.DatabaseRestored for every home: koinon-api runs it when it
+	// starts in restore hold. A clean mark becomes unknown (NULL); a held mark stays.
+	ForgetCleanHomeMarks(ctx context.Context) (int64, error)
 	GetAPIToken(ctx context.Context, arg GetAPITokenParams) (ApiToken, error)
 	// Authentication: the org is not known before the token is. Looked up by the unique prefix
 	// and then compared by hash in constant time.
@@ -1157,6 +1160,8 @@ type Querier interface {
 	// platform counts manual rows, idp counts IdP rows plus the manual owner,
 	// hybrid counts both. The highest role wins.
 	ListEffectiveMemberships(ctx context.Context, userID pgtype.UUID) ([]ListEffectiveMembershipsRow, error)
+	// ListEgressLinkedAgents is ListAgentEgressLinks for every agent of every org, for one reconciler pass.
+	ListEgressLinkedAgents(ctx context.Context) ([]ListEgressLinkedAgentsRow, error)
 	// Display names of the people who wrote events of this org, by user id: what a task read shows beside
 	// each message (#1031). Only the id and the display name, never an email. The org join keeps a name
 	// inside the org whose events name the user; a deleted user has no name.
