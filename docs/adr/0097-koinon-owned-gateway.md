@@ -556,6 +556,8 @@ connection's base URL, which an org admin sets: an allowed CIDR (`--egress-allow
 too when it resolves into the CIDR. Known limit: the route model refuses an encoded slash in every path,
 also the npm CLI's spelling of a scoped package (`/@scope%2fname`); that needs a change of its own before
 npm traffic goes through the gateway.
+_(Changed: the route model accepts the escaped slash of a scoped npm package on `registry.npmjs.org` only;
+see the amendment of 2026-12-17 below. Proposed, not yet accepted.)_
 
 Record (2026-12-03): the file delivery of this record is replaced. The State names the envelope by org ID, credential ID and hash, and the gateway fetches it from koinon-api (ADR 0132, slice 1d of #1610); the seal, the binding and the scope rules below still hold, but no `forgev2-` file exists and no key settle time applies.
 
@@ -2546,6 +2548,37 @@ failure) and `DF` (DNS resolution failed)
 ([`utility.h`](https://github.com/envoyproxy/envoy/blob/b2239adaf1fd3a69f217006e1a500f26467efb06/source/common/stream_info/utility.h#L80-L104)).
 LiteLLM labels its metric of failed proxy requests with the exception status and the exception class
 ([`types/integrations/prometheus.py`](https://github.com/BerriAI/litellm/blob/main/litellm/types/integrations/prometheus.py)).
+
+## Amendment 2026-12-17: the scoped package names of the npm registry (#1996)
+
+- Status: **Proposed**.
+- It changes the known limit of the route model in the record of the org routes above: one encoded slash
+  is accepted.
+
+1. **The rule.** The route model accepts one encoded slash, in the metadata path of a scoped npm package:
+   `/@<scope>%2f<name>` or `/@<scope>%2F<name>`, on `registry.npmjs.org` at port 443. Scope and name are lower
+   case letters, digits, `-`, `.` and `_`, and do not start with `.` or `_`. The gate matches the routes on
+   `/@<scope>/<name>`, the path of the package's tarballs, and the upstream gets the path as the client wrote
+   it. Every other encoded slash stays refused, on every host. See `docs/dev/egress-clients.md`.
+2. **What follows the clients and the registry products.**
+   - The form and the letter case: npm 10.9.9 and yarn 1.22.22 send `/@acme%2fleft-pad`, pnpm 12.29.0 sends
+     `/@acme%2Fleft-pad`, and all three ask for the tarball with a literal slash (captures against a recording
+     registry, issue #1996).
+   - No decoding for the upstream: npm escapes the slash by default, and a proxy in front of a registry must
+     not decode it ([JFrog: npm scope packages](https://jfrog.com/help/r/jfrog-artifactory-documentation/npm-scope-packages),
+     [JFrog: scoped package publish fails with 405](https://jfrog.com/help/r/how-to-resolve-npm-scoped-package-publish-failure-that-result-in-error-405),
+     [Sonatype: run behind a reverse proxy](https://help.sonatype.com/repomanager3/planning-your-implementation/run-behind-a-reverse-proxy)).
+   - The same package for both forms: Verdaccio reads `/@scope%2ffoo` as `@scope/foo` for metadata and
+     tarballs ([`packages/middleware/test/encode.spec.ts`](https://ark.sudovanilla.org/Infrastructure/verdaccio/src/commit/9041b0f9adaa39b42bdd70fe5bc0fe5914b000bf/packages/middleware/test/encode.spec.ts)).
+   - The characters: npm package names are URL-safe and do not start with `.` or `_`
+     ([validate-npm-package-name](https://github.com/npm/validate-npm-package-name)).
+3. **What is a choice of Koinon.**
+   - The host key: Koinon sets npm up for `registry.npmjs.org` only, so an org's own npm mirror on another
+     host still gets 400 for the escaped form.
+   - Lower case only: new npm names are lower case, so an older name with capitals is refused in the escaped
+     form.
+   - The bare name only: none of the three clients sends a path after the escaped name, so the gate accepts
+     none.
 
 ## Links
 
