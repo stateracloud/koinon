@@ -18,7 +18,7 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/propseed"
 )
 
-// The SQL of the home mark (migration 00161: MarkHomePrivateData, StartEmptyHomeMark, and the parts of
+// The SQL of the home mark (migration 00162: MarkHomePrivateData, StartEmptyHomeMark, and the parts of
 // RecordAgentSandbox and SetSandboxRestore) does what egressclass.HomeMark does. These specs run the same steps
 // on a real row and on the model and compare what the home has held after each step.
 var _ = Describe("the home mark in the store", Ordered, func() {
@@ -123,6 +123,35 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		r.generation, r.sandbox, r.restore = "", "", false
 	}
 
+	databaseRestored := func(ctx SpecContext, r *row) {
+		GinkgoHelper()
+		_, err := q.ForgetCleanHomeMarks(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		r.model = r.model.DatabaseRestored()
+		sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: r.org, AgentID: r.agent})
+		Expect(err).NotTo(HaveOccurred())
+		m := egressclass.MarkOfRow(sb)
+		Expect([]egressclass.Mark{m.Held, m.Next}).To(Equal([]egressclass.Mark{r.model.Held, r.model.Next}), "the marks after a database restore")
+	}
+
+	It("takes a clean home as unknown after a restore of the database, and keeps a held one", func(ctx SpecContext) {
+		clean := newRow(ctx)
+		startEmpty(ctx, clean, false)
+		observe(ctx, clean, true)
+		Expect(stored(ctx, clean)).To(Equal(egressclass.HomeClean))
+		held := newRow(ctx)
+		startEmpty(ctx, held, false)
+		observe(ctx, held, true)
+		mark(ctx, held)
+		databaseRestored(ctx, clean)
+		held.model = held.model.DatabaseRestored()
+		Expect(stored(ctx, clean)).To(Equal(egressclass.HomeUnknown), "the home can have read private data after the backup")
+		Expect(stored(ctx, held)).To(Equal(egressclass.HomeHeld))
+		startEmpty(ctx, clean, false)
+		observe(ctx, clean, true)
+		Expect(stored(ctx, clean)).To(Equal(egressclass.HomeClean), "a new, empty home after the restore")
+	})
+
 	It("takes a row from before the mark as unknown", func(ctx SpecContext) {
 		r := newRow(ctx)
 		observe(ctx, r, true)
@@ -159,7 +188,7 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		propseed.ForEach(func(rng *rand.Rand) {
 			r := newRow(ctx)
 			for step := range 25 {
-				switch rng.Intn(7) {
+				switch rng.Intn(8) {
 				case 0, 1:
 					mark(ctx, r)
 				case 2:
@@ -184,6 +213,8 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 					if rng.Intn(3) == 0 {
 						nextTask(ctx, r)
 					}
+				case 7:
+					databaseRestored(ctx, r)
 				}
 				Expect(stored(ctx, r)).To(Equal(r.model.State(r.generation)), "step %d", step)
 			}

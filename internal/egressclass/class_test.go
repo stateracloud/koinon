@@ -29,12 +29,18 @@ type sim struct {
 	strict  bool
 	level   agentenv.Level
 	ceiling bool
+	// backup is the database as a backup holds it: the sources and the mark at the time it was taken.
+	backup struct {
+		sources []egressclass.Source
+		mark    egressclass.HomeMark
+	}
 }
 
 // newSim is an agent with its first, empty home and no source.
 func newSim() *sim {
 	s := &sim{level: agentenv.LevelDefault}
 	s.newEmptyHome()
+	s.takeBackup()
 	return s
 }
 
@@ -70,9 +76,17 @@ func (s *sim) pass() {
 // generation: the generation stays.
 func (s *sim) restart() { s.mark = s.mark.Recorded(s.generation, s.generation) }
 
-// restoreDatabase is a restore of the database from a backup taken now: the row comes back as it was.
+// takeBackup is a backup of the database.
+func (s *sim) takeBackup() {
+	s.backup.sources, s.backup.mark = slices.Clone(s.sources), s.mark
+}
+
+// restoreDatabase is a restore of the database from the last backup: the sources and the mark go back to
+// what the backup holds, and the restored install starts in restore hold, which forgets the clean marks.
+// The sandbox runs on, so its home keeps what it read and its generation stays.
 func (s *sim) restoreDatabase() {
-	s.mark = egressclass.HomeMark{Held: s.mark.Held, HeldGeneration: s.mark.HeldGeneration, Next: s.mark.Next}
+	s.sources = slices.Clone(s.backup.sources)
+	s.mark = s.backup.mark.DatabaseRestored()
 }
 
 // newEmptyHome is a recreation with no checkpoint to restore: the pass renders the sources into a new
@@ -225,7 +239,7 @@ var _ = Describe("the class of an agent", func() {
 					more.remove(extra)
 				}
 				// The same event on both agents.
-				switch ev := rng.Intn(9); ev {
+				switch ev := rng.Intn(10); ev {
 				case 0, 1:
 					src := egressclass.Source{Kind: allKinds[rng.Intn(len(allKinds))], Name: fmt.Sprint("s", rng.Intn(3))}
 					base.add(src)
@@ -255,6 +269,9 @@ var _ = Describe("the class of an agent", func() {
 					strict := rng.Intn(4) == 0
 					base.level, more.level = lv, lv
 					base.strict, more.strict = strict, strict
+				case 9:
+					base.takeBackup()
+					more.takeBackup()
 				}
 				bc, mc := base.class(), more.class()
 				if bc == egressclass.Listed {

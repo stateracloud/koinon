@@ -24,11 +24,13 @@ func MarkOf(valid, value bool) Mark {
 }
 
 // HomeMark is what the agent's home has held, stored with the home (the columns of agent_sandboxes that
-// migration 00161 adds). The SQL of RecordAgentSandbox, SetSandboxRestore and the egress_class queries
+// migration 00162 adds). The SQL of RecordAgentSandbox, SetSandboxRestore and the egress_class queries
 // does what these methods do; the specs of the store check that they agree.
 //
 // The home is the lineage of agent_sandboxes.home_generation: a restore from a checkpoint and a database
 // restore keep it, and only a sandbox made with no home to restore starts a new one (a new, empty home).
+// A database restore does not keep a clean mark: the backup can be older than what the home read since
+// (see DatabaseRestored).
 type HomeMark struct {
 	// Held: the present home has held private data. Unknown for a row from before the mark.
 	Held Mark
@@ -90,6 +92,20 @@ func (m HomeMark) Recorded(old, now string) HomeMark {
 func (m HomeMark) RestoreFrom(from, now string) HomeMark {
 	if m.Held == MarkNo && from != now {
 		m.Held = MarkUnknown
+	}
+	return m
+}
+
+// DatabaseRestored is a restore of the database from a backup. The sandbox and its home live on outside the
+// database and can have read private data after the backup was taken, so a clean mark (MarkNo) says nothing
+// any more and becomes unknown. A held mark stays. koinon-api applies this to every row when it starts in
+// restore hold (ADR 0107), which each restored install does before it is released.
+func (m HomeMark) DatabaseRestored() HomeMark {
+	if m.Held == MarkNo {
+		m.Held = MarkUnknown
+	}
+	if m.Next == MarkNo {
+		m.Next = MarkUnknown
 	}
 	return m
 }

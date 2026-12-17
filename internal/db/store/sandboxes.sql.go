@@ -749,22 +749,22 @@ SET state = $1::sandbox_state,
     -- The home mark (ADR 0139 decision 6, internal/egressclass.HomeMark): a new generation is a new, empty
     -- home, which holds what was rendered into it since the reconciler made it (private_data_next). The
     -- CASE is the one of home_generation above.
-    private_data_held = CASE WHEN CASE
+    private_data_held = CASE WHEN agent_sandboxes.home_generation IS DISTINCT FROM (CASE
             WHEN nullif($6::text, '') IS NULL THEN agent_sandboxes.home_generation
             WHEN nullif(agent_sandboxes.home_generation, '') IS NULL THEN $6::text
             WHEN $6::text = coalesce(agent_sandboxes.sandbox_id, agent_sandboxes.home_generation)
                 THEN agent_sandboxes.home_generation
             WHEN agent_sandboxes.restore_checkpoint_id IS NOT NULL THEN agent_sandboxes.home_generation
-            ELSE $6::text END IS DISTINCT FROM agent_sandboxes.home_generation
-                             THEN agent_sandboxes.private_data_next ELSE agent_sandboxes.private_data_held END,
-    private_data_generation = CASE WHEN CASE
+            ELSE $6::text END)
+        THEN agent_sandboxes.private_data_next ELSE agent_sandboxes.private_data_held END,
+    private_data_generation = CASE WHEN agent_sandboxes.home_generation IS DISTINCT FROM (CASE
             WHEN nullif($6::text, '') IS NULL THEN agent_sandboxes.home_generation
             WHEN nullif(agent_sandboxes.home_generation, '') IS NULL THEN $6::text
             WHEN $6::text = coalesce(agent_sandboxes.sandbox_id, agent_sandboxes.home_generation)
                 THEN agent_sandboxes.home_generation
             WHEN agent_sandboxes.restore_checkpoint_id IS NOT NULL THEN agent_sandboxes.home_generation
-            ELSE $6::text END IS DISTINCT FROM agent_sandboxes.home_generation
-                                   THEN nullif($6::text, '') ELSE agent_sandboxes.private_data_generation END,
+            ELSE $6::text END)
+        THEN nullif($6::text, '') ELSE agent_sandboxes.private_data_generation END,
     sandbox_id = coalesce(nullif($6::text, ''), agent_sandboxes.sandbox_id),
     -- The home-written clock belongs to one sandbox: a new sandbox ID has had no harness in it.
     home_dirtied_at = CASE WHEN nullif($6::text, '') IS NOT NULL

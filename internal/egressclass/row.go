@@ -4,7 +4,7 @@ package egressclass
 
 import "github.com/stateracloud/koinon/internal/db/store"
 
-// MarkOfRow reads the home mark of a sandbox row (migration 00161).
+// MarkOfRow reads the home mark of a sandbox row (migration 00162).
 func MarkOfRow(sb store.AgentSandbox) HomeMark {
 	return HomeMark{
 		Held:           MarkOf(sb.PrivateDataHeld.Valid, sb.PrivateDataHeld.Bool),

@@ -13,7 +13,6 @@ import (
 	"github.com/stateracloud/koinon/internal/agentconfig"
 	"github.com/stateracloud/koinon/internal/agentenv"
 	"github.com/stateracloud/koinon/internal/audit"
-	"github.com/stateracloud/koinon/internal/codehost/providers"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/egressclass"
 )
@@ -130,31 +129,22 @@ func (s *Server) egressClassFacts(ctx context.Context, q *store.Queries, a store
 	}
 	var links egressclass.Links
 	for _, r := range rows {
-		switch egressclass.SourceKind(r.Kind) {
-		case egressclass.SourceMCPServer:
-			links.MCPServers = append(links.MCPServers, r.Name)
-		case egressclass.SourceRemoteAgent:
-			links.RemoteAgents = append(links.RemoteAgents, r.Name)
-		default:
+		if !links.Add(r.Kind, r.Name) {
 			f.SourcesKnown = false
 		}
 	}
-	f.Sources = egressclass.SourcesOf(cfg, isCodeHost, links)
+	f.Sources = egressclass.SourcesOf(cfg, egressclass.IsCodeHost, links)
 	sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: a.OrgID, AgentID: a.ID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// The reconciler makes the row before the first sandbox and never deletes it: no row, no home ever.
-		f.Home = egressclass.HomeClean
+		// The reconciler makes the row before the first sandbox and never deletes it, so no row should mean no
+		// home yet. But a database restored from a backup older than the row can lack it while the sandbox runs:
+		// a missing fact gives listed until the reconciler records the home.
+		f.Home = egressclass.HomeUnknown
 	case err != nil:
 		return f, err
 	default:
 		f.Home = egressclass.HomeOfRow(sb)
 	}
 	return f, nil
-}
-
-// isCodeHost reports whether a connector type is a code host.
-func isCodeHost(connector string) bool {
-	_, ok := providers.Default().Get(connector)
-	return ok
 }
