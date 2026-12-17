@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	serverName  = "koinon-egress-callout.koinon.svc"
+	serverName  = "koinon-gateway-callout.koinon.svc"
 	atenetID    = "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"
 	actorID     = "spiffe://substrate-actor.local/worker-for-actor/org-a-ws/actor-1"
 	modelHost   = "koinon-model-gateway.koinon.svc.cluster.local"
