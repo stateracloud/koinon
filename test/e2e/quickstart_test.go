@@ -25,6 +25,7 @@ import (
 	approvalv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/approval/v1alpha1"
 	authv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/auth/v1alpha1"
 	connectionv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/connection/v1alpha1"
+	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	runv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1"
 	taskv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1"
 	templatev1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/template/v1alpha1"
@@ -670,6 +671,16 @@ var _ = Describe("the quickstart", Ordered, func() {
 		t.begin()
 		Expect(mcpServerID).NotTo(BeEmpty(), "step 6b adds the server")
 		fake := strings.TrimRight(os.Getenv("KOINON_E2E_FAKEMCP_URL"), "/")
+		// The tracker is the agent's only MCP server. With every tool in the ask tier it is an ask-only server: its tools
+		// are behind Koinon's approval proxy, which lists nothing to the live check before the run (it has no run). The
+		// health record judges it (ADR 0057 amendment 2026-12-17), so the run starts with no run.mcp_server_missing.
+		lt, err := c.McpServers.ListTools(ctx, &mcpserverv1alpha1.ListToolsRequest{OrgId: org, ServerId: mcpServerID})
+		Expect(err).NotTo(HaveOccurred())
+		for _, tl := range lt.GetTools() {
+			if tl.GetTier() == mcpserverv1alpha1.Tier_TIER_AUTO {
+				setToolTierE2E(ctx, admin, mcpServerID, tl.GetName(), "ask")
+			}
+		}
 		res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
 			OrgId: org, AgentId: agent.GetId(), Title: "Tracker write",
 			Message: "tracker write: please call the tracker's write tool.",
@@ -682,6 +693,8 @@ var _ = Describe("the quickstart", Ordered, func() {
 			return r.GetState() == runv1alpha1.RunState_RUN_STATE_PARKED
 		})
 		Expect(parked.GetParkReason()).To(Equal(runv1alpha1.ParkReason_PARK_REASON_APPROVAL))
+		Expect(evKinds).NotTo(ContainElement("run.mcp_server_missing"),
+			"the run of an agent whose only MCP server is ask-only starts without a miss and reaches the harness")
 
 		list, err := c.Approvals.ListApprovals(ctx, &approvalv1alpha1.ListApprovalsRequest{OrgId: org, TicketId: res.GetTask().GetId()})
 		Expect(err).NotTo(HaveOccurred())
