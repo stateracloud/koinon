@@ -9,6 +9,7 @@ relates: ["0032", "0042", "0065", "0075", "0080", "0091", "0119"]
 # 0129. Agent environment requests and network patterns
 
 - Status: Accepted (the maintainer decided on 2026-11-30, issue #616). Amends [0015](0015-agent-environment-and-browser.md), [0113](0113-agent-package-access.md) and [0120](0120-execution-hardening-defaults.md) section 2, items 1 and 5
+- Amended by: [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-11-30
 - Area: runtime-sandbox
 - Tags: egress, sandbox, mcp, approvals, agent-home, registry

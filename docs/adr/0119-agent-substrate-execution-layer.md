@@ -10,6 +10,7 @@ relates: ["0011", "0042", "0044", "0073", "0079", "0081", "0110", "0111"]
 # 0119. Agent Substrate is Koinon's execution layer
 
 - Status: Accepted (decisions D1-D11 settled by the maintainer on 2026-11-18; accepted 2026-11-18 after the phase 0 proofs reported, see Verification)
+- Amended by: [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-11-18
 - Area: runtime-sandbox
 - Tags: sandbox, isolation, kubernetes, egress, credentials, openshell
