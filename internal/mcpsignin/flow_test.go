@@ -1537,6 +1537,22 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 	}
 
+	// ADR 0097, amendment of 2026-12-17, item 6: the forget of a lost gateway key clears the secret of an admin-entered
+	// client and sets secret_lost_at. A start at that issuer names the cause and registers nothing.
+	It("refuses a start whose admin-entered client lost its secret with a lost gateway key (#1829)", func(ctx SpecContext) {
+		as.set("client_id_metadata_document_supported", nil)
+		cl, err := mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-entered", ClientSecret: "koinon_test_not-a-real-client-secret",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = owner.Exec(ctx, `UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now() WHERE org_id = $1 AND id = $2`, org, cl.ID)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = mcpsignin.NewFlows(flowCfg).Start(ctx, org, admin, serverID)
+		Expect(err).To(MatchError(mcpsignin.ErrClientSecretLost))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_in_flows WHERE org_id = $1`, org)).To(BeZero(), "no flow stays")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE org_id = $1 AND source = 'dcr'`, org)).To(BeZero(), "nothing registers")
+	})
+
 	It("signs in, refreshes and revokes with private_key_jwt, with a new assertion for each request", func(ctx SpecContext) {
 		enterKeyClient(ctx, "")
 		id := signedIn(ctx)

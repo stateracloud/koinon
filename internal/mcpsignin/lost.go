@@ -14,7 +14,8 @@ const LostError = "the gateway key that sealed its tokens is lost (retired or un
 
 // MarkLost marks lost each sign-in whose access token or refresh token names a gateway key that
 // gateway_recipient_keys lists as `retired` or does not list at all (ADR 0096 A1.7). Such a token never opens
-// again: there is no `keys forget` for a gateway key, and the gateway fails closed (ADR 0097 12.6). The test
+// again, and the gateway fails closed (ADR 0097 12.6). The forget of a lost gateway key marks its sign-ins lost in
+// its own transaction (ADR 0097, amendment of 2026-12-17); this sweep is the guard. The test
 // is on the table, not on the keys this process holds, so a copy that has not loaded a new key yet does not
 // drop a good sign-in.
 //

@@ -176,24 +176,44 @@ run in one upgrade, the re-seal can find the old key still active, move nothing 
 
 ## A lost gateway key and MCP sign-ins
 
-There is no `keys forget` for a gateway key. A value whose key is gone does not open, and the gateway fails
-closed (ADR 0097 12.6). If the private key of an `active` or `retiring` key is gone (its Secret entry or its KMS
-key), the gateway pods are not ready. No command gives up such a key, and no command retires a key while a sealed
-row names it. So the MCP credentials and the sign-ins under it stay as they are; see "Backup and restore".
-Issue #1829 plans a command that gives up a lost key. Until it lands, a lost gateway key needs a manual fix in the
-database.
+A key is lost when its wrapped private key is gone for good: its Secret entry is deleted, or the KMS key that wraps
+it is deleted. A value under a lost key never opens again, and the gateway fails closed (ADR 0097 12.6). The
+`forget` action of the key-admin Job gives up such a key (ADR 0097, amendment of 2026-12-17). Delete nothing by
+hand.
 
-Each gateway pod checks the key table on each key load (every 30 seconds). A sign-in whose access token or refresh
-token names a key that the table lists as `retired`, or does not list at all, becomes `lost`: the gateway clears
-both tokens and the refresh lease, and increases the refresh version. A run that needs the sign-in parks and asks
-a person to sign in again (ADR 0096 A1.7). A sign-in becomes `lost` only in that case. A key retires only when no
-value names it, so no command of this release makes such a row: the check is a guard for a row that only the
-table owner can write. A revoked sign-in stays as it is until koinon-api deletes it. The test is on the table, not
+1. Read the counts: `koinon-gateway keys status` prints, for each key, the MCP credentials, State envelopes,
+   sign-ins, revoked sign-ins, OAuth clients and passport keys that it seals.
+2. Make sure that the key is really lost. A key whose entry is still in the Secret is not lost, whatever the KMS
+   answers: the Job refuses it and changes nothing. Correct the access to the KMS first. When the KMS key is
+   really gone, back up the entry and remove it from the Secret. The Job reads the Secret itself, and a Secret that
+   it cannot read (not found, denied, an error) is not a missing entry: the Job refuses. When the whole Secret is
+   gone, make it again with the entries that a backup still has, or empty.
+3. Set `gateway.mcp.koinon.recipientKey.keyAdmin.action=forget` and `keyAdmin.forgetKeyId=<the key ID>`, and
+   upgrade. The key ID is the confirmation. The Job prints the counts before the change and what changed:
+   - the key is `retired`, and `keys status` shows it as `(lost)`;
+   - each MCP credential under it is cleared and marked lost: an org admin enters it again on the server page;
+   - each sign-in under it in status `active` or `needs_sign_in` becomes `lost`: a person signs in again. A
+     revoked sign-in stays until koinon-api deletes it;
+   - a DCR client with a value under it is deleted, and the next sign-in at that issuer registers a new one;
+   - an admin-entered client loses its client secret: the OAuth clients page names the cause, a sign-in at that
+     issuer is refused until an org admin enters the secret again;
+   - each passport signing key under it is revoked, and the gateway makes a new one;
+   - koinon-reconciler seals the State credentials to the active key (a NOTIFY at once, its 30-second resync as
+     the guarantee); retention deletes the old envelope rows.
+   Each org's audit log has a `gateway_key.forget` event with its counts, and the install audit log has
+   `gateway_key.lost`.
+4. When the lost key was `active`, the same Job run adds a new key and activates it once every gateway pod loaded
+   it, as `init` does. If the Job stops before that, run it again with the same values: it continues.
+5. Set the action back to `init`. A later upgrade with the same `forgetKeyId` still set changes nothing.
+6. Read `keys status` again.
+
+A running gateway pod can keep a private key in memory after its entry is gone, but no command can use that copy:
+the re-seal Job loads its keys from the mounted Secret only.
+
+Each gateway pod also checks the key table on each key load (every 30 seconds). A sign-in whose access token or
+refresh token names a key that the table lists as `retired`, or does not list at all, becomes `lost`, as above. A
+run that needs the sign-in parks and asks a person to sign in again (ADR 0096 A1.7). The test is on the table, not
 on the keys that one pod holds, so a pod that has not loaded a new key yet does not mark a good sign-in lost.
-
-An OAuth client under a lost key does not change. The gateway cannot open its client secret, so it cannot
-authenticate as that client, and it sends no token request without it. An org admin enters the client secret
-again, or deletes the client (koinon-api may delete either kind).
 
 A lost KEK does not touch a sign-in token: the tokens are not under a KEK. The PKCE verifier of a pending sign-in
 flow is under the KEK. `koinon-api keys rewrap` and `keys reencrypt` move it with the other KEK values. `keys

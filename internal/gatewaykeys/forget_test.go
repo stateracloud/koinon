@@ -27,6 +27,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/staterev"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 )
@@ -266,7 +267,7 @@ var _ = Describe("the forget of a lost gateway key", func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_servers WHERE id = $1 AND credential IS NOT NULL AND credential_lost_at IS NULL`, q.server)).To(Equal(1))
 
 		By("marking the sign-in lost and keeping the revoked one")
-		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE id = $1 AND status = 'lost' AND access_token IS NULL`, p.signIn)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE id = $1 AND status = 'lost' AND access_token IS NULL AND last_error = $2`, p.signIn, mcpsignin.LostError)).To(Equal(1))
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE id = $1 AND status = 'revoked'`, p.revoked)).To(Equal(1))
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE id = $1 AND status = 'active'`, q.signIn)).To(Equal(1))
 

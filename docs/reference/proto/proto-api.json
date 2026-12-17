@@ -15266,6 +15266,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others."
+            },
+            {
+              "name": "secret_lost_at",
+              "number": 11,
+              "type": "google.protobuf.Timestamp",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "secret_lost_at is set when the client secret was cleared because the gateway key that sealed it is lost (ADR\n0097, amendment of 2026-12-17). An admin enters the secret again; until then a sign-in at this issuer is refused."
             }
           ]
         },
