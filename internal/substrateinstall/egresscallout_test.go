@@ -147,6 +147,7 @@ func checkCallout(g Gomega, manifest string) {
 	g.Expect(addr.GetPortValue()).To(BeEquivalentTo(9443))
 	ts := mustJSON(cluster["transport_socket"])
 	g.Expect(ts).To(ContainSubstring(`"sni":"koinon-gateway-callout.koinon.svc"`))
+	g.Expect(ts).To(ContainSubstring(`"alpn_protocols":["h2"]`), "grpc-go refuses a TLS client that negotiates no ALPN")
 	g.Expect(ts).To(ContainSubstring(`"exact":"koinon-gateway-callout.koinon.svc"`))
 	g.Expect(ts).To(ContainSubstring(`"tls_minimum_protocol_version":"TLSv1_3"`))
 	g.Expect(ts).To(ContainSubstring("/etc/envoy/sds-podidentity-cert.yaml"))
