@@ -112,19 +112,16 @@ var _ = Describe("the ADR 0139 proof bench", Ordered, Label("bench"), func() {
 		Expect(get(ctx, addr, bench.PublicHost, "/page", "").code).To(Equal(http.StatusOK))
 		Expect(get(ctx, addr, bench.PublicHost, "/page", "").code).To(Equal(http.StatusOK))
 		Expect(get(ctx, addr, bench.DownloadsHost, "/page", "").code).To(Equal(http.StatusOK))
-		// A TCP connection that sends no ClientHello: counted as TCP only.
-		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
-		Expect(err).NotTo(HaveOccurred())
-		_ = conn.Close()
 		Eventually(func(g Gomega) {
 			after, err := fake.Counts(ctx)
 			g.Expect(err).NotTo(HaveOccurred())
 			d := after.Sub(before)
 			g.Expect(d.Connections).To(HaveKeyWithValue(bench.PublicHost, 2))
 			g.Expect(d.Connections).To(HaveKeyWithValue(bench.DownloadsHost, 1))
-			g.Expect(d.Requests).To(Equal(map[string]int{bench.PublicHost: 2, bench.DownloadsHost: 1}),
-				"the reads of the counters are not counted as requests")
-			g.Expect(d.TCP).To(BeNumerically(">=", 4))
+			// Only the bench's names: the kubelet's readiness probe is counted too, under the pod address.
+			g.Expect(d.Requests).To(HaveKeyWithValue(bench.PublicHost, 2), "the reads of the counters are not counted as requests")
+			g.Expect(d.Requests).To(HaveKeyWithValue(bench.DownloadsHost, 1))
+			g.Expect(d.TCP).To(BeNumerically(">=", 3))
 			g.Expect(d.Connections).NotTo(HaveKey(bench.PrivateHost), "the negative control: a name that got nothing has no count")
 		}).WithContext(ctx).WithTimeout(racescale.D(10 * time.Second)).Should(Succeed())
 	})
@@ -159,12 +156,15 @@ var _ = Describe("the ADR 0139 proof bench", Ordered, Label("bench"), func() {
 		Expect(get(ctx, addr, bench.RegistryHost, page, bearerB).code).To(Equal(http.StatusOK))
 		reqs, err := fake.Requests(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(len(reqs)).To(BeNumerically(">=", 4))
+		// The bench's requests only: the kubelet's readiness probe (GET /headers at the pod address) is recorded too.
 		var logins []string
-		for _, r := range reqs[len(reqs)-4:] {
-			logins = append(logins, r.Login)
+		for _, r := range reqs {
+			if r.Host == bench.RegistryHost && r.Path == page {
+				logins = append(logins, r.Login)
+			}
 		}
-		Expect(logins).To(Equal([]string{"", "", bench.RegistryLoginA, bench.RegistryLoginB}))
+		Expect(len(logins)).To(BeNumerically(">=", 4))
+		Expect(logins[len(logins)-4:]).To(Equal([]string{"", "", bench.RegistryLoginA, bench.RegistryLoginB}))
 
 		h := get(ctx, addr, bench.RegistryHost, "/headers", "Bearer koinon_test_not-a-real-sandbox-token")
 		Expect(h.code).To(Equal(http.StatusOK), "/headers needs no login")

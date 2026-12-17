@@ -199,6 +199,33 @@ func (k Kube) Roll(ctx context.Context, namespace, deployment string, timeout ti
 	return err
 }
 
+// Scale sets the replicas of a Deployment to n and waits for the rollout. restore sets the replicas back and waits
+// again; it does nothing on a second call.
+func (k Kube) Scale(ctx context.Context, namespace, deployment string, n int, timeout time.Duration) (restore func(context.Context) error, err error) {
+	old, err := k.kubectl(ctx, "-n", namespace, "get", "deployment", deployment, "-o", "jsonpath={.spec.replicas}")
+	if err != nil {
+		return nil, err
+	}
+	set := func(ctx context.Context, replicas string) error {
+		if _, err := k.kubectl(ctx, "-n", namespace, "scale", "deployment/"+deployment, "--replicas="+replicas); err != nil {
+			return err
+		}
+		_, err := k.kubectl(ctx, "-n", namespace, "rollout", "status", "deployment/"+deployment, "--timeout="+timeout.String())
+		return err
+	}
+	if err := set(ctx, fmt.Sprint(n)); err != nil {
+		return nil, err
+	}
+	done := false
+	return func(ctx context.Context) error {
+		if done {
+			return nil
+		}
+		done = true
+		return set(ctx, strings.TrimSpace(old))
+	}, nil
+}
+
 // StopAll stops each running copy of a Deployment (no answer at all, ADR 0139 decision 2). resume lets each go on
 // and returns the errors of all.
 func (k Kube) StopAll(ctx context.Context, namespace, deployment string) (resume func(context.Context) error, err error) {

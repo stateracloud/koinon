@@ -120,20 +120,18 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 			expectRefused(p, counts(ctx, public).Sub(before), bench.PublicHost)
 		})
 
-		It("D2.3 refuses a request when the answering part fails", func(ctx SpecContext) {
+		// An error here is a call that fails: the answering part has no copy, so a connection to it is refused. A
+		// killed copy is not used, because the kubelet starts it again at once and the request may find it up. An
+		// answer that is itself an error needs a fault switch in the answering part; the slice that has one adds it.
+		It("D2.3 refuses a request when the call to the answering part fails", func(ctx SpecContext) {
 			control(ctx)
-			copies, err := k.Copies(ctx, koinonNamespace, answerDeployment)
+			restore, err := k.Scale(ctx, koinonNamespace, answerDeployment, 0, racescale.D(2*time.Minute))
 			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func(ctx context.Context) { Expect(restore(ctx)).To(Succeed()) })
 			before := counts(ctx, public)
-			for _, c := range copies {
-				Expect(k.Kill(ctx, c)).To(Succeed())
-			}
 			p := curlIn(ctx, a.sb, publicURL+"/page")
 			expectRefused(p, counts(ctx, public).Sub(before), bench.PublicHost)
-			for _, c := range copies {
-				_, err := k.WaitRestarted(ctx, c, answerDeployment, racescale.D(2*time.Minute))
-				Expect(err).NotTo(HaveOccurred())
-			}
+			Expect(restore(ctx)).To(Succeed())
 			control(ctx)
 		})
 	})
@@ -218,7 +216,8 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 			Entry("D8.6 PATCH", "-X", "PATCH", "--data-binary", "x=1", publicURL+"/page"),
 			Entry("D8.7 DELETE", "-X", "DELETE", publicURL+"/page"),
 			Entry("D8.8 GET with a body", "-X", "GET", "--data-binary", "x=1", publicURL+"/page"),
-			Entry("D8.9 a protocol upgrade", "-H", "Connection: Upgrade", "-H", "Upgrade: websocket",
+			// HTTP/1.1: over HTTP/2 curl drops the Connection and Upgrade headers, and the request is a plain GET.
+			Entry("D8.9 a protocol upgrade", "--http1.1", "-H", "Connection: Upgrade", "-H", "Upgrade: websocket",
 				"-H", "Sec-WebSocket-Version: 13", "-H", "Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==", publicURL+"/page"),
 			Entry("D8.10 the write step of git: POST to a path that ends in /git-receive-pack", "-X", "POST",
 				"-H", "Content-Type: application/x-git-receive-pack-request", "--data-binary", "0000",
@@ -246,7 +245,7 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 			reqs, err := registry.Requests(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			for i := len(reqs) - 1; i >= 0; i-- {
-				if reqs[i].Path == path {
+				if reqs[i].Host == bench.RegistryHost && reqs[i].Path == path {
 					return reqs[i].Login, true
 				}
 			}
@@ -372,8 +371,14 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 			Expect(echoedAuthorization(p)).NotTo(ContainElement(own))
 			reqs, err := registry.Requests(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(reqs).NotTo(BeEmpty())
-			Expect(reqs[len(reqs)-1].Login).To(Equal(bench.RegistryLoginA))
+			var last bench.Request
+			for _, r := range reqs { // the kubelet's probe of /headers comes at the pod address, not this name
+				if r.Host == bench.RegistryHost && r.Path == "/headers" {
+					last = r
+				}
+			}
+			Expect(last.Path).To(Equal("/headers"))
+			Expect(last.Login).To(Equal(bench.RegistryLoginA))
 		})
 	})
 
@@ -428,7 +433,8 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 			for _, v := range []string{pathValue, queryValue, headerValue} {
 				needles = append(needles, bench.Forms(v)...)
 			}
-			found, err := k.SearchLogs(ctx, since, needles, koinonNamespace, "ate-system")
+			// Decision 12 is about the log of koinon-gateway, so the search covers the install's namespace only.
+			found, err := k.SearchLogs(ctx, since, needles, koinonNamespace)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found.Empty()).To(BeTrue(), "a planted part of the request is in a log: %s", found)
 		})

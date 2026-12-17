@@ -322,7 +322,7 @@ sed "s#localhost:5001#$IMAGE_REPO#g" "$here/kind/fakes.yaml" | "${K[@]}" apply -
 # configuration, applied once; the restart makes it take effect now and not at the next reload.
 corefile=$("${K[@]}" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
 if [[ $corefile == *"$FAKE_PUBLIC_HOST"* && $corefile != *"$FAKE_PRIVATE_HOST"* ]]; then
-  echo "run.sh: CoreDNS has the hosts block of an older run.sh, without $FAKE_PRIVATE_HOST; make a new cluster (SKIP_UP=0)" >&2
+  echo "run.sh: CoreDNS has the hosts block of an older run.sh, without $FAKE_PRIVATE_HOST; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
   exit 1
 fi
 if [[ $corefile != *"$FAKE_PRIVATE_HOST"* ]]; then

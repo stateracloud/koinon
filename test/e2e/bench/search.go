@@ -89,6 +89,7 @@ while IFS= read -r line; do [ -n "$line" ] && set -- "$@" -e "$line"; done
 for root in ${roots:-/}; do
   for d in "$root"/* "$root"/.[!.]*; do
     [ -e "$d" ] || continue
+    [ -L "$d" ] && continue # grep -r follows a symlink given as an argument (/proc through a link would hang)
     case "$d" in //proc|//sys|//dev|/proc|/sys|/dev) continue ;; esac
     grep -rlsF -D skip "$@" -- "$d" | sed 's/^/file /'
   done
@@ -144,8 +145,9 @@ func checkNeedles(needles []string) error {
 	return nil
 }
 
-// SearchLogs searches the logs since a time of every container of every pod in the namespaces. A container that
-// restarted is searched in its current run only.
+// SearchLogs searches the logs since a time of every container of every pod in the namespaces, and the run before
+// of a container that restarted. A container that has not started yet is left out; any other error of kubectl is
+// returned, so a search that cannot read a log never says "not found".
 func (k Kube) SearchLogs(ctx context.Context, since time.Time, needles []string, namespaces ...string) (Found, error) {
 	var f Found
 	if err := checkNeedles(needles); err != nil {
@@ -165,8 +167,14 @@ func (k Kube) SearchLogs(ctx context.Context, since time.Time, needles []string,
 			for _, c := range strings.Fields(containers) {
 				logs, err := k.kubectl(ctx, "-n", ns, "logs", pod, "-c", c, "--since-time="+since.UTC().Format(time.RFC3339))
 				if err != nil {
-					// A pod that is starting has no log yet; that is not a find.
-					continue
+					if notStarted(err) {
+						continue
+					}
+					return f, err
+				}
+				// The run before a restart; kubectl fails when there is none, which is not a find.
+				if prev, err := k.kubectl(ctx, "-n", ns, "logs", pod, "-c", c, "--previous", "--since-time="+since.UTC().Format(time.RFC3339)); err == nil {
+					logs += prev
 				}
 				for _, n := range needles {
 					if strings.Contains(logs, n) {
@@ -178,6 +186,12 @@ func (k Kube) SearchLogs(ctx context.Context, since time.Time, needles []string,
 		}
 	}
 	return f, nil
+}
+
+// notStarted is true for the error of kubectl logs on a container that has no log yet.
+func notStarted(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "waiting to start") || strings.Contains(msg, "ContainerCreating") || strings.Contains(msg, "PodInitializing")
 }
 
 // SearchSnapshot searches a snapshot for the needles. A gzip stream is read through gzip; a tar archive is

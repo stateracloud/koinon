@@ -74,6 +74,8 @@ func (c *counters) tlsConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{cert},
+		// HTTP/2 as before, when the server set up TLS itself (ListenAndServeTLS).
+		NextProtos: []string{"h2", "http/1.1"},
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			c.mu.Lock()
 			c.connections[strings.ToLower(hello.ServerName)]++
