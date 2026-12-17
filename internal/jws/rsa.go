@@ -157,6 +157,7 @@ type RSAAssertionSigner struct {
 	key     *rsa.PrivateKey
 	alg     string
 	kid     string
+	x5t     string // the x5t#S256 of the certificate of the key
 	hdr     string // the base64url protected header with the typ client-authentication+jwt
 	untyped string // the base64url protected header with no typ
 }
@@ -195,7 +196,7 @@ func NewRSAClientAssertionSigner(key *rsa.PrivateKey, alg string, certDER []byte
 	if err != nil {
 		return nil, fmt.Errorf("jws: %w", err)
 	}
-	return &RSAAssertionSigner{key: key, alg: alg, kid: kid, hdr: b64.EncodeToString(hdr), untyped: b64.EncodeToString(bare)}, nil
+	return &RSAAssertionSigner{key: key, alg: alg, kid: kid, x5t: x5t, hdr: b64.EncodeToString(hdr), untyped: b64.EncodeToString(bare)}, nil
 }
 
 // Alg returns the one algorithm of the signer: AlgPS256 or AlgRS256.
@@ -203,6 +204,10 @@ func (s *RSAAssertionSigner) Alg() string { return s.alg }
 
 // KeyID returns the RFC 7638 thumbprint of the key. The header does not name it.
 func (s *RSAAssertionSigner) KeyID() string { return s.kid }
+
+// X5tS256 is the SHA-256 thumbprint of the certificate of the key, as each header names it (x5t#S256). It is
+// public: the admin finds the key to upload by it.
+func (s *RSAAssertionSigner) X5tS256() string { return s.x5t }
 
 // Sign signs a client assertion with the typ client-authentication+jwt. payload must be one JSON object with no
 // member name twice.

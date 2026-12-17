@@ -3682,6 +3682,8 @@ authorization server. It holds no private key: the private key never leaves koin
 | certificate_pem | 5 | `string` | singular |  | certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID. |
 | x5t_s256 | 6 | `string` | singular |  | x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its x5t#S256 header. |
 | not_after | 7 | `google.protobuf.Timestamp` | singular |  | not_after is the end of the validity of the certificate. |
+| created_at | 8 | `google.protobuf.Timestamp` | singular |  | created_at is when koinon-gateway made the key, by the clock of the database. |
+| earliest_current_at | 9 | `google.protobuf.Timestamp` | singular |  | earliest_current_at is set for the "next" key only: the earliest time at which it becomes "current" and signs every client assertion of the RSA clients, by the rule of the key rotation (ADR 0073 P1.7) and the clock of the database. Upload the key to the authorization server before then: after it, the server refuses the client assertions of a client whose server does not have the key. |
 
 ### Message ReplaceOAuthClientRequest
 

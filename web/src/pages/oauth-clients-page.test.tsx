@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { create } from '@bufbuild/protobuf'
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -19,8 +20,10 @@ import {
   type DeleteOAuthClientRequest,
   type OAuthClient,
   type ReplaceOAuthClientRequest,
+  type RSAKey,
 } from '@/gen/koinon/mcpserver/v1alpha1/oauth_client_pb'
 import { oauthRefusalMessage } from '@/lib/oauth-clients'
+import { formatTime } from '@/lib/providers'
 import { renderApp, whoAmI } from '@/test-utils'
 
 // The OAuth clients that an org admin enters for MCP sign-in (#1827). The secret is write-only: the page never
@@ -49,7 +52,7 @@ const registered = create(OAuthClientSchema, { id: 'oc-2', issuer: 'https://dcr.
 /** itemOf is the list item of the OAuth client whose issuer is shown in el. */
 const itemOf = (el: HTMLElement) => el.closest('li') as HTMLElement
 
-function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: string; serverRefusal?: string } = {}) {
+function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: string; serverRefusal?: string; rsaKeys?: RSAKey[] } = {}) {
   const calls = { creates: [] as CreateOAuthClientRequest[], replaces: [] as ReplaceOAuthClientRequest[], deletes: [] as DeleteOAuthClientRequest[], discovered: [] as string[] }
   let clients = opts.clients ?? [entered, registered]
   const transport = createRouterTransport(({ service }) => {
@@ -62,7 +65,7 @@ function setup(path: string, opts: { clients?: OAuthClient[]; failCreate?: strin
       },
     })
     service(McpOAuthClientService, {
-      listOAuthClients: () => ({ clients, clientJwksUrl: 'https://koinon.example.com/oauth/client-jwks.json', rsaKeys: [rsaKey] }),
+      listOAuthClients: () => ({ clients, clientJwksUrl: 'https://koinon.example.com/oauth/client-jwks.json', rsaKeys: opts.rsaKeys ?? [rsaKey] }),
       createOAuthClient: (req) => {
         calls.creates.push(req)
         if (opts.failCreate) throw new ConnectError(opts.failCreate, Code.AlreadyExists)
@@ -189,6 +192,41 @@ describe('OAuth clients page (#1827)', () => {
     expect(calls.creates[0]).toMatchObject({ clientId: 'koinon-rsa', auth: ClientAuthMethod.PRIVATE_KEY_JWT, assertionKey: AssertionKey.RSA })
     const item = itemOf(await screen.findByText('https://login.example.com/tenant/v2.0'))
     expect(within(item).getByText('RSA (PS256 or RS256)')).toBeInTheDocument()
+  })
+
+  // #1964: the times come from the key table (database time), never from the clock of the browser.
+  const made = timestampFromDate(new Date('2026-12-01T09:00:00Z'))
+  const due = timestampFromDate(new Date('2026-12-31T09:00:00Z'))
+  const nextKey = create(RSAKeySchema, { ...rsaKey, kid: 'koinon_test_not-a-real-kid-next-0000000000000', state: 'next', x5tS256: 'koinon_test_not-a-real-thumbprint-next', createdAt: made, earliestCurrentAt: due })
+  const rsaClient = create(OAuthClientSchema, { ...entered, id: 'oc-rsa', clientId: 'koinon-rsa', auth: ClientAuthMethod.PRIVATE_KEY_JWT, secretSet: false, assertionKey: AssertionKey.RSA })
+
+  it('tells the admin to upload the next RSA key before it becomes current, while a client uses an RSA key (#1964)', async () => {
+    setup('/mcp-servers/oauth-clients', { clients: [rsaClient], rsaKeys: [{ ...rsaKey, createdAt: made }, nextKey] })
+    const notice = await screen.findByRole('status', { name: 'Upload the next RSA key' })
+    expect(notice).toHaveTextContent('koinon_test_not-a-real-thumbprint-next')
+    expect(notice).toHaveTextContent(formatTime(due))
+    const keys = screen.getByRole('list', { name: 'RSA keys' })
+    const next = within(keys).getByText('koinon_test_not-a-real-kid-next-0000000000000').closest('li') as HTMLElement
+    expect(next).toHaveTextContent(`Made ${formatTime(made)}`)
+    expect(next).toHaveTextContent(`Becomes current at the earliest ${formatTime(due)}`)
+  })
+
+  it('shows no upload notice when no client uses an RSA key, or when there is no next RSA key (#1964)', async () => {
+    setup('/mcp-servers/oauth-clients', { clients: [entered], rsaKeys: [rsaKey, nextKey] })
+    await screen.findByRole('list', { name: 'RSA keys' })
+    expect(screen.queryByRole('status', { name: 'Upload the next RSA key' })).not.toBeInTheDocument()
+  })
+
+  it('shows no upload notice for a next RSA key that the rotation replaces: it has no time (#1964)', async () => {
+    setup('/mcp-servers/oauth-clients', { clients: [rsaClient], rsaKeys: [rsaKey, { ...nextKey, earliestCurrentAt: undefined }] })
+    await screen.findByRole('list', { name: 'RSA keys' })
+    expect(screen.queryByRole('status', { name: 'Upload the next RSA key' })).not.toBeInTheDocument()
+  })
+
+  it('shows no upload notice for an RSA client while no next RSA key exists (#1964)', async () => {
+    setup('/mcp-servers/oauth-clients', { clients: [rsaClient], rsaKeys: [rsaKey] })
+    await screen.findByRole('list', { name: 'RSA keys' })
+    expect(screen.queryByRole('status', { name: 'Upload the next RSA key' })).not.toBeInTheDocument()
   })
 
   it('asks for the secret of a client secret method, and refuses a secret for a public client, before sending', async () => {

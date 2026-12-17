@@ -342,9 +342,16 @@ type RSAKey struct {
 	// x5t#S256 header.
 	X5TS256 string `protobuf:"bytes,6,opt,name=x5t_s256,json=x5tS256,proto3" json:"x5t_s256,omitempty"`
 	// not_after is the end of the validity of the certificate.
-	NotAfter      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NotAfter *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	// created_at is when koinon-gateway made the key, by the clock of the database.
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// earliest_current_at is set for the "next" key only: the earliest time at which it becomes "current" and signs
+	// every client assertion of the RSA clients, by the rule of the key rotation (ADR 0073 P1.7) and the clock of the
+	// database. Upload the key to the authorization server before then: after it, the server refuses the client
+	// assertions of a client whose server does not have the key.
+	EarliestCurrentAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=earliest_current_at,json=earliestCurrentAt,proto3" json:"earliest_current_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RSAKey) Reset() {
@@ -422,6 +429,20 @@ func (x *RSAKey) GetX5TS256() string {
 func (x *RSAKey) GetNotAfter() *timestamppb.Timestamp {
 	if x != nil {
 		return x.NotAfter
+	}
+	return nil
+}
+
+func (x *RSAKey) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *RSAKey) GetEarliestCurrentAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EarliestCurrentAt
 	}
 	return nil
 }
@@ -1169,7 +1190,7 @@ var File_koinon_mcpserver_v1alpha1_oauth_client_proto protoreflect.FileDescripto
 
 const file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc = "" +
 	"\n" +
-	",koinon/mcpserver/v1alpha1/oauth_client.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe5\x01\n" +
+	",koinon/mcpserver/v1alpha1/oauth_client.proto\x12\x19koinon.mcpserver.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xec\x02\n" +
 	"\x06RSAKey\x12\x10\n" +
 	"\x03kid\x18\x01 \x01(\tR\x03kid\x12\x10\n" +
 	"\x03alg\x18\x02 \x01(\tR\x03alg\x12\x14\n" +
@@ -1177,7 +1198,10 @@ const file_koinon_mcpserver_v1alpha1_oauth_client_proto_rawDesc = "" +
 	"\x0epublic_key_pem\x18\x04 \x01(\tR\fpublicKeyPem\x12'\n" +
 	"\x0fcertificate_pem\x18\x05 \x01(\tR\x0ecertificatePem\x12\x19\n" +
 	"\bx5t_s256\x18\x06 \x01(\tR\ax5tS256\x127\n" +
-	"\tnot_after\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\"\xeb\x03\n" +
+	"\tnot_after\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\bnotAfter\x129\n" +
+	"\n" +
+	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12J\n" +
+	"\x13earliest_current_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x11earliestCurrentAt\"\xeb\x03\n" +
 	"\vOAuthClient\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x16\n" +
@@ -1303,39 +1327,41 @@ var file_koinon_mcpserver_v1alpha1_oauth_client_proto_goTypes = []any{
 }
 var file_koinon_mcpserver_v1alpha1_oauth_client_proto_depIdxs = []int32{
 	17, // 0: koinon.mcpserver.v1alpha1.RSAKey.not_after:type_name -> google.protobuf.Timestamp
-	0,  // 1: koinon.mcpserver.v1alpha1.OAuthClient.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	17, // 2: koinon.mcpserver.v1alpha1.OAuthClient.created_at:type_name -> google.protobuf.Timestamp
-	17, // 3: koinon.mcpserver.v1alpha1.OAuthClient.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 4: koinon.mcpserver.v1alpha1.OAuthClient.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	2,  // 5: koinon.mcpserver.v1alpha1.OAuthClient.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
-	6,  // 6: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.clients:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	5,  // 7: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.rsa_keys:type_name -> koinon.mcpserver.v1alpha1.RSAKey
-	0,  // 8: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	1,  // 9: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	2,  // 10: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
-	6,  // 11: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	0,  // 12: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
-	1,  // 13: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
-	2,  // 14: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
-	6,  // 15: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	3,  // 16: koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse.deregistration:type_name -> koinon.mcpserver.v1alpha1.ClientDeregistration
-	4,  // 17: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.identity:type_name -> koinon.mcpserver.v1alpha1.SignInClientIdentity
-	6,  // 18: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
-	7,  // 19: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:input_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
-	9,  // 20: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:input_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
-	11, // 21: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:input_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
-	13, // 22: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
-	15, // 23: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
-	8,  // 24: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:output_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
-	10, // 25: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:output_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
-	12, // 26: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:output_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
-	14, // 27: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
-	16, // 28: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
-	24, // [24:29] is the sub-list for method output_type
-	19, // [19:24] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	17, // 1: koinon.mcpserver.v1alpha1.RSAKey.created_at:type_name -> google.protobuf.Timestamp
+	17, // 2: koinon.mcpserver.v1alpha1.RSAKey.earliest_current_at:type_name -> google.protobuf.Timestamp
+	0,  // 3: koinon.mcpserver.v1alpha1.OAuthClient.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	17, // 4: koinon.mcpserver.v1alpha1.OAuthClient.created_at:type_name -> google.protobuf.Timestamp
+	17, // 5: koinon.mcpserver.v1alpha1.OAuthClient.updated_at:type_name -> google.protobuf.Timestamp
+	1,  // 6: koinon.mcpserver.v1alpha1.OAuthClient.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 7: koinon.mcpserver.v1alpha1.OAuthClient.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	6,  // 8: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.clients:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	5,  // 9: koinon.mcpserver.v1alpha1.ListOAuthClientsResponse.rsa_keys:type_name -> koinon.mcpserver.v1alpha1.RSAKey
+	0,  // 10: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	1,  // 11: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 12: koinon.mcpserver.v1alpha1.CreateOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	6,  // 13: koinon.mcpserver.v1alpha1.CreateOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	0,  // 14: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.auth:type_name -> koinon.mcpserver.v1alpha1.ClientAuthMethod
+	1,  // 15: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_audience:type_name -> koinon.mcpserver.v1alpha1.AssertionAudience
+	2,  // 16: koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest.assertion_key:type_name -> koinon.mcpserver.v1alpha1.AssertionKey
+	6,  // 17: koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	3,  // 18: koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse.deregistration:type_name -> koinon.mcpserver.v1alpha1.ClientDeregistration
+	4,  // 19: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.identity:type_name -> koinon.mcpserver.v1alpha1.SignInClientIdentity
+	6,  // 20: koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse.client:type_name -> koinon.mcpserver.v1alpha1.OAuthClient
+	7,  // 21: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:input_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsRequest
+	9,  // 22: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:input_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientRequest
+	11, // 23: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:input_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientRequest
+	13, // 24: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientRequest
+	15, // 25: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:input_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientRequest
+	8,  // 26: koinon.mcpserver.v1alpha1.McpOAuthClientService.ListOAuthClients:output_type -> koinon.mcpserver.v1alpha1.ListOAuthClientsResponse
+	10, // 27: koinon.mcpserver.v1alpha1.McpOAuthClientService.CreateOAuthClient:output_type -> koinon.mcpserver.v1alpha1.CreateOAuthClientResponse
+	12, // 28: koinon.mcpserver.v1alpha1.McpOAuthClientService.ReplaceOAuthClient:output_type -> koinon.mcpserver.v1alpha1.ReplaceOAuthClientResponse
+	14, // 29: koinon.mcpserver.v1alpha1.McpOAuthClientService.DeleteOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DeleteOAuthClientResponse
+	16, // 30: koinon.mcpserver.v1alpha1.McpOAuthClientService.DiscoverOAuthClient:output_type -> koinon.mcpserver.v1alpha1.DiscoverOAuthClientResponse
+	26, // [26:31] is the sub-list for method output_type
+	21, // [21:26] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_koinon_mcpserver_v1alpha1_oauth_client_proto_init() }

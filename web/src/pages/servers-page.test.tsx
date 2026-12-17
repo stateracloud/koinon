@@ -337,6 +337,20 @@ describe('Servers page', () => {
     expect(screen.queryByText(/sign-in/)).not.toBeInTheDocument()
   })
 
+  it('names the RSA key that the authorization server refused, and only a key in the x5t#S256 form (#1964)', async () => {
+    const key = 'koinon_test_not-a-real-x5t-s256-thumbprint0'
+    setup({ path: `/mcp-servers?mcp_sign_in=key_refused&mcp_sign_in_key=${key}` })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('does not have the RSA key')
+    expect(alert).toHaveTextContent(key)
+    expect(within(alert).getByRole('link', { name: 'OAuth clients' })).toBeInTheDocument()
+    cleanup()
+    setup({ path: '/mcp-servers?mcp_sign_in=key_refused&mcp_sign_in_key=<script>' })
+    const other = await screen.findByRole('alert')
+    expect(other).toHaveTextContent('does not have the RSA key')
+    expect(other).not.toHaveTextContent('<script>')
+  })
+
   it('shows a failed revocation with the provider until an admin dismisses it (ADR 0096 A4.3)', async () => {
     const text = "Koinon deleted its copy of this sign-in, but https://auth.example.com did not confirm the revocation. Revoke Koinon's access at https://auth.example.com by hand."
     const calls = setup({
