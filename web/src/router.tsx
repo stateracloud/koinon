@@ -28,6 +28,7 @@ import { PricesPage } from '@/pages/prices-page'
 import { ProvidersPage } from '@/pages/providers-page'
 import { NewServerPage } from '@/pages/new-server-page'
 import { OAuthClientsPage } from '@/pages/oauth-clients-page'
+import { RegistryConnectionsPage } from '@/pages/registry-connections-page'
 import { ServerPage } from '@/pages/server-page'
 import { ServersPage } from '@/pages/servers-page'
 import { SkillsPage } from '@/pages/skills-page'
@@ -200,6 +201,8 @@ export const serversRedirectRoute = createRoute({
   },
 })
 export const pricesRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/prices', component: PricesPage })
+/** The private package registries of the org (ADR 0139 decision 9, #2005). */
+export const registriesRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/registries', component: RegistryConnectionsPage })
 export const budgetsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/budgets', component: BudgetsPage })
 export const observabilityRoute = createRoute({ getParentRoute: () => orgRoute, path: '/settings/observability', component: ObservabilityPage })
 export const teamsRoute = createRoute({ getParentRoute: () => orgRoute, path: '/teams', component: TeamsPage })
@@ -269,6 +272,7 @@ const routeTree = rootRoute.addChildren([
       newMcpServerRoute,
       mcpServerRoute,
       mcpOAuthClientsRoute,
+      registriesRoute,
       serversRedirectRoute,
       pricesRoute,
       budgetsRoute,
