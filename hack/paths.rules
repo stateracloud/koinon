@@ -297,6 +297,7 @@ script-check - inputs=hack/drill-sweep-test.sh,test/drill/sweep.sh hack/drill-sw
 script-check - inputs=go.mod,hack/drill-run-test.sh,test/drill/run.sh,test/drill/sweep.sh,test/drill/topctx/,test/drill/topology/,test/e2e/kind/imagerepo.sh,test/e2e/kind/down.sh,test/drill/topology.go hack/drill-run-test.sh
 script-check - inputs=hack/agent-state-test.sh,hack/agent-state.sh hack/agent-state-test.sh
 script-check - inputs=hack/backup-restore-mode-test.sh,test/e2e/backup-restore.sh hack/backup-restore-mode-test.sh
+script-check - inputs=hack/upgrade-substrate-pin-test.sh,test/e2e/upgrade.sh,internal/preflight/substratepin.go,docs/dev/substrate-install.md hack/upgrade-substrate-pin-test.sh
 script-check - inputs=.github/dependabot.yml,go.mod,hack/cmd/depcheck/,hack/dep-age-check-test.sh,hack/dep-age-check.sh,hack/e2e-toolchain/Dockerfile,hack/e2e-toolchain/web.Dockerfile,hack/versions.env,test/e2e/kind/up.sh hack/dep-age-check-test.sh
 script-check - inputs=go.mod,hack/cmd/snapshotbump/,hack/testdata/ubuntu-snapshot/,hack/ubuntu-snapshot-bump_test.sh,hack/ubuntu-snapshot-bump.sh,internal/project/,harnesses/base/Dockerfile,README.md hack/ubuntu-snapshot-bump_test.sh
 script-check - inputs=hack/buf-breaking-against-test.sh,hack/buf-breaking-against.sh hack/buf-breaking-against-test.sh

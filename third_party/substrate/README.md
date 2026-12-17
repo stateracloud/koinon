@@ -6,7 +6,8 @@ the module pulls Substrate's whole dependency tree, and the guest proto sits in 
 package there.
 
 - Upstream: https://github.com/agent-substrate/substrate
-- Tag: `v1.0.1`, commit `20778a6dbb01f13024642851bb592bf67c9fec05` (2026-11-20)
+- Tag: `v1.1.0`, commit `16a64bfcacc70d0c151d3a4be810fe87632f34a5` (2026-12-15). The tag is annotated: the
+  commit is `v1.1.0^{commit}`, not the tag object.
 - Licence: Apache-2.0, Copyright The Agent Substrate Authors; see [LICENSE](LICENSE). The files keep
   their upstream headers.
 - Files, copied unmodified:

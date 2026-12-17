@@ -25,11 +25,26 @@ const sandboxClassDefaultAnnotation = "sandboxconfig.ate.dev/is-class-default"
 
 var sandboxConfigGVR = schema.GroupVersionResource{Group: "ate.dev", Version: "v1", Resource: "sandboxconfigs"}
 
-// gvisorVersionName is the version of the SandboxConfig for the pinned release ("gvisor-20261102-0"). It is a DNS
+// gvisorVersionName is the version of the SandboxConfig for the pinned release ("gvisor-20261207-3"). It is a DNS
 // label. A snapshot restores its memory only on the version it was taken with, so a bump adds a version
 // and keeps the old ones.
 func gvisorVersionName() string {
-	return "gvisor-" + strings.ReplaceAll(GVisorRelease, ".", "-")
+	return gvisorVersionNameOf(GVisorRelease)
+}
+
+// gvisorVersionNameOf is the SandboxConfig version name of a gVisor release.
+func gvisorVersionNameOf(release string) string {
+	return "gvisor-" + strings.ReplaceAll(release, ".", "-")
+}
+
+// gvisorDisabled reports whether a version name is the version of a release in GVisorDisabledReleases.
+func gvisorDisabled(name any) bool {
+	for _, r := range GVisorDisabledReleases {
+		if name == gvisorVersionNameOf(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // GVisorVersion is the version entry of a SandboxConfig: the staged tarballs with the pinned digests, as
@@ -61,7 +76,8 @@ func GVisorSandboxConfig(bucket string, assets []StagedAsset) *unstructured.Unst
 }
 
 // ApplySandboxConfig creates the SandboxConfig, or adds the version of the pinned release to an existing
-// one and makes it the default. It is idempotent: the same input changes nothing. It refuses (ErrDigestMismatch)
+// one and makes it the default. It sets the state of a version of a release in GVisorDisabledReleases to Disabled, and
+// keeps the version. It is idempotent: the same input changes nothing. It refuses (ErrDigestMismatch)
 // a config that already has the version name with other assets: a version is never rewritten, because
 // snapshots depend on it. One exception (issue #1157): a version of the pinned release whose URLs are exactly the
 // ones of an installer from before the archive suffix is replaced as a whole, even its state. atelet refused those
@@ -88,6 +104,10 @@ func ApplySandboxConfig(ctx context.Context, dyn dynamic.Interface, bucket strin
 	found := false
 	for i, v := range versions {
 		m, ok := v.(map[string]any)
+		if ok && gvisorDisabled(m["name"]) && m["state"] != "Disabled" {
+			m["state"] = "Disabled"
+			changed = true
+		}
 		if !ok || m["name"] != gvisorVersionName() {
 			continue
 		}

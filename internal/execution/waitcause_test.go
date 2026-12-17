@@ -89,4 +89,23 @@ var _ = Describe("the wait that the API shows", func() {
 		wrapped := &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: fmt.Errorf("did not resume: %w", full)}
 		Expect(execution.NoCapacity(wrapped)).To(BeTrue(), "the repoint keeps the answer of the resume")
 	})
+
+	// Substrate v1.1.0 refuses the resume of an actor that is larger than every eligible worker with
+	// FailedPrecondition and this message (ateapi workflow_resume.go errActorDoesNotFit, upstream #3600). It is a
+	// wait for a worker, as ResourceExhausted is: a larger worker can come.
+	It("tells an actor larger than every worker as a wait for a free worker, and no other FailedPrecondition", func() {
+		tooLarge := execution.GRPCError("StartSandbox", status.Error(codes.FailedPrecondition, "the actor is larger than every eligible worker"))
+		Expect(execution.NoCapacity(tooLarge)).To(BeTrue())
+		Expect(tooLarge).To(MatchError(execution.ErrUnavailable), "callers that retry on unavailable still match")
+		Expect(tooLarge).NotTo(MatchError(execution.ErrFailedPrecondition))
+		wrapped := &execution.Error{Op: "RepointSandbox", Kind: execution.ErrRepointResume, Err: fmt.Errorf("did not resume: %w", tooLarge)}
+		Expect(execution.NoCapacity(wrapped)).To(BeTrue())
+
+		other := execution.GRPCError("StartSandbox", status.Error(codes.FailedPrecondition, "actor a is not suspended"))
+		Expect(execution.NoCapacity(other)).To(BeFalse())
+		Expect(other).To(MatchError(execution.ErrFailedPrecondition))
+		sameText := execution.GRPCError("StartSandbox", status.Error(codes.InvalidArgument, "the actor is larger than every eligible worker"))
+		Expect(execution.NoCapacity(sameText)).To(BeFalse(), "the text with another code is not the case")
+		Expect(sameText).To(MatchError(execution.ErrInvalid))
+	})
 })

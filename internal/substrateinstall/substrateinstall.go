@@ -65,7 +65,7 @@ type Profile struct {
 	SetupCSI string
 	// ExpectedJWTIssuer is ate-setup --ateapi-expected-jwt-issuer: the service-account issuer Substrate's api
 	// server trusts. Empty lets ate-setup read it from the API server's discovery document. It must equal the
-	// iss of the cluster's tokens, and Substrate v1.0.1 fetches discovery from this URL, so pods must reach it.
+	// iss of the cluster's tokens, and Substrate v1.1.0 fetches discovery from this URL, so pods must reach it.
 	// It cannot make an unroutable cluster issuer work: Kubernetes names the first --service-account-issuer in
 	// both the tokens and the discovery document, so that flag is the one to change.
 	ExpectedJWTIssuer string
@@ -507,6 +507,11 @@ func (i *Installer) Install(ctx context.Context) error {
 	if i.Kubeconfig == "" || i.Context == "" {
 		return errors.New("the installer needs a kubeconfig and a context: it does not act on the ambient current context")
 	}
+	// A cluster that runs a Substrate release Koinon does not upgrade in place is refused before anything is built or
+	// applied. The chart's preflight gives the same result (preflight.SubstrateInstalledRelease).
+	if failed := preflight.Write(i.Out, []preflight.Result{i.Checker.SubstrateInstalledRelease(ctx)}); failed > 0 {
+		return fmt.Errorf("%w: the installed Substrate; nothing was installed", ErrPrerequisites)
+	}
 	platform, err := i.resolvePlatform(ctx)
 	if err != nil {
 		return err
@@ -792,7 +797,7 @@ func (i *Installer) pendingCRDs(ctx context.Context) ([]string, error) {
 	return pending, nil
 }
 
-// routerContainer is the router container of the atenet-router Deployment (Substrate v1.0.1).
+// routerContainer is the router container of the atenet-router Deployment (Substrate v1.1.0).
 const routerContainer = "atenet-router"
 
 // EnsureRouterSPIFFE adds the atenet client identity to the router's --ingress-allowed-spiffe-ids when

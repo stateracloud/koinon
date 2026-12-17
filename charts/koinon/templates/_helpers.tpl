@@ -776,19 +776,19 @@ koinon.substrate.workerPoolImage: the worker image of the WorkerPool that the ch
 (koinon.imageRef), or "" when the chart makes no pool. An empty workerPool.workerImage takes the worker image of the
 pinned Substrate release for the pool's class: <repository>/ateworker-<class>:<version>. The pin is the one of
 internal/preflight/substratepin.go (SubstratePinnedImageRepo, SubstratePinnedVersion); test/chartsmoke fails when the two
-differ. Substrate v1.0.1 publishes tags only (see workerPolicy.digestExemptIdentities); pin a digest in workerImage.
+differ. Substrate v1.1.0 publishes tags only (see workerPolicy.digestExemptIdentities); pin a digest in workerImage.
 */}}
 {{- define "koinon.substrate.pinnedImageRepo" -}}ghcr.io/agent-substrate/substrate{{- end }}
-{{- define "koinon.substrate.pinnedVersion" -}}v1.0.1{{- end }}
+{{- define "koinon.substrate.pinnedVersion" -}}v1.1.0{{- end }}
 {{/*
 koinon.substrate.workerMemoryNeed gives the memory (bytes, float) that one worker pod's limit must have to
 place an actor with a memory limit of .mem bytes, for sandbox class .class. The worker offers its pod
 limits.memory less a reserve as capacity, and the scheduler books each actor at its limit plus the
-per-actor overhead of the class. Substrate v1.0.1 (20778a6d):
+per-actor overhead of the class. Substrate v1.1.0 (16a64bfc):
 - reserve 64Mi in both classes: 32Mi + 2 x 16Mi (cmd/ateworker-gvisor/memory.go:27-35,
-  cmd/ateworker-microvm/run.go:152 with checkpoint.go:336-337)
-- overhead: gvisor none (cmd/ateworker-gvisor/main.go:315-328); microvm 4Mi + 8Mi per GiB of the limit
-  (cmd/ateworker-microvm/run.go:147, booked by cmd/ateapi/internal/scheduling/scheduling.go:278-293)
+  cmd/ateworker-microvm/run.go:161 with checkpoint.go:388-389)
+- overhead: gvisor none (cmd/ateworker-gvisor reports no RuntimeOverhead); microvm 4Mi + 8Mi per GiB of the limit
+  (cmd/ateworker-microvm/run.go:156, booked by cmd/ateapi/internal/scheduling/scheduling.go:382-396)
 */}}
 {{- define "koinon.substrate.workerMemoryNeed" -}}
 {{- $mi := 1048576.0 -}}
@@ -797,6 +797,18 @@ per-actor overhead of the class. Substrate v1.0.1 (20778a6d):
 {{- $need = addf $need (mulf 4.0 $mi) (mulf (divf .mem 1073741824.0) (mulf 8.0 $mi)) -}}
 {{- end -}}
 {{- $need -}}
+{{- end }}
+
+{{/*
+koinon.substrate.chartPools: the names of the WorkerPools that the chart makes, as a JSON list (empty when
+workerPool.enabled is false). substrate-workerpool.yaml makes these pools, substrate-networkpolicy.yaml makes the
+substrate-<pool> NetworkPolicy of each, and substrate-policy.yaml protects these policies: all three read this list.
+*/}}
+{{- define "koinon.substrate.chartPools" -}}
+{{- $p := .Values.execution.substrate.workerPool -}}
+{{- $pools := list -}}
+{{- if $p.enabled }}{{- $pools = append $pools (default (printf "koinon-%s" $p.sandboxClass) $p.name) }}{{- end -}}
+{{- toJson $pools -}}
 {{- end }}
 
 {{- define "koinon.substrate.workerPoolImage" -}}
@@ -969,9 +981,9 @@ chart refuses the same name for both.
 
 {{/*
 The volume "substrate-ca" holds ca.crt, the roots that verify ateapi's serving certificate (issue #1551). Substrate's
-servicedns signer issues that certificate (Substrate v1.0.1 manifests/ate-install/ate-api-server.yaml) and no public
+servicedns signer issues that certificate (Substrate v1.1.0 manifests/ate-install/ate-api-server.yaml) and no public
 root signs it. Default: the ClusterTrustBundle of that signer, with the label selector Substrate's own pods use
-(cmd/atecontroller/internal/controllers/workerpool_apply.go:252-254; cmd/atenet/internal/router/README.md "Client in
+(cmd/atecontroller/internal/controllers/workerpool_apply.go:257-259; cmd/atenet/internal/router/README.md "Client in
 the cluster"). The kubelet keeps the file in step with the bundle, so a root rotation needs no chart change.
 execution.substrate.caSecret replaces it, for an ateapi behind a different CA. The reconciler, agentd and the
 provisioner mount it.
@@ -1030,7 +1042,7 @@ ServiceAccount is the only Koinon principal that holds a global role in Substrat
 koinon-agentd's identity for the atenet router (issue #1446): the router serves TLS only and lets a client in by the
 SPIFFE ID of its certificate. A projected volume holds the pod certificate (signer podidentity.podcert.ate.dev/identity,
 which issues spiffe://cluster.local/ns/<namespace>/sa/<ServiceAccount>) and the CA of the router's certificate (the
-ClusterTrustBundle of the servicedns signer, as in Substrate v1.0.1 cmd/atenet/internal/router/README.md "Client in the
+ClusterTrustBundle of the servicedns signer, as in Substrate v1.1.0 cmd/atenet/internal/router/README.md "Client in the
 cluster, pod identity CA"). The kubelet rotates both files in place and the driver reads them again. Only agentd mounts
 it: the allow-list has the agentd ServiceAccount and no other Koinon pod, because any allowed ID can reach any actor.
 */}}

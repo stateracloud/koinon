@@ -34,6 +34,10 @@ for f in "${value_files[@]}"; do
 	for c in $crds; do
 		grep -qF -- "- $c.ate.dev" <<<"$rendered" || { echo "$name: Substrate preflight ClusterRole lacks CRD $c.ate.dev" >&2; exit 1; }
 	done
+	# And no other Substrate CRD: a CRD that the pinned release dropped is not read.
+	while read -r c; do
+		[[ -z $c ]] || hit -xF -- "$c" <<<"$crds" || { echo "$name: Substrate preflight ClusterRole names CRD $c.ate.dev, which SubstrateCRDs does not hold" >&2; exit 1; }
+	done < <(sed -nE 's/^ *- ([a-z]+)\.ate\.dev$/\1/p' <<<"$rendered")
 	for d in 'APIServerDeployment = "ate-api-server"' 'RouterDeployment = "atenet-router"'; do
 		grep -qF -- "s.$d" internal/preflight/substrate.go ||
 			{ echo "$name: the Deployment default s.$d is not in internal/preflight/substrate.go" >&2; exit 1; }

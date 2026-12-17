@@ -68,7 +68,7 @@ grep -Fq '!has(src.serviceAccountToken)' <<<"$wpods" || fail "a projected servic
 grep -Fq '!has(object.spec.automountServiceAccountToken) || !object.spec.automountServiceAccountToken' <<<"$wpods" || fail "automountServiceAccountToken must be not true for worker pods (unset passes)"
 if grep -Eq 'x in \["SYS_ADMIN","NET_ADMIN"\]' <<<"$wpods"; then fail "the namespace must have no capability ceiling: only the pinned worker shape adds capabilities"; fi
 # The default pool's pinned image is a worker image (issue #1089); with the pool off and no workerShapes image, no container is.
-grep -Fq "(c.name == 'worker' && !('worker' in variables.initNames) && c.image in [\"ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1\"])" <<<"$wpods" || fail "the default pool image is the one worker image"
+grep -Fq "(c.name == 'worker' && !('worker' in variables.initNames) && c.image in [\"ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0\"])" <<<"$wpods" || fail "the default pool image is the one worker image"
 nopool=(--set execution.substrate.workerPool.enabled=false)
 wpods0=$(docof 'ValidatingAdmissionPolicy\nmetadata:\n  name: koinon-koinon-worker-pods\n' <<<"$(render "${wsub[@]}" "${nopool[@]}" "${pol[@]}" | tr -d '\134')")
 grep -Fq "(c.name == 'worker' && !('worker' in variables.initNames) && c.image in [])" <<<"$wpods0" || fail "with no worker image no container is a worker container (fail closed)"
@@ -82,9 +82,9 @@ grep -Fq 'c.securityContext.runAsUser == 0' <<<"$wpods" || fail "the worker cont
 grep -Fq 'c.securityContext.runAsGroup == 0' <<<"$wpods" || fail "the worker container must run as group 0 (the shape of Substrate)"
 grep -Fq '!c.securityContext.allowPrivilegeEscalation' <<<"$wpods" || fail "the worker container must not escalate privilege"
 wpodsu=$(tr -d '\134' <<<"$wpods")
-grep -Fq '["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP"]' <<<"$wpodsu" || fail "the gVisor class capabilities must be the set of Substrate"
-grep -Fq '["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","MKNOD","SETFCAP","FSETID","SETPCAP"]' <<<"$wpodsu" || fail "the micro-VM class capabilities must be the set of Substrate"
-if grep -Eq '"(ALL|SYS_PTRACE|SYS_MODULE|SYS_CHROOT)"' <<<"$wpodsu"; then fail "no capability beyond the two Substrate sets"; fi
+grep -Fq '["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP","IPC_LOCK"]' <<<"$wpodsu" || fail "the gVisor class capabilities must be the set of Substrate"
+grep -Fq '["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","SETFCAP","FSETID","SETPCAP"]' <<<"$wpodsu" || fail "the micro-VM class capabilities must be the set of Substrate"
+if grep -Eq '"(ALL|SYS_PTRACE|SYS_MODULE|SYS_CHROOT|MKNOD)"' <<<"$wpodsu"; then fail "no capability beyond the two Substrate sets of the pin (MKNOD left with v1.1.0)"; fi
 grep -Fq '@sha256:[a-f0-9]{64}' <<<"$wpods" || fail "worker images must be pinned by digest"
 grep -Fq 'has(src.clusterTrustBundle)' <<<"$wpods" || fail "projected sources in worker pods must be an allowlist without Secret"
 grep -Fq 'secretKeyRef' <<<"$wpods" || fail "worker pods must not take a Secret in env"
@@ -98,7 +98,7 @@ grep -Fq "o.kind == 'DaemonSet'" <<<"$cpods" || fail "the node agent pod must be
 nodeline=$(grep -A1 -E 'name: nodeAgent' <<<"$cpods" | tail -1)
 grep -Fq 'daemon-set-controller' <<<"$nodeline" || fail "the DaemonSet controller must create the node agent pod"
 grep -Fq 'object.spec.serviceAccountName in ["atelet"]' <<<"$nodeline" || fail "the node agent pod must run as the atelet ServiceAccount"
-grep -Fq 'v.hostPath.path in ["/var/lib/ate","/var/lib/kubelet/plugins","/var/lib/kubelet/device-plugins","/dev","/home/kubernetes/bin","/etc/srv/kubernetes/cri_auth_config.yaml"]' <<<"$cpods" || fail "the node agent hostPath list must be atelet's own list"
+grep -Fq 'v.hostPath.path in ["/var/lib/ate","/var/lib/atelet","/var/lib/kubelet/plugins","/var/lib/kubelet/device-plugins","/dev","/home/kubernetes/bin","/etc/srv/kubernetes/cri_auth_config.yaml"]' <<<"$cpods" || fail "the node agent hostPath list must be atelet's own list"
 grep -Fq 'variables.nodeAgent && v.hostPath.path in' <<<"$cpods" || fail "hostPath in the control-plane namespace must need the node agent rule"
 if grep -Fq 'ate-workers' <<<"$cpods"; then fail "the control-plane pod policy must not mention the worker namespace"; fi
 grep -Fq "hostNetwork is not allowed" <<<"$cpods" || fail "hostNetwork must be denied in the control-plane namespace"
@@ -107,23 +107,23 @@ has "the node agent hostPath list is configurable" 'v.hostPath.path in \[\\"/dev
 # The capability set follows the class of the worker image (issue #1176): a gVisor image gets the gVisor set only.
 wimg=(--set 'execution.substrate.workerPolicy.workerShapes.gvisor.images={registry.example/g@sha256:aaaa}' --set 'execution.substrate.workerPolicy.workerShapes.microvm.images={registry.example/m@sha256:bbbb}')
 cls=$(docof 'ValidatingAdmissionPolicy\nmetadata:\n  name: koinon-koinon-worker-pods\n' <<<"$(render "${wsub[@]}" "${nopool[@]}" "${wimg[@]}" "${pol[@]}" | tr -d '\134')")
-grep -Fq 'c.image in ["registry.example/g@sha256:aaaa"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP"])' <<<"$cls" || fail "a gVisor image must get the gVisor capability set only"
-grep -Fq 'c.image in ["registry.example/m@sha256:bbbb"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","MKNOD","SETFCAP","FSETID","SETPCAP"])' <<<"$cls" || fail "a micro-VM image must get the micro-VM capability set only"
+grep -Fq 'c.image in ["registry.example/g@sha256:aaaa"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP","IPC_LOCK"])' <<<"$cls" || fail "a gVisor image must get the gVisor capability set only"
+grep -Fq 'c.image in ["registry.example/m@sha256:bbbb"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","SETFCAP","FSETID","SETPCAP"])' <<<"$cls" || fail "a micro-VM image must get the micro-VM capability set only"
 grep -Fq 'c.image in ["registry.example/g@sha256:aaaa","registry.example/m@sha256:bbbb"])' <<<"$cls" || fail "the worker images of both classes are worker images"
 if render "${wsub[@]}" --set 'execution.substrate.workerPolicy.workerShapes.gvisor.images={registry.example/x@sha256:cccc}' --set 'execution.substrate.workerPolicy.workerShapes.microvm.images={registry.example/x@sha256:cccc}' "${pol[@]}" >/dev/null 2>"$out/cls.err"; then fail "one image in both class lists must not render"; fi
 grep -Fq 'a worker image has one sandbox class' "$out/cls.err" || fail "the two-class error must say that a worker image has one class"
 if render "${wsub[@]}" --set 'execution.substrate.workerPolicy.workerImages={registry.example/w@sha256:aaaa}' "${pol[@]}" >/dev/null 2>&1; then fail "the class-free workerImages list is gone (an image without a class)"; fi
-wpool=(--set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.workerImage=registry.example/ateworker-gvisor:v1.0.1)
-has "the WorkerPool image is a worker image" '\\"registry.example/ateworker-gvisor:v1.0.1\\"' "${wsub[@]}" "${wpool[@]}" "${pol[@]}"
+wpool=(--set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.workerImage=registry.example/ateworker-gvisor:v1.1.0)
+has "the WorkerPool image is a worker image" '\\"registry.example/ateworker-gvisor:v1.1.0\\"' "${wsub[@]}" "${wpool[@]}" "${pol[@]}"
 gpool=$(render "${wsub[@]}" "${wpool[@]}" "${pol[@]}" | tr -d '\134')
-grep -Fq 'c.image in ["registry.example/ateworker-gvisor:v1.0.1"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP"])' <<<"$gpool" || fail "a gvisor pool image must get the gVisor set"
-grep -Fq 'c.image in [] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","MKNOD"' <<<"$gpool" || fail "a gvisor pool image must not get the micro-VM set"
-mpool=$(render "${wsub[@]}" --set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.sandboxClass=microvm --set execution.substrate.workerPool.workerImage=registry.example/ateworker-microvm:v1.0.1 "${pol[@]}" | tr -d '\134')
-grep -Fq 'c.image in ["registry.example/ateworker-microvm:v1.0.1"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","MKNOD"' <<<"$mpool" || fail "a microvm pool image must get the micro-VM set"
-grep -Fq 'c.image in [] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW"' <<<"$mpool" || fail "a microvm pool image must not get the gVisor set"
+grep -Fq 'c.image in ["registry.example/ateworker-gvisor:v1.1.0"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP","IPC_LOCK"])' <<<"$gpool" || fail "a gvisor pool image must get the gVisor set"
+grep -Fq 'c.image in [] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","SETFCAP","FSETID","SETPCAP"])' <<<"$gpool" || fail "a gvisor pool image must not get the micro-VM set"
+mpool=$(render "${wsub[@]}" --set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.sandboxClass=microvm --set execution.substrate.workerPool.workerImage=registry.example/ateworker-microvm:v1.1.0 "${pol[@]}" | tr -d '\134')
+grep -Fq 'c.image in ["registry.example/ateworker-microvm:v1.1.0"] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","SETFCAP","FSETID","SETPCAP"])' <<<"$mpool" || fail "a microvm pool image must get the micro-VM set"
+grep -Fq 'c.image in [] && c.securityContext.capabilities.add.all(x, x in ["NET_ADMIN","SYS_ADMIN","SETUID","SETGID","DAC_OVERRIDE","FOWNER","CHOWN","NET_RAW","SETFCAP","IPC_LOCK"])' <<<"$mpool" || fail "a microvm pool image must not get the gVisor set"
 wmir=(--set 'global.registryMirrors.registry\.example=mirror.example/cache')
-has "the mirrored worker image is the policy worker image" '\\"mirror.example/cache/ateworker-gvisor:v1.0.1\\"' "${wsub[@]}" "${wmir[@]}" "${wpool[@]}" "${pol[@]}"
-has "the mirrored worker image is the pool worker image" 'workerImage: mirror.example/cache/ateworker-gvisor:v1.0.1' "${wsub[@]}" "${wmir[@]}" "${wpool[@]}" "${pool[@]}"
+has "the mirrored worker image is the policy worker image" '\\"mirror.example/cache/ateworker-gvisor:v1.1.0\\"' "${wsub[@]}" "${wmir[@]}" "${wpool[@]}" "${pol[@]}"
+has "the mirrored worker image is the pool worker image" 'workerImage: mirror.example/cache/ateworker-gvisor:v1.1.0' "${wsub[@]}" "${wmir[@]}" "${wpool[@]}" "${pool[@]}"
 has "worker hostPath list is configurable" 'v.hostPath.path in \[\\"/dev/kvm\\"\]' "${wsub[@]}" --set 'execution.substrate.workerPolicy.allowedHostPaths={/dev/kvm}' "${pol[@]}"
 # Digest exemption: the default is the platform controllers; the list is used as written, so [] means none (#1140).
 tagline=$(grep -A1 -E 'name: tagAllowed' <<<"$wpods" | tail -1)
@@ -152,7 +152,8 @@ grep -Fq 'auditAnnotations:' <<<"$connpol" || fail "a CONNECT request leaves an 
 grep -Fq 'validationActions: ["Deny","Audit"]' <<<"$connbind" || fail "the CONNECT binding denies and audits"
 has "the CONNECT installer identities are configurable" '\\"ops-x\\"' "${wsub[@]}" --set 'execution.substrate.workerPolicy.installerIdentities={ops-x}' "${pol[@]}"
 has "the validation actions deny" 'validationActions: \["Deny"\]' "${wsub[@]}" "${pol[@]}"
-has "the object guard covers the three Substrate kinds" 'resources: \[workerpools, sandboxconfigs, csidriverconfigs\]' "${wsub[@]}" "${pol[@]}"
+has "the object guard covers the two Substrate kinds" 'resources: \[workerpools, sandboxconfigs\]$' "${wsub[@]}" "${pol[@]}"
+lacks "no kind that the pinned Substrate does not have" 'csidriverconfigs' "${wsub[@]}" "${pol[@]}"
 has "the object guard covers the workload kinds" 'resources: \[deployments, replicasets, daemonsets, statefulsets\]' "${wsub[@]}" "${pol[@]}"
 has "the object guard covers jobs and cronjobs" 'resources: \[jobs, cronjobs\]' "${wsub[@]}" "${pol[@]}"
 has "replication controllers are guarded" 'replicationcontrollers' "${wsub[@]}" "${pol[@]}"
@@ -180,7 +181,7 @@ grep -Fq 'kubernetes.io/metadata.name: "ate-workers"' <<<"$npbind" || fail "the 
 if grep -Fq 'ate-system' <<<"$npbind"; then fail "the NetworkPolicy guard must not bind to the control-plane namespace"; fi
 grep -Fq 'validationActions: ["Deny"]' <<<"$npbind" || fail "the NetworkPolicy guard must deny"
 grep -Fq 'request.userInfo.username in ["system:serviceaccount:ate-system:ate-controller"]' <<<"$nppol" || fail "the NetworkPolicy guard must name the Substrate controller"
-grep -Fq 'request.name == "koinon-substrate-workers"' <<<"$nppol" || fail "the controller must not write the chart's worker NetworkPolicy"
+grep -Fq 'request.name in ["koinon-substrate-workers","substrate-koinon-gvisor"]' <<<"$nppol" || fail "the controller must not write the chart's worker NetworkPolicy or the policy that holds the pool's name"
 grep -Fq 'has(r.to) && size(r.to) > 0' <<<"$nppol" || fail "an egress rule of the controller needs a to list (no to means every destination)"
 grep -Fq '!has(p.ipBlock)' <<<"$nppol" || fail "the controller's NetworkPolicy must have no ipBlock peer"
 grep -Fq "== \"ate-system\"" <<<"$nppol" || fail "the controller's egress must reach the control-plane namespace"
@@ -208,7 +209,7 @@ has "the worker namespace is privileged for Pod Security" 'pod-security.kubernet
 
 # NetworkPolicies: standard API only.
 npdocs=$(render "${wsub[@]}" "${np[@]}")
-[[ $(grep -c '^kind: NetworkPolicy' <<<"$npdocs") == 6 ]] || fail "expected six NetworkPolicies (workers, control plane, default-deny egress, API server pods, API-only pods, bucket-init Job)"
+[[ $(grep -c '^kind: NetworkPolicy' <<<"$npdocs") == 7 ]] || fail "expected seven NetworkPolicies (workers, the pool's name holder, control plane, default-deny egress, API server pods, API-only pods, bucket-init Job)"
 closed=$(docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-default-deny-egress\n' <<<"$npdocs")
 apionly=$(docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-api-only\n' <<<"$npdocs")
 grep -Eq '^  podSelector: \{\}$' <<<"$closed" || fail "the default-deny egress policy must cover every pod of the control-plane namespace"
@@ -269,6 +270,42 @@ if grep -Fq 'ipBlock' <<<"$mxdoc"; then fail "a matchExpressions image source mu
 grep -Fq 'one image source' "$out/img.err" || fail "the two-sources error must say that there is one image source"
 closedcode=$(nocomment <<<"$closed")
 if grep -Eq 'ate-idp-server|postgres|rustfs' <<<"$closedcode"; then fail "the default-deny egress policy names no app: it covers them all"; fi
+# The fence of the chart decides the egress of the workers: the chart makes the policy substrate-<pool> of each pool
+# that it makes, so Substrate's controller never makes that policy (it refuses to take over a policy that has no
+# ate.dev/worker-pool label). This policy selects no pod and has no rules, so it changes no traffic, with the fence on
+# and with the fence off.
+nofence=(--set execution.substrate.workerNetworkPolicy.enabled=false)
+for fence in on off; do
+	if [[ $fence == on ]]; then hdocs=$npdocs; else hdocs=$(render "${wsub[@]}" "${nofence[@]}" "${np[@]}"); fi
+	holder=$(docof 'NetworkPolicy\nmetadata:\n  name: substrate-koinon-gvisor\n' <<<"$hdocs")
+	[[ -n $holder ]] || fail "the chart must hold the name of the controller's per-pool NetworkPolicy (substrate-<pool>), fence $fence"
+	grep -Fq 'namespace: "ate-workers"' <<<"$holder" || fail "the holder policy must be in the worker namespace, fence $fence"
+	if grep -Eq '^    ate\.dev/worker-pool:' <<<"$holder"; then fail "the holder policy must not carry the ate.dev/worker-pool label (the controller would take it over), fence $fence"; fi
+	if grep -Eq '^  (ingress|egress):' <<<"$holder"; then fail "the holder policy must have no rules, fence $fence"; fi
+	sel=$(awk '/^  podSelector:/{s=1;next} s && /^  [^ ]/{s=0} s' <<<"$holder")
+	grep -Fq '{key: ate.dev/worker-pool, operator: Exists}' <<<"$sel" && grep -Fq '{key: ate.dev/worker-pool, operator: DoesNotExist}' <<<"$sel" ||
+		fail "the holder policy must select no pod (Exists and DoesNotExist of one key), fence $fence: an empty policy that selects the workers isolates them when no other policy admits their traffic"
+	if grep -Fq 'matchLabels' <<<"$sel"; then fail "the holder policy must select no pod: no matchLabels, fence $fence"; fi
+done
+[[ $(grep -c '^kind: NetworkPolicy' <<<"$hdocs") == 1 ]] || fail "with the fence off the holder is the only NetworkPolicy of the file"
+has "the holder follows the pool's name" '^  name: substrate-pool-x$' "${wsub[@]}" "${np[@]}" --set execution.substrate.workerPool.name=pool-x
+lacks "no holder without the chart's pool" '^  name: substrate-' "${wsub[@]}" "${np[@]}" --set execution.substrate.workerPool.enabled=false
+# The whole render: with the fence and the pool off the file renders nothing, and helm refuses an empty --show-only.
+lacks "no holder without the chart's pool, fence off" '^  name: substrate-' "${wsub[@]}" "${nofence[@]}" --set execution.substrate.workerPool.enabled=false
+# Each WorkerPool of the chart has its policy substrate-<pool>, and the admission policy protects exactly these policies
+# and the worker policy, whatever the pool's name and class, with the fence on and off.
+for set in "" "--set execution.substrate.workerPool.name=pool-x" "--set execution.substrate.workerPool.sandboxClass=microvm --set execution.substrate.workerPool.workerImage=registry.example/ateworker-microvm:v1.1.0" "${nofence[*]}"; do
+	read -ra extra <<<"$set"
+	all=$(render "${wsub[@]}" "${extra[@]}" | tr -d '\134')
+	wpools=$(docof '\nkind: WorkerPool\n' <<<"$all" | awk '/^metadata:/{m=1;next} m && /^  name:/{gsub(/"/, "", $2); print $2; m=0}' | sort)
+	[[ -n $wpools ]] || fail "the chart makes a WorkerPool (${set:-defaults})"
+	for p in $wpools; do
+		[[ -n $(docof "kind: NetworkPolicy\nmetadata:\n  name: substrate-$p\n" <<<"$all") ]] || fail "the pool $p has no policy substrate-$p (${set:-defaults})"
+	done
+	held=$(grep -o 'request.name in \[[^]]*\]' <<<"$all" | sed -n 1p)
+	want="request.name in [\"koinon-substrate-workers\"$(for p in $wpools; do printf ',"substrate-%s"' "$p"; done)]"
+	[[ $held == "$want" ]] || fail "the admission policy protects the worker policy and substrate-<pool> of each pool of the chart: got $held, want $want (${set:-defaults})"
+done
 workers=$(docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-workers\n' <<<"$npdocs")
 control=$(docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-control\n' <<<"$npdocs")
 grep -Fq 'namespace: "ate-workers"' <<<"$workers" || fail "the workers policy must be in the worker namespace"
@@ -320,18 +357,18 @@ lacks "no ipBlock for the API server in any Substrate policy" 'ipBlock' "${wsub[
 lacks "no CNI-specific resource" 'cilium|calico|CiliumNetworkPolicy' "${wsub[@]}" "${np[@]}"
 lacks "the NetworkPolicies are off when disabled" 'name: koinon-substrate-(workers|control)' "${wsub[@]}" --set execution.substrate.workerNetworkPolicy.enabled=false
 
-# WorkerPool (Substrate v1.0.1 WorkerPoolSpec): on by default with the substrate driver (issue #1089), with the pinned
+# WorkerPool (Substrate v1.1.0 WorkerPoolSpec): on by default with the substrate driver (issue #1089), with the pinned
 # worker image of its class and a small size; one sandbox class; placement and the pull ServiceAccount live under spec.template; the spec has no imagePullSecrets.
 # The pool and its ServiceAccount are in the worker namespace, and the template names the chart
 # ServiceAccount (automountServiceAccountToken false), because the controller's own ateworker ServiceAccount
 # leaves the field unset.
-wp=(--set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.workerImage=registry.example/ateworker-gvisor:v1.0.1)
+wp=(--set execution.substrate.workerPool.enabled=true --set execution.substrate.workerPool.workerImage=registry.example/ateworker-gvisor:v1.1.0)
 has "a WorkerPool by default with the substrate driver" 'kind: WorkerPool' "${wsub[@]}" "${pool[@]}"
 lacks "no WorkerPool when it is off" 'kind: WorkerPool' "${wsub[@]}" "${nopool[@]}"
 lacks "no worker ServiceAccount when it is off" 'koinon-gvisor-worker' "${wsub[@]}" "${nopool[@]}"
-has "the default pool runs the pinned gvisor worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1$' "${wsub[@]}" "${pool[@]}"
-has "the default microvm pool runs the pinned microvm worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-microvm:v1.0.1$' "${wsub[@]}" --set execution.substrate.workerPool.sandboxClass=microvm "${pool[@]}"
-has "the pinned worker image follows the registry mirrors" 'workerImage: mirror.example/gh/agent-substrate/substrate/ateworker-gvisor:v1.0.1$' "${wsub[@]}" --set 'global.registryMirrors.ghcr\.io=mirror.example/gh' "${pool[@]}"
+has "the default pool runs the pinned gvisor worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0$' "${wsub[@]}" "${pool[@]}"
+has "the default microvm pool runs the pinned microvm worker image" 'workerImage: ghcr.io/agent-substrate/substrate/ateworker-microvm:v1.1.0$' "${wsub[@]}" --set execution.substrate.workerPool.sandboxClass=microvm "${pool[@]}"
+has "the pinned worker image follows the registry mirrors" 'workerImage: mirror.example/gh/agent-substrate/substrate/ateworker-gvisor:v1.1.0$' "${wsub[@]}" --set 'global.registryMirrors.ghcr\.io=mirror.example/gh' "${pool[@]}"
 # The size: one replica that requests 500m CPU and 1Gi (limits 4 CPU, 8704Mi: the largest sandbox); every value is settable.
 sized=$(render "${wsub[@]}" "${pool[@]}")
 grep -Eq '^  replicas: 1$' <<<"$sized" || fail "the default pool has one replica"
@@ -385,7 +422,7 @@ pooldocs=$(render "${wsub[@]}" "${wp[@]}" "${pool[@]}")
 grep -Eq 'namespace: "ate-workers"' <<<"$pooldocs" || fail "the WorkerPool must be in the worker namespace"
 if grep -Fq 'ate-system' <<<"$pooldocs"; then fail "nothing of the pool belongs in the control-plane namespace"; fi
 [[ $(grep -c 'namespace: "ate-workers"' <<<"$pooldocs") == 2 ]] || fail "the WorkerPool and its ServiceAccount must be in the worker namespace"
-has "the WorkerPool carries workerImage" 'workerImage: registry.example/ateworker-gvisor:v1.0.1' "${wsub[@]}" "${wp[@]}" "${pool[@]}"
+has "the WorkerPool carries workerImage" 'workerImage: registry.example/ateworker-gvisor:v1.1.0' "${wsub[@]}" "${wp[@]}" "${pool[@]}"
 has "the default pool is named after its class" 'name: "koinon-gvisor"' "${wsub[@]}" "${wp[@]}" "${pool[@]}"
 has "the pool name follows the class" 'name: "koinon-microvm"' "${wsub[@]}" "${wp[@]}" --set execution.substrate.workerPool.sandboxClass=microvm "${pool[@]}"
 lacks "no ServiceAccount when spec sets one" 'kind: ServiceAccount' "${wsub[@]}" "${wp[@]}" --set 'global.imagePullSecrets={regcred}' --set execution.substrate.workerPool.spec.template.serviceAccountName=mine "${pool[@]}"

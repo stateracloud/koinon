@@ -15,7 +15,7 @@ import (
 	ateapiv1 "github.com/stateracloud/koinon/internal/gen/substrate/ateapi/v1"
 )
 
-// The actor egress policy, as Substrate v1.0.1 keeps it (cmd/ateapi/internal/store/atepg): a singleton named
+// The actor egress policy, as Substrate v1.1.0 keeps it (cmd/ateapi/internal/store/atepg): a singleton named
 // "default" under an actor. The row has a foreign key to the actor with ON DELETE CASCADE, so DeleteActor removes
 // it. Create on a missing actor is FailedPrecondition; Update is a full replacement with the uid and version as
 // preconditions (Aborted when they do not match).
@@ -204,9 +204,10 @@ func (s *controlServer) DeleteActorEgressPolicy(_ context.Context, r *ateapiv1.D
 }
 
 // checkEffects checks the effects of an HTTP rule as ateapi admits them (apivalidation/egress_policy.go and the
-// ActorJwtSource tags of api/ateapi/v1/ateapi.proto, Substrate commit 20778a6d): a header name is an HTTP token;
-// exactly one of credential_uri and actor_jwt is set; an actor_jwt has 1 to 16 distinct audiences of 1 to 512
-// characters and a lifetime of 300 to 3600 seconds. The fake does not check the format of a credential_uri.
+// CredentialHeader and ActorJwtSource tags of api/ateapi/v1/ateapi.proto, Substrate v1.1.0, commit 16a64bfc): a
+// header name is an HTTP token; exactly one of credential_uri, actor_jwt and token_exchange is set; an actor_jwt has
+// 1 to 16 distinct audiences of 1 to 512 characters and a lifetime of 300 to 3600 seconds. The fake does not check
+// the format of a credential_uri or the fields of a token_exchange.
 func checkEffects(e *ateapiv1.HttpRuleEffects) error {
 	for i, ch := range e.GetReplaceHeaders() {
 		at := "effects.replace_headers[" + strconv.Itoa(i) + "]"
@@ -214,9 +215,15 @@ func checkEffects(e *ateapiv1.HttpRuleEffects) error {
 			return status.Errorf(codes.InvalidArgument, "%s.header: must be an HTTP header name", at)
 		}
 		jwt := ch.GetActorJwt()
+		sources := 0
+		for _, set := range []bool{ch.GetCredentialUri() != "", jwt != nil, ch.GetTokenExchange() != nil} {
+			if set {
+				sources++
+			}
+		}
 		switch {
-		case (ch.GetCredentialUri() != "") == (jwt != nil):
-			return status.Errorf(codes.InvalidArgument, "%s: exactly one of credential_uri and actor_jwt must be set", at)
+		case sources != 1:
+			return status.Errorf(codes.InvalidArgument, "%s: exactly one of credential_uri, actor_jwt and token_exchange must be set", at)
 		case jwt == nil:
 			continue
 		case len(jwt.GetAudiences()) < 1 || len(jwt.GetAudiences()) > 16:

@@ -13,7 +13,7 @@ import (
 
 // MaxActorNameLength is the longest actor name that Substrate admits: a resource name is a DNS-1123 label (63
 // characters), format k8s-short-name in api/ateapi/v1/ateapi.proto (ResourceMetadata.name, Substrate commit
-// 20778a6d).
+// 16a64bfc).
 const MaxActorNameLength = 63
 
 // NewActorName implements [execution.ActorNamer]: "<sandbox>-<16 lowercase hex from crypto/rand>" (issues #1386, #1485).
@@ -33,8 +33,8 @@ func (d *Driver) NewActorName(sandbox string) string {
 }
 
 // ActorNameLedger is the durable record of the actor names that a driver sent to CreateActor, per atespace (issue
-// #1092). Substrate v1.0.1 forgets a deleted actor, but atenet-egress does not: it caches an actor JWT by actor name
-// until a third of its lifetime is left (cmd/atenet/internal/router/egress/actorjwt/actorjwt.go:32-34,90-92), and
+// #1092). Substrate v1.1.0 forgets a deleted actor, but atenet-egress does not: it caches an actor JWT by actor name
+// until a third of its lifetime is left (cmd/atenet/internal/router/egress/actorjwt/actorjwt.go:32-34,93-94), and
 // the egress gateway caches a policy by name for 10 s (upstream #3267). A new actor under a used name can so get
 // the token of the deleted actor (seen on a test cluster about 1.5 s after the delete). The Koinon gateway refuses that token
 // by the actor UID (403 unknown_actor, internal/gateway/route/identity.go:94), so the harm is lost egress for the

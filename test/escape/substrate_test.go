@@ -52,7 +52,7 @@ func jwtClaims(token string) map[string]any {
 // The identity tokens of Substrate, checked where they are verified. These specs need no cluster: they
 // pin the audiences and lifetimes that ADR 0120 sections 1.2 and 3.3 and its amendment of 2026-11-27
 // (issue #1489) give, so a change to either fails the escape suite, not only a unit test. The actor JWT
-// is the one that atenet-egress mints (Substrate v1.0.1 cmd/atenet/internal/router/egress/actorjwt,
+// is the one that atenet-egress mints (Substrate v1.1.0 cmd/atenet/internal/router/egress/actorjwt,
 // claims in internal/actoridjwt/actoridjwt.go: ES256, aud an array) and that each koinon-gateway listener
 // checks with actortoken.SubstrateVerifier. The live counterpart, on a token that the install's issuer
 // signed, is spec (i) of "Substrate actor identity" (substrate_identity_test.go).
