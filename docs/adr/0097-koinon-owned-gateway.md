@@ -506,7 +506,7 @@ binary; slice 3 reads the credential from the secret store and drops the OpenShe
 
 Record (2026-11-24, #1086 part A; the choices below are decided): the transport of the forge and registry
 routes is a path-addressed reverse proxy, `<gateway>/egress/<host>[:port]/<path>`, in the package
-`internal/gateway/egress`. There is no CONNECT, no TLS interception and no gateway CA in the guest. The guest
+`internal/gateway/egress`. There is no CONNECT, no TLS interception and no gateway CA in the guest. _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): Agent Substrate ends TLS; Koinon holds no CA key.)_ The guest
 reaches the gateway by name (ADR 0119 P-B), and git `insteadOf` and the npm, pip and Go registry settings
 point at that prefix. The upstream leg is `https` only. The upstream is the matched route's host and port,
 not the guest's text. It dials through `catalog.URLPolicy.GatewayDialContext`: the dialer resolves each host

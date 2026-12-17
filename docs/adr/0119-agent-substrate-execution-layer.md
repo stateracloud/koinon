@@ -158,6 +158,7 @@ wildcard hosts stay refused (ADR 0075 amendment 13). L7: every inspected or cred
 gateway route, and the gateway has no audit-only mode. A plain NetworkPolicy on the worker namespace is a
 second fence; the preflight fails `vm` and `hardened` without a NetworkPolicy engine. No CNI-specific
 features.
+_(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): decisions 2 and 3.)_
 
 ### Seam and driver shape
 

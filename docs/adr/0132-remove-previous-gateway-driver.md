@@ -516,7 +516,7 @@ third-party proxy (ADR 0040), stayed as a driver for installs that do not use Su
      (`gen_ai.usage.cost`, `koinon.cost_usd`) only. The attribute `koinon.gateway_cost_usd` is gone from
      `internal/tracing/semconv` and the trace router (issue #1668).
    - **ADR 0075, the egress rule.** Egress leaves only through the egress path of the execution layer
-     (atenet-egress, ADR 0119) and koinon-gateway.
+     (atenet-egress, ADR 0119) and koinon-gateway. _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): atenet-egress also connects to a host that koinon-gateway permitted.)_
    - **ADR 0079, the platform pins.** The platform pins that cooldown covers are such as OpenShell, Agent Sandbox
      and CNPG; the old driver is no longer one.
    - **ADR 0081 decision 3, the run's spend limit at the gateway.** While a run with a spend limit is active, the

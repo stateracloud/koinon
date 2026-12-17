@@ -73,10 +73,12 @@ ADR 0119 phase 1 gateway routes for OpenShell exist.
 1. L4: the egress layer denies all traffic by default in every tier. No switch turns this off. The
    allowed destinations are the Koinon gateway, and what an org grants explicitly as L4-only. Wildcard
    hosts stay refused in every tier ([0075](0075-isolation-tiers.md) amendment 13).
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): decision 3, HTTPS to the names of the agent.)_
 2. L7: every route that Koinon inspects, or that carries a credential, is a gateway route. The gateway
    enforces method, path, query and MCP tool rules. The gateway has no audit-only mode. A rule that
    fails to load closes the route. A credentialed route never uses `tls: skip` or an uninspected
    exemption.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): decision 2, one place decides and two places apply.)_
 3. During the dual-driver window the OpenShell driver keeps `enforcement: enforce` on every L7 endpoint
    it renders. That is a driver fence on top of the gateway rule. It does not replace it.
 4. A plain `networking.k8s.io/v1` NetworkPolicy on the sandbox or worker namespaces is a second fence.
@@ -87,6 +89,7 @@ ADR 0119 phase 1 gateway routes for OpenShell exist.
    off, because the first fence (2.1) and the guest controls (section 4) do not depend on it. Turning it
    off is reported by the preflight and in the audit log. No CNI-specific feature is used. The preflight fails the `vm` and `hardened` tiers on a
    cluster without a NetworkPolicy engine.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the policy of atenet-egress is a condition of the `https` rules.)_
 5. Egress hosts and registry rules are gateway routes ([0080](0080-tool-set-matches-egress-and-escape-hosts.md)).
    An org's grant is one record that the gateway reads. Neither driver has a second list.
 
@@ -327,6 +330,7 @@ driver. A driver may enable the `MEMORY` fidelity only when all of them are met 
    - **atenet-egress.** `atenet-egress` is in `controlPlaneApps` but NOT in `apiServerApps`: it has no API server
      client (`atenet-egress.yaml:30-38`, no RBAC), so it gets no TCP route to any address and its egress to the
      gateway and API stays the only route out. The render fails when `apiServerApps` lists the app of the egress pods.
+     _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): it gets a route to public addresses, decision 3.)_
    - **Items 7 and 9 and the image source.** Items 7, 8 and 9 now hold with one exception: atelet (and every other pod
      of `apiServerApps`) can open TCP 443 to any address, so "no internet egress for atelet" and "one image source"
      hold at the network layer for other ports only. A TLS registry on 443 is reachable at L3, and only the image
@@ -594,6 +598,7 @@ it (`no_token`).
    (`checkActorTokenEffects`, `internal/execution/substrate/egresspolicy.go`). The driver writes no `HttpsRule`.
    An `https` egress URL would not match that one rule, so `CheckEgressURL` (`internal/agentd/actortoken.go`)
    refuses it on Substrate with a clear error. The chart URL is `http` already.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the driver writes `HttpsRule`s with no header effect.)_
 4. **The gateway verifies the Substrate token.** The Substrate verifier replaces the Ed25519 verifier. Until #1094
    removes the OpenShell driver, the execution driver of the install selects the verifier: Substrate gets this
    verifier, and OpenShell keeps the Ed25519 verifier and the interim token file. The second PR of #1386 deletes the

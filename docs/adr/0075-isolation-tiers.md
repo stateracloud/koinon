@@ -277,6 +277,7 @@ _(Changed by [0120](0120-execution-hardening-defaults.md): the hardening of 0120
       yet, and no feature needs a wildcard. When a tier needs one, only `dev` may admit it, by an
       explicit setting that names the tier; the refusal message then names the tier and the setting
       (decision 8, "Refusals").
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the class of the agent decides, in each tier.)_
 
 ## Consequences
 

@@ -78,8 +78,11 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): registry rules are
    | Default plus custom | the default list and hosts the org adds, within a ceiling the platform admin sets | org admin |
    | Unrestricted | any host | org admin, once a platform admin has enabled the level for the install |
 
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): what each level gives, decision 6.)_
+
 5. **The default list is narrow:** language registries, OS mirrors and tool download sites, scoped by URL
    path where a host serves more than packages, and with no wildcard over a cloud provider's domain.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the known-host list, decision 7.)_
 6. **Unrestricted is off for an install until a platform admin enables it**, with the consequence stated:
    an unrestricted agent can send data to any host, so Koinon's egress controls no longer protect it. Each
    such agent shows a badge, and setting the level is audited. Unrestricted lowers only Koinon's own
@@ -89,14 +92,17 @@ _(Changed by [0119](0119-agent-substrate-execution-layer.md): registry rules are
    Nothing here leaves room to weaken [0045](0045-openshell-hardening-defaults.md).
    _(Changed 2026-12-14, issue #1748: the badge is a field that the server computes; see the amendment of
    2026-12-14 below.)_
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): the badge, decision 6.)_
 7. **The tool set follows the level** (ADR 0080): a harness's built-in web tools are offered only when the
    sandbox can use them, which is the unrestricted level.
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): built-in web tools for an open agent only.)_
 8. **A minimum age is set by default and is advisory.** Koinon configures each package manager's native
    setting in the sandbox to the three days of ADR 0079. It stops the accidental install of a release
    published minutes ago. The agent can change it; the UI and the documentation say so. Only a proxy
    (decision 3) enforces it.
    _(Changed 2026-12-14, issue #1748: the variable of each client and the cut-off; see the amendment of
    2026-12-14 below.)_
+   _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): not set for an agent with a registry connection.)_
 9. **The platform block list of ADR 0112, decision 19, also applies here** where a rule can express it (a
    package's path on a registry host).
 10. **Harness delivery is not affected.** The control plane fetches harness packages itself (ADR 0112,

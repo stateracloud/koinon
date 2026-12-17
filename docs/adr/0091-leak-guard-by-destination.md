@@ -363,6 +363,7 @@ inside a list is refused, whatever its class would be.
 - **Paraphrase** under the cap, and any rewording the frozen decoders do not undo.
 - The model provider as a channel (trusted by design), and anything outside MCP and agentd's view,
   which is narrow because the sandbox has no web egress (ADR 0080).
+  _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): traffic outside MCP follows the class of the agent.)_
 
 ### 9. The v0.2+ path
 

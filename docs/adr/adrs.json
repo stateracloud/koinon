@@ -4167,7 +4167,7 @@
     "number": "0139",
     "file": "0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md",
     "title": "Package access at normal addresses: Substrate ends TLS, koinon-gateway decides",
-    "status": "proposed",
+    "status": "accepted",
     "date": "2026-12-17",
     "area": "runtime-sandbox",
     "tags": [

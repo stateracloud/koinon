@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-17
 area: runtime-sandbox
 tags: [egress, sandbox, gateway, registry]
@@ -8,7 +8,7 @@ relates: ["0032", "0063", "0136"]
 ---
 # 0139. Package access at normal addresses: Substrate ends TLS, koinon-gateway decides
 
-- Status: Proposed
+- Status: Accepted (2026-12-17, the maintainer decided on #1998). Not built yet: the old rules hold until the switch of this design is on
 - Date: 2026-12-17
 - Area: runtime-sandbox
 - Tags: egress, sandbox, gateway, registry
