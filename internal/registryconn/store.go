@@ -34,6 +34,8 @@ var (
 	// ErrNewLogin: the host, the port, the scheme or the user name changed, so the stored login does not fit: enter
 	// it again. A login entered for one registry never goes to another host or port.
 	ErrNewLogin = &InvalidError{Msg: "the host, the port, the login scheme or the user name changed: enter the password or token again"}
+	// ErrLoginLost is a change with no new login of a connection whose login is lost with a lost gateway key.
+	ErrLoginLost = &InvalidError{Msg: "the login is lost with a lost gateway key: enter the password or token again"}
 )
 
 // RecipientSource gives the public key of the gateway to seal a login to: the newest `active` one.
@@ -55,6 +57,9 @@ type Connection struct {
 	Placeholders  []string
 	Scheme        string
 	User          string
+	// LoginLostAt is set when the login was cleared because the gateway key that sealed it is lost (ADR 0097,
+	// amendment of 2026-12-17). An admin enters the login again; until then the State names no login of it.
+	LoginLostAt *time.Time
 	// AgentIDs are the agents that have a grant.
 	AgentIDs  []string
 	CreatedAt time.Time
@@ -110,17 +115,23 @@ type row struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 }
 
 func (r row) connection(agents []string) Connection {
-	return Connection{
+	c := Connection{
 		ID: r.ID.String(), Name: r.Name, Host: r.Host, Port: int(r.Port), PathPrefixes: r.PathPrefixes, Formats: r.Formats,
 		DownloadHosts: r.DownloadHosts, GoHosts: r.GoHosts, Placeholders: r.Placeholders, Scheme: r.LoginScheme,
 		User: r.LoginUser, AgentIDs: agents, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
+	if r.LoginLostAt.Valid {
+		t := r.LoginLostAt.Time
+		c.LoginLostAt = &t
+	}
+	return c
 }
 
 // summary is what the audit record holds of a connection: never the login, only its scheme and user name.
@@ -193,6 +204,9 @@ func (s *Store) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 		old, err := q.GetRegistryConnection(ctx, store.GetRegistryConnectionParams{OrgID: org, ID: cid})
 		if err != nil {
 			return err
+		}
+		if login == nil && old.LoginLostAt.Valid {
+			return ErrLoginLost
 		}
 		if login == nil && (old.Host != in.Host || int(old.Port) != in.Port || old.LoginScheme != in.Scheme || old.LoginUser != in.User) {
 			return ErrNewLogin

@@ -1193,7 +1193,9 @@ type Querier interface {
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
 	// The reconciler: each grant of the org with its connection, for the gateway State. It never reads the login:
-	// login_hash names the stored envelope, which a gateway copy reads and opens itself.
+	// login_hash names the stored envelope, which a gateway copy reads and opens itself. A connection whose login was
+	// lost with a lost gateway key (login_lost_at) has no login to name: it stays out of the State until an admin enters
+	// the login again.
 	ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error)
 	// The agents of the org that have a held trigger, for the sweep (runpark.ResolveUsableServers).
 	ListHeldAgentsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)

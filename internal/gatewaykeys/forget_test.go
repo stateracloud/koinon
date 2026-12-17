@@ -109,14 +109,15 @@ var _ = Describe("the forget of a lost gateway key", func() {
 			(SELECT string_agg(status, ',' ORDER BY id) FROM mcp_sign_ins),
 			(SELECT count(*)::text FROM mcp_oauth_clients),
 			(SELECT string_agg(state, ',' ORDER BY kid) FROM passport_signing_keys),
+			(SELECT string_agg(coalesce(login::text, 'null'), ',' ORDER BY id) FROM registry_connections),
 			(SELECT count(*)::text FROM install_audit_events WHERE action LIKE 'gateway_key.%'))`).Scan(&s)).To(Succeed())
 		return s
 	}
 
 	// plant stores one value of each kind under keyID, for this org.
 	type planted struct {
-		server, signIn, revoked, dcr, adminClient pgtype.UUID
-		passport                                  string
+		server, signIn, revoked, dcr, adminClient, registry pgtype.UUID
+		passport                                            string
 	}
 	plant := func(ctx SpecContext, keyID string) planted {
 		GinkgoHelper()
@@ -152,6 +153,10 @@ var _ = Describe("the forget of a lost gateway key", func() {
 			VALUES ($1, $2, 'previous', $3, now(), now())`, jwk.Kid, jb, env)
 		Expect(err).NotTo(HaveOccurred())
 		p.passport = jwk.Kid
+		// A registry login (ADR 0139 decision 9, #2005).
+		Expect(owner.QueryRow(ctx, `INSERT INTO registry_connections (org_id, id, name, host, login_scheme, login)
+			VALUES ($1, gen_random_uuid(), 'r', $2, 'bearer', $3) RETURNING id`, org, pgtest.Uniq("reg")+".example.com", env).
+			Scan(&p.registry)).To(Succeed())
 		return p
 	}
 
@@ -255,7 +260,7 @@ var _ = Describe("the forget of a lost gateway key", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.StateBefore).To(Equal(gatewaykeys.Retiring))
 		Expect(res.NewKeyID).To(BeEmpty(), "an active key exists: the forget adds none")
-		Expect(res.Usage).To(Equal(gatewaykeys.KeyUsage{MCPCredentials: 1, SignIns: 2, RevokedSignIns: 1, OAuthClients: 2, PassportKeys: 1}))
+		Expect(res.Usage).To(Equal(gatewaykeys.KeyUsage{MCPCredentials: 1, SignIns: 2, RevokedSignIns: 1, OAuthClients: 2, PassportKeys: 1, RegistryLogins: 1}))
 
 		By("retiring the key with lost_at")
 		state, isLost := stateOf(ctx, lost)
@@ -280,6 +285,10 @@ var _ = Describe("the forget of a lost gateway key", func() {
 		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE kid = $1 AND state = 'revoked' AND envelope IS NULL`, p.passport)).To(Equal(1))
 		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE kid = $1 AND state <> 'revoked' AND envelope->>'recipient_key_id' = $2`, q.passport, live)).To(Equal(1))
 
+		By("clearing the registry login and marking it lost")
+		Expect(count(ctx, `SELECT count(*) FROM registry_connections WHERE id = $1 AND login IS NULL AND login_lost_at IS NOT NULL AND login_hash = ''`, p.registry)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM registry_connections WHERE id = $1 AND login->>'recipient_key_id' = $2 AND login_lost_at IS NULL`, q.registry, live)).To(Equal(1))
+
 		By("asking the reconciler for a new State revision")
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -289,8 +298,10 @@ var _ = Describe("the forget of a lost gateway key", func() {
 
 		By("writing the install audit event and one org event, with the counts")
 		Expect(count(ctx, `SELECT count(*) FROM install_audit_events WHERE action = 'gateway_key.lost' AND target_id = $1
-			AND summary->>'state_before' = 'retiring' AND (summary->'counts'->>'mcp_credentials')::int = 1`, lost)).To(Equal(1))
-		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'gateway_key.forget'`, org)).To(Equal(1))
+			AND summary->>'state_before' = 'retiring' AND (summary->'counts'->>'mcp_credentials')::int = 1
+			AND (summary->'counts'->>'registry_logins')::int = 1`, lost)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM audit_events WHERE org_id = $1 AND action = 'gateway_key.forget'
+			AND (summary->'after'->>'registry_logins_lost')::int = 1`, org)).To(Equal(1))
 	})
 
 	It("ends the forget of the active key with a new active key, also after a crash before the activation", func(ctx SpecContext) {

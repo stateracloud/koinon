@@ -18,7 +18,7 @@ INSERT INTO registry_connections (org_id, id, name, host, port, path_prefixes, f
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
         $10, $11, $12, $13, $14)
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 `
 
 type CreateRegistryConnectionParams struct {
@@ -51,6 +51,7 @@ type CreateRegistryConnectionRow struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
@@ -95,6 +96,7 @@ func (q *Queries) CreateRegistryConnection(ctx context.Context, arg CreateRegist
 		&i.Placeholders,
 		&i.LoginScheme,
 		&i.LoginUser,
+		&i.LoginLostAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -123,7 +125,7 @@ func (q *Queries) DeleteRegistryConnection(ctx context.Context, arg DeleteRegist
 
 const getRegistryConnection = `-- name: GetRegistryConnection :one
 SELECT org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-       login_scheme, login_user, created_by, created_at, updated_at
+       login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 FROM registry_connections
 WHERE org_id = $1 AND id = $2
 `
@@ -146,6 +148,7 @@ type GetRegistryConnectionRow struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
@@ -167,6 +170,7 @@ func (q *Queries) GetRegistryConnection(ctx context.Context, arg GetRegistryConn
 		&i.Placeholders,
 		&i.LoginScheme,
 		&i.LoginUser,
+		&i.LoginLostAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -240,7 +244,7 @@ SELECT g.agent_id, c.id, c.name, c.host, c.port, c.path_prefixes, c.formats, c.d
        c.placeholders, c.login_scheme, c.login_user, c.login_hash
 FROM agent_registry_connections g
 JOIN registry_connections c ON c.org_id = g.org_id AND c.id = g.registry_connection_id
-WHERE g.org_id = $1
+WHERE g.org_id = $1 AND c.login_lost_at IS NULL
 ORDER BY g.agent_id, c.id
 `
 
@@ -261,7 +265,9 @@ type ListGrantedRegistryConnectionsRow struct {
 }
 
 // The reconciler: each grant of the org with its connection, for the gateway State. It never reads the login:
-// login_hash names the stored envelope, which a gateway copy reads and opens itself.
+// login_hash names the stored envelope, which a gateway copy reads and opens itself. A connection whose login was
+// lost with a lost gateway key (login_lost_at) has no login to name: it stays out of the State until an admin enters
+// the login again.
 func (q *Queries) ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error) {
 	rows, err := q.db.Query(ctx, listGrantedRegistryConnections, orgID)
 	if err != nil {
@@ -336,7 +342,7 @@ func (q *Queries) ListRegistryConnectionGrants(ctx context.Context, arg ListRegi
 
 const listRegistryConnections = `-- name: ListRegistryConnections :many
 SELECT org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-       login_scheme, login_user, created_by, created_at, updated_at
+       login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 FROM registry_connections
 WHERE org_id = $1
 ORDER BY name, id
@@ -355,6 +361,7 @@ type ListRegistryConnectionsRow struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
@@ -382,6 +389,7 @@ func (q *Queries) ListRegistryConnections(ctx context.Context, orgID pgtype.UUID
 			&i.Placeholders,
 			&i.LoginScheme,
 			&i.LoginUser,
+			&i.LoginLostAt,
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -422,7 +430,7 @@ SET name = $1, host = $2, port = $3, path_prefixes = $4, formats = $5,
     login_scheme = $9, login_user = $10
 WHERE org_id = $11 AND id = $12
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 `
 
 type UpdateRegistryConnectionParams struct {
@@ -453,6 +461,7 @@ type UpdateRegistryConnectionRow struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
@@ -491,6 +500,7 @@ func (q *Queries) UpdateRegistryConnection(ctx context.Context, arg UpdateRegist
 		&i.Placeholders,
 		&i.LoginScheme,
 		&i.LoginUser,
+		&i.LoginLostAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -505,7 +515,7 @@ SET name = $1, host = $2, port = $3, path_prefixes = $4, formats = $5,
     login_scheme = $9, login_user = $10, login = $11
 WHERE org_id = $12 AND id = $13
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 `
 
 type UpdateRegistryConnectionWithLoginParams struct {
@@ -537,6 +547,7 @@ type UpdateRegistryConnectionWithLoginRow struct {
 	Placeholders  []string
 	LoginScheme   string
 	LoginUser     string
+	LoginLostAt   pgtype.Timestamptz
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
@@ -573,6 +584,7 @@ func (q *Queries) UpdateRegistryConnectionWithLogin(ctx context.Context, arg Upd
 		&i.Placeholders,
 		&i.LoginScheme,
 		&i.LoginUser,
+		&i.LoginLostAt,
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,

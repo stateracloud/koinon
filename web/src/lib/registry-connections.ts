@@ -67,10 +67,10 @@ export function initialRegistryForm(c?: RegistryConnection): RegistryForm {
 /**
  * keepsLogin is true when an update can keep the stored login: the host, the port, the scheme and the user name are
  * the same. Any other change needs a new password or token, because the stored one belongs to the old registry and
- * login. The server checks the same rule.
+ * login. A login that is lost with a lost gateway key is not kept either. The server checks the same rule.
  */
 export function keepsLogin(f: RegistryForm, c?: RegistryConnection): boolean {
-  if (!c) return false
+  if (!c || c.loginLostAt) return false
   const port = f.port.trim() === '' ? 443 : Number(f.port.trim())
   return (
     f.host.trim().toLowerCase() === c.host &&

@@ -141,7 +141,17 @@ function RegistryConnectionsContent() {
                   </>
                 )}
                 <dt className="text-muted-foreground">Login</dt>
-                <dd>{c.loginScheme === LoginScheme.BASIC ? `User ${c.loginUser}, password or token set` : 'Token set'}</dd>
+                <dd>
+                  {c.loginLostAt ? (
+                    <span className="text-destructive">
+                      Lost with a lost gateway key. The gateway gets no login for this registry. Change the registry and enter the {c.loginScheme === LoginScheme.BASIC ? 'password or token' : 'token'} again.
+                    </span>
+                  ) : c.loginScheme === LoginScheme.BASIC ? (
+                    `User ${c.loginUser}, password or token set`
+                  ) : (
+                    'Token set'
+                  )}
+                </dd>
               </dl>
               <Grants connection={c} agents={agents.data?.agents.map((a) => ({ id: a.id, name: a.displayName || a.id })) ?? []} agentName={agentName} actions={actions} onError={setRefusal} />
               <div className="flex flex-wrap gap-2">

@@ -11,7 +11,9 @@
 -- column of the sealed-column registry (ADR 0131): the key-check trigger (gateway_sealed_columns_key_check,
 -- migration 00135) refuses an envelope that is not v2 sealed to an `active` or `retiring` gateway key,
 -- gateway_recipient_key_in_use and gateway_recipient_key_usage count it, and the re-seal Job of a gateway key
--- rotation moves it.
+-- rotation moves it. The forget of a lost gateway key (migration 00161, ADR 0097 amendment of 2026-12-17) clears a
+-- login sealed to that key and sets login_lost_at, as for the client secret of an admin-entered OAuth client: the
+-- State then names no login of the connection, and an org admin enters it again.
 --
 -- Who may read what. All grants on these tables are in migrations.go, as for the tables of migration 00135: the
 -- chart creates koinon_app with default privileges that give it DML on each new table, and each migrate narrows it.
@@ -27,8 +29,9 @@
 --
 -- Nothing uses a connection for a request yet: slice 5 of #1998 adds the login to requests.
 --
--- Expand only (ADR 0085): new tables, new triggers, and two functions made again with one more count
--- (gateway_recipient_key_in_use keeps its signature; gateway_recipient_key_usage gets a column at its end).
+-- Expand only (ADR 0085): new tables, new triggers, and three functions made again with one more count
+-- (gateway_recipient_key_in_use keeps its signature; gateway_recipient_key_usage and gateway_recipient_key_forget get
+-- a column at their end, which an N-1 binary does not read).
 
 -- +goose Up
 
@@ -46,14 +49,17 @@ CREATE TABLE registry_connections (
     placeholders    text[]      NOT NULL DEFAULT '{}' CHECK (cardinality(placeholders) <= 32),
     login_scheme    text        NOT NULL CHECK (login_scheme IN ('basic', 'bearer')),
     login_user      text        NOT NULL DEFAULT '' CHECK (length(login_user) <= 256),
-    login           jsonb       NOT NULL CHECK (jsonb_typeof(login) = 'object' AND octet_length(login::text) <= 65536),
+    -- login is NULL only after the forget of a lost gateway key (login_lost_at set); an admin enters it again.
+    login           jsonb       CHECK (login IS NULL OR (jsonb_typeof(login) = 'object' AND octet_length(login::text) <= 65536)),
     login_hash      text        NOT NULL DEFAULT '',
+    login_lost_at   timestamptz,
     created_by      uuid        REFERENCES users (id) ON DELETE SET NULL,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, id),
     CONSTRAINT registry_connections_org_host_port UNIQUE (org_id, host, port),
-    CONSTRAINT registry_connections_basic_user CHECK ((login_scheme = 'basic') = (login_user <> ''))
+    CONSTRAINT registry_connections_basic_user CHECK ((login_scheme = 'basic') = (login_user <> '')),
+    CONSTRAINT registry_connections_login_lost CHECK ((login IS NULL) = (login_lost_at IS NOT NULL))
 );
 
 CREATE TRIGGER registry_connections_set_updated_at BEFORE UPDATE ON registry_connections
@@ -62,13 +68,19 @@ CREATE TRIGGER registry_connections_set_updated_at BEFORE UPDATE ON registry_con
 CREATE TRIGGER registry_connections_key_check BEFORE INSERT OR UPDATE OF login ON registry_connections
     FOR EACH ROW EXECUTE FUNCTION gateway_sealed_columns_key_check('login');
 
--- login_hash is "sha256:<hex>" of the text of the stored envelope, as a gateway copy reads it. The trigger sets it on
--- each write, so no writer chooses it and a re-seal changes it.
+-- login_hash is "sha256:<hex>" of the text of the stored envelope, as a gateway copy reads it, and empty for a lost
+-- login. The trigger sets it on each write, so no writer chooses it and a re-seal changes it. A new login also clears
+-- login_lost_at.
 -- +goose StatementBegin
 CREATE FUNCTION registry_connections_login_hash() RETURNS trigger
     LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-    NEW.login_hash := 'sha256:' || encode(sha256(convert_to(NEW.login::text, 'UTF8')), 'hex');
+    IF NEW.login IS NULL THEN
+        NEW.login_hash := '';
+    ELSE
+        NEW.login_hash := 'sha256:' || encode(sha256(convert_to(NEW.login::text, 'UTF8')), 'hex');
+        NEW.login_lost_at := NULL;
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -176,7 +188,243 @@ END
 $$;
 -- +goose StatementEnd
 
+-- The forget of a lost gateway key (migration 00161) clears each registry login sealed to it and marks it lost, as
+-- it does for the client secret of an admin-entered OAuth client. A new output column changes the return type, so
+-- the function is made again, with its grants.
+DROP FUNCTION gateway_recipient_key_forget(text, text);
+-- +goose StatementBegin
+CREATE FUNCTION gateway_recipient_key_forget(p_key_id text, p_koinon_version text DEFAULT '')
+    RETURNS TABLE (state_before text, already boolean, mcp_credentials bigint, state_envelopes bigint, sign_ins bigint,
+        revoked_sign_ins bigint, oauth_clients bigint, passport_keys bigint, registry_logins bigint)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+    k gateway_recipient_keys%ROWTYPE;
+    u record;
+    o record;
+    v_counts jsonb;
+BEGIN
+    SELECT * INTO k FROM gateway_recipient_keys WHERE key_id = p_key_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no gateway key has the ID %', p_key_id USING ERRCODE = 'KG001';
+    END IF;
+    IF k.state = 'retired' AND k.lost_at IS NOT NULL THEN
+        -- Forgotten by an earlier run: nothing changes, and no event is written.
+        RETURN QUERY SELECT 'retired'::text, true, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint;
+        RETURN;
+    END IF;
+    IF k.state = 'pending' THEN
+        RAISE EXCEPTION 'a pending gateway key is not forgotten: init and rotate retire it' USING ERRCODE = 'KG002';
+    END IF;
+    IF k.state = 'retired' THEN
+        RAISE EXCEPTION 'the gateway key % was retired by a rotation: nothing names it, so there is nothing to forget', p_key_id
+            USING ERRCODE = 'KG003';
+    END IF;
+
+    SELECT * INTO u FROM gateway_recipient_key_usage(p_key_id);
+    v_counts := jsonb_build_object('mcp_credentials', u.mcp_credentials, 'state_envelopes', u.state_envelopes,
+        'sign_ins', u.sign_ins, 'revoked_sign_ins', u.revoked_sign_ins, 'oauth_clients', u.oauth_clients,
+        'passport_keys', u.passport_keys, 'registry_logins', u.registry_logins);
+
+    -- The org audit events first: they count the values of each org before they change.
+    FOR o IN
+        SELECT org_id,
+            count(*) FILTER (WHERE kind = 'mcp_credential') AS mcp_credentials,
+            count(*) FILTER (WHERE kind = 'sign_in') AS sign_ins,
+            count(*) FILTER (WHERE kind = 'dcr_client') AS dcr_clients,
+            count(*) FILTER (WHERE kind = 'admin_client') AS admin_clients,
+            count(*) FILTER (WHERE kind = 'registry_login') AS registry_logins
+        FROM (
+            SELECT org_id, 'mcp_credential' AS kind FROM mcp_servers
+                WHERE credential ->> 'fmt' = '2' AND credential ->> 'recipient_key_id' = p_key_id
+            UNION ALL
+            SELECT org_id, 'sign_in' FROM mcp_sign_ins
+                WHERE status IN ('active', 'needs_sign_in')
+                    AND (access_token ->> 'recipient_key_id' = p_key_id OR refresh_token ->> 'recipient_key_id' = p_key_id)
+            UNION ALL
+            SELECT org_id, CASE source WHEN 'dcr' THEN 'dcr_client' ELSE 'admin_client' END FROM mcp_oauth_clients
+                WHERE client_secret ->> 'recipient_key_id' = p_key_id OR registration_access_token ->> 'recipient_key_id' = p_key_id
+            UNION ALL
+            SELECT org_id, 'registry_login' FROM registry_connections WHERE login ->> 'recipient_key_id' = p_key_id
+        ) v
+        GROUP BY org_id
+        ORDER BY org_id
+    LOOP
+        INSERT INTO audit_events (org_id, actor_kind, actor_id, action, target_kind, target_id, summary)
+        VALUES (o.org_id, 'system', 'koinon-gateway:key-admin', 'gateway_key.forget', 'gateway_key', p_key_id,
+            jsonb_build_object('after', jsonb_build_object('mcp_credentials_lost', o.mcp_credentials,
+                'sign_ins_lost', o.sign_ins, 'dcr_clients_deleted', o.dcr_clients,
+                'client_secrets_lost', o.admin_clients, 'registry_logins_lost', o.registry_logins)));
+    END LOOP;
+
+    PERFORM set_config('koinon.gateway_key_forget', p_key_id, true);
+    UPDATE gateway_recipient_keys SET state = 'retired', retired_at = now(), lost_at = now()
+        WHERE key_id = p_key_id;
+    PERFORM set_config('koinon.gateway_key_forget', '', true);
+
+    UPDATE mcp_servers SET credential = NULL, credential_lost_at = now()
+        WHERE credential ->> 'fmt' = '2' AND credential ->> 'recipient_key_id' = p_key_id;
+
+    UPDATE mcp_sign_ins SET status = 'lost', access_token = NULL, refresh_token = NULL,
+            refresh_version = refresh_version + 1, lease_holder = NULL, lease_until = NULL,
+            last_error = 'the gateway key that sealed its tokens is lost (retired or unknown): sign in again'
+        WHERE status IN ('active', 'needs_sign_in')
+            AND (access_token ->> 'recipient_key_id' = p_key_id OR refresh_token ->> 'recipient_key_id' = p_key_id);
+
+    -- No RFC 7592 delete is possible: the registration access token is lost. The next sign-in registers again.
+    DELETE FROM mcp_oauth_clients WHERE source = 'dcr'
+        AND (client_secret ->> 'recipient_key_id' = p_key_id OR registration_access_token ->> 'recipient_key_id' = p_key_id);
+    UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now()
+        WHERE source = 'admin' AND client_secret ->> 'recipient_key_id' = p_key_id;
+
+    -- A registry login is cleared: an org admin enters it again. Until then the State names no login of the
+    -- connection (ADR 0139 decision 9).
+    UPDATE registry_connections SET login = NULL, login_lost_at = now()
+        WHERE login ->> 'recipient_key_id' = p_key_id;
+
+    UPDATE passport_signing_keys SET state = 'revoked'
+        WHERE envelope ->> 'recipient_key_id' = p_key_id AND state NOT IN ('retired', 'revoked');
+
+    INSERT INTO install_audit_events (actor_kind, actor_id, action, target_kind, target_id, summary)
+    VALUES ('system', 'koinon-gateway:key-admin', 'gateway_key.lost', 'gateway_key', p_key_id,
+        jsonb_build_object('state_before', k.state, 'counts', v_counts,
+            'koinon_version', coalesce(nullif(p_koinon_version, ''), 'unknown')));
+
+    -- A hint to koinon-reconciler: seal the State credentials to the active key now. Its resync is the guarantee.
+    PERFORM pg_notify('koinon_reconcile', '');
+
+    RETURN QUERY SELECT k.state, false, u.mcp_credentials, u.state_envelopes, u.sign_ins, u.revoked_sign_ins,
+        u.oauth_clients, u.passport_keys, u.registry_logins;
+END;
+$$;
+-- +goose StatementEnd
+REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM PUBLIC;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_app') THEN
+        REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM koinon_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_gateway_key_admin') THEN
+        GRANT EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) TO koinon_gateway_key_admin;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
+
+DROP FUNCTION gateway_recipient_key_forget(text, text);
+-- +goose StatementBegin
+CREATE FUNCTION gateway_recipient_key_forget(p_key_id text, p_koinon_version text DEFAULT '')
+    RETURNS TABLE (state_before text, already boolean, mcp_credentials bigint, state_envelopes bigint, sign_ins bigint,
+        revoked_sign_ins bigint, oauth_clients bigint, passport_keys bigint)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+    k gateway_recipient_keys%ROWTYPE;
+    u record;
+    o record;
+    v_counts jsonb;
+BEGIN
+    SELECT * INTO k FROM gateway_recipient_keys WHERE key_id = p_key_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no gateway key has the ID %', p_key_id USING ERRCODE = 'KG001';
+    END IF;
+    IF k.state = 'retired' AND k.lost_at IS NOT NULL THEN
+        -- Forgotten by an earlier run: nothing changes, and no event is written.
+        RETURN QUERY SELECT 'retired'::text, true, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint, 0::bigint;
+        RETURN;
+    END IF;
+    IF k.state = 'pending' THEN
+        RAISE EXCEPTION 'a pending gateway key is not forgotten: init and rotate retire it' USING ERRCODE = 'KG002';
+    END IF;
+    IF k.state = 'retired' THEN
+        RAISE EXCEPTION 'the gateway key % was retired by a rotation: nothing names it, so there is nothing to forget', p_key_id
+            USING ERRCODE = 'KG003';
+    END IF;
+
+    SELECT * INTO u FROM gateway_recipient_key_usage(p_key_id);
+    v_counts := jsonb_build_object('mcp_credentials', u.mcp_credentials, 'state_envelopes', u.state_envelopes,
+        'sign_ins', u.sign_ins, 'revoked_sign_ins', u.revoked_sign_ins, 'oauth_clients', u.oauth_clients,
+        'passport_keys', u.passport_keys);
+
+    -- The org audit events first: they count the values of each org before they change.
+    FOR o IN
+        SELECT org_id,
+            count(*) FILTER (WHERE kind = 'mcp_credential') AS mcp_credentials,
+            count(*) FILTER (WHERE kind = 'sign_in') AS sign_ins,
+            count(*) FILTER (WHERE kind = 'dcr_client') AS dcr_clients,
+            count(*) FILTER (WHERE kind = 'admin_client') AS admin_clients
+        FROM (
+            SELECT org_id, 'mcp_credential' AS kind FROM mcp_servers
+                WHERE credential ->> 'fmt' = '2' AND credential ->> 'recipient_key_id' = p_key_id
+            UNION ALL
+            SELECT org_id, 'sign_in' FROM mcp_sign_ins
+                WHERE status IN ('active', 'needs_sign_in')
+                    AND (access_token ->> 'recipient_key_id' = p_key_id OR refresh_token ->> 'recipient_key_id' = p_key_id)
+            UNION ALL
+            SELECT org_id, CASE source WHEN 'dcr' THEN 'dcr_client' ELSE 'admin_client' END FROM mcp_oauth_clients
+                WHERE client_secret ->> 'recipient_key_id' = p_key_id OR registration_access_token ->> 'recipient_key_id' = p_key_id
+        ) v
+        GROUP BY org_id
+        ORDER BY org_id
+    LOOP
+        INSERT INTO audit_events (org_id, actor_kind, actor_id, action, target_kind, target_id, summary)
+        VALUES (o.org_id, 'system', 'koinon-gateway:key-admin', 'gateway_key.forget', 'gateway_key', p_key_id,
+            jsonb_build_object('after', jsonb_build_object('mcp_credentials_lost', o.mcp_credentials,
+                'sign_ins_lost', o.sign_ins, 'dcr_clients_deleted', o.dcr_clients,
+                'client_secrets_lost', o.admin_clients)));
+    END LOOP;
+
+    PERFORM set_config('koinon.gateway_key_forget', p_key_id, true);
+    UPDATE gateway_recipient_keys SET state = 'retired', retired_at = now(), lost_at = now()
+        WHERE key_id = p_key_id;
+    PERFORM set_config('koinon.gateway_key_forget', '', true);
+
+    UPDATE mcp_servers SET credential = NULL, credential_lost_at = now()
+        WHERE credential ->> 'fmt' = '2' AND credential ->> 'recipient_key_id' = p_key_id;
+
+    UPDATE mcp_sign_ins SET status = 'lost', access_token = NULL, refresh_token = NULL,
+            refresh_version = refresh_version + 1, lease_holder = NULL, lease_until = NULL,
+            last_error = 'the gateway key that sealed its tokens is lost (retired or unknown): sign in again'
+        WHERE status IN ('active', 'needs_sign_in')
+            AND (access_token ->> 'recipient_key_id' = p_key_id OR refresh_token ->> 'recipient_key_id' = p_key_id);
+
+    -- No RFC 7592 delete is possible: the registration access token is lost. The next sign-in registers again.
+    DELETE FROM mcp_oauth_clients WHERE source = 'dcr'
+        AND (client_secret ->> 'recipient_key_id' = p_key_id OR registration_access_token ->> 'recipient_key_id' = p_key_id);
+    UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now()
+        WHERE source = 'admin' AND client_secret ->> 'recipient_key_id' = p_key_id;
+
+    UPDATE passport_signing_keys SET state = 'revoked'
+        WHERE envelope ->> 'recipient_key_id' = p_key_id AND state NOT IN ('retired', 'revoked');
+
+    INSERT INTO install_audit_events (actor_kind, actor_id, action, target_kind, target_id, summary)
+    VALUES ('system', 'koinon-gateway:key-admin', 'gateway_key.lost', 'gateway_key', p_key_id,
+        jsonb_build_object('state_before', k.state, 'counts', v_counts,
+            'koinon_version', coalesce(nullif(p_koinon_version, ''), 'unknown')));
+
+    -- A hint to koinon-reconciler: seal the State credentials to the active key now. Its resync is the guarantee.
+    PERFORM pg_notify('koinon_reconcile', '');
+
+    RETURN QUERY SELECT k.state, false, u.mcp_credentials, u.state_envelopes, u.sign_ins, u.revoked_sign_ins,
+        u.oauth_clients, u.passport_keys;
+END;
+$$;
+-- +goose StatementEnd
+REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM PUBLIC;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_app') THEN
+        REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM koinon_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_gateway_key_admin') THEN
+        GRANT EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) TO koinon_gateway_key_admin;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION gateway_recipient_key_in_use(p_key_id text) RETURNS bigint

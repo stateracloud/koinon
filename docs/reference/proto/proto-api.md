@@ -5297,6 +5297,7 @@ RegistryConnection is a private registry of the org. It never holds the login.
 | agent_ids | 12 | `string` | repeated |  | agent_ids are the agents of the org that have a grant of the connection. |
 | created_at | 13 | `google.protobuf.Timestamp` | singular |  |  |
 | updated_at | 14 | `google.protobuf.Timestamp` | singular |  |  |
+| login_lost_at | 15 | `google.protobuf.Timestamp` | singular |  | login_lost_at is set when the login was cleared because the gateway key that sealed it is lost (ADR 0097, amendment of 2026-12-17). An admin enters the login again; until then the gateway gets no login of the connection, and a change without a new login fails with INVALID_ARGUMENT. |
 
 ### Message RegistryConnectionInput
 

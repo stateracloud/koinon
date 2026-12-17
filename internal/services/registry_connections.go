@@ -41,12 +41,16 @@ func registryConnectionProto(c registryconn.Connection) *registryv1alpha1.Regist
 	for _, f := range c.Formats {
 		formats = append(formats, registryFormatToProto[f])
 	}
-	return &registryv1alpha1.RegistryConnection{
+	out := &registryv1alpha1.RegistryConnection{
 		Id: c.ID, Name: c.Name, Host: c.Host, Port: int32(c.Port), //nolint:gosec // the column bounds it to 1..65535
 		PathPrefixes: c.PathPrefixes, Formats: formats, DownloadHosts: c.DownloadHosts, GoHosts: c.GoHosts,
 		Placeholders: c.Placeholders, LoginScheme: loginSchemeToProto[c.Scheme], LoginUser: c.User, AgentIds: c.AgentIDs,
 		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt),
 	}
+	if c.LoginLostAt != nil {
+		out.LoginLostAt = timestamppb.New(*c.LoginLostAt)
+	}
+	return out
 }
 
 // registryInput maps what the admin entered. An unknown format or scheme is refused.

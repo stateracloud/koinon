@@ -178,9 +178,13 @@ type RegistryConnection struct {
 	// login_user is the user name of a BASIC login. It is not secret.
 	LoginUser string `protobuf:"bytes,11,opt,name=login_user,json=loginUser,proto3" json:"login_user,omitempty"`
 	// agent_ids are the agents of the org that have a grant of the connection.
-	AgentIds      []string               `protobuf:"bytes,12,rep,name=agent_ids,json=agentIds,proto3" json:"agent_ids,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	AgentIds  []string               `protobuf:"bytes,12,rep,name=agent_ids,json=agentIds,proto3" json:"agent_ids,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// login_lost_at is set when the login was cleared because the gateway key that sealed it is lost (ADR 0097,
+	// amendment of 2026-12-17). An admin enters the login again; until then the gateway gets no login of the
+	// connection, and a change without a new login fails with INVALID_ARGUMENT.
+	LoginLostAt   *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=login_lost_at,json=loginLostAt,proto3" json:"login_lost_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -309,6 +313,13 @@ func (x *RegistryConnection) GetCreatedAt() *timestamppb.Timestamp {
 func (x *RegistryConnection) GetUpdatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *RegistryConnection) GetLoginLostAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LoginLostAt
 	}
 	return nil
 }
@@ -1012,7 +1023,7 @@ var File_koinon_registry_v1alpha1_registry_proto protoreflect.FileDescriptor
 
 const file_koinon_registry_v1alpha1_registry_proto_rawDesc = "" +
 	"\n" +
-	"'koinon/registry/v1alpha1/registry.proto\x12\x18koinon.registry.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xab\x04\n" +
+	"'koinon/registry/v1alpha1/registry.proto\x12\x18koinon.registry.v1alpha1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xeb\x04\n" +
 	"\x12RegistryConnection\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1031,7 +1042,8 @@ const file_koinon_registry_v1alpha1_registry_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xb5\x03\n" +
+	"updated_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12>\n" +
+	"\rlogin_lost_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\vloginLostAt\"\xb5\x03\n" +
 	"\x17RegistryConnectionInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
@@ -1147,30 +1159,31 @@ var file_koinon_registry_v1alpha1_registry_proto_depIdxs = []int32{
 	1,  // 1: koinon.registry.v1alpha1.RegistryConnection.login_scheme:type_name -> koinon.registry.v1alpha1.LoginScheme
 	16, // 2: koinon.registry.v1alpha1.RegistryConnection.created_at:type_name -> google.protobuf.Timestamp
 	16, // 3: koinon.registry.v1alpha1.RegistryConnection.updated_at:type_name -> google.protobuf.Timestamp
-	0,  // 4: koinon.registry.v1alpha1.RegistryConnectionInput.formats:type_name -> koinon.registry.v1alpha1.RegistryFormat
-	1,  // 5: koinon.registry.v1alpha1.RegistryConnectionInput.login_scheme:type_name -> koinon.registry.v1alpha1.LoginScheme
-	2,  // 6: koinon.registry.v1alpha1.ListRegistryConnectionsResponse.connections:type_name -> koinon.registry.v1alpha1.RegistryConnection
-	3,  // 7: koinon.registry.v1alpha1.CreateRegistryConnectionRequest.connection:type_name -> koinon.registry.v1alpha1.RegistryConnectionInput
-	2,  // 8: koinon.registry.v1alpha1.CreateRegistryConnectionResponse.connection:type_name -> koinon.registry.v1alpha1.RegistryConnection
-	3,  // 9: koinon.registry.v1alpha1.UpdateRegistryConnectionRequest.connection:type_name -> koinon.registry.v1alpha1.RegistryConnectionInput
-	2,  // 10: koinon.registry.v1alpha1.UpdateRegistryConnectionResponse.connection:type_name -> koinon.registry.v1alpha1.RegistryConnection
-	4,  // 11: koinon.registry.v1alpha1.RegistryConnectionService.ListRegistryConnections:input_type -> koinon.registry.v1alpha1.ListRegistryConnectionsRequest
-	6,  // 12: koinon.registry.v1alpha1.RegistryConnectionService.CreateRegistryConnection:input_type -> koinon.registry.v1alpha1.CreateRegistryConnectionRequest
-	8,  // 13: koinon.registry.v1alpha1.RegistryConnectionService.UpdateRegistryConnection:input_type -> koinon.registry.v1alpha1.UpdateRegistryConnectionRequest
-	10, // 14: koinon.registry.v1alpha1.RegistryConnectionService.DeleteRegistryConnection:input_type -> koinon.registry.v1alpha1.DeleteRegistryConnectionRequest
-	12, // 15: koinon.registry.v1alpha1.RegistryConnectionService.GrantRegistryConnection:input_type -> koinon.registry.v1alpha1.GrantRegistryConnectionRequest
-	14, // 16: koinon.registry.v1alpha1.RegistryConnectionService.RevokeRegistryConnection:input_type -> koinon.registry.v1alpha1.RevokeRegistryConnectionRequest
-	5,  // 17: koinon.registry.v1alpha1.RegistryConnectionService.ListRegistryConnections:output_type -> koinon.registry.v1alpha1.ListRegistryConnectionsResponse
-	7,  // 18: koinon.registry.v1alpha1.RegistryConnectionService.CreateRegistryConnection:output_type -> koinon.registry.v1alpha1.CreateRegistryConnectionResponse
-	9,  // 19: koinon.registry.v1alpha1.RegistryConnectionService.UpdateRegistryConnection:output_type -> koinon.registry.v1alpha1.UpdateRegistryConnectionResponse
-	11, // 20: koinon.registry.v1alpha1.RegistryConnectionService.DeleteRegistryConnection:output_type -> koinon.registry.v1alpha1.DeleteRegistryConnectionResponse
-	13, // 21: koinon.registry.v1alpha1.RegistryConnectionService.GrantRegistryConnection:output_type -> koinon.registry.v1alpha1.GrantRegistryConnectionResponse
-	15, // 22: koinon.registry.v1alpha1.RegistryConnectionService.RevokeRegistryConnection:output_type -> koinon.registry.v1alpha1.RevokeRegistryConnectionResponse
-	17, // [17:23] is the sub-list for method output_type
-	11, // [11:17] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	16, // 4: koinon.registry.v1alpha1.RegistryConnection.login_lost_at:type_name -> google.protobuf.Timestamp
+	0,  // 5: koinon.registry.v1alpha1.RegistryConnectionInput.formats:type_name -> koinon.registry.v1alpha1.RegistryFormat
+	1,  // 6: koinon.registry.v1alpha1.RegistryConnectionInput.login_scheme:type_name -> koinon.registry.v1alpha1.LoginScheme
+	2,  // 7: koinon.registry.v1alpha1.ListRegistryConnectionsResponse.connections:type_name -> koinon.registry.v1alpha1.RegistryConnection
+	3,  // 8: koinon.registry.v1alpha1.CreateRegistryConnectionRequest.connection:type_name -> koinon.registry.v1alpha1.RegistryConnectionInput
+	2,  // 9: koinon.registry.v1alpha1.CreateRegistryConnectionResponse.connection:type_name -> koinon.registry.v1alpha1.RegistryConnection
+	3,  // 10: koinon.registry.v1alpha1.UpdateRegistryConnectionRequest.connection:type_name -> koinon.registry.v1alpha1.RegistryConnectionInput
+	2,  // 11: koinon.registry.v1alpha1.UpdateRegistryConnectionResponse.connection:type_name -> koinon.registry.v1alpha1.RegistryConnection
+	4,  // 12: koinon.registry.v1alpha1.RegistryConnectionService.ListRegistryConnections:input_type -> koinon.registry.v1alpha1.ListRegistryConnectionsRequest
+	6,  // 13: koinon.registry.v1alpha1.RegistryConnectionService.CreateRegistryConnection:input_type -> koinon.registry.v1alpha1.CreateRegistryConnectionRequest
+	8,  // 14: koinon.registry.v1alpha1.RegistryConnectionService.UpdateRegistryConnection:input_type -> koinon.registry.v1alpha1.UpdateRegistryConnectionRequest
+	10, // 15: koinon.registry.v1alpha1.RegistryConnectionService.DeleteRegistryConnection:input_type -> koinon.registry.v1alpha1.DeleteRegistryConnectionRequest
+	12, // 16: koinon.registry.v1alpha1.RegistryConnectionService.GrantRegistryConnection:input_type -> koinon.registry.v1alpha1.GrantRegistryConnectionRequest
+	14, // 17: koinon.registry.v1alpha1.RegistryConnectionService.RevokeRegistryConnection:input_type -> koinon.registry.v1alpha1.RevokeRegistryConnectionRequest
+	5,  // 18: koinon.registry.v1alpha1.RegistryConnectionService.ListRegistryConnections:output_type -> koinon.registry.v1alpha1.ListRegistryConnectionsResponse
+	7,  // 19: koinon.registry.v1alpha1.RegistryConnectionService.CreateRegistryConnection:output_type -> koinon.registry.v1alpha1.CreateRegistryConnectionResponse
+	9,  // 20: koinon.registry.v1alpha1.RegistryConnectionService.UpdateRegistryConnection:output_type -> koinon.registry.v1alpha1.UpdateRegistryConnectionResponse
+	11, // 21: koinon.registry.v1alpha1.RegistryConnectionService.DeleteRegistryConnection:output_type -> koinon.registry.v1alpha1.DeleteRegistryConnectionResponse
+	13, // 22: koinon.registry.v1alpha1.RegistryConnectionService.GrantRegistryConnection:output_type -> koinon.registry.v1alpha1.GrantRegistryConnectionResponse
+	15, // 23: koinon.registry.v1alpha1.RegistryConnectionService.RevokeRegistryConnection:output_type -> koinon.registry.v1alpha1.RevokeRegistryConnectionResponse
+	18, // [18:24] is the sub-list for method output_type
+	12, // [12:18] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_koinon_registry_v1alpha1_registry_proto_init() }

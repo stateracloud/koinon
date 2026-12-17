@@ -247,6 +247,58 @@ var _ = Describe("Registry connections", Ordered, func() {
 			[]any{org, v2("gk-00000000000000ff", "unknown")})).To(HaveOccurred())
 	})
 
+	// The forget of a lost gateway key (migration 00161, ADR 0097 amendment of 2026-12-17): it retires otherKey, so
+	// it runs after every spec that seals to that key.
+	It("clears a login sealed to a forgotten key, marks it lost, counts it and keeps it out of the State", func(ctx SpecContext) {
+		lost := add(ctx, "o.example.com", otherKey)
+		kept := add(ctx, "p.example.com", liveKey)
+		var (
+			before                string
+			already               bool
+			mcp, env, si, rsi, oc int64
+			pk, logins            int64
+		)
+		Expect(as(ctx, keys, `SELECT state_before, already, mcp_credentials, state_envelopes, sign_ins, revoked_sign_ins,
+			oauth_clients, passport_keys, registry_logins FROM gateway_recipient_key_forget($1)`, []any{otherKey},
+			&before, &already, &mcp, &env, &si, &rsi, &oc, &pk, &logins)).To(Succeed())
+		Expect(before).To(Equal("retiring"))
+		Expect(logins).To(Equal(int64(1)))
+
+		var hash string
+		var loginNull, lostSet bool
+		Expect(pool.QueryRow(ctx, `SELECT login IS NULL, login_lost_at IS NOT NULL, login_hash FROM registry_connections WHERE id = $1`,
+			lost).Scan(&loginNull, &lostSet, &hash)).To(Succeed())
+		Expect([]any{loginNull, lostSet, hash}).To(Equal([]any{true, true, ""}))
+		Expect(pool.QueryRow(ctx, `SELECT login IS NULL FROM registry_connections WHERE id = $1`, kept).Scan(&loginNull)).To(Succeed())
+		Expect(loginNull).To(BeFalse(), "a login under another key stays")
+
+		var audited int64
+		Expect(pool.QueryRow(ctx, `SELECT (summary -> 'after' ->> 'registry_logins_lost')::bigint FROM audit_events
+			WHERE org_id = $1 AND action = 'gateway_key.forget' AND target_id = $2`, org, otherKey).Scan(&audited)).To(Succeed())
+		Expect(audited).To(Equal(int64(1)))
+
+		// The reconciler's query leaves the lost connection out, even with a grant.
+		var agent pgtype.UUID
+		Expect(pool.QueryRow(ctx, `INSERT INTO agents (org_id, display_name, harness) VALUES ($1, 'r', 'opencode')
+			RETURNING id`, org).Scan(&agent)).To(Succeed())
+		for _, id := range []pgtype.UUID{lost, kept} {
+			Expect(owner(ctx, `INSERT INTO agent_registry_connections (org_id, agent_id, registry_connection_id) VALUES ($1, $2, $3)`,
+				org, agent, id)).To(Succeed())
+		}
+		rows, err := store.New(pool).ListGrantedRegistryConnections(ctx, org)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rows).To(HaveLen(1))
+		Expect(rows[0].ID).To(Equal(kept))
+
+		// koinon-api cannot clear the mark by hand; a new login clears it.
+		Expect(as(ctx, api, `UPDATE registry_connections SET login_lost_at = NULL WHERE id = $1`, []any{lost})).To(denied)
+		Expect(as(ctx, api, `UPDATE registry_connections SET login = $2::jsonb WHERE id = $1`, []any{lost, v2(liveKey, "again")})).To(Succeed())
+		Expect(pool.QueryRow(ctx, `SELECT login_lost_at IS NOT NULL, login_hash FROM registry_connections WHERE id = $1`,
+			lost).Scan(&lostSet, &hash)).To(Succeed())
+		Expect(lostSet).To(BeFalse())
+		Expect(hash).To(HavePrefix("sha256:"))
+	})
+
 	It("goes down to 00162 and up again", func(ctx SpecContext) {
 		add(ctx, "n.example.com", liveKey)
 		provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)

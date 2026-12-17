@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { create } from '@bufbuild/protobuf'
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -158,6 +159,18 @@ describe('Package registries page (#2005)', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Add registry' }))
     expect(await within(form).findByRole('alert')).toHaveTextContent(/Type it again/)
     expect(within(form).getByLabelText('Token')).toHaveValue('')
+  })
+
+  it('shows a login lost with a lost gateway key and asks for it again', async () => {
+    const lost = create(RegistryConnectionSchema, { ...artifactory, loginLostAt: timestampFromDate(new Date('2026-12-17T12:00:00Z')) })
+    const calls = setup({ connections: [lost] })
+    expect(await screen.findByText(/Lost with a lost gateway key/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Change the registry Artifactory' }))
+    const form = screen.getByRole('form', { name: 'Change the registry Artifactory' })
+    expect(within(form).getByLabelText('Password or token')).toHaveAccessibleDescription(/The login is lost with a lost gateway key. Enter it again./)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+    expect(within(form).getByText(/Enter the password or token/)).toBeInTheDocument()
+    expect(calls.updates).toHaveLength(0)
   })
 
   it('asks for the login again for a new host, as the server does', async () => {

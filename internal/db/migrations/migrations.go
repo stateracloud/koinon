@@ -405,7 +405,7 @@ func grantAppPassportKeys(ctx context.Context, db Execer) error {
 // names the stored envelope for the gateway State.
 var AppRegistryConnectionColumns = []string{
 	"org_id", "id", "name", "host", "port", "path_prefixes", "formats", "download_hosts", "go_hosts", "placeholders",
-	"login_scheme", "login_user", "login_hash", "created_by", "created_at", "updated_at",
+	"login_scheme", "login_user", "login_hash", "login_lost_at", "created_by", "created_at", "updated_at",
 }
 
 // AppRegistryConnectionUpdateColumns are the columns of registry_connections the shared application role may

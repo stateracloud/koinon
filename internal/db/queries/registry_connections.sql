@@ -13,17 +13,17 @@ INSERT INTO registry_connections (org_id, id, name, host, port, path_prefixes, f
 VALUES (@org_id, @id, @name, @host, @port, @path_prefixes, @formats, @download_hosts, @go_hosts,
         @placeholders, @login_scheme, @login_user, @login, sqlc.narg(created_by))
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at;
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at;
 
 -- name: GetRegistryConnection :one
 SELECT org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-       login_scheme, login_user, created_by, created_at, updated_at
+       login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 FROM registry_connections
 WHERE org_id = @org_id AND id = @id;
 
 -- name: ListRegistryConnections :many
 SELECT org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-       login_scheme, login_user, created_by, created_at, updated_at
+       login_scheme, login_user, login_lost_at, created_by, created_at, updated_at
 FROM registry_connections
 WHERE org_id = @org_id
 ORDER BY name, id;
@@ -39,7 +39,7 @@ SET name = @name, host = @host, port = @port, path_prefixes = @path_prefixes, fo
     login_scheme = @login_scheme, login_user = @login_user
 WHERE org_id = @org_id AND id = @id
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at;
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at;
 
 -- name: UpdateRegistryConnectionWithLogin :one
 -- Every field and a new sealed login, in one UPDATE (the trigger sets login_hash).
@@ -49,7 +49,7 @@ SET name = @name, host = @host, port = @port, path_prefixes = @path_prefixes, fo
     login_scheme = @login_scheme, login_user = @login_user, login = @login
 WHERE org_id = @org_id AND id = @id
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
-          login_scheme, login_user, created_by, created_at, updated_at;
+          login_scheme, login_user, login_lost_at, created_by, created_at, updated_at;
 
 -- name: DeleteRegistryConnection :execrows
 -- The grants go with it (ON DELETE CASCADE).
@@ -83,10 +83,12 @@ ORDER BY registry_connection_id;
 
 -- name: ListGrantedRegistryConnections :many
 -- The reconciler: each grant of the org with its connection, for the gateway State. It never reads the login:
--- login_hash names the stored envelope, which a gateway copy reads and opens itself.
+-- login_hash names the stored envelope, which a gateway copy reads and opens itself. A connection whose login was
+-- lost with a lost gateway key (login_lost_at) has no login to name: it stays out of the State until an admin enters
+-- the login again.
 SELECT g.agent_id, c.id, c.name, c.host, c.port, c.path_prefixes, c.formats, c.download_hosts, c.go_hosts,
        c.placeholders, c.login_scheme, c.login_user, c.login_hash
 FROM agent_registry_connections g
 JOIN registry_connections c ON c.org_id = g.org_id AND c.id = g.registry_connection_id
-WHERE g.org_id = @org_id
+WHERE g.org_id = @org_id AND c.login_lost_at IS NULL
 ORDER BY g.agent_id, c.id;

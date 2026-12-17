@@ -194,7 +194,13 @@ export function RegistryConnectionForm({ connection, platformAdmin, actions, onD
           f.scheme === LoginScheme.BASIC ? 'Password or token' : 'Token',
           <Input id="registry-secret" type="password" value={f.secret} onChange={(e) => set({ secret: e.target.value })} autoComplete="new-password" spellCheck={false} {...described('registry-secret', err('secret'))} />,
           <>
-            {keep ? 'A login is set. Leave empty to keep it. ' : editing ? 'A new host, port, user name or kind of login needs a new password or token. ' : ''}
+            {keep
+              ? 'A login is set. Leave empty to keep it. '
+              : connection?.loginLostAt
+                ? 'The login is lost with a lost gateway key. Enter it again. '
+                : editing
+                  ? 'A new host, port, user name or kind of login needs a new password or token. '
+                  : ''}
             Koinon encrypts the login to the gateway key when you save it. Only the gateway can read it. Koinon never shows it again, and the agents never get it.
           </>,
           err('secret'),
