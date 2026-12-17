@@ -7,7 +7,7 @@ amends: ["0014"]
 ---
 # 0057. MCP servers: remote and container, catalog, allowlists and discovery
 
-- Status: Accepted; amended 2026-10-24, 2026-10-30, 2026-10-31 and 2026-11-01 by [0084](0084-leak-guard.md) (below); where the MCP server screens live (the org page at `/mcp-servers`, the platform list in the console) superseded in part by [0126](0126-web-ui-v2.md)
+- Status: Accepted; amended 2026-10-24, 2026-10-30, 2026-10-31 and 2026-11-01 by [0084](0084-leak-guard.md), and 2026-12-17 (below); where the MCP server screens live (the org page at `/mcp-servers`, the platform list in the console) superseded in part by [0126](0126-web-ui-v2.md)
 - Date: 2026-10-23
 - Area: connectors-tools
 - Tags: mcp, connectors, approvals, egress, credentials
@@ -291,7 +291,7 @@ lists to the agent right now.
   already covers those) and has present tools in the auto or ask tier within the agent's allowlist, the
   gateway must list at least one of them under `<org>-<server>_<tool>` (auto) or
   `<org>-<server>-ask_<tool>` (ask). A server with none to offer is not expected to list anything.
-  _(Changed 2026-12-17, #1747, proposed: a target that wants an agent passport is not checked live – see the
+  _(Changed 2026-12-17, #1747: a target that wants an agent passport is not checked live – see the
   [amendment of 2026-12-17](#amendment-2026-12-17-the-live-check-and-the-agent-passport-1747).)_
 - **Miss handling is old issue 326's, not a second path.** The live misses join the health-record misses in the
   one `waitMCPServers`: the `run.mcp_server_missing` event, the `koinon.mcp.missing_servers` trace
@@ -386,7 +386,7 @@ Status: accepted (the maintainer's decision on #278).
 
 ## Amendment 2026-12-17: the live check and the agent passport (#1747)
 
-- Status: **Proposed** (2026-12-17). It waits for the maintainer's decision on #1747.
+- Status: **Accepted** (2026-12-17). The maintainer decided it on #1747.
 - It replaces the rule of the live check in the amendment of 2026-11-01. The other points of that amendment (the
   credential, how agentd asks, the miss handling, a check that cannot be made) do not change.
 
@@ -421,6 +421,10 @@ Their reachability is still in the health record, at most one probe interval (60
 setting from the database, so for a short time after an admin turns the passport off, the check can expect tools that
 the gateway does not list yet. That is a miss and one retry; the run fails only when the gateway does not have the
 new state after `MCPRetryDelay`.
+
+**Prior art.** Envoy routes on active health checks that run at an interval between requests
+([health checking](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/health_checking)): the
+health record plays that part for the servers that are not checked live. The cost above is a choice of Koinon.
 
 **Rejected.** koinon-api runs the live check as the run (agentd sends the run ID, and the gateway takes a run from
 koinon-api for an agent key). It keeps the full check, but it adds a new path by which the gateway trusts a run that

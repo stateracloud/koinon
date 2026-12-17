@@ -1001,6 +1001,13 @@ and the install binding (ADR 0110) of local and test installs.
 - Koinon's own tool servers accept a `tools/call` or `tools/list` only with a valid passport for their audience whose
   `agent` is the agent of the agent header.
 
+**Prior art of the retry and cache rule.** The Kubernetes kubelet keeps a token that is still valid when its refresh
+fails, and asks again later
+([`pkg/kubelet/token/token_manager.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/kubelet/token/token_manager.go#L172-L195)).
+The cache does the same for a passport after a transient refusal. [AIP-194](https://google.aip.dev/194) retries
+`UNAVAILABLE` and not `PERMISSION_DENIED` or `FAILED_PRECONDITION`. The two classes of a refusal follow that split: a
+transient refusal is an outage that a later try can pass, and a final refusal is a decision of the token service.
+
 ### What changes elsewhere in this ADR
 
 - Decision 3: `scope` holds the method (D4.1), not the allowed tools; `act` is `{"sub": "mcp-exec"}` (D3.6).
