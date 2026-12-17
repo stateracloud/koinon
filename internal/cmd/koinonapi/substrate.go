@@ -61,6 +61,10 @@ func newSubstrateCommand() *cobra.Command {
 		kind     bool
 		// removeRouterIDs is --remove-router-id.
 		removeRouterIDs []string
+		// egressCallout and egressCalloutPort are --egress-callout and --egress-callout-port (ADR 0139).
+		egressCallout     string
+		egressCalloutPort int
+		clusterDomain     string
 	)
 	cmd := &cobra.Command{Use: "substrate", Short: "Install Agent Substrate, Koinon's execution layer (ADR 0119)"}
 	install := &cobra.Command{
@@ -105,6 +109,16 @@ func newSubstrateCommand() *cobra.Command {
 				c.substrateAgentdNS = koinonNamespace
 				c.substrateAgentdSA = koinon.Component("agentd")
 			}
+			// The egress callout (ADR 0139 slice 1): the chart's gateway.egressCallout Service of this release.
+			callout, err := substrateinstall.ParseEgressCallout(egressCallout)
+			if err != nil {
+				return err
+			}
+			if callout {
+				profile.EgressCallout = substrateinstall.EgressCallout{
+					Namespace: koinonNamespace, Service: koinon.Component("egress-callout"), Port: egressCalloutPort, ClusterDomain: clusterDomain,
+				}
+			}
 			return c.validate()
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -145,6 +159,11 @@ func newSubstrateCommand() *cobra.Command {
 	f.StringVar(&profile.GCPProjectID, "gcp-project-id", "", "gke platform: Google Cloud project (ate-setup --gcp-project-id); default PROJECT_ID of the environment")
 	f.StringVar(&profile.SnapshotTransferGSAName, "snapshot-transfer-gsa-name", "", "gke platform: Google service account that snapshot transfers run as (ate-setup --snapshot-transfer-gsa-name); default SNAPSHOT_TRANSFER_GSA_NAME of the environment")
 	f.BoolVar(&profile.EgressDNSV4Preferred, "egress-dns-v4-preferred", false, "resolve upstream names IPv4-first in the egress gateway (dns_lookup_family V4_PREFERRED instead of ALL). Use it on a cluster without an IPv6 route, where calls can fail at random with 503 \"Network is unreachable\"")
+	f.StringVar(&egressCallout, "egress-callout", substrateinstall.CalloutOff,
+		"the egress callout step of ADR 0139: off (default) or callout. With callout, atenet-egress asks koinon-gateway's egress callout (the Service <fullname>-egress-callout "+
+			"of the Koinon release) about each request of an actor and refuses it on no answer. Set the chart's gateway.egressCallout.mode to callout first, and run this again with off before you set it back to off")
+	f.IntVar(&egressCalloutPort, "egress-callout-port", 9443, "port of the egress callout Service (the chart's gateway.egressCallout.port)")
+	f.StringVar(&clusterDomain, "cluster-domain", "cluster.local", "the cluster's DNS domain (the chart's clusterDomain): atenet-egress resolves the egress callout Service in it")
 	f.StringVar(&koinonNamespace, "koinon-namespace", "koinon", "namespace of the Koinon release: the installer makes its provisioner an owner in Substrate's global access policy (ADR 0128) and puts agentd's SPIFFE ID (this namespace, <fullname>-agentd) on the atenet router's allow-list (issue #1446)")
 	// The release names the ServiceAccounts of the provisioner and of agentd (issue #1446).
 	chartNameFlags(f, &koinon, "koinon", "koinon", "the Koinon Helm release")
