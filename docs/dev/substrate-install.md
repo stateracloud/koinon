@@ -1163,9 +1163,11 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
    ```
 
    When the state is `complete`, delete the namespace: `"${K[@]}" delete namespace koinon-node-cleanup`. When it is
-   not, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and read its log
-   (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). Fix the cause on that node, delete the namespace, and run
-   the cleanup again.
+   `failed`, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and read its log
+   (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). When it is `running`, use the same command to find the pod
+   that did not finish, and its node. Fix the cause on that node, delete the namespace, and run the cleanup again.
+   When the log names a symbolic link, clear the actor data in the directory that the link points to on that node, or
+   replace the link with a mount, then run the cleanup again.
 4. Install Substrate v1.1.0 with `koinon-api substrate install` of the Koinon release that pins v1.1.0, with the
    options of the first install:
 
