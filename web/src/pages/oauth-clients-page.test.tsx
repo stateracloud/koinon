@@ -217,6 +217,12 @@ describe('OAuth clients page (#1827)', () => {
     expect(screen.queryByRole('status', { name: 'Upload the next RSA key' })).not.toBeInTheDocument()
   })
 
+  it('shows no upload notice for a next RSA key that the rotation replaces: it has no time (#1964)', async () => {
+    setup('/mcp-servers/oauth-clients', { clients: [rsaClient], rsaKeys: [rsaKey, { ...nextKey, earliestCurrentAt: undefined }] })
+    await screen.findByRole('list', { name: 'RSA keys' })
+    expect(screen.queryByRole('status', { name: 'Upload the next RSA key' })).not.toBeInTheDocument()
+  })
+
   it('shows no upload notice for an RSA client while no next RSA key exists (#1964)', async () => {
     setup('/mcp-servers/oauth-clients', { clients: [rsaClient], rsaKeys: [rsaKey] })
     await screen.findByRole('list', { name: 'RSA keys' })

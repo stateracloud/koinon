@@ -44,7 +44,8 @@ export function assertionKeyLabel(k: AssertionKey): string {
  */
 export function keysToUpload(clients: readonly OAuthClient[], keys: readonly RSAKey[]): RSAKey[] {
   if (!clients.some((c) => c.assertionKey === AssertionKey.RSA)) return []
-  return keys.filter((k) => k.state === 'next')
+  // A next key without a time never becomes current: the rotation replaces it.
+  return keys.filter((k) => k.state === 'next' && k.earliestCurrentAt !== undefined)
 }
 
 /** rsaKeyFileName is the file name of the public key ('pem') or the certificate ('crt') of an RSA key. */

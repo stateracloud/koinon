@@ -1760,8 +1760,36 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 			Issuer: as.issuer, ClientID: "koinon-rsa-1964", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: mcpsignin.AssertionKeyRSA,
 		})
 		Expect(err).NotTo(HaveOccurred())
+
+		By("a refresh that the server refuses: the gateway log names the key, as no person waits for a refresh")
+		signedIn(ctx)
 		as.mu.Lock()
 		as.clientRefused = true
+		as.mu.Unlock()
+		_, err = owner.Exec(ctx, `UPDATE mcp_sign_ins SET expires_at = now() - interval '1 minute' WHERE org_id = $1`, org)
+		Expect(err).NotTo(HaveOccurred())
+		roots := x509.NewCertPool()
+		roots.AddCert(as.h.srv.Certificate())
+		d, err := mcpsignin.NewDelivery(mcpsignin.DeliveryConfig{
+			DB: gw, Keys: secretstore.NewRecipientKeyring(gk), Recipient: fixedKey{pub: gk.Public()}, AssertionKeys: assertion,
+			Policy: catalog.URLPolicy{AllowedHosts: []string{as.h.hostport()}}, TLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			Holder: "copy-a", Log: slog.New(slog.NewTextHandler(gwLogs, nil)),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = d.Token(ctx, org.String(), serverID, serverURL)
+		Expect(err).To(HaveOccurred())
+		Expect(gwLogs.String()).To(ContainSubstring("x5t_s256=" + jws.X5tS256(der)))
+		Expect(owner.Exec(ctx, `DELETE FROM mcp_sign_ins WHERE org_id = $1`, org)).Error().NotTo(HaveOccurred())
+
+		By("a sign-in that the server refuses: the result names the key that signed, also when a rotation comes during the request")
+		k2, err := rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		der2, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k2.PublicKey, k2)
+		Expect(err).NotTo(HaveOccurred())
+		rotated, err := jws.NewRSAClientAssertionSigner(k2, jws.AlgPS256, der2)
+		Expect(err).NotTo(HaveOccurred())
+		as.mu.Lock()
+		as.onToken = func() { assertion.rsa.Store(jws.AlgPS256, rotated) }
 		as.mu.Unlock()
 		q, err := start(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -1772,8 +1800,11 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		loc, err := url.Parse(rec.Header().Get("Location"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loc.Query().Get(mcpsignin.ResultParam)).To(Equal(string(mcpsignin.ResultKeyRefused)))
-		Expect(loc.Query().Get(mcpsignin.KeyParam)).To(Equal(jws.X5tS256(der)), "the x5t#S256 of the key that signed")
+		Expect(loc.Query().Get(mcpsignin.KeyParam)).To(Equal(jws.X5tS256(der)), "the x5t#S256 of the key that signed, not of the new one")
 		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+		as.mu.Lock()
+		as.onToken = nil
+		as.mu.Unlock()
 
 		By("an EC client that the server refuses gets the result refused, with no key")
 		Expect(owner.Exec(ctx, `DELETE FROM mcp_oauth_clients WHERE org_id = $1`, org)).Error().NotTo(HaveOccurred())

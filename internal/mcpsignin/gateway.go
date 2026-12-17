@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -170,12 +171,12 @@ func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (sig
 			// No request went out: the cause is the client or the key of Koinon, not the AS.
 			return signinroute.RedeemResponse{}, refuseNoClient
 		}
-		if key := cl.rsaKey(meta); key != "" && errors.Is(err, errClientRefused) {
+		if ce, ok := errors.AsType[*clientRefusedError](err); ok && ce.key != "" {
 			// The AS refused the client assertion of an RSA key, which an admin uploads by hand: the answer names the
-			// key, so that the admin uploads it (#1964).
-			log.Warn("mcp sign-in: the authorization server refused the client assertion of an RSA key", "x5t_s256", key)
+			// key that signed it, so that the admin uploads that key (#1964).
+			log.Warn("mcp sign-in: the authorization server refused the client assertion of an RSA key", "x5t_s256", ce.key)
 			return signinroute.RedeemResponse{}, &signinroute.Refusal{
-				Status: http.StatusBadGateway, Reason: signinroute.ReasonClientKeyRefused, Key: key,
+				Status: http.StatusBadGateway, Reason: signinroute.ReasonClientKeyRefused, Key: ce.key,
 			}
 		}
 		return signinroute.RedeemResponse{}, refuseAuthServer
@@ -241,24 +242,35 @@ func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMe
 	return false, nil
 }
 
-// errClientRefused is a token endpoint that answered invalid_client (RFC 6749 section 5.2): it did not take the
-// client authentication.
-var errClientRefused = errors.New("the token endpoint refused the client authentication (invalid_client)")
+// clientRefusedError is a token endpoint that answered invalid_client (RFC 6749 section 5.2): it did not take the
+// client authentication. key is the x5t#S256 of the RSA key that signed the client assertion of the request, or "".
+type clientRefusedError struct {
+	status int
+	key    string
+}
 
-// rsaKey is the x5t#S256 of the RSA key that cl signs its client assertions with at the AS meta, or "" for a client
-// without an RSA key.
-func (cl gatewayClient) rsaKey(meta *oauthex.AuthServerMeta) string {
-	if cl.AuthMethod != AuthPrivateKeyJWT || cl.keyType != AssertionKeyRSA || cl.keys == nil {
+func (e *clientRefusedError) Error() string {
+	return fmt.Sprintf("the token endpoint refused the client authentication (invalid_client, %d)", e.status)
+}
+
+// assertionX5t is the x5t#S256 in the header of the client assertion jwt, which only an RSA key sets, or "". It
+// reads the assertion that was sent, so it names the key that signed it, also when a rotation came after.
+func assertionX5t(jwt string) string {
+	head, _, ok := strings.Cut(jwt, ".")
+	if !ok {
 		return ""
 	}
-	alg, err := AssertionAlgFor(meta, cl.keyType)
+	raw, err := base64.RawURLEncoding.DecodeString(head)
 	if err != nil {
 		return ""
 	}
-	if s, ok := cl.keys.Signer(alg).(interface{ X5tS256() string }); ok {
-		return s.X5tS256()
+	var h struct {
+		X5t string `json:"x5t#S256"`
 	}
-	return ""
+	if json.Unmarshal(raw, &h) != nil || !x5tPattern.MatchString(h.X5t) {
+		return ""
+	}
+	return h.X5t
 }
 
 // localAssertionError says err is a client assertion that Koinon did not make, so no request was sent: no current
@@ -368,7 +380,7 @@ func (g *Gateway) exchange(ctx context.Context, meta *oauthex.AuthServerMeta, cl
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && re.Response != nil {
 			if re.ErrorCode == "invalid_client" {
-				return token{}, fmt.Errorf("%w: the token endpoint answered %d", errClientRefused, re.Response.StatusCode)
+				return token{}, &clientRefusedError{status: re.Response.StatusCode, key: assertionX5t(auth.Get("client_assertion"))}
 			}
 			return token{}, fmt.Errorf("the token endpoint answered %d", re.Response.StatusCode)
 		}
