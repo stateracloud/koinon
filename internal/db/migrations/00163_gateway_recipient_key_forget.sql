@@ -31,13 +31,15 @@ ALTER TABLE mcp_oauth_clients ADD COLUMN secret_lost_at timestamptz;
 ALTER TABLE mcp_oauth_clients ADD CONSTRAINT mcp_oauth_clients_secret_lost
     CHECK (secret_lost_at IS NULL OR (client_secret IS NULL AND source = 'admin'));
 
--- An update that writes a new client secret clears the mark, as credential_lost_clear does for a credential.
+-- An update that writes a new client secret clears the mark, as credential_lost_clear does for a credential. So does
+-- a change to a client authentication that has no client secret (none, private_key_jwt).
 -- +goose StatementBegin
 CREATE FUNCTION mcp_oauth_clients_secret_lost_clear() RETURNS trigger
     LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW.secret_lost_at IS NOT NULL AND NEW.client_secret IS NOT NULL
-        AND NEW.client_secret IS DISTINCT FROM OLD.client_secret THEN
+    IF NEW.secret_lost_at IS NOT NULL AND (
+        (NEW.client_secret IS NOT NULL AND NEW.client_secret IS DISTINCT FROM OLD.client_secret)
+        OR NEW.token_endpoint_auth_method NOT IN ('client_secret_basic', 'client_secret_post')) THEN
         NEW.secret_lost_at := NULL;
     END IF;
     RETURN NEW;
@@ -197,6 +199,21 @@ $$;
 -- +goose StatementEnd
 
 REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM PUBLIC;
+-- Default privileges give koinon_app EXECUTE on a new function: take it back in this transaction, so no window
+-- opens before koinon-api migrate gives the grants again (migrations.GrantGatewayKeyRoles).
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_app') THEN
+        REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM koinon_app;
+        REVOKE EXECUTE ON FUNCTION mcp_oauth_clients_secret_lost_clear() FROM koinon_app;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_gateway_key_admin') THEN
+        GRANT EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) TO koinon_gateway_key_admin;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
 
 -- +goose Down
 
