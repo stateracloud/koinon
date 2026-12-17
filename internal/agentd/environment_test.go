@@ -150,6 +150,9 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		Expect(notice("http://u:koinon_test_not-a-real-token@gw.other.test:9000/prefix/", []string{"pypi.org"}, "")).To(
 			ContainSubstring("`sed -i 's#http://gw.other.test:9000/prefix/egress/#https://#g' uv.lock`"),
 			"the base comes from the agent's own egress URL")
+		Expect(notice("http://gw.other.test:9000/it's/", []string{"pypi.org"}, "")).To(
+			ContainSubstring(`sed -i 's#http://gw.other.test:9000/it'\''s/egress/#https://#g' uv.lock`),
+			"a quote in the base does not end the argument of sed")
 		Expect(n).To(And(ContainSubstring("mirror of PyPI"), ContainSubstring("private index, stop and tell the user"),
 			ContainSubstring("every uv command"), ContainSubstring("`uv run --frozen`")))
 	})

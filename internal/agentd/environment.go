@@ -390,6 +390,8 @@ func uvIndexNote(vars []string) string {
 	if !ok || !strings.HasSuffix(base, "/egress/") {
 		return ""
 	}
+	// The base stands between single quotes in the sed command, so a quote in it is written for the shell.
+	quoted := strings.ReplaceAll(base, "'", `'\\''`)
 	return "Note on uv: UV_INDEX_URL sends uv to PyPI through the gateway. A project that sets its own default index " +
 		"([[tool.uv.index]] with default = true) wins over it, and uv fails with " +
 		"\"Failed to fetch: <the project's index URL><package>/\" and a DNS or connect error.\n" +
@@ -397,7 +399,7 @@ func uvIndexNote(vars []string) string {
 		"(uv run, uv add and uv remove also lock and sync). For a package pinned to a named index in [tool.uv.sources], " +
 		"also pass `--index <name>=\"$UV_INDEX_URL\"`. If it is a private index, stop and tell the user.\n" +
 		"- The flag writes the gateway's address into uv.lock. After each uv command with the flag, and always before a " +
-		"commit, run `sed -i 's#" + base + "#https://#g' uv.lock`. Install before it, with " +
+		"commit, run `sed -i 's#" + quoted + "#https://#g' uv.lock`. Install before it, with " +
 		"`uv sync --default-index \"$UV_INDEX_URL\"`; after it, use `uv run --frozen`, which cannot download.\n" +
 		"- That lock names pypi.org, not the project's index: where that index is reachable, `uv lock --check` refuses " +
 		"it. Tell the user before you commit it."
