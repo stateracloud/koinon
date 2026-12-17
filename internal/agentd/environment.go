@@ -348,6 +348,63 @@ func replayNotice(step string, code int, stderr string) string {
 		"or change the step), then run the setup again yourself.", step, code, stderr, "environment_request")
 }
 
+// environmentNotice is the text of the environment that opens the agent's prompt: the notice of a failed replay
+// (empty when the replay worked or had nothing to do), then the standing note of the guest environment.
+func environmentNotice(replay string, g guestEnvironment) string {
+	var parts []string
+	if replay != "" {
+		parts = append(parts, replay)
+	}
+	if n := uvIndexNote(g.Vars); n != "" {
+		parts = append(parts, n)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// uvIndexNote is the standing note for uv when the gateway sets uv's index: the last UV_INDEX_URL is the one of
+// packageEnv, and no variable of the spec sets UV_DEFAULT_INDEX or UV_NO_CONFIG. A project's own default index
+// ([[tool.uv.index]] with default = true) wins over UV_INDEX_URL, so uv asks the project's host, which the sandbox
+// cannot reach; no uv environment setting fixes that without breaking another case (issue #1974,
+// docs/dev/egress-clients.md). The note names the flag that uses the gateway's index, and the interim replacement
+// that takes the gateway's address, which uv writes into uv.lock, out again. The note stays until #1998. Its
+// gateway base comes from the same UV_INDEX_URL, without userinfo, never a credential.
+func uvIndexNote(vars []string) string {
+	idx := ""
+	for _, v := range vars {
+		if strings.HasPrefix(v, "UV_DEFAULT_INDEX=") || strings.HasPrefix(v, "UV_NO_CONFIG=") {
+			return "" // the agent decides uv's index itself
+		}
+		if s, ok := strings.CutPrefix(v, "UV_INDEX_URL="); ok {
+			idx = s // the last one is what the guest sees
+		}
+	}
+	u, err := url.Parse(idx)
+	if err != nil || idx == "" {
+		return ""
+	}
+	if pw, _ := u.User.Password(); pw != actortoken.Placeholder {
+		return "" // not the gateway's index
+	}
+	u.User = nil
+	base, ok := strings.CutSuffix(u.String(), "pypi.org/simple")
+	if !ok || !strings.HasSuffix(base, "/egress/") {
+		return ""
+	}
+	// The base stands between single quotes in the sed command, so a quote in it is written for the shell.
+	quoted := strings.ReplaceAll(base, "'", `'\''`)
+	return "Note on uv: UV_INDEX_URL sends uv to PyPI through the gateway. A project that sets its own default index " +
+		"([[tool.uv.index]] with default = true) wins over it, and uv fails with " +
+		"\"Failed to fetch: <the project's index URL><package>/\" and a DNS or connect error.\n" +
+		"- If that index is a mirror of PyPI, pass `--default-index \"$UV_INDEX_URL\"` to every uv command in this project " +
+		"(uv run, uv add and uv remove also lock and sync). For a package pinned to a named index in [tool.uv.sources], " +
+		"also pass `--index <name>=\"$UV_INDEX_URL\"`. If it is a private index, stop and tell the user.\n" +
+		"- The flag writes the gateway's address into uv.lock. After each uv command with the flag, and always before a " +
+		"commit, run `sed -i 's#" + quoted + "#https://#g' uv.lock`. Install before it, with " +
+		"`uv sync --default-index \"$UV_INDEX_URL\"`; after it, use `uv run --frozen`, which cannot download.\n" +
+		"- That lock names pypi.org, not the project's index: where that index is reachable, `uv lock --check` refuses " +
+		"it. Tell the user before you commit it."
+}
+
 // clipLine is the last 300 bytes of s on one line, for a failure reason.
 func clipLine(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
