@@ -557,7 +557,7 @@ too when it resolves into the CIDR. Known limit: the route model refuses an enco
 also the npm CLI's spelling of a scoped package (`/@scope%2fname`); that needs a change of its own before
 npm traffic goes through the gateway.
 _(Changed: the route model accepts the escaped slash of a scoped npm package on `registry.npmjs.org` only;
-see the amendment of 2026-12-17 below. Proposed, not yet accepted.)_
+see the amendment of 2026-12-17 below.)_
 
 Record (2026-12-03): the file delivery of this record is replaced. The State names the envelope by org ID, credential ID and hash, and the gateway fetches it from koinon-api (ADR 0132, slice 1d of #1610); the seal, the binding and the scope rules below still hold, but no `forgev2-` file exists and no key settle time applies.
 
@@ -2551,7 +2551,7 @@ LiteLLM labels its metric of failed proxy requests with the exception status and
 
 ## Amendment 2026-12-17: the scoped package names of the npm registry (#1996)
 
-- Status: **Proposed**.
+- Status: **Accepted** (2026-12-17). The maintainer decided it on #1996.
 - It changes the known limit of the route model in the record of the org routes above: one encoded slash
   is accepted.
 
