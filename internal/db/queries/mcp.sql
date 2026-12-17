@@ -519,14 +519,15 @@ ORDER BY s.name;
 -- The servers an agent may use that Koinon has found not serving tools right now, and has not
 -- withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 -- ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
--- threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
--- this before it starts the harness; a server never probed (unknown) is not a miss.
+-- threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+-- every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+-- harness; a server with no failed probe and unknown health is not a miss.
 SELECT s.name, s.health::text AS health, s.health_reason, s.consecutive_failures
 FROM agent_mcp_servers a
 JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
 WHERE a.org_id = @org_id AND a.agent_id = @agent_id
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL
-  AND (s.health = 'unhealthy' OR (s.health = 'healthy' AND s.consecutive_failures > 0))
+  AND (s.health = 'unhealthy' OR s.consecutive_failures > 0)
 ORDER BY s.name;
 
 -- name: ListMCPServersToCheckLive :many

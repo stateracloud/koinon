@@ -1263,7 +1263,7 @@ FROM agent_mcp_servers a
 JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
 WHERE a.org_id = $1 AND a.agent_id = $2
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL
-  AND (s.health = 'unhealthy' OR (s.health = 'healthy' AND s.consecutive_failures > 0))
+  AND (s.health = 'unhealthy' OR s.consecutive_failures > 0)
 ORDER BY s.name
 `
 
@@ -1282,8 +1282,9 @@ type ListMissingMCPServersOfAgentRow struct {
 // The servers an agent may use that Koinon has found not serving tools right now, and has not
 // withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 // ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
-// threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
-// this before it starts the harness; a server never probed (unknown) is not a miss.
+// threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+// every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+// harness; a server with no failed probe and unknown health is not a miss.
 func (q *Queries) ListMissingMCPServersOfAgent(ctx context.Context, arg ListMissingMCPServersOfAgentParams) ([]ListMissingMCPServersOfAgentRow, error) {
 	rows, err := q.db.Query(ctx, listMissingMCPServersOfAgent, arg.OrgID, arg.AgentID)
 	if err != nil {

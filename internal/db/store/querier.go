@@ -1252,8 +1252,9 @@ type Querier interface {
 	// The servers an agent may use that Koinon has found not serving tools right now, and has not
 	// withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 	// ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
-	// threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
-	// this before it starts the harness; a server never probed (unknown) is not a miss.
+	// threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+	// every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+	// harness; a server with no failed probe and unknown health is not a miss.
 	ListMissingMCPServersOfAgent(ctx context.Context, arg ListMissingMCPServersOfAgentParams) ([]ListMissingMCPServersOfAgentRow, error)
 	ListModels(ctx context.Context, orgID pgtype.UUID) ([]Model, error)
 	// The enabled models of enabled providers of one type, with their org, for the unpriced-model count.

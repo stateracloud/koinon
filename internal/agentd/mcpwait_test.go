@@ -278,6 +278,9 @@ var _ = Describe("Checking the agent's MCP servers before the harness starts", f
 			Entry("an org server with the passport on, failing probes", passportAuto, "healthy", 2),
 			Entry("both, unhealthy", passportBoth, "unhealthy", 3),
 			Entry("both, failing probes", passportBoth, "healthy", 2),
+			// A change of the URL or the credential sets the health to unknown; probes that fail after it are a miss.
+			Entry("an ask-only server, failing probes after a reset", askOnly, "unknown", 2),
+			Entry("an org server with the passport on, failing probes after a reset", passportAuto, "unknown", 2),
 		)
 
 		It("counts a server as missing when only its ask tools are listed, since the ask target is koinon-api's proxy", func(ctx SpecContext) {

@@ -406,16 +406,21 @@ Koinon's ask proxy always wants one, and an org's server wants one when its pass
    - Else, when its ask target lists without a run and it has ask-tier tools, the gateway must list at least one of
      them under `<org>-<server>-ask_<tool>`. This checks the grant only.
    - Else the server is not checked live. A server with no tool to offer is not checked either.
-3. **The health record applies to every server** (`ListMissingMCPServersOfAgent`): an unhealthy server, or one whose
-   probes fail, is a miss also when it is not checked live. The prober lists an org's server with the discovery
-   passport (ADR 0073, D5.3), so its health record stays current with the passport on.
+3. **The health record applies to every server** (`ListMissingMCPServersOfAgent`): a server that is unhealthy, or
+   whose last probe failed (in any health, also `unknown` after a change of its URL or credential), is a miss also
+   when it is not checked live. A server with no failed probe and `unknown` health is not a miss. The prober lists an
+   org's server with the discovery passport (ADR 0073, D5.3), so its health record stays current with the passport
+   on.
 
-Today the ask proxy always wants a passport, so the ask target of point 2 is never checked live. The rule names it so
-that it holds if that changes.
+The ask proxy wants a passport (`WantsPassport`), so the ask target is not checked live. Point 2 names the ask target
+so that the rule holds for an ask target that wants no passport.
 
 **Cost.** For an ask-only server and for an org's server with the passport on, the agent's grant is not checked live
 between two probes. A grant that an admin removes after the last probe shows only when the harness lists its tools.
-Their reachability is still in the health record, at most one probe interval (60 s) old.
+Their reachability is still in the health record, at most one probe interval (60 s) old. The check reads the passport
+setting from the database, so for a short time after an admin turns the passport off, the check can expect tools that
+the gateway does not list yet. That is a miss and one retry; the run fails only when the gateway does not have the
+new state after `MCPRetryDelay`.
 
 **Rejected.** koinon-api runs the live check as the run (agentd sends the run ID, and the gateway takes a run from
 koinon-api for an agent key). It keeps the full check, but it adds a new path by which the gateway trusts a run that
