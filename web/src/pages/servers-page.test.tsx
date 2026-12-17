@@ -38,6 +38,7 @@ import {
   type Tool,
   type SetAgentServersRequest,
   type SetServerClassRequest,
+  type SetServerPassportRequest,
   type SetToolSinkRequest,
   type SetToolTierRequest,
   type SetToolTwoApproversRequest,
@@ -146,6 +147,7 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
     deletes: [] as DeleteServerRequest[],
     allowSets: [] as SetAgentServersRequest[],
     classes: [] as SetServerClassRequest[],
+    passports: [] as SetServerPassportRequest[],
     sinks: [] as SetToolSinkRequest[],
     outward: [] as SetOutwardTargetDisabledRequest[],
     dismisses: [] as DismissRevocationWarningRequest[],
@@ -205,6 +207,11 @@ function setup(opts: { role?: OrgRole; path?: string; links?: [string, SinkCatal
         calls.sinks.push(req)
         if (opts.failSink) throw new ConnectError(opts.failSink, Code.Aborted)
         return { tool: create(ToolSchema, { ...current.get(`${req.serverId}/${req.tool}`)!, sink: req.sink }) }
+      },
+      setServerPassport: (req) => {
+        calls.passports.push(req)
+        docsNow = create(ServerSchema, { ...docsNow, passport: req.passport })
+        return { server: docsNow }
       },
       setServerClass: (req) => {
         calls.classes.push(req)
@@ -996,6 +1003,26 @@ describe('Agent MCP allowlist', () => {
     await userEvent.click(d.getByRole('button', { name: 'Save class' }))
     await waitFor(() => expect(calls.classes).toHaveLength(1))
     expect(calls.classes[0]).toMatchObject({ serverId: 's-docs', class: { kind: 'fetch', dataClass: ['untrusted_input'] } })
+  })
+
+  it('shows the agent passport of each server in the list, off by default', async () => {
+    setup({ path: '/mcp-servers', extraServers: [create(ServerSchema, { id: 's-pp', name: 'tracker', url: 'https://tracker.example.com/mcp', source: 'ui', passport: true })] })
+    const table = await screen.findByRole('table', { name: 'MCP servers' })
+    const row = (name: string) => within(within(table).getByRole('link', { name }).closest('tr') as HTMLElement)
+    expect(within(table).getByRole('columnheader', { name: /Agent passport/ })).toBeInTheDocument()
+    expect(row('docs').getByText('Off')).toBeInTheDocument()
+    expect(row('tracker').getByText('On')).toBeInTheDocument()
+  })
+
+  it('turns the agent passport of a server on from its page', async () => {
+    const calls = setup()
+    const d = await serverPage()
+    const passport = d.getByRole('switch', { name: 'Send an agent passport' })
+    expect(passport).not.toBeChecked()
+    await userEvent.click(passport)
+    await waitFor(() => expect(calls.passports).toHaveLength(1))
+    expect(calls.passports[0]).toMatchObject({ orgId: 'org-1', serverId: 's-docs', passport: true })
+    await waitFor(() => expect(d.getByRole('switch', { name: 'Send an agent passport' })).toBeChecked())
   })
 
   it('lets a class be set on a server declared by a Secret', async () => {

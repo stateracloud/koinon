@@ -96,7 +96,7 @@ func (r *Reconciler) loadMCP(ctx context.Context, orgs []store.ListOrgsToReconci
 			s := gatewayplan.MCPServer{
 				Org: gatewayplan.Org{ID: org.ID, Slug: org.Slug}, ID: row.ID, Name: row.Name, URL: row.Url,
 				SSE: row.Transport == store.McpTransportSse, Unhealthy: row.Health == store.McpHealthUnhealthy,
-				InsecureSkipVerify: row.InsecureSkipVerify,
+				InsecureSkipVerify: row.InsecureSkipVerify, Passport: row.Passport,
 			}
 			// Every check runs before any file is written: a server that is left out must leave no
 			// credential (or CA bundle) in the Secret.

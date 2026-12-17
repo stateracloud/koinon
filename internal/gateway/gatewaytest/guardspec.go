@@ -69,7 +69,7 @@ func guardSpec(env Env) {
 			guard = startGuard()
 			k, err := gateway.NewKey(agent)
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			state := gateway.State{MCP: []gateway.MCPTarget{{Name: target, Org: "acme", URL: "http://" + env.Host + ":" + itoa(port(srv)) + "/mcp"}}}
 			state.AddKey(k.Key)
 			state.GrantTools(agent, gateway.ToolGrant{Target: target, Tools: []string{"read_item", "write_item"}})
@@ -147,7 +147,7 @@ func guardSpec(env Env) {
 			guard = startGuard()
 			k, err := gateway.NewKey(agent)
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			state := gateway.State{MCP: []gateway.MCPTarget{{Name: faulty, Org: "acme", URL: "http://" + env.Host + ":" + itoa(port(srv)) + "/mcp"}}}
 			state.AddKey(k.Key)
 			state.GrantTools(agent, gateway.ToolGrant{Target: faulty, Tools: []string{"read_item", "fail_item", "stray_item"}})
@@ -217,7 +217,7 @@ func guardSpec(env Env) {
 
 			k, err := gateway.NewKey(rg.AgentRef())
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			host := func(s *httptest.Server) string { return "http://" + env.Host + ":" + itoa(port(s)) + "/mcp" }
 			state := gateway.State{MCP: []gateway.MCPTarget{
 				{Name: rg.Target(wiki), Org: rg.Slug, URL: host(wikiSrv)},
@@ -276,7 +276,7 @@ func guardSpec(env Env) {
 			DeferCleanup(func() { tools.CloseClientConnections(); go tools.Close() })
 			k, err := gateway.NewKey(agent)
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			host := func(p int) string { return "http://" + env.Host + ":" + itoa(p) + "/mcp" }
 			state := gateway.State{MCP: []gateway.MCPTarget{
 				{Name: "github", URL: host(port(tools))},

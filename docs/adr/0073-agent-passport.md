@@ -8,7 +8,7 @@ relates: ["0005", "0019", "0023", "0042", "0057", "0058", "0065", "0096", "0097"
 ---
 # 0073. Agent passport: a verifiable identity for every agent call
 
-- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746); amended 2026-12-11 (below, #1758); amended 2026-12-14 (below, #1747)
+- Status: Accepted (delivery after v0.1.0); amended 2026-12-08 (below); amendment 2026-12-10 accepted (below, #1746); amended 2026-12-11 (below, #1758); amended 2026-12-14 (below, #1747); amended 2026-12-15 (below, #1747)
 - Date: 2026-10-28
 - Area: tenancy-identity
 - Tags: identity, mcp, gateway, audit
@@ -938,6 +938,9 @@ it records a decision that was made, not a request for one.
 
 ### D5. Calls with no run
 
+_(Changed 2026-12-15, #1747: an approved executor call re-checks the tool list of its target with the discovery
+passport – see the [amendment of 2026-12-15](#amendment-2026-12-15-the-executors-tool-list-recheck-1747).)_
+
 1. **The executor** has no run of its own. Its call gets an approval passport (D3), with the run of the approval row.
    A call with the executor key that names no approval gets no passport, and a target that wants one refuses it.
 2. **The prober** (`<org>/mcp-probe-<server>`, `gatewayplan`) lists the tools of a server for discovery, with no agent
@@ -981,17 +984,29 @@ and the install binding (ADR 0110) of local and test installs.
   again just before the call, because a wait for a person can outlast a passport.
 - A relist that a target asks for (`notifications/tools/list_changed`) has no caller of its own. It gets its
   passport for the last caller of the pooled session.
-- When koinon-api does not answer, the cache serves the passport it holds until its `exp`, and asks again at most
-  every 10 seconds.
+- When koinon-api does not answer, or the refusal is transient (the bullet on the executor's call below names the
+  reasons), the cache serves the passport it holds until its `exp`, and asks again at most every 10 seconds.
 - An approval passport is never cached: the token service checks each call of an approval, so a call that already
   ran gets no passport (D3.3). The executor's approved call does not read the tool list again: the approval bound the
-  tool's content hash, and koinon-api checks that hash before the call.
+  tool's content hash, and koinon-api checks that hash before the call. _(Changed 2026-12-15, #1747: an approved
+  executor call re-checks the tool list of its target before it is sent – see the [amendment of 2026-12-15](#amendment-2026-12-15-the-executors-tool-list-recheck-1747).)_
 - The executor's call learns a refusal on the passport step as a JSON-RPC error: `-32600` (Invalid Request) for a
-  refusal with a fixed reason, which is final, and the gateway code `-32003` (not sent) when koinon-api or the signer
-  did not answer, so koinon-api tries the call again (D3.5).
+  final refusal, and the gateway code `-32003` (not sent) for a transient one, so koinon-api tries the call again
+  (D3.5). Each fixed reason has a class. A refusal is transient when koinon-api or the signer did not answer, the
+  signer holds no key that may sign now (`no_signing_key`, `key_expiring`), or the key table could not be read or
+  does not hold the signing key yet (`unavailable`, `unknown_key`). Every other refusal is final, also a request that
+  koinon-api rejects (it names no actor of its records, `invalid_request`).
+- The call log holds a refusal on the passport step as `refused_guard`, with the fixed reason as verdict.
 - No log line, span, audit row or `mcp_call_log` row holds a passport. They may hold its `jti`.
 - Koinon's own tool servers accept a `tools/call` or `tools/list` only with a valid passport for their audience whose
   `agent` is the agent of the agent header.
+
+**Prior art of the retry and cache rule.** The Kubernetes kubelet keeps a token that is still valid when its refresh
+fails, and asks again later
+([`pkg/kubelet/token/token_manager.go`](https://github.com/kubernetes/kubernetes/blob/b63bb470f728d1215ebf2aa9c11c91ca3cdcd210/pkg/kubelet/token/token_manager.go#L172-L195)).
+The cache does the same for a passport after a transient refusal. [AIP-194](https://google.aip.dev/194) retries
+`UNAVAILABLE` and not `PERMISSION_DENIED` or `FAILED_PRECONDITION`. The two classes of a refusal follow that split: a
+transient refusal is an outage that a later try can pass, and a final refusal is a decision of the token service.
 
 ### What changes elsewhere in this ADR
 
@@ -1012,3 +1027,31 @@ and the install binding (ADR 0110) of local and test installs.
 
 - P1, P3, the signer, the keys and the verifier do not change.
 - Decision 11 (`on_behalf_of`, v0.2) and the audit actor fields of decision 10 stay out of scope.
+
+## Amendment 2026-12-15: the executor's tool list recheck (#1747)
+
+- Status: **Accepted** (2026-12-15). The maintainer decided it on #1747.
+- It replaces D5 of the amendment of 2026-12-14 and its bullet on the executor's tool list. D3 does not change.
+
+### D5. Calls with no run (whole rule)
+
+1. **The executor** has no run of its own. Its call gets an approval passport (D3), with the run of the approval row.
+   The gateway gets that passport once for each call and sends it with that call. A call with the executor key that
+   names no approval gets no passport, and a target that wants one refuses it.
+2. **The executor's tool list recheck.** An approved executor call re-checks the tool list of its target before it is
+   sent, as every call does (the tool list check of ADR 0097). A tool whose text is not the approved text is refused,
+   and nothing goes upstream. For a target that wants a passport, the list carries the discovery passport of D5.3. A
+   recheck that gets no discovery passport ends the call with the refusal of the passport step, and nothing goes
+   upstream.
+3. **The discovery passport.** The prober (`<org>/mcp-probe-<server>`, `gatewayplan`) lists the tools of a server for
+   discovery, and the executor lists them for D5.2, with no agent and no run. They get a discovery passport with the
+   fixed subject `koinon:<org>:mcp-probe` (pairwise for an org's server), no `run`, `agent` or `task`, and `scope`
+   `tools/list` only. The token service mints it only for an org's server of the caller's org. A receiver reads a
+   passport with no `run` as discovery.
+4. Any other request with no run gets no passport. A call to a target that wants one is refused with a fixed reason,
+   and nothing goes upstream.
+
+**Why.** The tool list check refuses a tool whose text changed after an admin approved it, also between two probes. An
+approved call is no exception. A list names no call, so the discovery passport, which names no agent and no approval,
+is enough for it; the passport of the call itself stays the only one bound to the approval.
+

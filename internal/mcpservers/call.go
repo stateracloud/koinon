@@ -95,6 +95,10 @@ func CallTool(ctx context.Context, c CallRequest) (map[string]any, error) {
 		// Only the standard "I did not run this" answers are a refusal; anything else after the
 		// request left (a dropped connection, a transport error) may have run the call.
 		var werr *jsonrpc.Error
+		if errors.As(err, &werr) && werr.Code == gateway.CodeNotSent {
+			// The gateway sent the call nowhere: for example it could get no agent passport now (ADR 0073 D3.5).
+			return nil, fmt.Errorf("%w: %s", ErrNotSent, werr.Message)
+		}
 		if errors.As(err, &werr) && (werr.Code == -32601 || werr.Code == -32602 || werr.Code == -32600) {
 			return nil, fmt.Errorf("%w: %s", ErrRefused, werr.Message)
 		}

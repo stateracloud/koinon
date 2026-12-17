@@ -29,6 +29,9 @@ service McpServerService {
   // carries. It works for declared servers too, which the declaring Secret does not describe. Audited
   // as mcp_server.data_class.set.
   rpc SetServerClass(SetServerClassRequest) returns (SetServerClassResponse);
+  // SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every
+  // server that an org registers. Admins and owners only. Audited as mcp_server.passport.set.
+  rpc SetServerPassport(SetServerPassportRequest) returns (SetServerPassportResponse);
   // DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A
   // declared server can be deleted only after its Secret was deleted (removed).
   rpc DeleteServer(DeleteServerRequest) returns (DeleteServerResponse);
@@ -198,6 +201,9 @@ message Server {
   // check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it
   // (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox.
   bool sign_in_required = 29;
+  // passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8). It is
+  // off until an org admin turns it on.
+  bool passport = 30;
 }
 
 // ServerClass is what a server declares it exposes (ADR 0084 decision 8).
@@ -360,6 +366,16 @@ message SetServerClassRequest {
 }
 
 message SetServerClassResponse {
+  Server server = 1;
+}
+
+message SetServerPassportRequest {
+  string org_id = 1;
+  string server_id = 2;
+  bool passport = 3;
+}
+
+message SetServerPassportResponse {
   Server server = 1;
 }
 

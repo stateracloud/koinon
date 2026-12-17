@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -345,6 +346,26 @@ var _ = Describe("the token service claims", func() {
 		Entry("an agent name", "", "reviewer"),
 		Entry("an org with a colon", "a:b", ""),
 	)
+
+	It("takes a tool only for a tools/call passport, and at most 128 bytes of it", func(ctx SpecContext) {
+		r := request(serverURL)
+		r.Tool = "create_issue"
+		_, err := service().Claims(ctx, r)
+		Expect(err).To(MatchError(passportmint.ErrInvalidRequest), "a tool with no tools/call scope")
+		r.Scope = "tools/list"
+		_, err = service().Claims(ctx, r)
+		Expect(err).To(MatchError(passportmint.ErrInvalidRequest), "a tool on a list")
+		r.Scope = "tools/call"
+		r.Tool = strings.Repeat("t", 129)
+		_, err = service().Claims(ctx, r)
+		Expect(err).To(MatchError(passportmint.ErrInvalidRequest), "a tool over 128 bytes")
+		r.Tool = strings.Repeat("t", 128)
+		m, err := service().Claims(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		var top map[string]any
+		Expect(json.Unmarshal(m.Payload, &top)).To(Succeed())
+		Expect(top[project.Domain]).To(HaveKeyWithValue("tool", r.Tool))
+	})
 
 	It("refuses a scope over 1 KiB", func(ctx SpecContext) {
 		r := request(serverURL)

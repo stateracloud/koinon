@@ -218,6 +218,7 @@ var (
 	reservedHeaders = []string{
 		"host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "upgrade",
 		"te", "trailer", "mcp-session-id", "mcp-protocol-version", "mcp-method", "x-koinon-agent", "x-koinon-org",
+		strings.ToLower(gateway.PassportHeader),
 	}
 )
 
@@ -258,6 +259,16 @@ func TargetName(orgSlug, server string) string { return orgSlug + "-" + server }
 // AskTargetName is the gateway target that offers the ask-tier tools of an org's server.
 func AskTargetName(orgSlug, server string) string { return TargetName(orgSlug, server) + AskSuffix }
 
+// ListsWithoutRun reports whether the two gateway targets of an org's server list their tools to a caller with no
+// run: auto for the server's own target, ask for its ask target (Koinon's approval proxy). A target that wants an agent
+// passport lists nothing to such a caller (ADR 0073 amendment 2026-12-15, D5.4). It applies the gateway's rule
+// (gateway.MCPTarget.WantsPassport) to the targets as the planner makes them (package gatewayplan); a spec there
+// fails when the two differ.
+func ListsWithoutRun(orgSlug string, passport bool) (auto, ask bool) {
+	return !gateway.MCPTarget{Org: orgSlug, Passport: passport}.WantsPassport(),
+		!gateway.MCPTarget{Org: orgSlug, Ask: true}.WantsPassport()
+}
+
 // Server is a server as callers see it: never its credential.
 type Server struct {
 	ID               string `json:"id"`
@@ -293,6 +304,9 @@ type Server struct {
 	UnreviewedToolsCappedAt *time.Time `json:"unreviewedToolsCappedAt,omitempty"`
 	// AdminDisabled is set while an admin holds the target off (the outward switch, ADR 0110 decision 5).
 	AdminDisabled *outward.Disabled `json:"adminDisabled,omitempty"`
+	// Passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8).
+	// It is off until an org admin turns it on.
+	Passport bool `json:"passport"`
 	// Kind and DataClass are what the server declares it exposes (ADR 0084 decision 8): its kind and
 	// the legs it carries, in the order of Legs. A server nobody classified is DefaultDeclaration.
 	Kind      string   `json:"kind"`
@@ -473,6 +487,7 @@ func toServer(r store.McpServer) Server {
 		HealthCheckedAt: timePtr(r.HealthCheckedAt), HealthSince: timePtr(r.HealthSince), ToolsSyncedAt: timePtr(r.ToolsSyncedAt),
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time, SignInRequired: r.SignInRequired,
 		Kind: declarationOf(r).Kind, DataClass: declarationOf(r).Legs, CodeHostConnectionID: declarationOf(r).CodeHostConnection,
+		Passport: r.Passport,
 	}
 }
 

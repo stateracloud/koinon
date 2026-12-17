@@ -101,23 +101,29 @@ func (r *runner) liveMisses(ctx context.Context) ([]missingMCPServer, error) {
 // liveMissing compares what the gateway listed with the tools each server should offer. Tools carry
 // the gateway's prefix: <org>-<server>_<tool> (auto tier) or <org>-<server>-ask_<tool> (ask tier).
 //
-// Reachability is judged by the auto target only: it points at the remote server, so its tools are
+// The live check lists with the agent's own key, which names no run. A target that wants an agent passport lists
+// nothing to such a caller (ADR 0073 amendment 2026-12-15, D5.4), so the check expects a tool only from a target that
+// lists without a run (mcpservers.ListsWithoutRun). A server of which no such target offers a tool is judged by the
+// health record alone (ADR 0057 amendment 2026-12-17): its grant is not checked live between two probes.
+//
+// Reachability is judged by the auto target first: it points at the remote server, so its tools are
 // listed only when the server answered. The ask target points at koinon-api's /mcp-ask proxy, which
 // lists the tools from Postgres and never contacts the remote server, so a listed ask tool proves
-// the grant but not that the server is up. A server with auto-tier tools therefore needs at least one
-// of them listed. A server with ask-tier tools only gets the ask tools as a grant check; it is not
-// proven reachable (the health record still applies).
+// the grant but not that the server is up. A server with auto-tier tools on a target that lists without a run
+// therefore needs at least one of them listed. Otherwise the ask tools, when their target lists without a run, are a
+// grant check; such a server is not proven reachable (the health record still applies).
 func liveMissing(rows []store.ListMCPServersToCheckLiveRow, listed []string) []missingMCPServer {
 	var out []missingMCPServer
 	for _, s := range rows {
+		autoLists, askLists := mcpservers.ListsWithoutRun(s.OrgSlug, s.Passport)
 		var auto, ask []string
 		for _, t := range s.AutoTools {
-			if mcpservers.ToolNameProblem(s.OrgSlug, s.Name, t) == "" {
+			if autoLists && mcpservers.ToolNameProblem(s.OrgSlug, s.Name, t) == "" {
 				auto = append(auto, mcpservers.TargetName(s.OrgSlug, s.Name)+"_"+t)
 			}
 		}
 		for _, t := range s.AskTools {
-			if mcpservers.ToolNameProblem(s.OrgSlug, s.Name, t) == "" {
+			if askLists && mcpservers.ToolNameProblem(s.OrgSlug, s.Name, t) == "" {
 				ask = append(ask, mcpservers.AskTargetName(s.OrgSlug, s.Name)+"_"+t)
 			}
 		}

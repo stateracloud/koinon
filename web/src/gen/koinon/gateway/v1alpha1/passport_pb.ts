@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file koinon/gateway/v1alpha1/passport.proto.
  */
 export const file_koinon_gateway_v1alpha1_passport: GenFile = /*@__PURE__*/
-  fileDesc("CiZrb2lub24vZ2F0ZXdheS92MWFscGhhMS9wYXNzcG9ydC5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEijAEKC01pbnRSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSDgoGb3JnX2lkGAIgASgJEhAKCGFnZW50X2lkGAMgASgJEg4KBnJ1bl9pZBgEIAEoCRIQCghhdWRpZW5jZRgFIAEoCRINCgVzY29wZRgGIAEoCRIZChFhcHByb3ZhbF9zY29wZV9pZBgHIAEoCSJWCgxNaW50UmVzcG9uc2USDwoHcGF5bG9hZBgBIAEoDBI1CgdyZWZ1c2FsGAIgASgOMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTWludFJlZnVzYWwq6AEKC01pbnRSZWZ1c2FsEhwKGE1JTlRfUkVGVVNBTF9VTlNQRUNJRklFRBAAEh8KG01JTlRfUkVGVVNBTF9BR0VOVF9BUkNISVZFRBABEh0KGU1JTlRfUkVGVVNBTF9BR0VOVF9QQVVTRUQQAhIcChhNSU5UX1JFRlVTQUxfT1ZFUl9CVURHRVQQAxIaChZNSU5UX1JFRlVTQUxfUlVOX0VOREVEEAQSHgoaTUlOVF9SRUZVU0FMX1NDT1BFX1JFVk9LRUQQBRIhCh1NSU5UX1JFRlVTQUxfQVVESUVOQ0VfUkVGVVNFRBAGMm8KFkdhdGV3YXlQYXNzcG9ydFNlcnZpY2USVQoETWludBIkLmtvaW5vbi5nYXRld2F5LnYxYWxwaGExLk1pbnRSZXF1ZXN0GiUua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTWludFJlc3BvbnNlIgBCVVpTZ2l0aHViLmNvbS9zdGF0ZXJhY2xvdWQva29pbm9uL2ludGVybmFsL2dlbi9rb2lub24vZ2F0ZXdheS92MWFscGhhMTtnYXRld2F5djFhbHBoYTFiBnByb3RvMw");
+  fileDesc("CiZrb2lub24vZ2F0ZXdheS92MWFscGhhMS9wYXNzcG9ydC5wcm90bxIXa29pbm9uLmdhdGV3YXkudjFhbHBoYTEi1wEKC01pbnRSZXF1ZXN0Eg8KB2NvcHlfaWQYASABKAkSDgoGb3JnX2lkGAIgASgJEhAKCGFnZW50X2lkGAMgASgJEg4KBnJ1bl9pZBgEIAEoCRIQCghhdWRpZW5jZRgFIAEoCRINCgVzY29wZRgGIAEoCRIZChFhcHByb3ZhbF9zY29wZV9pZBgHIAEoCRIMCgR0b29sGAggASgJEhMKC2FwcHJvdmFsX2lkGAkgASgJEhMKC2FyZ3Nfc2hhMjU2GAogASgJEhEKCWRpc2NvdmVyeRgLIAEoCCJWCgxNaW50UmVzcG9uc2USDwoHcGF5bG9hZBgBIAEoDBI1CgdyZWZ1c2FsGAIgASgOMiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTWludFJlZnVzYWwqiwIKC01pbnRSZWZ1c2FsEhwKGE1JTlRfUkVGVVNBTF9VTlNQRUNJRklFRBAAEh8KG01JTlRfUkVGVVNBTF9BR0VOVF9BUkNISVZFRBABEh0KGU1JTlRfUkVGVVNBTF9BR0VOVF9QQVVTRUQQAhIcChhNSU5UX1JFRlVTQUxfT1ZFUl9CVURHRVQQAxIaChZNSU5UX1JFRlVTQUxfUlVOX0VOREVEEAQSHgoaTUlOVF9SRUZVU0FMX1NDT1BFX1JFVk9LRUQQBRIhCh1NSU5UX1JFRlVTQUxfQVVESUVOQ0VfUkVGVVNFRBAGEiEKHU1JTlRfUkVGVVNBTF9BUFBST1ZBTF9SRUZVU0VEEAcybwoWR2F0ZXdheVBhc3Nwb3J0U2VydmljZRJVCgRNaW50EiQua29pbm9uLmdhdGV3YXkudjFhbHBoYTEuTWludFJlcXVlc3QaJS5rb2lub24uZ2F0ZXdheS52MWFscGhhMS5NaW50UmVzcG9uc2UiAEJVWlNnaXRodWIuY29tL3N0YXRlcmFjbG91ZC9rb2lub24vaW50ZXJuYWwvZ2VuL2tvaW5vbi9nYXRld2F5L3YxYWxwaGExO2dhdGV3YXl2MWFscGhhMWIGcHJvdG8z");
 
 /**
  * MintRequest names the actor (from the State) and one audience and scope (P2.1).
@@ -68,6 +68,36 @@ export type MintRequest = Message<"koinon.gateway.v1alpha1.MintRequest"> & {
    * @generated from field: string approval_scope_id = 7;
    */
   approvalScopeId: string;
+
+  /**
+   * tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise.
+   *
+   * @generated from field: string tool = 8;
+   */
+  tool: string;
+
+  /**
+   * approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.
+   * With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval.
+   *
+   * @generated from field: string approval_id = 9;
+   */
+  approvalId: string;
+
+  /**
+   * args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only.
+   *
+   * @generated from field: string args_sha256 = 10;
+   */
+  argsSha256: string;
+
+  /**
+   * discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id,
+   * run_id, tool or approval, scope "tools/list", and an audience that is an MCP server of the org.
+   *
+   * @generated from field: bool discovery = 11;
+   */
+  discovery: boolean;
 };
 
 /**
@@ -158,6 +188,14 @@ export enum MintRefusal {
    * @generated from enum value: MINT_REFUSAL_AUDIENCE_REFUSED = 6;
    */
   AUDIENCE_REFUSED = 6,
+
+  /**
+   * MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or
+   * arguments.
+   *
+   * @generated from enum value: MINT_REFUSAL_APPROVAL_REFUSED = 7;
+   */
+  APPROVAL_REFUSED = 7,
 }
 
 /**

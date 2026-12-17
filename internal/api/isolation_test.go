@@ -883,6 +883,13 @@ var isolationCases = map[string]isolationCase{
 			})
 		},
 	},
+	mcpserverv1alpha1connect.McpServerServiceSetServerPassportProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.mcps.SetServerPassport(ctx, &mcpserverv1alpha1.SetServerPassportRequest{
+				OrgId: org, ServerId: f.mcpServer, Passport: true,
+			})
+		},
+	},
 	mcpserverv1alpha1connect.McpServerServiceSetToolSinkProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.mcps.SetToolSink(ctx, &mcpserverv1alpha1.SetToolSinkRequest{

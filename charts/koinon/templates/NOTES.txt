@@ -104,6 +104,16 @@ Keep the file outside the cluster and apart from the database backup. The backup
 Gateway key (custody {{ if include "koinon.kms" . }}kms: only koinon-gateway can unwrap the private key that opens stored MCP credentials and the passport signing keys; koinon-api and the reconciler have no right on the KMS key {{ include "koinon.kms" . }}{{ else }}local: the Secret {{ include "koinon.gwKeySecretName" . }} holds the private key as it is, and koinon-api can read the Secrets of this namespace, so nothing keeps it, the stored MCP credentials or the passport signing keys from koinon-api. Use a KMS (secrets.kek.kms.backend) for a custody boundary{{ end }}). The key-admin Job {{ include "koinon.gwKeyAdminName" . }}-<hash> makes the first key and activates it once every gateway pod loaded it; check it with:
 
   kubectl -n {{ .Release.Namespace }} logs job -l app.kubernetes.io/component=key-admin
+{{- else }}
+
+WARNING: gateway.mcp.koinon.recipientKey.enabled is false. The MCP path needs the gateway key: without it koinon-gateway
+signs no agent passport, and it refuses every call to Koinon's own tool servers (passport_unavailable).
+{{- end }}
+{{- if not (include "koinon.publicUrl" .) }}
+
+Agent passport issuer: {{ include "koinon.passportIssuer" . }} (no public URL). Koinon's own tool servers check the
+passport in the cluster. An MCP server outside the cluster cannot fetch the issuer's keys: set publicUrl before an
+admin turns the passport on for such a server.
 {{- end }}
 
 Rotation and the compromise procedure: https://koinon.stateracloud.com/docs/operate/secret-keys/.

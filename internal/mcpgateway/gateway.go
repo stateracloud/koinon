@@ -62,6 +62,9 @@ type Options struct {
 	// Records keeps the per-run idempotency records of MCP writes (issue #1899). Nil keeps no record: each
 	// call goes to its target.
 	Records Records
+	// Passports gets the agent passports of the targets that want one (ADR 0073 amendment 2026-12-14). Nil: the
+	// copy cannot sign passports, and every call to such a target is refused (D6).
+	Passports PassportSource
 	// IdleTTL is how long an unused upstream session lives. Zero means 5 minutes.
 	IdleTTL time.Duration
 	// CallTimeout bounds one upstream call. Zero means [DefaultCallTimeout].

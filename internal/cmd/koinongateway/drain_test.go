@@ -256,6 +256,7 @@ var _ = Describe("koinon-gateway, drain of calls in flight", func() {
 		cfg := loadConfig(stateAPI(&memStore{cur: u}, usage.handler()).URL, writeToken())
 		cfg.modelPath, cfg.mcpPath, cfg.modelCopies = true, true, 1
 		cfg.maxStream, cfg.drain, cfg.shutdownDelay = 10*time.Second, 10*time.Second, 200*time.Millisecond
+		cfg.testMCP = runActorHook(agent)
 		term, done := startReplica(cfg)
 		// The upstreams end their held calls before they close, also when the spec fails.
 		DeferCleanup(func() {
@@ -287,7 +288,7 @@ var _ = Describe("koinon-gateway, drain of calls in flight", func() {
 		client := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
 		sess, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint:             "http://" + cfg.listenAddr + mcpPath,
-			HTTPClient:           &http.Client{Transport: bearerRT{key: fakeKey}},
+			HTTPClient:           &http.Client{Transport: bearerRT{key: fakeActorToken}},
 			DisableStandaloneSSE: true, MaxRetries: -1,
 		}, nil)
 		Expect(err).NotTo(HaveOccurred())

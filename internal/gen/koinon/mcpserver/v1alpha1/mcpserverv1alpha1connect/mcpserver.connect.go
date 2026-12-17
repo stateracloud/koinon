@@ -38,6 +38,9 @@ const (
 	// McpServerServiceSetServerClassProcedure is the procedure name of the McpServerService's
 	// SetServerClass RPC.
 	McpServerServiceSetServerClassProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/SetServerClass"
+	// McpServerServiceSetServerPassportProcedure is the procedure name of the McpServerService's
+	// SetServerPassport RPC.
+	McpServerServiceSetServerPassportProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/SetServerPassport"
 	// McpServerServiceDeleteServerProcedure is the procedure name of the McpServerService's
 	// DeleteServer RPC.
 	McpServerServiceDeleteServerProcedure = "/koinon.mcpserver.v1alpha1.McpServerService/DeleteServer"
@@ -118,6 +121,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("SetServerClass"),
 			Procedure:  McpServerServiceSetServerClassProcedure,
+		}
+	})
+	mcpServerServiceSetServerPassportSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_mcpserver_v1alpha1_mcpserver_proto.Services().ByName("McpServerService").Methods().ByName("SetServerPassport"),
+			Procedure:  McpServerServiceSetServerPassportProcedure,
 		}
 	})
 	mcpServerServiceDeleteServerSpec = sync.OnceValue(func() connect.Spec {
@@ -258,6 +268,9 @@ type McpServerServiceClient interface {
 	// carries. It works for declared servers too, which the declaring Secret does not describe. Audited
 	// as mcp_server.data_class.set.
 	SetServerClass(context.Context, *v1alpha1.SetServerClassRequest) (*v1alpha1.SetServerClassResponse, error)
+	// SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every
+	// server that an org registers. Admins and owners only. Audited as mcp_server.passport.set.
+	SetServerPassport(context.Context, *v1alpha1.SetServerPassportRequest) (*v1alpha1.SetServerPassportResponse, error)
 	// DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A
 	// declared server can be deleted only after its Secret was deleted (removed).
 	DeleteServer(context.Context, *v1alpha1.DeleteServerRequest) (*v1alpha1.DeleteServerResponse, error)
@@ -352,6 +365,9 @@ type McpServerServiceHandler interface {
 	// carries. It works for declared servers too, which the declaring Secret does not describe. Audited
 	// as mcp_server.data_class.set.
 	SetServerClass(context.Context, *v1alpha1.SetServerClassRequest) (*v1alpha1.SetServerClassResponse, error)
+	// SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every
+	// server that an org registers. Admins and owners only. Audited as mcp_server.passport.set.
+	SetServerPassport(context.Context, *v1alpha1.SetServerPassportRequest) (*v1alpha1.SetServerPassportResponse, error)
 	// DeleteServer deletes a server entered here, with its tools and the agents' allowances of it. A
 	// declared server can be deleted only after its Secret was deleted (removed).
 	DeleteServer(context.Context, *v1alpha1.DeleteServerRequest) (*v1alpha1.DeleteServerResponse, error)
@@ -436,6 +452,7 @@ func RegisterMcpServerServiceHandler(server *connect.Server, svc McpServerServic
 		connect.Method{Spec: mcpServerServiceCreateServerSpec(), Handler: adapter.createServer},
 		connect.Method{Spec: mcpServerServiceUpdateServerSpec(), Handler: adapter.updateServer},
 		connect.Method{Spec: mcpServerServiceSetServerClassSpec(), Handler: adapter.setServerClass},
+		connect.Method{Spec: mcpServerServiceSetServerPassportSpec(), Handler: adapter.setServerPassport},
 		connect.Method{Spec: mcpServerServiceDeleteServerSpec(), Handler: adapter.deleteServer},
 		connect.Method{Spec: mcpServerServiceListToolsSpec(), Handler: adapter.listTools},
 		connect.Method{Spec: mcpServerServiceSetToolTierSpec(), Handler: adapter.setToolTier},
@@ -473,6 +490,10 @@ func (UnimplementedMcpServerServiceHandler) UpdateServer(context.Context, *v1alp
 
 func (UnimplementedMcpServerServiceHandler) SetServerClass(context.Context, *v1alpha1.SetServerClassRequest) (*v1alpha1.SetServerClassResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.SetServerClass is not implemented")
+}
+
+func (UnimplementedMcpServerServiceHandler) SetServerPassport(context.Context, *v1alpha1.SetServerPassportRequest) (*v1alpha1.SetServerPassportResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.mcpserver.v1alpha1.McpServerService.SetServerPassport is not implemented")
 }
 
 func (UnimplementedMcpServerServiceHandler) DeleteServer(context.Context, *v1alpha1.DeleteServerRequest) (*v1alpha1.DeleteServerResponse, error) {
@@ -574,6 +595,14 @@ func (c *mcpServerServiceClient) UpdateServer(ctx context.Context, req *v1alpha1
 func (c *mcpServerServiceClient) SetServerClass(ctx context.Context, req *v1alpha1.SetServerClassRequest) (*v1alpha1.SetServerClassResponse, error) {
 	var res v1alpha1.SetServerClassResponse
 	if err := c.client.CallUnary(ctx, mcpServerServiceSetServerClassSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mcpServerServiceClient) SetServerPassport(ctx context.Context, req *v1alpha1.SetServerPassportRequest) (*v1alpha1.SetServerPassportResponse, error) {
+	var res v1alpha1.SetServerPassportResponse
+	if err := c.client.CallUnary(ctx, mcpServerServiceSetServerPassportSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -759,6 +788,18 @@ func (h mcpServerServiceHandler) setServerClass(ctx context.Context, _ connect.S
 		return err
 	}
 	res, err := h.svc.SetServerClass(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mcpServerServiceHandler) setServerPassport(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetServerPassportRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetServerPassport(ctx, &req)
 	if err != nil {
 		return err
 	}

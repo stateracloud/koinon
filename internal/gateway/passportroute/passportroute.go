@@ -120,6 +120,7 @@ var refusals = map[string]gwv1.MintRefusal{
 	passportmint.RunEnded:        gwv1.MintRefusal_MINT_REFUSAL_RUN_ENDED,
 	passportmint.ScopeRevoked:    gwv1.MintRefusal_MINT_REFUSAL_SCOPE_REVOKED,
 	passportmint.AudienceRefused: gwv1.MintRefusal_MINT_REFUSAL_AUDIENCE_REFUSED,
+	passportmint.ApprovalRefused: gwv1.MintRefusal_MINT_REFUSAL_APPROVAL_REFUSED,
 }
 
 func validCopyID(id string) error {
@@ -152,7 +153,8 @@ func (h rpcHandler) Mint(ctx context.Context, req *gwv1.MintRequest) (*gwv1.Mint
 	}
 	m, err := s.mint.Mint(ctx, passportmint.MintRequest{
 		Org: req.GetOrgId(), Agent: req.GetAgentId(), Run: req.GetRunId(),
-		Audience: req.GetAudience(), Scope: req.GetScope(), ApprovalScope: req.GetApprovalScopeId(),
+		Audience: req.GetAudience(), Scope: req.GetScope(), ApprovalScope: req.GetApprovalScopeId(), Tool: req.GetTool(),
+		Approval: req.GetApprovalId(), ArgsSHA256: req.GetArgsSha256(), Discovery: req.GetDiscovery(),
 	})
 	switch reason := passportmint.Reason(err); {
 	case err == nil:

@@ -43,6 +43,9 @@ const (
 	ReasonTooLong = "too_long"
 	// ReasonUnknown: koinon-api refused with a code that this build does not know.
 	ReasonUnknown = "unknown"
+	// ReasonInvalidRequest: koinon-api rejected the request (it names no actor of koinon-api's records). The request
+	// does not pass on a later try.
+	ReasonInvalidRequest = "invalid_request"
 )
 
 // The errors of Client.Mint. Reason gives the fixed reason of each.
@@ -76,6 +79,52 @@ func Reason(err error) string {
 		return passport.Reason(err)
 	}
 	return ""
+}
+
+// Transient gives the class of a fixed reason of Mint (Reason): transient is true when a later try can pass (see
+// reasonTransient). Every other reason is final. known is
+// false for a reason that Mint does not give.
+func Transient(reason string) (transient, known bool) {
+	transient, known = reasonTransient[reason]
+	if !known {
+		_, known = refusals[reason]
+	}
+	return transient, known
+}
+
+// Reasons are all fixed reasons that Reason gives: the refusals of the token service, the reasons of the checks of
+// the payload, NoSigningKey and the reasons of the verifier (passport.Reasons).
+func Reasons() []string {
+	out := make([]string, 0, len(refusals)+len(clientReasons)+len(passport.Reasons()))
+	for r := range refusals {
+		out = append(out, r)
+	}
+	out = append(out, clientReasons...)
+	return append(out, passport.Reasons()...)
+}
+
+// clientReasons are the reasons of this file; a spec checks that it holds each constant.
+var clientReasons = []string{
+	NoSigningKey, ReasonIssuer, ReasonAudience, ReasonLifetime, ReasonIssuedAt, ReasonKeyExpiring, ReasonMalformed,
+	ReasonTooLong, ReasonUnknown, ReasonInvalidRequest,
+}
+
+// reasonTransient classifies the reasons of Mint that are not refusals of the token service. Every refusal of the token
+// service (refusals) is final. A later try can pass when the signer holds no key that may sign now, the key expires
+// before the passport would, the key table could not be read, or the key table of the verifier does not hold the key
+// that signs now yet.
+var reasonTransient = map[string]bool{
+	NoSigningKey:                             true,
+	ReasonKeyExpiring:                        true,
+	passport.Reason(passport.ErrUnavailable): true,
+	passport.Reason(passport.ErrUnknownKey):  true,
+
+	ReasonIssuer: false, ReasonAudience: false, ReasonLifetime: false, ReasonIssuedAt: false, ReasonMalformed: false,
+	ReasonTooLong: false, ReasonUnknown: false, ReasonInvalidRequest: false,
+	passport.Reason(passport.ErrAlgorithm): false, passport.Reason(passport.ErrType): false,
+	passport.Reason(passport.ErrHeader): false, passport.Reason(passport.ErrSignature): false,
+	passport.Reason(passport.ErrExpired): false, passport.Reason(passport.ErrNotYetValid): false,
+	passport.Reason(passport.ErrInvalid): false,
 }
 
 func payloadError(reason string) error { return &reasoned{ErrPayload, reason} }
@@ -192,7 +241,11 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Request is the actor of the passport (from the State) and its one audience and scope.
 type Request struct {
-	Org, Agent, Run, Audience, Scope, ApprovalScope string
+	Org, Agent, Run, Audience, Scope, ApprovalScope, Tool string
+	// Approval and ArgsSHA256 name the approval of an executor's call and the hash of its arguments (D3.2).
+	Approval, ArgsSHA256 string
+	// Discovery asks for the prober's discovery passport (D5.2).
+	Discovery bool
 }
 
 // Passport is a signed passport and the times that the passport cache needs.
@@ -220,8 +273,12 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 	defer cancel()
 	res, err := c.api.Mint(cctx, &gwv1.MintRequest{
 		CopyId: c.copyID, OrgId: r.Org, AgentId: r.Agent, RunId: r.Run,
-		Audience: r.Audience, Scope: r.Scope, ApprovalScopeId: r.ApprovalScope,
+		Audience: r.Audience, Scope: r.Scope, ApprovalScopeId: r.ApprovalScope, Tool: r.Tool,
+		ApprovalId: r.Approval, ArgsSha256: r.ArgsSHA256, Discovery: r.Discovery,
 	})
+	if connect.CodeOf(err) == connect.CodeInvalidArgument {
+		return Passport{}, &reasoned{ErrRefused, ReasonInvalidRequest}
+	}
 	if err != nil {
 		return Passport{}, fmt.Errorf("passportroute: mint: %w", err)
 	}

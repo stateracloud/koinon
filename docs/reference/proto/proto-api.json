@@ -11607,6 +11607,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "org_id",
+              "number": 7,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the UUID of the org that org names (see Key.org_id)."
             }
           ]
         },
@@ -12183,6 +12192,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of\nModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage\nrecord of each request the key makes."
+            },
+            {
+              "name": "org_id",
+              "number": 5,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when\nit asks for an agent passport. Empty from a copy that does not set it."
             }
           ]
         },
@@ -12426,6 +12444,15 @@
               "oneof": "",
               "deprecated": false,
               "description": ""
+            },
+            {
+              "name": "passport",
+              "number": 18,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2).\nKoinon's own tool servers get a passport without it."
             }
           ]
         },
@@ -12498,6 +12525,42 @@
               "oneof": "",
               "deprecated": false,
               "description": "approval_scope_id is the UUID of the approval scope that the call runs under, or empty."
+            },
+            {
+              "name": "tool",
+              "number": 8,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "tool is the exact name of the called tool, at most 128 bytes, when scope is \"tools/call\"; empty otherwise."
+            },
+            {
+              "name": "approval_id",
+              "number": 9,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty.\nWith it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval."
+            },
+            {
+              "name": "args_sha256",
+              "number": 10,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only."
+            },
+            {
+              "name": "discovery",
+              "number": 11,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id,\nrun_id, tool or approval, scope \"tools/list\", and an audience that is an MCP server of the org."
             }
           ]
         },
@@ -13538,6 +13601,12 @@
               "number": 6,
               "deprecated": false,
               "description": "MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org."
+            },
+            {
+              "name": "MINT_REFUSAL_APPROVAL_REFUSED",
+              "number": 7,
+              "deprecated": false,
+              "description": "MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or\narguments."
             }
           ]
         }
@@ -14113,6 +14182,15 @@
               "description": "SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it\ncarries. It works for declared servers too, which the declaring Secret does not describe. Audited\nas mcp_server.data_class.set.",
               "requestType": "koinon.mcpserver.v1alpha1.SetServerClassRequest",
               "responseType": "koinon.mcpserver.v1alpha1.SetServerClassResponse",
+              "clientStreaming": false,
+              "serverStreaming": false,
+              "deprecated": false
+            },
+            {
+              "name": "SetServerPassport",
+              "description": "SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every\nserver that an org registers. Admins and owners only. Audited as mcp_server.passport.set.",
+              "requestType": "koinon.mcpserver.v1alpha1.SetServerPassportRequest",
+              "responseType": "koinon.mcpserver.v1alpha1.SetServerPassportResponse",
               "clientStreaming": false,
               "serverStreaming": false,
               "deprecated": false
@@ -15809,6 +15887,15 @@
               "oneof": "",
               "deprecated": false,
               "description": "sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time\ncheck found a 401 that names the protected resource metadata. Until the org has an active sign-in to it\n(ListSignIns), the UI shows \"needs sign-in\" and a run of an agent that may use it waits before its sandbox."
+            },
+            {
+              "name": "passport",
+              "number": 30,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": "passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8). It is\noff until an org admin turns it on."
             }
           ]
         },
@@ -15941,6 +16028,60 @@
         {
           "name": "SetServerClassResponse",
           "fullName": "koinon.mcpserver.v1alpha1.SetServerClassResponse",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "server",
+              "number": 1,
+              "type": "koinon.mcpserver.v1alpha1.Server",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetServerPassportRequest",
+          "fullName": "koinon.mcpserver.v1alpha1.SetServerPassportRequest",
+          "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
+          "description": "",
+          "deprecated": false,
+          "fields": [
+            {
+              "name": "org_id",
+              "number": 1,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "server_id",
+              "number": 2,
+              "type": "string",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            },
+            {
+              "name": "passport",
+              "number": 3,
+              "type": "bool",
+              "label": "singular",
+              "oneof": "",
+              "deprecated": false,
+              "description": ""
+            }
+          ]
+        },
+        {
+          "name": "SetServerPassportResponse",
+          "fullName": "koinon.mcpserver.v1alpha1.SetServerPassportResponse",
           "file": "koinon/mcpserver/v1alpha1/mcpserver.proto",
           "description": "",
           "deprecated": false,

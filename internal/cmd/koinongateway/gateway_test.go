@@ -253,7 +253,7 @@ func unservedAddr() string {
 }
 
 var _ = Describe("koinon-gateway, served", func() {
-	It("follows the State stream, serves the agent's tools, acks the revision and drains on the signal", func(specCtx SpecContext) {
+	It("follows the State stream, serves the agent, acks the revision and drains on the signal", func(specCtx SpecContext) {
 		// An MCP server with one tool, the target of the config.
 		up := mcp.NewServer(&mcp.Implementation{Name: "fake", Version: "0"}, nil)
 		type none struct{}
@@ -327,8 +327,10 @@ var _ = Describe("koinon-gateway, served", func() {
 		DeferCleanup(func() { _ = sess.Close() })
 		tools, err := sess.ListTools(specCtx, nil)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(tools.Tools).To(HaveLen(1))
-		Expect(tools.Tools[0].Name).To(Equal("tools_ping"))
+		// This copy has no passport issuer, so Koinon's own tool server, which always gets a passport, is left out
+		// of the list and nothing goes to it (ADR 0073 amendment 2026-12-14, D6). The ack above shows that the
+		// revision applied; the mcpgateway specs cover the list with a passport.
+		Expect(tools.Tools).To(BeEmpty())
 
 		// SIGTERM: not ready at once, but the gateway keeps serving for the shutdown delay, so a request
 		// that is still routed here does not fail. Liveness stays 200. After the drain, new requests are

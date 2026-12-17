@@ -20,6 +20,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
@@ -37,7 +38,9 @@ var _ = Describe("the bound on the write of a reply", func() {
 
 	type env struct {
 		front *httptest.Server
-		key   gateway.IssuedKey
+		// token is acme's actor token, with a run, so the platform target gets its passport.
+		token string
+		actor actortoken.Actor
 		bigs  *atomic.Int32 // calls of tool big that the upstream answered
 		m     *mcpgateway.Metrics
 		stall *stallListener
@@ -47,7 +50,8 @@ var _ = Describe("the bound on the write of a reply", func() {
 	// given write bound. The front listener takes no write for a client that e.stall names.
 	setup := func(ctx context.Context, bound time.Duration) env {
 		GinkgoHelper()
-		e := env{bigs: &atomic.Int32{}, key: mustKey(acme), m: mcpgateway.NewMetrics(nil)}
+		e := env{bigs: &atomic.Int32{}, m: mcpgateway.NewMetrics(nil)}
+		e.token, e.actor = runActor(acme)
 		big := strings.Repeat("x", bigSize)
 		srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 			s := mcp.NewServer(&mcp.Implementation{Name: "big", Version: "0"}, nil)
@@ -70,7 +74,7 @@ var _ = Describe("the bound on the write of a reply", func() {
 		}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
 		DeferCleanup(srv.Close)
 
-		gw := mcpgateway.New(mcpgateway.Options{Metrics: e.m, MaxCallsPerOrg: 1, MaxCalls: -1, ReplyWriteTimeout: bound})
+		gw := mcpgateway.New(mcpgateway.Options{Metrics: e.m, Actors: fakeActors{e.token: e.actor}, Passports: &fakePassports{}, MaxCallsPerOrg: 1, MaxCalls: -1, ReplyWriteTimeout: bound})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -78,7 +82,7 @@ var _ = Describe("the bound on the write of a reply", func() {
 		e.stall = listenStalling(e.front)
 		e.front.Start()
 		DeferCleanup(func() { e.front.CloseClientConnections(); e.front.Close() })
-		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{e.key.Key}, MCPState: gateway.MCPState{
+		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{MCPState: gateway.MCPState{
 			MCP:   []gateway.MCPTarget{{Name: "t", URL: srv.URL}},
 			Tools: map[gateway.AgentRef][]gateway.ToolGrant{acme: {{Target: "t", All: true}}},
 		}})
@@ -97,7 +101,7 @@ var _ = Describe("the bound on the write of a reply", func() {
 		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t_big","arguments":{}}}`
 		_, err = fmt.Fprintf(tc, "POST /mcp HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n"+
 			"Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n"+
-			"Mcp-Protocol-Version: 2025-06-18\r\nContent-Length: %d\r\n\r\n%s", tc.RemoteAddr(), e.key.Material, len(body), body)
+			"Mcp-Protocol-Version: 2025-06-18\r\nContent-Length: %d\r\n\r\n%s", tc.RemoteAddr(), e.token, len(body), body)
 		Expect(err).NotTo(HaveOccurred())
 		// The upstream answered: the gateway now reads, scrubs and writes the reply.
 		Eventually(e.bigs.Load, racescale.D(5*time.Second)).Should(BeEquivalentTo(1))
@@ -107,7 +111,7 @@ var _ = Describe("the bound on the write of a reply", func() {
 	// quick makes one call of acme on its own connection; it returns the text the agent gets.
 	quick := func(ctx context.Context, e env) string {
 		GinkgoHelper()
-		s := connect(ctx, e.front.URL, e.key.Material)
+		s := connect(ctx, e.front.URL, e.token)
 		cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		res, err := s.CallTool(cctx, &mcp.CallToolParams{Name: "t_quick"})
@@ -139,7 +143,7 @@ var _ = Describe("the bound on the write of a reply", func() {
 
 	It("starts the bound at the reply, not at the call: a call longer than the bound gets its whole reply", func(ctx SpecContext) {
 		e := setup(ctx, time.Second)
-		s := connect(ctx, e.front.URL, e.key.Material)
+		s := connect(ctx, e.front.URL, e.token)
 		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "t_slow"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(text(res)).To(HaveLen(bigSize))

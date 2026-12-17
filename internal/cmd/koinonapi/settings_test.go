@@ -142,6 +142,24 @@ var _ = Describe("the Helm-set platform settings", func() {
 		})
 	})
 
+	DescribeTable("the passport issuer (ADR 0073 amendment 2026-12-14, D6)",
+		func(flag, public, want, wantErr string) {
+			c := &config{passportIssuer: flag, publicURL: public}
+			err := c.resolvePassportIssuer()
+			if wantErr != "" {
+				Expect(err).To(MatchError(ContainSubstring(wantErr)))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.passportIssuer).To(Equal(want))
+		},
+		Entry("the flag, the chart's in-cluster URL", "http://koinon-api.koinon.svc:8080", "", "http://koinon-api.koinon.svc:8080", ""),
+		Entry("the flag before the public URL", "http://koinon-api.koinon.svc:8080", "https://koinon.example.test/", "http://koinon-api.koinon.svc:8080", ""),
+		Entry("the origin of the public URL", "", "https://koinon.example.test/app/", "https://koinon.example.test", ""),
+		Entry("none", "", "", "", ""),
+		Entry("a flag that is not an origin", "https://koinon.example.test/path", "", "", "must be an origin"),
+	)
+
 	Describe("diffSettings", func() {
 		It("returns every setting on a first start, with no before", func() {
 			before, after := diffSettings(nil, map[string]string{"a": "1", "b": "2"})

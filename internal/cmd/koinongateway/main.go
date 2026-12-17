@@ -165,6 +165,9 @@ type config struct {
 	tracing tracingConfig
 	// traceExporter replaces the OTLP exporter of tracing (tests only); nil in the binary.
 	traceExporter sdktrace.SpanExporter
+	// testMCP changes the options of the MCP path before it starts (tests only); nil in the binary. A spec sets an
+	// actor check and a passport source with it, so that a call to Koinon's own tool server gets its passport.
+	testMCP func(*mcpgateway.Options)
 	// usageInterval is how often the model path sends a partial batch of usage records. No flag sets it, so
 	// it is zero (the exporter's default of 1 s) in every deployment. A spec sets it longer than the spec, so
 	// that only the last flush at shutdown can deliver a record (#1841).
@@ -561,8 +564,12 @@ func run(ctx context.Context, cfg config) error {
 				return err
 			}
 			signer.keeper.Store(keeper)
-			if _, err := newPassportMinter(cfg, copyID, pool, keeper, log); err != nil {
+			minter, err := newPassportMinter(cfg, copyID, pool, keeper, log)
+			if err != nil {
 				return err
+			}
+			if minter != nil {
+				gopts.Passports = newPassportSource(minter, keeper)
 			}
 			// Sealed MCP credentials (mcpv2- files) open with these keys; a refused one is counted. An org's server
 			// with no static credential gets the token of its sign-in, when it has one (ADR 0096 A1.5, #1800).
@@ -609,6 +616,12 @@ func run(ctx context.Context, cfg config) error {
 	// The load suite's keys, in a build with the tag "load" only (loadkeys_on.go); nil in every other build.
 	if c := loadCredentials(); keys == nil && c != nil {
 		gopts.Credentials = c
+	}
+	if cfg.testMCP != nil {
+		cfg.testMCP(&gopts)
+	}
+	if cfg.mcpPath {
+		noteSigner(log, gopts.Passports)
 	}
 	gw := mcpgateway.New(gopts)
 	var (

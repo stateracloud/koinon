@@ -59,7 +59,7 @@ func (s *Server) mcpServerProto(org, slug string, m mcpservers.Server) *mcpserve
 		CreatedAt: timestamppb.New(m.CreatedAt), UpdatedAt: timestamppb.New(m.UpdatedAt),
 		GatewayTarget: mcpservers.TargetName(slug, m.Name),
 		Kind:          m.Kind, DataClass: m.DataClass, CodeHostConnectionId: m.CodeHostConnectionID, CaBundle: m.CABundle, InsecureSkipVerify: m.InsecureSkipVerify,
-		ShowUnreviewedTools: m.ShowUnreviewedTools, SignInRequired: m.SignInRequired,
+		ShowUnreviewedTools: m.ShowUnreviewedTools, SignInRequired: m.SignInRequired, Passport: m.Passport,
 	}
 }
 
@@ -176,6 +176,23 @@ func (s *Server) UpdateServer(ctx context.Context, req *mcpserverv1alpha1.Update
 		return nil, err
 	}
 	return &mcpserverv1alpha1.UpdateServerResponse{Server: s.mcpServerProto(req.GetOrgId(), slug, m)}, nil
+}
+
+// SetServerPassport implements McpServerService. Admins and owners.
+func (s *Server) SetServerPassport(ctx context.Context, req *mcpserverv1alpha1.SetServerPassportRequest) (*mcpserverv1alpha1.SetServerPassportResponse, error) {
+	c, err := s.mcpCaller(ctx, req.GetOrgId())
+	if err != nil {
+		return nil, err
+	}
+	m, err := s.mcp.SetPassport(requestCtx(ctx), c.org, c.auditActor(), req.GetServerId(), req.GetPassport())
+	if err != nil {
+		return nil, s.mcpError(err)
+	}
+	slug, err := s.orgSlug(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return &mcpserverv1alpha1.SetServerPassportResponse{Server: s.mcpServerProto(req.GetOrgId(), slug, m)}, nil
 }
 
 // SetServerClass implements McpServerService. Admins and owners.

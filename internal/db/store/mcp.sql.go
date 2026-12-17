@@ -116,7 +116,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
         COALESCE($15::boolean, true),
         COALESCE($16::boolean, true),
         $17, $18, $19, $20, $21)
-RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 `
 
 type CreateMCPServerParams struct {
@@ -214,6 +214,7 @@ func (q *Queries) CreateMCPServer(ctx context.Context, arg CreateMCPServerParams
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -380,7 +381,7 @@ func (q *Queries) GetConnectionForMCPLink(ctx context.Context, arg GetConnection
 }
 
 const getMCPServer = `-- name: GetMCPServer :one
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1 AND id = $2
 `
 
@@ -430,6 +431,7 @@ func (q *Queries) GetMCPServer(ctx context.Context, arg GetMCPServerParams) (Mcp
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -557,7 +559,7 @@ func (q *Queries) GetMCPToolForUpdate(ctx context.Context, arg GetMCPToolForUpda
 }
 
 const getServedMCPServerByName = `-- name: GetServedMCPServerByName :one
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1 AND name = $2 AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL
 `
 
@@ -607,6 +609,7 @@ func (q *Queries) GetServedMCPServerByName(ctx context.Context, arg GetServedMCP
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -617,7 +620,7 @@ SELECT org_id, id, name, url, transport, credential_header, credential_prefix, s
        consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input,
        exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by,
        admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify,
-       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 FROM mcp_servers
 WHERE org_id = $1 AND name = $2 AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL
 `
@@ -664,6 +667,7 @@ type GetServedMCPServerForGuardRow struct {
 	ShowUnreviewedTools     bool
 	UnreviewedToolsCappedAt pgtype.Timestamptz
 	SignInRequired          bool
+	Passport                bool
 }
 
 // GetServedMCPServerByName without the sealed credential column. The leak guard runs as the gateway's
@@ -709,6 +713,7 @@ func (q *Queries) GetServedMCPServerForGuard(ctx context.Context, arg GetServedM
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -938,7 +943,7 @@ func (q *Queries) ListMCPServerSinkCatalogs(ctx context.Context, orgID pgtype.UU
 }
 
 const listMCPServers = `-- name: ListMCPServers :many
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1
 ORDER BY name, source, id
 `
@@ -990,6 +995,7 @@ func (q *Queries) ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpS
 			&i.ShowUnreviewedTools,
 			&i.UnreviewedToolsCappedAt,
 			&i.SignInRequired,
+			&i.Passport,
 		); err != nil {
 			return nil, err
 		}
@@ -1002,7 +1008,7 @@ func (q *Queries) ListMCPServers(ctx context.Context, orgID pgtype.UUID) ([]McpS
 }
 
 const listMCPServersLinkedToConnectionForUpdate = `-- name: ListMCPServersLinkedToConnectionForUpdate :many
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1 AND code_host_connection_id = $2
 ORDER BY name, id
 FOR UPDATE
@@ -1062,6 +1068,7 @@ func (q *Queries) ListMCPServersLinkedToConnectionForUpdate(ctx context.Context,
 			&i.ShowUnreviewedTools,
 			&i.UnreviewedToolsCappedAt,
 			&i.SignInRequired,
+			&i.Passport,
 		); err != nil {
 			return nil, err
 		}
@@ -1074,7 +1081,7 @@ func (q *Queries) ListMCPServersLinkedToConnectionForUpdate(ctx context.Context,
 }
 
 const listMCPServersToCheckLive = `-- name: ListMCPServersToCheckLive :many
-SELECT s.name, o.slug AS org_slug,
+SELECT s.name, o.slug AS org_slug, s.passport,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'auto'), '{}')::text[] AS auto_tools,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'ask'), '{}')::text[] AS ask_tools
 FROM agent_mcp_servers a
@@ -1084,7 +1091,7 @@ LEFT JOIN mcp_tools t ON t.org_id = s.org_id AND t.server_id = s.id AND t.presen
   AND (a.tools IS NULL OR t.name = ANY(a.tools))
 WHERE a.org_id = $1 AND a.agent_id = $2
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL AND s.health <> 'unhealthy'
-GROUP BY s.id, s.name, o.slug
+GROUP BY s.id, s.name, o.slug, s.passport
 ORDER BY s.name
 `
 
@@ -1096,6 +1103,7 @@ type ListMCPServersToCheckLiveParams struct {
 type ListMCPServersToCheckLiveRow struct {
 	Name      string
 	OrgSlug   string
+	Passport  bool
 	AutoTools []string
 	AskTools  []string
 }
@@ -1104,7 +1112,8 @@ type ListMCPServersToCheckLiveRow struct {
 // list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 // unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 // its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
-// returned with empty lists and not expected to list anything.
+// returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+// check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
 func (q *Queries) ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error) {
 	rows, err := q.db.Query(ctx, listMCPServersToCheckLive, arg.OrgID, arg.AgentID)
 	if err != nil {
@@ -1117,6 +1126,7 @@ func (q *Queries) ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServ
 		if err := rows.Scan(
 			&i.Name,
 			&i.OrgSlug,
+			&i.Passport,
 			&i.AutoTools,
 			&i.AskTools,
 		); err != nil {
@@ -1253,7 +1263,7 @@ FROM agent_mcp_servers a
 JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
 WHERE a.org_id = $1 AND a.agent_id = $2
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL
-  AND (s.health = 'unhealthy' OR (s.health = 'healthy' AND s.consecutive_failures > 0))
+  AND (s.health = 'unhealthy' OR s.consecutive_failures > 0)
 ORDER BY s.name
 `
 
@@ -1272,8 +1282,9 @@ type ListMissingMCPServersOfAgentRow struct {
 // The servers an agent may use that Koinon has found not serving tools right now, and has not
 // withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 // ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
-// threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
-// this before it starts the harness; a server never probed (unknown) is not a miss.
+// threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+// every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+// harness; a server with no failed probe and unknown health is not a miss.
 func (q *Queries) ListMissingMCPServersOfAgent(ctx context.Context, arg ListMissingMCPServersOfAgentParams) ([]ListMissingMCPServersOfAgentRow, error) {
 	rows, err := q.db.Query(ctx, listMissingMCPServersOfAgent, arg.OrgID, arg.AgentID)
 	if err != nil {
@@ -1300,7 +1311,7 @@ func (q *Queries) ListMissingMCPServersOfAgent(ctx context.Context, arg ListMiss
 }
 
 const listServedMCPServers = `-- name: ListServedMCPServers :many
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1 AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL
 ORDER BY name
 `
@@ -1354,6 +1365,7 @@ func (q *Queries) ListServedMCPServers(ctx context.Context, orgID pgtype.UUID) (
 			&i.ShowUnreviewedTools,
 			&i.UnreviewedToolsCappedAt,
 			&i.SignInRequired,
+			&i.Passport,
 		); err != nil {
 			return nil, err
 		}
@@ -1529,7 +1541,7 @@ func (q *Queries) LockMCPCABudget(ctx context.Context) error {
 }
 
 const lockMCPServerForToolSync = `-- name: LockMCPServerForToolSync :one
-SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required FROM mcp_servers
+SELECT org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport FROM mcp_servers
 WHERE org_id = $1 AND id = $2
 FOR NO KEY UPDATE
 `
@@ -1582,6 +1594,7 @@ func (q *Queries) LockMCPServerForToolSync(ctx context.Context, arg LockMCPServe
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -1708,7 +1721,7 @@ SET consecutive_failures = CASE WHEN $1::boolean THEN 0 ELSE consecutive_failure
     health_checked_at = now(),
     tools_synced_at = CASE WHEN $1::boolean AND $4::boolean THEN now() ELSE tools_synced_at END
 WHERE org_id = $5 AND id = $6
-RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 `
 
 type RecordMCPServerProbeParams struct {
@@ -1770,6 +1783,7 @@ func (q *Queries) RecordMCPServerProbe(ctx context.Context, arg RecordMCPServerP
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -1982,7 +1996,7 @@ SET kind = $1, exposes_untrusted_input = $2,
     exposes_private_data = $3,
     code_host_connection_id = $4
 WHERE org_id = $5 AND id = $6
-RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 `
 
 type SetMCPServerDataClassParams struct {
@@ -2044,6 +2058,67 @@ func (q *Queries) SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDat
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
+	)
+	return i, err
+}
+
+const setMCPServerPassport = `-- name: SetMCPServerPassport :one
+UPDATE mcp_servers SET passport = $1
+WHERE org_id = $2 AND id = $3
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
+`
+
+type SetMCPServerPassportParams struct {
+	Passport bool
+	OrgID    pgtype.UUID
+	ID       pgtype.UUID
+}
+
+// The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+// carry it, and UpdateDeclaredMCPServer leaves it alone.
+func (q *Queries) SetMCPServerPassport(ctx context.Context, arg SetMCPServerPassportParams) (McpServer, error) {
+	row := q.db.QueryRow(ctx, setMCPServerPassport, arg.Passport, arg.OrgID, arg.ID)
+	var i McpServer
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Name,
+		&i.Url,
+		&i.Transport,
+		&i.CredentialHeader,
+		&i.CredentialPrefix,
+		&i.Credential,
+		&i.Source,
+		&i.ManagedBySecret,
+		&i.DeclaredVersion,
+		&i.RemovedAt,
+		&i.DisabledReason,
+		&i.Health,
+		&i.HealthReason,
+		&i.HealthCheckedAt,
+		&i.HealthSince,
+		&i.ConsecutiveFailures,
+		&i.ToolsSyncedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Kind,
+		&i.ExposesUntrustedInput,
+		&i.ExposesPrivateData,
+		&i.CodeHostConnectionID,
+		&i.CredentialLostAt,
+		&i.AdminDisabledAt,
+		&i.AdminDisabledBy,
+		&i.AdminDisabledNote,
+		&i.AdminDisabledUnderBy,
+		&i.AdminDisabledUnderNote,
+		&i.CaBundle,
+		&i.InsecureSkipVerify,
+		&i.ShowUnreviewedTools,
+		&i.UnreviewedToolsCappedAt,
+		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -2398,7 +2473,7 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4, credent
     consecutive_failures = CASE WHEN $10::boolean THEN 0 ELSE consecutive_failures END,
     health_since = CASE WHEN $10::boolean THEN NULL ELSE health_since END
 WHERE org_id = $11 AND id = $12 AND source = 'secret'
-RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 `
 
 type UpdateDeclaredMCPServerParams struct {
@@ -2470,6 +2545,7 @@ func (q *Queries) UpdateDeclaredMCPServer(ctx context.Context, arg UpdateDeclare
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }
@@ -2500,7 +2576,7 @@ SET url = $1, transport = $2, ca_bundle = $3, insecure_skip_verify = $4,
     consecutive_failures = CASE WHEN $13::boolean THEN 0 ELSE consecutive_failures END,
     health_since = CASE WHEN $13::boolean THEN NULL ELSE health_since END
 WHERE org_id = $14 AND id = $15
-RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+RETURNING org_id, id, name, url, transport, credential_header, credential_prefix, credential, source, managed_by_secret, declared_version, removed_at, disabled_reason, health, health_reason, health_checked_at, health_since, consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input, exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by, admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify, show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 `
 
 type UpdateMCPServerParams struct {
@@ -2588,6 +2664,7 @@ func (q *Queries) UpdateMCPServer(ctx context.Context, arg UpdateMCPServerParams
 		&i.ShowUnreviewedTools,
 		&i.UnreviewedToolsCappedAt,
 		&i.SignInRequired,
+		&i.Passport,
 	)
 	return i, err
 }

@@ -126,7 +126,7 @@ var _ = Describe("the mint client", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return c
 	}
-	request := passportroute.Request{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "s"}
+	request := passportroute.Request{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "tools/call", Tool: "create_issue"}
 
 	BeforeEach(func() {
 		f = &minter{}
@@ -151,7 +151,7 @@ var _ = Describe("the mint client", func() {
 		f.m = passportmint.Minted{Payload: body}
 		p, err := client(signer).Mint(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(f.got).To(Equal(passportmint.MintRequest{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "s"}))
+		Expect(f.got).To(Equal(passportmint.MintRequest{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "tools/call", Tool: "create_issue"}))
 
 		parts := strings.Split(p.Token, ".")
 		Expect(parts).To(HaveLen(3))
@@ -315,7 +315,17 @@ var _ = Describe("the mint client", func() {
 		Entry(nil, passportmint.RunEnded),
 		Entry(nil, passportmint.ScopeRevoked),
 		Entry(nil, passportmint.AudienceRefused),
+		Entry(nil, passportmint.ApprovalRefused),
 	)
+
+	// A request that koinon-api cannot serve (it names no actor of its records) does not pass on a later try: it
+	// gets a fixed reason.
+	It("gives a request that koinon-api rejects the fixed reason invalid_request", func(ctx SpecContext) {
+		f.err = passportmint.ErrInvalidRequest
+		_, err := client(signer).Mint(ctx, request)
+		Expect(err).To(MatchError(passportroute.ErrRefused))
+		Expect(passportroute.Reason(err)).To(Equal(passportroute.ReasonInvalidRequest))
+	})
 
 	DescribeTable("needs an issuer that is an origin, a key holder and a verifier",
 		func(mut func(*passportroute.ClientConfig), text string) {

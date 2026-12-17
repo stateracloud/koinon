@@ -163,6 +163,9 @@ message Key {
   // ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage
   // record of each request the key makes.
   string run = 4;
+  // org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when
+  // it asks for an agent passport. Empty from a copy that does not set it.
+  string org_id = 5;
 }
 
 message ModelState {
@@ -291,6 +294,9 @@ message MCPTarget {
   // target.
   string org_id = 16;
   string server_id = 17;
+  // passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2).
+  // Koinon's own tool servers get a passport without it.
+  bool passport = 18;
 }
 
 // RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).
@@ -358,6 +364,8 @@ message EgressActor {
   string org = 4;
   string agent = 5;
   string run = 6;
+  // org_id is the UUID of the org that org names (see Key.org_id).
+  string org_id = 7;
 }
 
 // EgressCredential is one credential of the egress routes. The sealed envelope (v2, ADR 0097 decision

@@ -1238,7 +1238,8 @@ type Querier interface {
 	// list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 	// unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 	// its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
-	// returned with empty lists and not expected to list anything.
+	// returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+	// check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
 	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
 	// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
@@ -1257,8 +1258,9 @@ type Querier interface {
 	// The servers an agent may use that Koinon has found not serving tools right now, and has not
 	// withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 	// ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
-	// threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
-	// this before it starts the harness; a server never probed (unknown) is not a miss.
+	// threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+	// every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+	// harness; a server with no failed probe and unknown health is not a miss.
 	ListMissingMCPServersOfAgent(ctx context.Context, arg ListMissingMCPServersOfAgentParams) ([]ListMissingMCPServersOfAgentRow, error)
 	ListModels(ctx context.Context, orgID pgtype.UUID) ([]Model, error)
 	// The enabled models of enabled providers of one type, with their org, for the unpriced-model count.
@@ -2058,6 +2060,9 @@ type Querier interface {
 	// What the server exposes (ADR 0084 decision 8). Allowed for every source: a declared server's
 	// Secret does not carry it, and UpdateDeclaredMCPServer leaves it alone.
 	SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDataClassParams) (McpServer, error)
+	// The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+	// carry it, and UpdateDeclaredMCPServer leaves it alone.
+	SetMCPServerPassport(ctx context.Context, arg SetMCPServerPassportParams) (McpServer, error)
 	// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
 	// admin declared the tool: the admin's declaration wins.
 	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)

@@ -776,7 +776,10 @@ type Key struct {
 	// run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of
 	// ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage
 	// record of each request the key makes.
-	Run           string `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
+	Run string `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
+	// org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when
+	// it asks for an agent passport. Empty from a copy that does not set it.
+	OrgId         string `protobuf:"bytes,5,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -835,6 +838,13 @@ func (x *Key) GetHash() string {
 func (x *Key) GetRun() string {
 	if x != nil {
 		return x.Run
+	}
+	return ""
+}
+
+func (x *Key) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
 	}
 	return ""
 }
@@ -1623,8 +1633,11 @@ type MCPTarget struct {
 	// org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The
 	// gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in
 	// target.
-	OrgId         string `protobuf:"bytes,16,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
-	ServerId      string `protobuf:"bytes,17,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	OrgId    string `protobuf:"bytes,16,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
+	ServerId string `protobuf:"bytes,17,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	// passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2).
+	// Koinon's own tool servers get a passport without it.
+	Passport      bool `protobuf:"varint,18,opt,name=passport,proto3" json:"passport,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1776,6 +1789,13 @@ func (x *MCPTarget) GetServerId() string {
 		return x.ServerId
 	}
 	return ""
+}
+
+func (x *MCPTarget) GetPassport() bool {
+	if x != nil {
+		return x.Passport
+	}
+	return false
 }
 
 // RemoteAgent is one external A2A agent of a built-in "a2a" target (ADR 0123 decision 9).
@@ -2153,9 +2173,11 @@ type EgressActor struct {
 	Uid      string `protobuf:"bytes,3,opt,name=uid,proto3" json:"uid,omitempty"`
 	// org is the org slug (actortoken.Actor.Org), agent the agent ID and run the run that holds the
 	// sandbox, empty when the State does not name one.
-	Org           string `protobuf:"bytes,4,opt,name=org,proto3" json:"org,omitempty"`
-	Agent         string `protobuf:"bytes,5,opt,name=agent,proto3" json:"agent,omitempty"`
-	Run           string `protobuf:"bytes,6,opt,name=run,proto3" json:"run,omitempty"`
+	Org   string `protobuf:"bytes,4,opt,name=org,proto3" json:"org,omitempty"`
+	Agent string `protobuf:"bytes,5,opt,name=agent,proto3" json:"agent,omitempty"`
+	Run   string `protobuf:"bytes,6,opt,name=run,proto3" json:"run,omitempty"`
+	// org_id is the UUID of the org that org names (see Key.org_id).
+	OrgId         string `protobuf:"bytes,7,opt,name=org_id,json=orgId,proto3" json:"org_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2228,6 +2250,13 @@ func (x *EgressActor) GetAgent() string {
 func (x *EgressActor) GetRun() string {
 	if x != nil {
 		return x.Run
+	}
+	return ""
+}
+
+func (x *EgressActor) GetOrgId() string {
+	if x != nil {
+		return x.OrgId
 	}
 	return ""
 }
@@ -2593,12 +2622,13 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\x06egress\x18\x05 \x01(\v2$.koinon.gateway.v1alpha1.EgressStateR\x06egress\"0\n" +
 	"\bAgentRef\x12\x10\n" +
 	"\x03org\x18\x01 \x01(\tR\x03org\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"t\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\x8b\x01\n" +
 	"\x03Key\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x05agent\x18\x02 \x01(\v2!.koinon.gateway.v1alpha1.AgentRefR\x05agent\x12\x12\n" +
 	"\x04hash\x18\x03 \x01(\tR\x04hash\x12\x10\n" +
-	"\x03run\x18\x04 \x01(\tR\x03run\"\x81\x02\n" +
+	"\x03run\x18\x04 \x01(\tR\x03run\x12\x15\n" +
+	"\x06org_id\x18\x05 \x01(\tR\x05orgId\"\x81\x02\n" +
 	"\n" +
 	"ModelState\x12;\n" +
 	"\x06limits\x18\x01 \x03(\v2#.koinon.gateway.v1alpha1.AgentLimitR\x06limits\x12?\n" +
@@ -2667,7 +2697,7 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\bMCPState\x12<\n" +
 	"\atargets\x18\x01 \x03(\v2\".koinon.gateway.v1alpha1.MCPTargetR\atargets\x129\n" +
 	"\x05tools\x18\x02 \x03(\v2#.koinon.gateway.v1alpha1.AgentToolsR\x05tools\x12C\n" +
-	"\vprogressive\x18\x03 \x03(\v2!.koinon.gateway.v1alpha1.AgentRefR\vprogressive\"\xc4\x04\n" +
+	"\vprogressive\x18\x03 \x03(\v2!.koinon.gateway.v1alpha1.AgentRefR\vprogressive\"\xe0\x04\n" +
 	"\tMCPTarget\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x10\n" +
@@ -2686,7 +2716,8 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"\rcredential_id\x18\x0e \x01(\tR\fcredentialId\x12'\n" +
 	"\x0fcredential_hash\x18\x0f \x01(\tR\x0ecredentialHash\x12\x15\n" +
 	"\x06org_id\x18\x10 \x01(\tR\x05orgId\x12\x1b\n" +
-	"\tserver_id\x18\x11 \x01(\tR\bserverId\"\xcf\x02\n" +
+	"\tserver_id\x18\x11 \x01(\tR\bserverId\x12\x1a\n" +
+	"\bpassport\x18\x12 \x01(\bR\bpassport\"\xcf\x02\n" +
 	"\vRemoteAgent\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x19\n" +
@@ -2715,14 +2746,15 @@ const file_koinon_gateway_v1alpha1_state_proto_rawDesc = "" +
 	"ca_bundles\x18\x04 \x03(\v2'.koinon.gateway.v1alpha1.EgressCABundleR\tcaBundles\"6\n" +
 	"\x0eEgressCABundle\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x10\n" +
-	"\x03pem\x18\x02 \x01(\tR\x03pem\"\x89\x01\n" +
+	"\x03pem\x18\x02 \x01(\tR\x03pem\"\xa0\x01\n" +
 	"\vEgressActor\x12\x1a\n" +
 	"\batespace\x18\x01 \x01(\tR\batespace\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x10\n" +
 	"\x03uid\x18\x03 \x01(\tR\x03uid\x12\x10\n" +
 	"\x03org\x18\x04 \x01(\tR\x03org\x12\x14\n" +
 	"\x05agent\x18\x05 \x01(\tR\x05agent\x12\x10\n" +
-	"\x03run\x18\x06 \x01(\tR\x03run\"\xde\x01\n" +
+	"\x03run\x18\x06 \x01(\tR\x03run\x12\x15\n" +
+	"\x06org_id\x18\a \x01(\tR\x05orgId\"\xde\x01\n" +
 	"\x10EgressCredential\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03org\x18\x02 \x01(\tR\x03org\x12\x14\n" +

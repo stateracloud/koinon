@@ -50,7 +50,7 @@ var testEnvelope = fakeEnvelope(testKeyID, "test")
 func richState() gateway.State {
 	var s gateway.State
 	// Fixed keys, so two calls build equal States.
-	s.AddKey(gateway.Key{ID: "k-0a", Agent: agentA, Hash: gateway.HashKey("koinon_test_not-a-real-token-a")})
+	s.AddKey(gateway.Key{ID: "k-0a", Agent: agentA, Hash: gateway.HashKey("koinon_test_not-a-real-token-a"), OrgID: testOrgID})
 	s.AddKey(gateway.Key{ID: "k-0b", Agent: agentB, Hash: gateway.HashKey("koinon_test_not-a-real-token-b")})
 	s.AddKey(gateway.Key{ID: "k-0c", Agent: agentC, Hash: gateway.HashKey("koinon_test_not-a-real-token-c")})
 	s.SetLimit(agentA, &gateway.Limit{Unit: gateway.USD, Amount: money.MustParse("1.5"), Window: 24 * time.Hour, Generation: "g1"})
@@ -73,7 +73,7 @@ func richState() gateway.State {
 	}
 	s.RestrictModels(agentA, "b", "a")
 	s.MCP = []gateway.MCPTarget{
-		{Name: "wiki", URL: "http://wiki/mcp", Org: "acme", CredentialHeader: "Authorization", CredentialPrefix: "Bearer ", CredentialFile: "/creds/wiki", CAFile: "/creds/wiki-ca", InsecureSkipVerify: true},
+		{Name: "wiki", URL: "http://wiki/mcp", Org: "acme", CredentialHeader: "Authorization", CredentialPrefix: "Bearer ", CredentialFile: "/creds/wiki", CAFile: "/creds/wiki-ca", InsecureSkipVerify: true, Passport: true},
 		{Name: "docs", URL: "http://docs/sse", SSE: true},
 		{Name: "wiki-ask", URL: "http://koinon-api/mcp-ask/wiki", Org: "acme", Ask: true},
 	}
@@ -101,7 +101,7 @@ func richState() gateway.State {
 	}
 	s.EgressActors = []gateway.EgressActor{
 		{Atespace: "ws-zeta", Name: "ka-zeta-0a1b2c3d", UID: "uid-z", Org: "zeta", Agent: "gamma"},
-		{Atespace: "ws-acme", Name: "ka-acme-4e5f6a7b", UID: "uid-a", Org: "acme", Agent: "alpha", Run: "run-1"},
+		{Atespace: "ws-acme", Name: "ka-acme-4e5f6a7b", UID: "uid-a", Org: "acme", Agent: "alpha", Run: "run-1", OrgID: testOrgID},
 	}
 	return s
 }
@@ -296,6 +296,11 @@ var _ = Describe("secret material", func() {
 		"Keys[].Agent.Name", "Keys[].Agent.Org", "Keys[].Hash", "Keys[].ID",
 		// The run of a per-run key (ADR 0073 decision 7, #1737), reviewed 2026-12-08: a run ID, never key material.
 		"Keys[].Run",
+		// The org UUID of a key's agent (ADR 0073 amendment 2026-12-14, #1747), reviewed 2026-12-14: an ID, never
+		// key material.
+		"Keys[].OrgID", "RunKeys[].OrgID", "EgressActors[].OrgID",
+		// The passport setting of an org's server (ADR 0073 amendment 2026-12-14, D2), reviewed 2026-12-14: a flag.
+		"MCP[].Passport",
 		// The per-run keys of the model half (#1737), reviewed 2026-12-09: like Keys, an id, an owner, a
 		// hash and a run, never key material.
 		"RunKeys[].Agent.Name", "RunKeys[].Agent.Org", "RunKeys[].Hash", "RunKeys[].ID", "RunKeys[].Run",
