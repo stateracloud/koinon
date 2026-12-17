@@ -2,7 +2,7 @@
 
 // Package registryconn owns the registry connections of an org (ADR 0139 decision 9, issue #2005): a private
 // package registry, such as Artifactory, at one host and port, and the grants that give it to agents. The tables
-// are registry_connections and agent_registry_connections (migration 00162).
+// are registry_connections and agent_registry_connections (migration 00163).
 //
 // The login is sealed to the gateway key when an admin enters it (envelope v2, ADR 0097 decision 12): Store seals
 // it with the public key alone, so koinon-api and koinon-reconciler never hold it in clear text. No read of an

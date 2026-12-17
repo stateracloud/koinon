@@ -164,8 +164,10 @@ var _ = Describe("The registry connections of an agent's grants", func() {
 		Expect(err).To(BeAssignableToTypeOf(oe))
 		// The gateway refuses a State in which a route names it.
 		withRoute := append([]route.Route(nil), s.EgressRoutes...)
-		withRoute = append(withRoute, route.Route{Name: "org/x/registry", Class: route.ClassRegistry, Org: c.Org, Agent: c.Agent,
-			Host: host, Methods: []string{"GET"}, Credential: c.Name})
+		withRoute = append(withRoute, route.Route{
+			Name: "org/x/registry", Class: route.ClassRegistry, Org: c.Org, Agent: c.Agent,
+			Host: host, Methods: []string{"GET"}, Credential: c.Name,
+		})
 		_, err = route.CheckCredentials(withRoute, s.EgressCredentials)
 		Expect(err).To(MatchError(ContainSubstring("only a forge credential goes on a route")))
 	})

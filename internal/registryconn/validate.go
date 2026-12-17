@@ -26,7 +26,7 @@ const DefaultPort = 443
 // Formats are the package formats that a connection can name.
 var Formats = []string{"maven", "npm", "pypi", "go", "cargo", "nuget", "rubygems", "composer", "oci", "helm", "generic"}
 
-// The bounds of one connection (the column checks of migration 00162 hold the counts too).
+// The bounds of one connection (the column checks of migration 00163 hold the counts too).
 const (
 	maxName      = 64
 	maxList      = 32

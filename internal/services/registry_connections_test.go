@@ -57,8 +57,10 @@ var _ = Describe("RegistryConnectionService", func() {
 		pool = pgtest.StartTemplate(ctx).NewDB(ctx)
 		recipient = mcpserverstest.NewRecipient(ctx, pool)
 		logs = &bytes.Buffer{}
-		s = &Server{pool: pool, q: store.New(pool), registryConns: registryconn.NewStore(pool, recipient),
-			log: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		s = &Server{
+			pool: pool, q: store.New(pool), registryConns: registryconn.NewStore(pool, recipient),
+			log: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		}
 		var userA, userB pgtype.UUID
 		orgA, userA, _ = pgtest.NewOrg(ctx, pool)
 		orgB, userB, _ = pgtest.NewOrg(ctx, pool)

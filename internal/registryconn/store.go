@@ -157,8 +157,10 @@ func (s *Store) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 			return err
 		}
 		r = row(c)
-		b.Org(audit.Event{Org: org, Actor: actor, Action: "registry_connection.create", TargetKind: "registry_connection",
-			TargetID: id.String(), After: r.summary()})
+		b.Org(audit.Event{
+			Org: org, Actor: actor, Action: "registry_connection.create", TargetKind: "registry_connection",
+			TargetID: id.String(), After: r.summary(),
+		})
 		return nil
 	})
 	if err != nil {
@@ -211,8 +213,10 @@ func (s *Store) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 		r = row(c)
 		after := r.summary()
 		after["loginReplaced"] = login != nil
-		b.Org(audit.Event{Org: org, Actor: actor, Action: "registry_connection.update", TargetKind: "registry_connection",
-			TargetID: id, Before: row(old).summary(), After: after})
+		b.Org(audit.Event{
+			Org: org, Actor: actor, Action: "registry_connection.update", TargetKind: "registry_connection",
+			TargetID: id, Before: row(old).summary(), After: after,
+		})
 		agents, err = grantedAgents(ctx, q, org, cid)
 		return err
 	})
@@ -236,8 +240,10 @@ func (s *Store) Delete(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 		if _, err := q.DeleteRegistryConnection(ctx, store.DeleteRegistryConnectionParams{OrgID: org, ID: cid}); err != nil {
 			return err
 		}
-		b.Org(audit.Event{Org: org, Actor: actor, Action: "registry_connection.delete", TargetKind: "registry_connection",
-			TargetID: id, Before: row(old).summary()})
+		b.Org(audit.Event{
+			Org: org, Actor: actor, Action: "registry_connection.delete", TargetKind: "registry_connection",
+			TargetID: id, Before: row(old).summary(),
+		})
 		return nil
 	})
 	return mapErr(err)
@@ -306,8 +312,10 @@ func (s *Store) grant(ctx context.Context, org pgtype.UUID, actor audit.Actor, b
 		if err != nil || n == 0 {
 			return err // no change: no audit event
 		}
-		b.Org(audit.Event{Org: org, Actor: actor, Action: action, TargetKind: "registry_connection", TargetID: id,
-			After: map[string]any{"agentId": agentID}})
+		b.Org(audit.Event{
+			Org: org, Actor: actor, Action: action, TargetKind: "registry_connection", TargetID: id,
+			After: map[string]any{"agentId": agentID},
+		})
 		return nil
 	})
 	return mapErr(err)
