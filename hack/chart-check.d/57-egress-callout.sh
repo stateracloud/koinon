@@ -9,7 +9,7 @@ eco_on=(-f "$CHART/ci/egress-callout-values.yaml")
 eco_only=(--show-only templates/gateway-egress-callout.yaml)
 
 # off (the default) renders nothing of the callout, and no rule of the Substrate fence names it.
-lacks "egress callout renders nothing by default" 'component: egress-callout' -f "$CHART/ci/substrate-values.yaml"
+lacks "egress callout renders nothing by default" 'component: gateway-callout' -f "$CHART/ci/substrate-values.yaml"
 lacks "egress callout off adds no fence rule" 'port: callout' -f "$CHART/ci/substrate-values.yaml"
 
 # callout: a Deployment of its own, two copies, spread, a PDB, a headless Service, a NetworkPolicy with no egress.
@@ -39,7 +39,7 @@ if grep -Eq 'ipBlock|0\.0\.0\.0/0' <<<"$eco_np"; then fail "egress callout Netwo
 # The Substrate control-plane fence lets atenet-egress reach the callout port, by name.
 eco_fence=$(render "${eco_on[@]}" --show-only templates/substrate-networkpolicy.yaml |
 	docof 'NetworkPolicy\nmetadata:\n  name: koinon-substrate-control\n' | nocomment)
-grep -Eq 'component: egress-callout$' <<<"$eco_fence" || fail "the Substrate fence does not let atenet-egress reach the egress callout"
+grep -Eq 'component: gateway-callout$' <<<"$eco_fence" || fail "the Substrate fence does not let atenet-egress reach the egress callout"
 grep -Eq 'port: callout, protocol: TCP' <<<"$eco_fence" || fail "the Substrate fence does not name the callout port"
 
 # on is not built (slice 2); one copy and an unknown step are refused.

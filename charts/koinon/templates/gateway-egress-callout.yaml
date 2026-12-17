@@ -29,7 +29,7 @@ The Service is headless: atenet-egress resolves one address for each ready copy 
 {{- if lt (int $c.replicas) 2 }}
 {{- fail "gateway.egressCallout.replicas must be at least 2 (ADR 0139 decision 5): with one copy, a fault in it stops every agent" }}
 {{- end }}
-{{- $name := include "koinon.componentName" (list . "egress-callout") }}
+{{- $name := include "koinon.componentName" (list . "gateway-callout") }}
 {{- $port := int $c.port }}
 {{- $clientIDs := $c.clientIDs }}
 {{- if not $clientIDs }}
@@ -43,7 +43,7 @@ kind: ServiceAccount
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.labels" (list . "gateway-callout") | nindent 4 }}
 automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
@@ -51,7 +51,7 @@ kind: Deployment
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.labels" (list . "gateway-callout") | nindent 4 }}
 spec:
   replicas: {{ int $c.replicas }}
   strategy:
@@ -61,11 +61,11 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+      {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "koinon.labels" (list . "egress-callout") | nindent 8 }}
+        {{- include "koinon.labels" (list . "gateway-callout") | nindent 8 }}
       {{- with $c.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
@@ -87,7 +87,7 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
-              {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 14 }}
+              {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 14 }}
       containers:
         - name: koinon-gateway
           image: {{ include "koinon.image" (list . $c.image) }}
@@ -180,12 +180,12 @@ kind: Service
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.labels" (list . "gateway-callout") | nindent 4 }}
 spec:
   clusterIP: None
   publishNotReadyAddresses: false
   selector:
-    {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 4 }}
   ports:
     - name: callout
       port: {{ $port }}
@@ -196,12 +196,12 @@ kind: PodDisruptionBudget
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.labels" (list . "gateway-callout") | nindent 4 }}
 spec:
   maxUnavailable: {{ int $c.podDisruptionBudget.maxUnavailable }}
   selector:
     matchLabels:
-      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+      {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 6 }}
 ---
 # No egress at all (ADR 0139 decision 5: no route to the internet; the decision needs no other service). Ingress:
 # atenet-egress on the callout port, and the metrics scraper that networkPolicy.metricsFrom names.
@@ -210,11 +210,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "koinon.labels" (list . "egress-callout") | nindent 4 }}
+    {{- include "koinon.labels" (list . "gateway-callout") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 6 }}
+      {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 6 }}
   policyTypes: [Ingress, Egress]
   egress: []
   ingress:

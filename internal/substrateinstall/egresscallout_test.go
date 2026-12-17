@@ -24,7 +24,7 @@ import (
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
-var testCallout = substrateinstall.EgressCallout{Namespace: "koinon", Service: "koinon-egress-callout", Port: 9443}
+var testCallout = substrateinstall.EgressCallout{Namespace: "koinon", Service: "koinon-gateway-callout", Port: 9443}
 
 // calloutFixture has the three marker lines of the pinned atenet-egress.yaml, at their indents.
 const calloutFixture = `data:
@@ -138,14 +138,14 @@ func checkCallout(g Gomega, manifest string) {
 	g.Expect(cl.ValidateAll()).To(Succeed())
 	g.Expect(cl.GetType().String()).To(Equal("STRICT_DNS"))
 	g.Expect(cl.GetHealthChecks()).To(HaveLen(1))
-	g.Expect(cl.GetHealthChecks()[0].GetGrpcHealthCheck().GetAuthority()).To(Equal("koinon-egress-callout.koinon.svc"))
+	g.Expect(cl.GetHealthChecks()[0].GetGrpcHealthCheck().GetAuthority()).To(Equal("koinon-gateway-callout.koinon.svc"))
 	g.Expect(cl.GetOutlierDetection().GetConsecutiveLocalOriginFailure().GetValue()).To(BeEquivalentTo(1))
 	addr := cl.GetLoadAssignment().GetEndpoints()[0].GetLbEndpoints()[0].GetEndpoint().GetAddress().GetSocketAddress()
-	g.Expect(addr.GetAddress()).To(Equal("koinon-egress-callout.koinon.svc.cluster.local"))
+	g.Expect(addr.GetAddress()).To(Equal("koinon-gateway-callout.koinon.svc.cluster.local"))
 	g.Expect(addr.GetPortValue()).To(BeEquivalentTo(9443))
 	ts := mustJSON(cluster["transport_socket"])
-	g.Expect(ts).To(ContainSubstring(`"sni":"koinon-egress-callout.koinon.svc"`))
-	g.Expect(ts).To(ContainSubstring(`"exact":"koinon-egress-callout.koinon.svc"`))
+	g.Expect(ts).To(ContainSubstring(`"sni":"koinon-gateway-callout.koinon.svc"`))
+	g.Expect(ts).To(ContainSubstring(`"exact":"koinon-gateway-callout.koinon.svc"`))
 	g.Expect(ts).To(ContainSubstring(`"tls_minimum_protocol_version":"TLSv1_3"`))
 	g.Expect(ts).To(ContainSubstring("/etc/envoy/sds-podidentity-cert.yaml"))
 }

@@ -116,7 +116,7 @@ func newSubstrateCommand() *cobra.Command {
 			}
 			if callout {
 				profile.EgressCallout = substrateinstall.EgressCallout{
-					Namespace: koinonNamespace, Service: koinon.Component("egress-callout"), Port: egressCalloutPort, ClusterDomain: clusterDomain,
+					Namespace: koinonNamespace, Service: koinon.Component("gateway-callout"), Port: egressCalloutPort, ClusterDomain: clusterDomain,
 				}
 			}
 			return c.validate()
@@ -160,7 +160,7 @@ func newSubstrateCommand() *cobra.Command {
 	f.StringVar(&profile.SnapshotTransferGSAName, "snapshot-transfer-gsa-name", "", "gke platform: Google service account that snapshot transfers run as (ate-setup --snapshot-transfer-gsa-name); default SNAPSHOT_TRANSFER_GSA_NAME of the environment")
 	f.BoolVar(&profile.EgressDNSV4Preferred, "egress-dns-v4-preferred", false, "resolve upstream names IPv4-first in the egress gateway (dns_lookup_family V4_PREFERRED instead of ALL). Use it on a cluster without an IPv6 route, where calls can fail at random with 503 \"Network is unreachable\"")
 	f.StringVar(&egressCallout, "egress-callout", substrateinstall.CalloutOff,
-		"the egress callout step of ADR 0139: off (default) or callout. With callout, atenet-egress asks koinon-gateway's egress callout (the Service <fullname>-egress-callout "+
+		"the egress callout step of ADR 0139: off (default) or callout. With callout, atenet-egress asks koinon-gateway's egress callout (the Service <fullname>-gateway-callout "+
 			"of the Koinon release) about each request of an actor and refuses it on no answer. Set the chart's gateway.egressCallout.mode to callout first, and run this again with off before you set it back to off")
 	f.IntVar(&egressCalloutPort, "egress-callout-port", 9443, "port of the egress callout Service (the chart's gateway.egressCallout.port)")
 	f.StringVar(&clusterDomain, "cluster-domain", "cluster.local", "the cluster's DNS domain (the chart's clusterDomain): atenet-egress resolves the egress callout Service in it")

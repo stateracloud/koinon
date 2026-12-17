@@ -151,7 +151,7 @@ spec:
         - {port: model, protocol: TCP}
     {{- if eq (toString .Values.gateway.egressCallout.mode) "callout" }}
     # koinon-gateway's egress callout (ADR 0139 slice 1): atenet-egress asks it about each request of an actor. Only
-    # the container port "callout", by name. It matches the ingress rule of the egress-callout policy
+    # the container port "callout", by name. It matches the ingress rule of the gateway-callout policy
     # (gateway-egress-callout.yaml).
     - to:
         - namespaceSelector:
@@ -159,7 +159,7 @@ spec:
               kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
           podSelector:
             matchLabels:
-              {{- include "koinon.selectorLabels" (list . "egress-callout") | nindent 14 }}
+              {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 14 }}
       ports:
         - {port: callout, protocol: TCP}
     {{- end }}
