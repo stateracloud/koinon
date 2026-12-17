@@ -189,16 +189,52 @@ turns:
   # git ls-remote exit 0. The probe prints each window of failed calls and a summary with wall-clock times in ms;
   # the e2e reads them from the run's events and compares them with the times of its faults. The probe always
   # ends with the marker, so the run ends; the e2e, not the script, judges the windows.
+  # The fake model quotes one line of a tool result per reply, so the agent reports the probe's three lines in
+  # three replies; the test reads them from the run's events. The step markers are printed with printf, so the
+  # command does not hold them.
+  - when:
+      systemContains: "# Repo helper"
+      userContains: "egress callout probe"
+      toolResult: bash
+      toolResultContains: "egress-callout-probe-step-git"
+    text: "Probe git:"
+    quoteLine: "egress-callout-probe git "
+    usage:
+      inputTokens: 1500
+      cachedInputTokens: 1350
+      outputTokens: 60
+  - when:
+      systemContains: "# Repo helper"
+      userContains: "egress callout probe"
+      toolResult: bash
+      toolResultContains: "egress-callout-probe-step-mcp"
+    text: "Probe mcp:"
+    quoteLine: "egress-callout-probe mcp "
+    toolCalls:
+      - name: bash
+        arguments:
+          command: "cat /tmp/egress-callout-probe.out; printf 'egress-callout-probe-%s\n' step-git"
+          description: Show the probe's result again
+    usage:
+      inputTokens: 1450
+      cachedInputTokens: 1300
+      outputTokens: 70
   - when:
       systemContains: "# Repo helper"
       userContains: "egress callout probe"
       toolResult: bash
       toolResultContains: "egress-callout-probe-done"
-    text: The probe ran to its end.
+    text: "Probe model:"
+    quoteLine: "egress-callout-probe model "
+    toolCalls:
+      - name: bash
+        arguments:
+          command: "cat /tmp/egress-callout-probe.out; printf 'egress-callout-probe-%s\n' step-mcp"
+          description: Show the probe's result again
     usage:
       inputTokens: 1400
       cachedInputTokens: 1250
-      outputTokens: 8
+      outputTokens: 70
   - when:
       systemContains: "# Repo helper"
       userContains: "egress callout probe"
@@ -253,17 +289,28 @@ turns:
                         failed[n].append(len(ticks) - 1)
                 time.sleep(max(0.0, 1.0 - (time.time() - t)))
             end = int(time.time() * 1000)
+            # One line per target, short enough for the fake model to quote it (200 bytes): t0 and end in Unix
+            # ms, n ticks, w windows, then each window as start:length in tenths of a second from t0.
+            lines = []
             for n, idx in failed.items():
-                i = 0
+                wins, i = [], 0
                 while i < len(idx):
                     j = i
                     while j + 1 < len(idx) and idx[j + 1] == idx[j] + 1:
                         j += 1
                     to = ticks[idx[j] + 1] if idx[j] + 1 < len(ticks) else end
-                    print("egress-callout-probe-window target=%s from=%d to=%d ticks=%d" % (n, ticks[idx[i]], to, j - i + 1))
+                    wins.append("%d:%d" % ((ticks[idx[i]] - ticks[0]) // 100, (to - ticks[idx[i]] + 99) // 100))
                     i = j + 1
-            print("egress-callout-probe-summary ticks=%d start=%d end=%d model=%d mcp=%d git=%d" % (
-                len(ticks), ticks[0], end, len(failed["model"]), len(failed["mcp"]), len(failed["git"])))
+                head = "egress-callout-probe %s t0=%d end=%d n=%d w=%d out=" % (n, ticks[0], end, len(ticks), len(wins))
+                out = ""
+                for win in wins:
+                    if len(head) + len(out) + len(win) + 1 > 200:
+                        break
+                    out += ("," if out else "") + win
+                lines.append(head + out)
+            with open("/tmp/egress-callout-probe.out", "w") as f:
+                f.write("\n".join(lines) + "\n")
+            print("\n".join(lines))
             print("egress-callout-probe-" + "done")
             PY
           description: Call the model, MCP and git listeners for 300 s
