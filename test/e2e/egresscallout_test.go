@@ -7,7 +7,8 @@ package e2e_test
 // before it connects, also about the calls to Koinon's own listeners: the model, MCP and git. So a fault of the
 // callout is a fault of every agent. These cases prove that model, MCP and git calls go on while one copy is
 // killed, while one copy is stuck and while the copies roll, and that each call is refused when no copy is left.
-// A negative control with one copy must show failures: else the probe could not see a fault at all.
+// The negative controls kill and stop the only copy: they must show failures, else the probe could not see that
+// fault at all. A roll has no such control: with maxUnavailable 0 a roll of one copy keeps a ready copy too.
 //
 // The probe is the agent's own shell in the actor of a real run (test/fakemodel/scripts/repo-helper.yaml,
 // "egress callout probe"): once a second it calls the model listener, the MCP listener and git through the
@@ -129,9 +130,13 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 		time.Sleep(5 * time.Second)
 	}
 
+	// SIGKILL from the kind node: a pod delete, even forced, sends SIGTERM first, and the copy then drains.
 	phase("one copy killed", func() {
-		k("delete", "pod", calloutPods(ctx, kubectl)[0].name, "--grace-period=0", "--force", "--wait=false")
-	}, func() { whole(2) })
+		calloutSignal(ctx, docker, calloutPods(ctx, kubectl)[0], "KILL")
+	}, func() {
+		time.Sleep(5 * time.Second)
+		whole(2)
+	})
 
 	var stuck calloutPod
 	phase("one copy stuck", func() {
@@ -152,6 +157,12 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	k("scale", "deployment", calloutDeployment, "--replicas=1")
 	whole(1)
 	time.Sleep(5 * time.Second)
+	phase("negative control: the only copy killed", func() {
+		calloutSignal(ctx, docker, calloutPods(ctx, kubectl)[0], "KILL")
+	}, func() {
+		time.Sleep(5 * time.Second)
+		whole(1)
+	})
 	var single calloutPod
 	phase("negative control: the only copy stuck", func() {
 		single = calloutPods(ctx, kubectl)[0]
@@ -162,7 +173,8 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	var goneFrom, goneTo time.Time
 	phase("both copies gone", func() {
 		k("scale", "deployment", calloutDeployment, "--replicas=0")
-		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, racescale.D(2*time.Minute), time.Second).Should(BeZero())
+		// Gone means deleted: a terminating copy drains for gateway.egressCallout.drainDelaySeconds and still answers.
+		Eventually(func() string { return k("get", "pod", "-l", calloutSelector, "-o", "name") }, racescale.D(2*time.Minute), time.Second).Should(BeEmpty())
 		goneFrom = time.Now()
 		time.Sleep(12 * time.Second)
 		goneTo = time.Now()
