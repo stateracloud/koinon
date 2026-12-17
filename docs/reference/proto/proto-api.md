@@ -3667,6 +3667,7 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
 | assertion_audience | 9 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others. |
 | assertion_key | 10 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others. |
+| secret_lost_at | 11 | `google.protobuf.Timestamp` | singular |  | secret_lost_at is set when the client secret was cleared because the gateway key that sealed it is lost (ADR 0097, amendment of 2026-12-17). An admin enters the secret again; until then a sign-in at this issuer is refused. |
 
 ### Message RSAKey
 

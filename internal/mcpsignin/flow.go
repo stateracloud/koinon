@@ -87,6 +87,10 @@ var (
 	ErrServerRemoved = errors.New("the MCP server is removed")
 	// ErrGatewayRefused: the gateway could not give a client for the authorization server.
 	ErrGatewayRefused = errors.New("koinon-gateway could not register a client at the authorization server")
+	// ErrClientSecretLost: the admin-entered client of the issuer lost its client secret with a lost gateway key
+	// (ADR 0097, amendment of 2026-12-17).
+	ErrClientSecretLost = errors.New("the gateway key that sealed the client secret of the OAuth client of this authorization server is lost: " +
+		"an org admin enters the client secret again on the OAuth clients page")
 	// ErrSignInOff: MCP sign-in is off in this build. An OAuth MCP server is refused when it is added, and a
 	// sign-in cannot start, until slice 9 of issue #237 turns both on (FlowConfig.Enabled).
 	ErrSignInOff = errors.New("MCP sign-in is not turned on yet")
@@ -289,6 +293,8 @@ func (f *Flows) client(ctx context.Context, org, flowID pgtype.UUID, d Discovery
 	var stored *Client
 	c, err := NewClients(f.cfg.DB, nil).ForIssuer(ctx, org, d.Issuer)
 	switch {
+	case err == nil && c.SecretLostAt != nil:
+		return ClientChoice{}, ErrClientSecretLost
 	case err == nil:
 		stored = &c
 	case !errors.Is(err, ErrNotFound):
