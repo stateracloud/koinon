@@ -95,6 +95,35 @@ sha256 of their wheels. curl and its libraries come from the pinned `harness-bas
 same Ubuntu snapshot as the harness base, so the build makes no apt call. The product image does not get these
 clients.
 
+### Scoped npm packages
+
+npm, pnpm and yarn ask the registry for the metadata of a scoped package with one escaped slash in the path
+(issue #1996). The gateway accepts this one form, and no other escaped slash:
+
+| Client | Metadata path | Tarball path |
+| --- | --- | --- |
+| npm 10.9.9 | `/@acme%2fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+| pnpm 12.29.0 | `/@acme%2Fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+| yarn 1.22.22 | `/@acme%2fleft-pad` | `/@acme/left-pad/-/left-pad-1.0.0.tgz` |
+
+The rule (`npmScopedPath` in `internal/gateway/route`):
+
+- The path is exactly `/@<scope>%2f<name>` or `/@<scope>%2F<name>`, on `registry.npmjs.org` at port 443.
+- Scope and name are lower case letters, digits, `-`, `.` and `_`, and do not start with `.` or `_`.
+- The gate matches the routes on `/@<scope>/<name>`, the path of the package's tarballs, so a path or a
+  deny route of a scope covers the metadata and the tarballs.
+- The upstream gets the same bytes as the client sent.
+- An escaped slash on another host or port, after the name, or in another segment is refused with
+  `bad_request`, as is a dot segment, a backslash or a NUL. The escaped form on another registry host, such
+  as an org's own npm mirror, also gets 400: Koinon sets npm up for `registry.npmjs.org` only.
+
+The egress specs in `internal/gateway/egress/npmscope_test.go` install a scoped package with the real npm,
+pnpm and yarn through the gateway. Each spec skips when its client is not on `PATH`. yarn 2 and later
+was not run.
+
+A command that puts the escaped name in a later segment, such as `npm dist-tag ls` (`/-/package/@s%2fn/dist-tags`),
+still gets 400. These are not install paths.
+
 ### A project's own default index (issue #1974)
 
 A project can set its own default index: `[[tool.uv.index]]` with `default = true` in `pyproject.toml`.

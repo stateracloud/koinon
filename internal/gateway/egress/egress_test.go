@@ -86,6 +86,10 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 				Name: "registry", Class: route.ClassRegistry, Host: regHost, Port: port,
 				Methods: []string{"GET", "HEAD"}, PathPrefixes: []string{"/"},
 			},
+			{
+				Name: "npm", Class: route.ClassRegistry, Host: route.NPMRegistryHost,
+				Methods: []string{"GET", "HEAD"}, PathPrefixes: []string{"/"},
+			},
 		}
 	}
 
@@ -125,7 +129,7 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 	BeforeEach(func() {
 		got = nil
 		answer = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "upstream body") }
-		set, err := faketls.Make("egress-test-ca", []string{forgeHost, regHost})
+		set, err := faketls.Make("egress-test-ca", []string{forgeHost, regHost, route.NPMRegistryHost})
 		Expect(err).NotTo(HaveOccurred())
 		cert, err := tls.X509KeyPair(set.Cert, set.Key)
 		Expect(err).NotTo(HaveOccurred())
@@ -170,6 +174,20 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 	})
 
 	Context("allow", func() {
+		It("sends the metadata path of a scoped npm package to the npm registry as the client wrote it (issue #1996)", func() {
+			// npm and yarn write "%2f", pnpm writes "%2F"; the tarball path has a literal slash.
+			for _, p := range []string{"/@acme%2fleft-pad", "/@acme%2Fleft-pad", "/@acme/left-pad/-/left-pad-1.0.0.tgz"} {
+				resp := do("GET", "/egress/"+route.NPMRegistryHost+p, token(minter, acme), nil)
+				Expect(resp.StatusCode).To(Equal(http.StatusOK), p)
+			}
+			calls := upstreamCalls()
+			Expect(calls).To(HaveLen(3))
+			Expect(calls[0].URI).To(Equal("/@acme%2fleft-pad"))
+			Expect(calls[1].URI).To(Equal("/@acme%2Fleft-pad"))
+			Expect(calls[2].URI).To(Equal("/@acme/left-pad/-/left-pad-1.0.0.tgz"))
+			Expect(calls[0].Host).To(Equal(route.NPMRegistryHost))
+		})
+
 		It("forwards an allowed forge request to the exact host over HTTPS, with path and query", func() {
 			resp := do("GET", "/egress/"+authority(forgeHost)+"/acme/app.git/info/refs?service=git-upload-pack", token(minter, acme), nil)
 			Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -339,6 +357,12 @@ var _ = Describe("egress routes (behaviour: allow, deny, token)", func() {
 			Entry("a query key the route does not allow", "GET", "/egress/git.example.test:PORT/acme/app.git?ref=x", http.StatusForbidden, "query_not_allowed"),
 			Entry("a dot segment", "GET", "/egress/git.example.test:PORT/acme/app.git/../other.git", http.StatusBadRequest, "bad_request"),
 			Entry("an encoded slash", "GET", "/egress/git.example.test:PORT/acme/app.git%2f..%2fother.git", http.StatusBadRequest, "bad_request"),
+			Entry("a scoped npm name on another registry", "GET", "/egress/registry.example.test:PORT/@acme%2fleft-pad", http.StatusBadRequest, "bad_request"),
+			Entry("a scoped npm name on a forge", "GET", "/egress/git.example.test:PORT/@acme%2fleft-pad", http.StatusBadRequest, "bad_request"),
+			Entry("encoded dot segments on the npm registry", "GET", "/egress/registry.npmjs.org/@acme%2f..%2f..%2fx", http.StatusBadRequest, "bad_request"),
+			Entry("a dot segment on the npm registry", "GET", "/egress/registry.npmjs.org/@acme/left-pad/../x", http.StatusBadRequest, "bad_request"),
+			Entry("a backslash on the npm registry", "GET", "/egress/registry.npmjs.org/@acme%2fleft%5cpad", http.StatusBadRequest, "bad_request"),
+			Entry("an escaped slash after a scoped npm name", "GET", "/egress/registry.npmjs.org/@acme%2fleft-pad%2f1.0.0", http.StatusBadRequest, "bad_request"),
 			Entry("an escape in the authority", "GET", "/egress/git%2eexample.test:PORT/acme/app.git", http.StatusBadRequest, "bad_request"),
 			Entry("userinfo in the authority", "GET", "/egress/x@git.example.test:PORT/acme/app.git", http.StatusBadRequest, "bad_request"),
 			Entry("no authority", "GET", "/egress//acme/app.git", http.StatusBadRequest, "bad_request"),
