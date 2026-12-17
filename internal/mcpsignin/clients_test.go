@@ -262,6 +262,13 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(again.SecretLostAt).To(BeNil())
 			Expect(again.SecretSet).To(BeTrue())
+
+			By("a change to a client authentication with no secret also clears the mark")
+			_, err = owner.Exec(ctx, `UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now() WHERE org_id = $1 AND id = $2`, org, c.ID)
+			Expect(err).NotTo(HaveOccurred())
+			public, err := clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "lost", AuthMethod: mcpsignin.AuthNone})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(public.SecretLostAt).To(BeNil())
 		})
 
 		It("asks for a secret when a public client becomes confidential", func(ctx SpecContext) {

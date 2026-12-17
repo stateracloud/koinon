@@ -322,14 +322,20 @@ func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Wr
 		_, _ = fmt.Fprintf(out, "gateway key %s seals: mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
 			o.forgetKey, u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
 	}
-	deadline := time.Now().Add(o.waitLoaded)
-	reported := false
-	for {
-		res, err := a.Forget(ctx, o.forgetKey)
-		if !reported && res.StateBefore != "" {
-			reported = true
-			printForget(out, res)
+	res, err := a.Forget(ctx, o.forgetKey)
+	if res.StateBefore != "" {
+		printForget(out, res)
+	}
+	if !errors.Is(err, gatewaykeys.ErrNotLoaded) {
+		if err == nil && res.NewKeyID != "" {
+			_, _ = fmt.Fprintf(out, "gateway key %s is active\n", res.NewKeyID)
 		}
+		return err
+	}
+	// The forget is done and a new key is pending: wait for the gateways as init does.
+	deadline := time.Now().Add(o.waitLoaded)
+	for {
+		id, err := a.Activate(ctx)
 		if errors.Is(err, gatewaykeys.ErrNotLoaded) && time.Now().Before(deadline) {
 			select {
 			case <-ctx.Done():
@@ -339,15 +345,9 @@ func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Wr
 			}
 		}
 		if errors.Is(err, gatewaykeys.ErrNotLoaded) && o.waitLoaded > 0 {
-			return fmt.Errorf("the new gateway key %s stays pending after %s; run the Job again: %w", res.NewKeyID, o.waitLoaded, err)
+			return fmt.Errorf("the new gateway key %s stays pending after %s; run the Job again: %w", id, o.waitLoaded, err)
 		}
-		if err != nil {
-			return err
-		}
-		if res.NewKeyID != "" {
-			_, _ = fmt.Fprintf(out, "gateway key %s is active\n", res.NewKeyID)
-		}
-		return nil
+		return reportActivation(out, id, err)
 	}
 }
 
@@ -360,8 +360,8 @@ func printForget(out io.Writer, res gatewaykeys.ForgetResult) {
 	u := res.Usage
 	_, _ = fmt.Fprintf(out, "gateway key %s (%s) is retired as lost.\n", res.KeyID, res.StateBefore)
 	_, _ = fmt.Fprintf(out, "  MCP credentials lost: %d. An org admin enters each again on its MCP server page.\n", u.MCPCredentials)
-	_, _ = fmt.Fprintf(out, "  MCP sign-ins lost: %d. Each person signs in again; %d revoked sign-ins stay until koinon-api deletes them.\n",
-		u.SignIns-u.RevokedSignIns, u.RevokedSignIns)
+	_, _ = fmt.Fprintf(out, "  MCP sign-ins under the key: %d, of which %d revoked. Each sign-in that was active or needed a sign-in is lost: "+
+		"its person signs in again. A revoked sign-in stays until koinon-api deletes it.\n", u.SignIns, u.RevokedSignIns)
 	_, _ = fmt.Fprintf(out, "  OAuth clients cleared: %d. A DCR client is deleted and the next sign-in registers again; "+
 		"an org admin enters the client secret of an admin-entered client again.\n", u.OAuthClients)
 	_, _ = fmt.Fprintf(out, "  Passport signing keys revoked: %d. The gateway makes a new one.\n", u.PassportKeys)

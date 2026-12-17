@@ -61,6 +61,7 @@ var _ = Describe("gateway key forget function", Ordered, ContinueOnFailure, func
 	}
 
 	var admin, api, gateway, reseal string
+	var appRight bool
 	BeforeAll(func(ctx SpecContext) {
 		dsn := pgtest.Run(ctx, pgtest.Durable())
 		var err error
@@ -77,6 +78,9 @@ var _ = Describe("gateway key forget function", Ordered, ContinueOnFailure, func
 			Expect(err).NotTo(HaveOccurred(), stmt)
 		}
 		pgtest.Migrate(ctx, dsn)
+		// Before koinon-api migrate gives the grants again: the migration itself took EXECUTE back from koinon_app.
+		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege('koinon_app', 'gateway_recipient_key_forget(text, text)', 'EXECUTE')`).
+			Scan(&appRight)).To(Succeed())
 		db := stdlib.OpenDBFromPool(pool)
 		DeferCleanup(db.Close)
 		for _, r := range []string{migrations.GatewayRole, migrations.GatewayKeyAdminRole, migrations.GatewayResealRole} {
@@ -100,6 +104,10 @@ var _ = Describe("gateway key forget function", Ordered, ContinueOnFailure, func
 			_, err := pool.Exec(ctx, stmt)
 			Expect(err).NotTo(HaveOccurred(), stmt)
 		}
+	})
+
+	It("gives koinon_app no EXECUTE, also before the grants run", func() {
+		Expect(appRight).To(BeFalse())
 	})
 
 	It("runs as the key-admin role only", func(ctx SpecContext) {
