@@ -239,7 +239,7 @@ func (c EgressCallout) applyEgressCallout(path string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrEgress, filepath.Base(path), err)
 	}
-	return os.WriteFile(path, []byte(out), 0o600) //nolint:gosec // inside the exported tree the installer made
+	return os.WriteFile(path, []byte(out), 0o600)
 }
 
 // fill replaces each marker line with its block, at the indent of the marker, as ate-setup does.

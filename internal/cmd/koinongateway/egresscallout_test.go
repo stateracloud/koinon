@@ -45,8 +45,10 @@ var _ = Describe("the egress-callout mode (ADR 0139 slice 1)", func() {
 		var out bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"egress-callout", "--gateway-listener", "koinon-model-gateway.koinon.svc.cluster.local:8080",
-			"--client-id", "spiffe://cluster.local/ns/ate-system/sa/atenet-egress"})
+		cmd.SetArgs([]string{
+			"egress-callout", "--gateway-listener", "koinon-model-gateway.koinon.svc.cluster.local:8080",
+			"--client-id", "spiffe://cluster.local/ns/ate-system/sa/atenet-egress",
+		})
 		err := cmd.ExecuteContext(context.Background())
 		Expect(err).To(MatchError(ContainSubstring("--credential-bundle and --client-ca are required")))
 	})
