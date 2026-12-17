@@ -2556,8 +2556,7 @@ LiteLLM labels its metric of failed proxy requests with the exception status and
   there point here.
 
 **The problem.** The private key of a gateway key can be lost: its entry in the Secret is deleted, or the KMS key that
-wraps it is deleted. Today the key stays `active` or `retiring`, no gateway pod is ready (12.6), and the only fix is a
-manual change in the database. ADR 0085 decision 13 gives up a lost KEK with `koinon-api keys forget`. This
+wraps it is deleted. ADR 0085 decision 13 gives up a lost KEK with `koinon-api keys forget`. This
 amendment gives the same command for a gateway key.
 
 1. **Who declares a key lost.** The operator, through the gateway key-admin Job, with the action `forget` and the
@@ -2571,6 +2570,14 @@ amendment gives the same command for a gateway key.
    This is Koinon's own rule, from ADR 0085 decision 13 and its #255 note ("a KEK still in the key set is not lost";
    "the operator removes the dead KEKs' entries first; `keys forget` then runs as for any lost KEK"). No code
    classifies KMS errors, so an outage of the KMS never counts as a loss.
+   - **A read that fails is not a missing entry.** The Job reads the Secret itself. A Secret that it cannot read
+     (not found, denied, an error) is not a missing entry: the Job refuses and changes nothing. When the whole
+     Secret is really gone, the operator makes the Secret again with the entries that a backup still has (or
+     empty) and then runs `forget` for each key that has no entry.
+   - **A gateway pod that still holds the key does not help.** A running gateway pod can keep a private key in
+     memory after its entry is gone, but no command can use that copy. The re-seal Job is a new process that loads
+     its keys from the mounted Secret only, and it stops when an `active` or `retiring` key has no entry. No
+     command takes a private key out of a running pod, and this amendment adds none.
 3. **The key row.** The function moves the key to `retired` from `active` or `retiring`, also while values name
    it, and sets a new nullable column `lost_at`. Only the function sets `lost_at`; a trigger refuses any other
    write of it. There is no new state, so every guard on `retired` holds as it is: the key-check triggers refuse a
@@ -2633,13 +2640,15 @@ amendment gives the same command for a gateway key.
 **Prior art.** Each source was read again for this amendment.
 
 - Kubernetes KEP-3926: a delete option for objects that the API server cannot read from storage
-  (`ignoreStoreReadErrorWithClusterBreakingPotential`). It needs its own RBAC verb (`delete-ignore-read-errors`),
+  (`ignoreStoreReadErrorWithClusterBreakingPotential`). It needs its own RBAC verb
+  (`unsafe-delete-ignore-read-errors`, the name in `k8s.io/apiserver` `pkg/endpoints/handlers/delete.go`),
   so the right to give up data is separate from the normal rights. Item 1 does the same with one function and one
   role.
 - Kubernetes, "Encrypting Confidential Data at Rest": "If you lose all copies of this key you would need to delete
   all the resources were encrypted under the lost key". Items 4 to 8 do this for each kind of value.
-- AWS KMS, deleting keys: [quote to add; the page was not reachable from the build session]. Disable is
-  reversible, a delete has a waiting period, and after it the data is unrecoverable. Item 2 does not try to tell a
+- AWS KMS, "Delete an AWS KMS key" (read 2026-12-17): "AWS KMS requires you to set a waiting period of 7 – 30
+  days."; "After the waiting period ends you cannot cancel key deletion."; "You can re-enable a disabled KMS key."
+  The page does not say whether a denied access means that a key is lost. So item 2 does not try to tell a
   disabled key from a deleted one: the entry in the Secret decides.
 - The rule "an entry in the Secret means not lost" is Koinon's own rule, from ADR 0085 decision 13. The sources
   above do not have it.
@@ -2650,6 +2659,7 @@ amendment gives the same command for a gateway key.
 | --- | --- | --- |
 | 1 | `internal/db/migrations`: koinon_app, the gateway role and the re-seal role get "permission denied" on the function | the key-admin role runs it |
 | 2 | `internal/gatewaykeys` (Docker Postgres): entry present and it unwraps; entry present and the KMS denies; entry present and the KMS is not reachable: each refused, and no row changes | the same key with its entry removed is forgotten |
+| 2 | the Secret is not found; the read is denied; the read fails with another error: each refused, and no row changes | the same key with a readable Secret that has no entry is forgotten |
 | 3 | after the forget the row is `retired` with `lost_at` and `retired_at`, and the event holds the counts | a plain UPDATE to `retired` or of `lost_at` as the key-admin role is refused |
 | 4 | a v2 credential under the key is NULL with `credential_lost_at` | a credential under another key is untouched |
 | 5 | `active` and `needs_sign_in` rows under the key are `lost` | a row under another key and a `revoked` row are not changed |
