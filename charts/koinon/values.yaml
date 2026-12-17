@@ -444,9 +444,13 @@ gateway:
           # init (the default): make the first key when there is none, and activate it once every gateway
           # pod loaded it. rotate: add a new key; it needs a rotationId, and you set action back to init after the rotation (the Job runs again on any change of its pod template, an image bump too). Change rotationId to rotate again. retire: retire each
           # retiring key whose wait is over and that no stored credential names (it deletes its wrapped
-          # private key). The Job runs again whenever its inputs change; each run is idempotent.
+          # private key). forget: give up a lost key whose entry you removed from the Secret (it needs forgetKeyId;
+          # docs/dev/gateway-recipient-key.md, "A lost gateway key and MCP sign-ins"). The Job runs again whenever
+          # its inputs change; each run is idempotent, and forget does nothing more for a key it forgot.
           action: init
           rotationId: ""
+          # The ID (gk-…) of the lost key for action=forget. It is the confirmation.
+          forgetKeyId: ""
           # How long the Job waits for every gateway pod to load a new key before it leaves it pending.
           waitLoaded: 10m
           resources:

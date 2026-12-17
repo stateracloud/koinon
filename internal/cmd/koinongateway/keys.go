@@ -19,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/installid"
+	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/sealed/registry"
 	"github.com/stateracloud/koinon/internal/secretstore"
 	"github.com/stateracloud/koinon/internal/secretstore/wrapping"
@@ -34,6 +35,7 @@ type keysOptions struct {
 	wait       time.Duration
 	waitLoaded time.Duration
 	grace      time.Duration
+	forgetKey  string
 	wrapping   wrapping.Config
 }
 
@@ -84,6 +86,15 @@ func newKeysCommand() *cobra.Command {
 			RunE:  func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "retire") },
 		},
 		{
+			Use:   "forget",
+			Short: "Give up a lost key: retire it and clear each stored value that only it opens (ADR 0097, amendment of 2026-12-17)",
+			Long: "A key is lost when its wrapped private key is no longer in the Secret. The command refuses a key whose entry is still there, whatever the KMS answers, " +
+				"and a Secret that it cannot read. It retires the key and clears what only that key opens: MCP credentials (enter them again), MCP sign-ins (sign in again), " +
+				"DCR clients (deleted; the next sign-in registers again), the client secrets of admin-entered OAuth clients (enter them again) and passport signing keys (revoked; " +
+				"the gateway makes a new one). When no key is active after that, it adds and activates a new key as init does. A second run for the same key changes nothing.",
+			RunE: func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "forget") },
+		},
+		{
 			Use:   "status",
 			Short: "List the keys, their states, which gateway processes loaded them, and what each key seals: MCP credentials, State envelopes, MCP sign-ins, OAuth clients and passport signing keys",
 			RunE:  func(cmd *cobra.Command, _ []string) error { return o.run(cmd, "status") },
@@ -93,7 +104,9 @@ func newKeysCommand() *cobra.Command {
 		c.Args = cobra.NoArgs
 		root.AddCommand(c)
 	}
-	for _, name := range []string{"init", "rotate"} {
+	fc, _, _ := root.Find([]string{"forget"})
+	fc.Flags().StringVar(&o.forgetKey, "key-id", "", "the ID of the lost gateway key (gk-…); it is the confirmation")
+	for _, name := range []string{"init", "rotate", "forget"} {
 		c, _, _ := root.Find([]string{name})
 		c.Flags().DurationVar(&o.waitLoaded, "wait-loaded", 0, "how long to wait for every gateway process to load the new key before it is activated; 0 does not wait")
 	}
@@ -204,6 +217,8 @@ func (o *keysOptions) run(cmd *cobra.Command, what string) error {
 	switch {
 	case o.dbURL == "":
 		return errors.New("--database-url is required")
+	case what == "forget" && o.forgetKey == "":
+		return errors.New("--key-id is required: the ID of the lost gateway key is the confirmation")
 	case o.secret == "" || o.namespace == "":
 		return errors.New("--secret and --namespace are required")
 	}
@@ -240,10 +255,13 @@ func (o *keysOptions) run(cmd *cobra.Command, what string) error {
 		Replicas: o.replicas,
 		Grace:    o.grace,
 		Logf:     func(f string, args ...any) { _, _ = fmt.Fprintf(out, f+"\n", args...) },
+		Version:  project.Version,
 	}
 	switch what {
 	case "init", "rotate":
 		return o.addAndActivate(ctx, a, what == "rotate", out)
+	case "forget":
+		return o.forget(ctx, a, out)
 	case "activate":
 		id, err := a.Activate(ctx)
 		return reportActivation(out, id, err)
@@ -297,6 +315,68 @@ func (o *keysOptions) addAndActivate(ctx context.Context, a gatewaykeys.Admin, r
 	}
 }
 
+// forget gives up a lost key (gatewaykeys.Admin.Forget). It prints the counts before the change, then what the
+// admins and the people do next, and waits like init for the gateways to load a new key when it made one.
+func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Writer) error {
+	if u, err := gatewaykeys.UsageOf(ctx, a.DB, o.forgetKey); err == nil {
+		_, _ = fmt.Fprintf(out, "gateway key %s seals: mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
+			o.forgetKey, u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
+	}
+	res, err := a.Forget(ctx, o.forgetKey)
+	if res.StateBefore != "" {
+		printForget(out, res)
+	}
+	if !errors.Is(err, gatewaykeys.ErrNotLoaded) {
+		if err == nil && res.NewKeyID != "" {
+			_, _ = fmt.Fprintf(out, "gateway key %s is active\n", res.NewKeyID)
+		}
+		return err
+	}
+	// The forget is done and a new key is pending: wait for the gateways as init does.
+	deadline := time.Now().Add(o.waitLoaded)
+	for {
+		id, err := a.Activate(ctx)
+		if errors.Is(err, gatewaykeys.ErrNotLoaded) && time.Now().Before(deadline) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+				continue
+			}
+		}
+		if errors.Is(err, gatewaykeys.ErrNotLoaded) {
+			// Unlike init, no key is active now: koinon-api seals no new MCP credential and a sign-in cannot start.
+			// The Job fails, so the operator sees it and runs it again.
+			_, _ = fmt.Fprintf(out, "gateway key %s stays pending: %v\n", id, err)
+			return fmt.Errorf("no gateway key is active: the new key %s stays pending after %s; run the Job again: %w", id, o.waitLoaded, err)
+		}
+		return reportActivation(out, id, err)
+	}
+}
+
+// printForget is the report of a forget: what changed, and which logins the admins and the people enter again.
+func printForget(out io.Writer, res gatewaykeys.ForgetResult) {
+	if res.NewKeyID != "" {
+		defer func() {
+			_, _ = fmt.Fprintf(out, "No gateway key was active: gateway key %s is the new key, and it becomes active once every gateway pod loaded it.\n", res.NewKeyID)
+		}()
+	}
+	if res.Already {
+		_, _ = fmt.Fprintf(out, "gateway key %s is forgotten already: nothing else changed\n", res.KeyID)
+		return
+	}
+	u := res.Usage
+	_, _ = fmt.Fprintf(out, "gateway key %s (%s) is retired as lost.\n", res.KeyID, res.StateBefore)
+	_, _ = fmt.Fprintf(out, "  MCP credentials lost: %d. An org admin enters each again on its MCP server page.\n", u.MCPCredentials)
+	_, _ = fmt.Fprintf(out, "  MCP sign-ins under the key: %d, of which %d revoked. Each sign-in that was active or needed a sign-in is lost: "+
+		"its person signs in again. A revoked sign-in stays until koinon-api deletes it.\n", u.SignIns, u.RevokedSignIns)
+	_, _ = fmt.Fprintf(out, "  OAuth clients cleared: %d. A DCR client is deleted and the next sign-in registers again; "+
+		"an org admin enters the client secret of an admin-entered client again.\n", u.OAuthClients)
+	_, _ = fmt.Fprintf(out, "  Passport signing keys revoked: %d. The gateway makes a new one.\n", u.PassportKeys)
+	_, _ = fmt.Fprintf(out, "  State envelopes: %d. koinon-reconciler seals the credentials to the active key; retention deletes the old rows.\n", u.StateEnvelopes)
+	_, _ = fmt.Fprintln(out, "  The audit log of each org lists its counts (gateway_key.forget).")
+}
+
 func reportActivation(out io.Writer, id string, err error) error {
 	switch {
 	case err == nil:
@@ -332,8 +412,12 @@ func status(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		state := string(r.State)
+		if r.LostAt != nil {
+			state += " (lost)"
+		}
 		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
-			r.KeyID, r.Recipient, r.State, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
+			r.KeyID, r.Recipient, state, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
 	}
 	return nil
 }

@@ -121,13 +121,21 @@ function OAuthClientsContent() {
                 <span className="font-mono break-all">{c.issuer}</span>
                 <Badge variant="outline">{c.source === 'dcr' ? 'Registered by the gateway' : 'Entered by an admin'}</Badge>
               </div>
+              {c.secretLostAt && (
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    The gateway key that sealed the client secret is lost, so the secret is cleared. Enter the client secret again: until then, a sign-in at
+                    this authorization server is refused.
+                  </AlertDescription>
+                </Alert>
+              )}
               <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1">
                 <dt className="text-muted-foreground">Client ID</dt>
                 <dd className="font-mono break-all">{c.clientId}</dd>
                 <dt className="text-muted-foreground">Client authentication</dt>
                 <dd className="font-mono">{clientAuthLabel(c.auth)}</dd>
                 <dt className="text-muted-foreground">Client secret</dt>
-                <dd>{c.secretSet ? 'Set' : 'None'}</dd>
+                <dd>{c.secretLostAt ? 'Lost' : c.secretSet ? 'Set' : 'None'}</dd>
                 {c.auth === ClientAuthMethod.PRIVATE_KEY_JWT && (
                   <>
                     <dt className="text-muted-foreground">Audience</dt>

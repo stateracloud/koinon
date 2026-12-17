@@ -2179,6 +2179,9 @@ spec:
       args:
         - keys
         - {{ $rk.keyAdmin.action | default "init" | quote }}
+        {{- if eq ($rk.keyAdmin.action | default "init") "forget" }}
+        - {{ printf "--key-id=%s" $rk.keyAdmin.forgetKeyId | quote }}
+        {{- end }}
         - {{ printf "--secret=%s" .secret | quote }}
         - {{ printf "--replicas=%d" (int $.Values.gateway.mcp.koinon.replicas) | quote }}
         - {{ printf "--wait-loaded=%s" ($rk.keyAdmin.waitLoaded | default "10m") | quote }}

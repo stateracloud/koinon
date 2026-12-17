@@ -19,6 +19,9 @@ no key, so the Job and the pods come up together.
 {{- if and (eq ($rk.keyAdmin.action | default "init") "rotate") (not $rk.keyAdmin.rotationId) }}
 {{- fail "gateway.mcp.koinon.recipientKey.keyAdmin.action=rotate needs a rotationId: the Job runs again on every change of its pod template (an image bump too), so each rotation names itself and you set action back to init after it" }}
 {{- end }}
+{{- if and (eq ($rk.keyAdmin.action | default "init") "forget") (not $rk.keyAdmin.forgetKeyId) }}
+{{- fail "gateway.mcp.koinon.recipientKey.keyAdmin.action=forget needs forgetKeyId: the ID of the lost key is the confirmation (ADR 0097, amendment of 2026-12-17)" }}
+{{- end }}
 {{- $pod := include "koinon.gwKeyAdminPod" (dict "root" . "sa" $sa "secret" $secret "rk" $rk) }}
 ---
 apiVersion: v1

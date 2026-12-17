@@ -68,8 +68,11 @@ type Client struct {
 	AssertionKey string
 	// SecretSet says the client has a client secret. The secret itself never leaves the database to koinon-api.
 	SecretSet bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// SecretLostAt is set when the client secret was cleared because the gateway key that sealed it is lost (ADR
+	// 0097, amendment of 2026-12-17). A replace with a new secret clears it.
+	SecretLostAt *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Confidential says the client is not a public client: it has a client secret, or it signs client assertions.
@@ -220,6 +223,8 @@ func (c *Clients) Replace(ctx context.Context, org pgtype.UUID, actor audit.Acto
 		switch {
 		case keep && !secretMethod(cur.TokenEndpointAuthMethod):
 			return &InvalidError{Msg: "the client has no client secret yet: enter one, or choose the client authentication none or private_key_jwt"}
+		case keep && cur.SecretLostAt.Valid:
+			return &InvalidError{Msg: "the client secret is lost with a lost gateway key: enter it again"}
 		case keep:
 			row, err := q.ReplaceAdminMCPOAuthClientKeepSecret(ctx, store.ReplaceAdminMCPOAuthClientKeepSecretParams{
 				OrgID: org, ID: cid, ClientID: in.ClientID, TokenEndpointAuthMethod: in.AuthMethod,
@@ -441,14 +446,19 @@ func hasControl(s string) bool {
 type clientRow store.ListMCPOAuthClientsRow
 
 func toClient(r clientRow) Client {
-	return Client{
+	c := Client{
 		ID: r.ID.String(), Issuer: r.Issuer, Source: r.Source, ClientID: r.ClientID, AuthMethod: r.TokenEndpointAuthMethod,
 		AssertionAudience: r.AssertionAudience, AssertionKey: r.AssertionKey,
 		// The column constraints keep a client of none or private_key_jwt without a secret; koinon-api never writes
 		// a client of a secret method without a secret, and the gateway stores the secret of such a DCR client.
-		SecretSet: secretMethod(r.TokenEndpointAuthMethod),
+		SecretSet: secretMethod(r.TokenEndpointAuthMethod) && !r.SecretLostAt.Valid,
 		CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time,
 	}
+	if r.SecretLostAt.Valid {
+		t := r.SecretLostAt.Time
+		c.SecretLostAt = &t
+	}
+	return c
 }
 
 // summary is the audit view of a client. It names no secret.

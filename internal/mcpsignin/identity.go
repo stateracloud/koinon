@@ -103,6 +103,11 @@ func ChooseClient(as *oauthex.AuthServerMeta, stored *Client, cimdClientID strin
 	if stored != nil && stored.Issuer != as.Issuer {
 		return ClientChoice{}, ErrClientIssuer
 	}
+	// The secret of an admin-entered client was cleared with a lost gateway key (ADR 0097, amendment of 2026-12-17):
+	// the admin enters it again. A method with no secret does not need it.
+	if stored != nil && stored.SecretLostAt != nil && stored.HasSecret() {
+		return ClientChoice{}, ErrClientSecretLost
+	}
 	if stored != nil && stored.Source == SourceAdmin {
 		return storedChoice(as, stored)
 	}

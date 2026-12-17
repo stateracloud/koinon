@@ -242,6 +242,35 @@ var _ = Describe("admin-entered OAuth clients", Ordered, func() {
 			}
 		})
 
+		// ADR 0097, amendment of 2026-12-17, item 6: the forget of a lost gateway key clears the secret.
+		It("shows a secret lost with a lost gateway key, asks for it again, and a new secret clears the mark (#1829)", func(ctx SpecContext) {
+			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "lost", ClientSecret: secret})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = owner.Exec(ctx, `UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now() WHERE org_id = $1 AND id = $2`, org, c.ID)
+			Expect(err).NotTo(HaveOccurred())
+			got, err := clients().ForIssuer(ctx, org, issuer)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.SecretLostAt).NotTo(BeNil())
+			Expect(got.SecretSet).To(BeFalse())
+
+			_, err = clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "lost", AuthMethod: mcpsignin.AuthClientSecretBasic})
+			var invalid *mcpsignin.InvalidError
+			Expect(errors.As(err, &invalid)).To(BeTrue(), "%v", err)
+			Expect(invalid.Msg).To(ContainSubstring("enter it again"))
+
+			again, err := clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "lost", AuthMethod: mcpsignin.AuthClientSecretBasic, ClientSecret: secret})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(again.SecretLostAt).To(BeNil())
+			Expect(again.SecretSet).To(BeTrue())
+
+			By("a change to a client authentication with no secret also clears the mark")
+			_, err = owner.Exec(ctx, `UPDATE mcp_oauth_clients SET client_secret = NULL, secret_lost_at = now() WHERE org_id = $1 AND id = $2`, org, c.ID)
+			Expect(err).NotTo(HaveOccurred())
+			public, err := clients().Replace(ctx, org, actor, c.ID, mcpsignin.Replacement{ClientID: "lost", AuthMethod: mcpsignin.AuthNone})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(public.SecretLostAt).To(BeNil())
+		})
+
 		It("asks for a secret when a public client becomes confidential", func(ctx SpecContext) {
 			c, err := clients().Enter(ctx, org, actor, user, mcpsignin.ClientInput{Issuer: issuer, ClientID: "public"})
 			Expect(err).NotTo(HaveOccurred())

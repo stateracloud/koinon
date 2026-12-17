@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { create } from '@bufbuild/protobuf'
-import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { timestampFromDate, timestampNow } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -111,6 +111,15 @@ describe('OAuth clients page (#1827)', () => {
     const dcr = itemOf(screen.getByText('https://dcr.example.com'))
     expect(within(dcr).getByText('Registered by the gateway')).toBeInTheDocument()
     expect(within(dcr).queryByRole('button', { name: /Replace/ })).toBeNull()
+  })
+
+  it('names the cause when the client secret is lost with a lost gateway key (#1829)', async () => {
+    const lost = create(OAuthClientSchema, { ...entered, secretSet: false, secretLostAt: timestampNow() })
+    setup('/mcp-servers/oauth-clients', { clients: [lost, registered] })
+    const item = itemOf(await screen.findByText('https://as.example.com'))
+    expect(within(item).getByText('Lost')).toBeInTheDocument()
+    expect(within(item).getByText(/The gateway key that sealed the client secret is lost/)).toBeInTheDocument()
+    expect(within(itemOf(screen.getByText('https://dcr.example.com'))).queryByText(/gateway key/)).toBeNull()
   })
 
   it('enters a client with its secret, and clears the secret from the page', async () => {
