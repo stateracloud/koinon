@@ -1532,6 +1532,9 @@ type Querier interface {
 	LockAPITokenTree(ctx context.Context, arg LockAPITokenTreeParams) ([]pgtype.UUID, error)
 	// Serialises reports-to changes in one org, so two changes cannot make a cycle together.
 	LockAgentReportsTo(ctx context.Context, orgID pgtype.UUID) error
+	// The row, locked until the end of the transaction (issue #1991): the reconciler decides the home of a gone
+	// sandbox from the row as it is, while a run that enters or leaves running waits.
+	LockAgentSandbox(ctx context.Context, arg LockAgentSandboxParams) (AgentSandbox, error)
 	// Serialises decisions on one request.
 	LockApprovalRequest(ctx context.Context, arg LockApprovalRequestParams) (ApprovalRequest, error)
 	// TryLockAuditAnchor, waiting for the lock (an anchor made on demand).
@@ -1690,6 +1693,13 @@ type Querier interface {
 	// The earliest next_poll_at over every org's pollers, NULL when there are none: how long the
 	// leader may sleep. A time only, no org.
 	NextCodeHostPollAt(ctx context.Context) (pgtype.Timestamptz, error)
+	// The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
+	// caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
+	// keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
+	// home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. Its
+	// restored-home mark is cleared too, as ClearSandboxRestoredMark does, so that no mark matches a later
+	// sandbox. No row: a restore is owed, or the row names another sandbox.
+	NoteSandboxGone(ctx context.Context, arg NoteSandboxGoneParams) (AgentSandbox, error)
 	// Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
 	// reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.
 	// The count goes up once per accepted revert; the snapshot time is the one known at the revert (NULL:
