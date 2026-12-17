@@ -16,8 +16,8 @@
 //	GET /headers                    the request's headers, values included (private.go); never needs a login
 //	GET /download/<path>            with -redirect-host: a redirect to https://<redirect-host>/<path>
 //	GET /_fake/requests             every request so far: method, host, path, whether it carried an
-//	                                Authorization or actor token header, and the name of the login it carried
-//	                                (never a header's value)
+//	                                Authorization or actor token header, the name of the login it carried
+//	                                (never a header's value), and when it came
 //	GET /_fake/counts               TCP connections, TLS connections by SNI name, requests by Host (counters.go)
 //
 // With one or more -login or -bearer flags the fake is a private registry: each path but /headers and /_fake/
@@ -68,6 +68,8 @@ type seen struct {
 	ActorToken    bool   `json:"actorToken"`
 	// Login is the name of the login of the private role that the request carried, or "".
 	Login string `json:"login,omitempty"`
+	// Time is when the fake got the request.
+	Time time.Time `json:"time"`
 }
 
 // config is what main reads from its flags.
@@ -112,7 +114,7 @@ func newHandler(cfg config, wheel []byte, c *counters) (http.Handler, error) {
 			log = append(log, seen{
 				Method: r.Method, Host: hostOf(r), Path: r.URL.Path,
 				Authorization: r.Header.Get("Authorization") != "", ActorToken: r.Header.Get("Koinon-Actor-Token") != "",
-				Login: cfg.logins.match(r.Header.Get("Authorization")),
+				Login: cfg.logins.match(r.Header.Get("Authorization")), Time: time.Now().UTC(),
 			})
 			mu.Unlock()
 			slog.Info("request", "method", r.Method, "host", hostOf(r), "path", r.URL.Path)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // The fake hosts of the kind run (test/e2e/kind/fakes.yaml). Both run cmd/koinon-fakepublic.
@@ -87,6 +88,8 @@ type Request struct {
 	ActorToken    bool   `json:"actorToken"`
 	// Login is the name of the private registry's login that the request carried, or "".
 	Login string `json:"login"`
+	// Time is when the fake got the request.
+	Time time.Time `json:"time"`
 }
 
 func (f Fake) get(ctx context.Context, path string, v any) error {

@@ -48,6 +48,10 @@
 #   exits as the other steps say, prints a warning and writes $OUT/stories-red, which the workflow turns into the
 #   job output `stories` that the `stories issue` job reports (#1926). A dispatch with stories=true is not advisory. Its reports are
 #   $OUT/stories-junit.xml and $OUT/stories-report.json, its log $OUT/stories.log.
+#   The quickstart pass also runs the proof bench of ADR 0139 (label bench, test/e2e/bench_kind_test.go; issue #2003): it
+#   checks the counters of the fake hosts, the fake private registry, the search for a planted value and the helpers
+#   that stop, delay, kill and roll a copy (they reach the kind nodes with docker). The specs of the ADR's decisions
+#   (label egress-0139) are skipped until their slice is built.
 #   SUITE=go also writes $OUT/junit.xml and $OUT/report.json (Ginkgo's JUnit and JSON reports); CI uploads $OUT.
 #   UPGRADE_FROM=<release tag> (SUITE=go, for example v0.1.0-rc.27) runs the N-1 to N upgrade e2e instead of the quickstart: it
 #   installs that release from its published chart and images, seeds it with that tag's own quickstart driver, runs

@@ -126,7 +126,7 @@ var _ = Describe("the ADR 0139 proof bench", Ordered, Label("bench"), func() {
 				"the reads of the counters are not counted as requests")
 			g.Expect(d.TCP).To(BeNumerically(">=", 4))
 			g.Expect(d.Connections).NotTo(HaveKey(bench.PrivateHost), "the negative control: a name that got nothing has no count")
-		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
+		}).WithContext(ctx).WithTimeout(racescale.D(10 * time.Second)).Should(Succeed())
 	})
 
 	It("serves a package for each of pip, npm, Go, Cargo and Maven at the fake public host", func(ctx SpecContext) {
@@ -271,16 +271,15 @@ spec:
 		Eventually(func() error {
 			_, err := send(ctx, addr, bench.PublicHost, http.MethodGet, "/page", "", 5*time.Second)
 			return err
-		}).WithContext(ctx).WithTimeout(30 * time.Second).Should(Succeed())
+		}).WithContext(ctx).WithTimeout(racescale.D(30 * time.Second)).Should(Succeed())
 	})
 
 	It("delays one copy, so that it answers late", func(ctx SpecContext) {
 		c := one(ctx, "fakepublic")
 		addr := forward(ctx, c)
 		const delay = 4 * time.Second
-		done := make(chan error, 1)
-		go func() { done <- k.Delay(ctx, c, delay) }()
-		time.Sleep(500 * time.Millisecond)
+		done, err := k.Delay(ctx, c, delay)
+		Expect(err).NotTo(HaveOccurred())
 		r, err := send(ctx, addr, bench.PublicHost, http.MethodGet, "/page", "", 30*time.Second)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.code).To(Equal(http.StatusOK))
@@ -315,7 +314,7 @@ spec:
 					g.Expect(a.Pod).NotTo(Equal(b.Pod), "each copy is new")
 				}
 			}
-		}).WithContext(ctx).WithTimeout(time.Minute).Should(Succeed())
+		}).WithContext(ctx).WithTimeout(racescale.D(time.Minute)).Should(Succeed())
 		Expect(get(ctx, forward(ctx, after[0]), bench.PublicHost, "/page", "").code).To(Equal(http.StatusOK))
 	})
 })

@@ -140,23 +140,27 @@ func (k Kube) Stop(ctx context.Context, c Copy) (resume func(context.Context) er
 	return func(ctx context.Context) error { return k.onNode(ctx, c, "thaw") }, nil
 }
 
-// Delay stops one copy for d and then lets it go on, so the copy answers late. It blocks for d; run it in a
-// goroutine to send a request while the copy is stopped.
-func (k Kube) Delay(ctx context.Context, c Copy, d time.Duration) error {
+// Delay stops one copy now and lets it go on after d, so that the copy answers late. It returns once the copy is
+// stopped; the channel gives the result of the resume, after d. The copy goes on also when ctx ends first: a stuck
+// copy must not outlive the spec.
+func (k Kube) Delay(ctx context.Context, c Copy, d time.Duration) (<-chan error, error) {
 	resume, err := k.Stop(ctx, c)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
-	// Resume even when ctx ended: a stuck copy must not outlive the spec.
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	return errors.Join(resume(rctx), ctx.Err())
+	done := make(chan error, 1)
+	go func() {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		done <- resume(rctx)
+	}()
+	return done, nil
 }
 
 // Kill ends the first process of one copy with SIGKILL, as a crash does. The pod stays, and the kubelet starts
