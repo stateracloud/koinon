@@ -47,32 +47,29 @@ func AsksUpgrade(h http.Header) bool {
 }
 
 // noSwitch is the ResponseWriter of a listener for actors. It turns a 101 into 502 and refuses to hand over the
-// connection. The other methods (Flush, and the deadlines through Unwrap) reach the ResponseWriter of the server.
+// connection. The other methods (Write, Flush, and the deadlines through Unwrap) reach the ResponseWriter of the
+// server, until a 101 was refused: from then on they reach an ended answer.
 type noSwitch struct {
 	http.ResponseWriter
-	refused bool
 }
 
 func (s *noSwitch) WriteHeader(code int) {
-	if s.refused {
+	if code != http.StatusSwitchingProtocols {
+		s.ResponseWriter.WriteHeader(code)
 		return
 	}
-	if code == http.StatusSwitchingProtocols {
-		s.refused = true
-		clear(s.Header())
-		s.Header().Set(DoNotRetryHeader, DoNotRetryValue)
-		http.Error(s.ResponseWriter, switchRefused, http.StatusBadGateway)
-		return
-	}
-	s.ResponseWriter.WriteHeader(code)
+	clear(s.Header())
+	s.Header().Set(DoNotRetryHeader, DoNotRetryValue)
+	http.Error(s.ResponseWriter, switchRefused, http.StatusBadGateway)
+	s.ResponseWriter = ended{}
 }
 
-func (s *noSwitch) Write(b []byte) (int, error) {
-	if s.refused {
-		return 0, http.ErrNotSupported
-	}
-	return s.ResponseWriter.Write(b)
-}
+// ended is the ResponseWriter of an answer that is complete: it takes nothing more.
+type ended struct{}
+
+func (ended) Header() http.Header       { return http.Header{} }
+func (ended) WriteHeader(int)           {}
+func (ended) Write([]byte) (int, error) { return 0, http.ErrNotSupported }
 
 // Hijack refuses: the connection of an actor is never handed to a handler.
 func (s *noSwitch) Hijack() (net.Conn, *bufio.ReadWriter, error) {
