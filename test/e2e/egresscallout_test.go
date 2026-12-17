@@ -27,7 +27,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	connectionv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/connection/v1alpha1"
@@ -68,10 +67,10 @@ type calloutPhase struct {
 	from, to time.Time
 }
 
-var (
-	calloutWindowLine  = regexp.MustCompile(`egress-callout-probe-window target=(model|mcp|git) from=(\d+) to=(\d+)`)
-	calloutSummaryLine = regexp.MustCompile(`egress-callout-probe-summary ticks=(\d+) start=(\d+) end=(\d+)`)
-)
+// calloutResultLine is one line of the probe's result, quoted by the fake model into the agent's reply
+// (test/fakemodel/scripts/repo-helper.yaml): t0 and end in Unix ms, the tick count, the window count, and each
+// window as start:length in tenths of a second from t0.
+var calloutResultLine = regexp.MustCompile(`egress-callout-probe (model|mcp|git) t0=(\d+) end=(\d+) n=(\d+) w=(\d+) out=([0-9:,]*)`)
 
 // egressCalloutE2E runs the fault cases. It skips when the install runs no callout.
 func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
@@ -191,7 +190,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	var kinds []string
 	done := w.until(ctx, c, org, runID, 10*time.Minute, &seq, &kinds, func(r *runv1alpha1.Run) bool { return terminal(r.GetState()) })
 	Expect(done.GetState()).To(Equal(runv1alpha1.RunState_RUN_STATE_SUCCEEDED), "events: %v", kinds)
-	windows, start, end := calloutProbeResult(ctx, c, org, res.GetTask().GetId())
+	windows, start, end := calloutProbeResult(ctx, c, org, runID)
 	Expect(start).To(BeNumerically("<=", phases[0].from.UnixMilli()), "the probe ran before the first fault")
 	Expect(end).To(BeNumerically(">=", last.UnixMilli()), "the probe ran after the last fault")
 	for _, win := range windows {
@@ -260,31 +259,76 @@ func calloutProbeAgent(ctx context.Context, c *e2eclient.Client, org string) str
 	return act.GetAgent().GetId()
 }
 
-// calloutProbeResult reads the probe's windows and its start and end (Unix ms) from the task's events. The tool's
-// output is in the payload of a tool call update; the update that holds the summary holds the whole output.
-func calloutProbeResult(ctx context.Context, c *e2eclient.Client, org, taskID string) ([]calloutWindow, int64, int64) {
+// calloutProbeResult reads the probe's windows and its start and end (Unix ms) from the run's stored events. Run
+// events keep no tool output, so the agent's replies carry the probe's result lines.
+func calloutProbeResult(ctx context.Context, c *e2eclient.Client, org, runID string) ([]calloutWindow, int64, int64) {
 	GinkgoHelper()
-	got, err := c.Tasks.GetTask(ctx, &taskv1alpha1.GetTaskRequest{OrgId: org, TaskId: taskID})
-	Expect(err).NotTo(HaveOccurred())
-	var output string
-	for _, ev := range got.GetEvents() {
-		b, err := protojson.Marshal(ev.GetPayload())
-		Expect(err).NotTo(HaveOccurred())
-		if calloutSummaryLine.Match(b) {
-			output = string(b)
+	var text strings.Builder
+	w := watchRun(ctx, c, org, runID, 0)
+	timeout := time.After(racescale.D(time.Minute))
+drain:
+	for {
+		select {
+		case msg, ok := <-w.items:
+			if !ok {
+				break drain
+			}
+			if ev := msg.GetEvent(); ev != nil && ev.GetKind() == "acp.agent_message_chunk" {
+				calloutTexts(&text, ev.GetPayload().AsMap())
+			}
+		case <-timeout:
+			Fail("the run's event stream did not end within a minute after the run finished")
 		}
 	}
-	Expect(output).NotTo(BeEmpty(), "no event of the task holds the probe's summary")
-	sum := calloutSummaryLine.FindStringSubmatch(output)
-	start, _ := strconv.ParseInt(sum[2], 10, 64)
-	end, _ := strconv.ParseInt(sum[3], 10, 64)
+	found := map[string]bool{}
 	var out []calloutWindow
-	for _, m := range calloutWindowLine.FindAllStringSubmatch(output, -1) {
-		from, _ := strconv.ParseInt(m[2], 10, 64)
-		to, _ := strconv.ParseInt(m[3], 10, 64)
-		out = append(out, calloutWindow{target: m[1], from: from, to: to})
+	var start, end int64
+	for _, m := range calloutResultLine.FindAllStringSubmatch(text.String(), -1) {
+		target := m[1]
+		if found[target] {
+			continue
+		}
+		found[target] = true
+		t0, _ := strconv.ParseInt(m[2], 10, 64)
+		e, _ := strconv.ParseInt(m[3], 10, 64)
+		start, end = t0, e
+		want, _ := strconv.Atoi(m[5])
+		var got int
+		for _, win := range strings.Split(m[6], ",") {
+			from, length, ok := strings.Cut(win, ":")
+			if !ok {
+				continue
+			}
+			f, _ := strconv.ParseInt(from, 10, 64)
+			l, _ := strconv.ParseInt(length, 10, 64)
+			out = append(out, calloutWindow{target: target, from: t0 + f*100, to: t0 + (f+l)*100})
+			got++
+		}
+		Expect(got).To(Equal(want), "%s failed in %d windows, but only %d fit in the quoted line", target, want, got)
+	}
+	for _, target := range calloutTargets {
+		Expect(found).To(HaveKey(target), "no reply of the agent quotes the probe's %s line: %s", target, text.String())
 	}
 	return out, start, end
+}
+
+// calloutTexts appends every string under a "text" key of v, in order: the text of an agent message chunk.
+func calloutTexts(b *strings.Builder, v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		if t, ok := x["text"].(string); ok {
+			b.WriteString(t)
+		}
+		for k, e := range x {
+			if k != "text" {
+				calloutTexts(b, e)
+			}
+		}
+	case []any:
+		for _, e := range x {
+			calloutTexts(b, e)
+		}
+	}
 }
 
 // calloutFailedIn is how long target failed within the phase.
