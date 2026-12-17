@@ -37,6 +37,16 @@ export function assertionKeyLabel(k: AssertionKey): string {
   return k === AssertionKey.RSA ? 'RSA (PS256 or RS256)' : 'EC (ES256)'
 }
 
+/**
+ * keysToUpload are the next RSA keys that an admin must upload before they become current (#1964): each next RSA key
+ * while at least one client signs its client assertions with an RSA key. An authorization server that takes an
+ * uploaded key (Auth0, Microsoft Entra ID) refuses the client assertions of a key that it does not have.
+ */
+export function keysToUpload(clients: readonly OAuthClient[], keys: readonly RSAKey[]): RSAKey[] {
+  if (!clients.some((c) => c.assertionKey === AssertionKey.RSA)) return []
+  return keys.filter((k) => k.state === 'next')
+}
+
 /** rsaKeyFileName is the file name of the public key ('pem') or the certificate ('crt') of an RSA key. */
 export function rsaKeyFileName(k: RSAKey, kind: 'pem' | 'crt'): string {
   return `koinon-${k.alg.toLowerCase()}-${k.kid.slice(0, 12)}.${kind}`

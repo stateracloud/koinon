@@ -170,6 +170,14 @@ func (g *Gateway) Redeem(ctx context.Context, in signinroute.RedeemRequest) (sig
 			// No request went out: the cause is the client or the key of Koinon, not the AS.
 			return signinroute.RedeemResponse{}, refuseNoClient
 		}
+		if key := cl.rsaKey(meta); key != "" && errors.Is(err, errClientRefused) {
+			// The AS refused the client assertion of an RSA key, which an admin uploads by hand: the answer names the
+			// key, so that the admin uploads it (#1964).
+			log.Warn("mcp sign-in: the authorization server refused the client assertion of an RSA key", "x5t_s256", key)
+			return signinroute.RedeemResponse{}, &signinroute.Refusal{
+				Status: http.StatusBadGateway, Reason: signinroute.ReasonClientKeyRefused, Key: key,
+			}
+		}
 		return signinroute.RedeemResponse{}, refuseAuthServer
 	}
 	sctx, cancel := context.WithTimeout(ctx, storeLimit)
@@ -231,6 +239,26 @@ func (cl gatewayClient) authenticate(form url.Values, meta *oauthex.AuthServerMe
 		form.Set("client_id", cl.ClientID)
 	}
 	return false, nil
+}
+
+// errClientRefused is a token endpoint that answered invalid_client (RFC 6749 section 5.2): it did not take the
+// client authentication.
+var errClientRefused = errors.New("the token endpoint refused the client authentication (invalid_client)")
+
+// rsaKey is the x5t#S256 of the RSA key that cl signs its client assertions with at the AS meta, or "" for a client
+// without an RSA key.
+func (cl gatewayClient) rsaKey(meta *oauthex.AuthServerMeta) string {
+	if cl.AuthMethod != AuthPrivateKeyJWT || cl.keyType != AssertionKeyRSA || cl.keys == nil {
+		return ""
+	}
+	alg, err := AssertionAlgFor(meta, cl.keyType)
+	if err != nil {
+		return ""
+	}
+	if s, ok := cl.keys.Signer(alg).(interface{ X5tS256() string }); ok {
+		return s.X5tS256()
+	}
+	return ""
 }
 
 // localAssertionError says err is a client assertion that Koinon did not make, so no request was sent: no current
@@ -339,6 +367,9 @@ func (g *Gateway) exchange(ctx context.Context, meta *oauthex.AuthServerMeta, cl
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) && re.Response != nil {
+			if re.ErrorCode == "invalid_client" {
+				return token{}, fmt.Errorf("%w: the token endpoint answered %d", errClientRefused, re.Response.StatusCode)
+			}
 			return token{}, fmt.Errorf("the token endpoint answered %d", re.Response.StatusCode)
 		}
 		return token{}, errors.New("the token endpoint could not be reached or its answer could not be read")

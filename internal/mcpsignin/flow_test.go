@@ -103,6 +103,8 @@ type fakeAS struct {
 	// deregStatus is its status (0 is 204).
 	deregs      []string
 	deregStatus int
+	// clientRefused makes the token endpoint answer 401 invalid_client (RFC 6749 section 5.2).
+	clientRefused bool
 }
 
 func newFakeAS() *fakeAS {
@@ -179,12 +181,18 @@ func (a *fakeAS) token(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	a.tokens = append(a.tokens, r.PostForm)
 	a.tokenAuth = append(a.tokenAuth, r.Header.Get("Authorization"))
-	challenge, delay, hook, noType, suffix := a.challenge, a.tokenDelay, a.onToken, a.noTokenType, a.suffix
+	challenge, delay, hook, noType, suffix, refused := a.challenge, a.tokenDelay, a.onToken, a.noTokenType, a.suffix, a.clientRefused
 	a.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
 	time.Sleep(delay)
+	if refused {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"koinon_test: the key is not registered"}`)
+		return
+	}
 	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
 	w.Header().Set("Content-Type", "application/json")
 	if r.PostForm.Get("grant_type") == "refresh_token" && strings.HasPrefix(r.PostForm.Get("refresh_token"), refreshToken) {
@@ -1734,6 +1742,55 @@ var _ = Describe("the MCP sign-in flow", Ordered, func() {
 		Expect(err).To(MatchError(mcpsignin.ErrAssertionAlg))
 		Expect(err.Error()).To(ContainSubstring("RSA key"))
 		Expect(as.tokenRequests()).To(HaveLen(3))
+	})
+
+	// #1964: an authorization server that does not have the RSA key of Koinon refuses its client assertions.
+	It("names the RSA key by its x5t#S256 in the sign-in result when the token endpoint refuses its client assertion with invalid_client", func(ctx SpecContext) {
+		k, err := rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour)}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+		Expect(err).NotTo(HaveOccurred())
+		signer, err := jws.NewRSAClientAssertionSigner(k, jws.AlgPS256, der)
+		Expect(err).NotTo(HaveOccurred())
+		assertion.rsa.Store(jws.AlgPS256, signer)
+		as.set("client_id_metadata_document_supported", nil)
+		as.set("token_endpoint_auth_methods_supported", []string{"private_key_jwt"})
+		_, err = mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-rsa-1964", AuthMethod: mcpsignin.AuthPrivateKeyJWT, AssertionKey: mcpsignin.AssertionKeyRSA,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		as.mu.Lock()
+		as.clientRefused = true
+		as.mu.Unlock()
+		q, err := start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		req := httptest.NewRequest(http.MethodGet, mcpsignin.CallbackPath+"?"+answer(q).Encode(), nil)
+		req.Header.Set("X-Test-User", "admin")
+		rec := httptest.NewRecorder()
+		flows.Callback(rec, req)
+		loc, err := url.Parse(rec.Header().Get("Location"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loc.Query().Get(mcpsignin.ResultParam)).To(Equal(string(mcpsignin.ResultKeyRefused)))
+		Expect(loc.Query().Get(mcpsignin.KeyParam)).To(Equal(jws.X5tS256(der)), "the x5t#S256 of the key that signed")
+		Expect(count(ctx, `SELECT count(*) FROM mcp_sign_ins WHERE org_id = $1`, org)).To(BeZero())
+
+		By("an EC client that the server refuses gets the result refused, with no key")
+		Expect(owner.Exec(ctx, `DELETE FROM mcp_oauth_clients WHERE org_id = $1`, org)).Error().NotTo(HaveOccurred())
+		_, err = mcpsignin.NewClients(app, fixedKey{pub: gk.Public()}).Enter(ctx, org, audit.User(admin), admin, mcpsignin.ClientInput{
+			Issuer: as.issuer, ClientID: "koinon-ec-1964", AuthMethod: mcpsignin.AuthPrivateKeyJWT,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		q, err = start(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		req = httptest.NewRequest(http.MethodGet, mcpsignin.CallbackPath+"?"+answer(q).Encode(), nil)
+		req.Header.Set("X-Test-User", "admin")
+		rec = httptest.NewRecorder()
+		flows.Callback(rec, req)
+		loc, err = url.Parse(rec.Header().Get("Location"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loc.Query().Get(mcpsignin.ResultParam)).To(Equal(string(mcpsignin.ResultRefused)))
+		Expect(loc.Query().Has(mcpsignin.KeyParam)).To(BeFalse())
 	})
 
 	It("refuses a DCR answer for private_key_jwt whose signing algorithm is not ES256, and stores no client", func(ctx SpecContext) {

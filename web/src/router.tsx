@@ -21,7 +21,7 @@ import { PlatformMcpServersPage } from '@/pages/platform-mcp-servers-page'
 import { ConnectionPage } from '@/pages/connection-page'
 import { ConnectionsPage } from '@/pages/connections-page'
 import { type GitHubLinkResult, parseGitHubLinkResult } from '@/lib/github-link'
-import { type McpSignInResult, parseMcpSignInResult } from '@/lib/mcp-sign-in'
+import { type McpSignInResult, parseMcpSignInResult, parseX5tS256 } from '@/lib/mcp-sign-in'
 import { BudgetsPage } from '@/pages/budgets-page'
 import { PlatformBudgetsPage } from '@/pages/platform-budgets-page'
 import { PricesPage } from '@/pages/prices-page'
@@ -175,10 +175,12 @@ export const orgSettingsRoute = createRoute({ getParentRoute: () => orgRoute, pa
 export const mcpServersRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: '/mcp-servers',
-  // mcp_sign_in is the result of the MCP sign-in callback (internal/mcpsignin).
-  validateSearch: (s: Record<string, unknown>): { mcp_sign_in?: McpSignInResult } => {
+  // mcp_sign_in is the result of the MCP sign-in callback (internal/mcpsignin); mcp_sign_in_key names the refused RSA
+  // key of the result key_refused (#1964).
+  validateSearch: (s: Record<string, unknown>): { mcp_sign_in?: McpSignInResult; mcp_sign_in_key?: string } => {
+    // Both keys are set, also as undefined: the search of a route also holds the raw search of its parents.
     const r = parseMcpSignInResult(s.mcp_sign_in)
-    return r ? { mcp_sign_in: r } : {}
+    return { mcp_sign_in: r, mcp_sign_in_key: r === 'key_refused' ? parseX5tS256(s.mcp_sign_in_key) : undefined }
   },
   component: ServersPage,
 })

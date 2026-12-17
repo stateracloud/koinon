@@ -83,10 +83,14 @@ type RSAKeySource interface {
 }
 
 func rsaKeyProto(k passportkeys.UploadKey) *mcpserverv1alpha1.RSAKey {
-	return &mcpserverv1alpha1.RSAKey{
+	out := &mcpserverv1alpha1.RSAKey{
 		Kid: k.Kid, Alg: k.Alg, State: k.State, PublicKeyPem: k.PublicKeyPEM, CertificatePem: k.CertificatePEM,
-		X5TS256: k.X5tS256, NotAfter: timestamppb.New(k.NotAfter),
+		X5TS256: k.X5tS256, NotAfter: timestamppb.New(k.NotAfter), CreatedAt: timestamppb.New(k.CreatedAt),
 	}
+	if !k.EarliestCurrentAt.IsZero() {
+		out.EarliestCurrentAt = timestamppb.New(k.EarliestCurrentAt)
+	}
+	return out
 }
 
 // assertionAudience maps the audience of a request. An unknown value is refused; UNSPECIFIED is the issuer.
