@@ -588,7 +588,7 @@ func (q *Queries) ListOrgsToReconcile(ctx context.Context) ([]ListOrgsToReconcil
 }
 
 const lockAgentSandbox = `-- name: LockAgentSandbox :one
-SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at FROM agent_sandboxes
+SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next FROM agent_sandboxes
 WHERE org_id = $1 AND agent_id = $2
 FOR UPDATE
 `
@@ -642,6 +642,9 @@ func (q *Queries) LockAgentSandbox(ctx context.Context, arg LockAgentSandboxPara
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -721,7 +724,7 @@ SET restore_checkpoint_id = $1::uuid,
 WHERE org_id = $2 AND agent_id = $3
   AND restore_checkpoint_id IS NULL
   AND sandbox_id = $4::text
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type NoteSandboxGoneParams struct {
@@ -784,6 +787,9 @@ func (q *Queries) NoteSandboxGone(ctx context.Context, arg NoteSandboxGoneParams
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
