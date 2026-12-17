@@ -88,6 +88,9 @@ type Profile struct {
 	// EgressDNSV4Preferred sets dns_lookup_family V4_PREFERRED on the egress gateway (egress.go) instead of
 	// Substrate's ALL. Off by default. Turn it on for a cluster without an IPv6 route.
 	EgressDNSV4Preferred bool
+	// EgressCallout is the Service of koinon-gateway's egress callout that atenet-egress asks about each request of an
+	// actor (ADR 0139, egresscallout.go). The zero value is off: Substrate asks no one.
+	EgressCallout EgressCallout
 }
 
 // csiDrivers are the values of ate-setup --setup-csi (cmd/ate-setup/internal/steps/csi.go ValidateCSIDriver).
@@ -102,6 +105,9 @@ func (p Profile) Validate() error {
 		return fmt.Errorf("substrate profile: unknown CSI driver %q (valid: %s)", p.SetupCSI, strings.Join(csiDrivers, ", "))
 	}
 	if err := p.validatePlatform(); err != nil {
+		return err
+	}
+	if err := p.EgressCallout.validate(); err != nil {
 		return err
 	}
 	if p.ExpectedJWTIssuer != "" {

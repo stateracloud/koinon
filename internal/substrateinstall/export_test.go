@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"path/filepath"
 )
 
 // ExportPin is exportPin for the tests: the export step of BuildSetup (a fresh bare clone, the commit check,
@@ -67,4 +68,12 @@ func ArchiveSuffix(head []byte) (string, error) { return archiveSuffix(head) }
 // APIServerTLS is apiServerTLS for the tests.
 func (i *Installer) APIServerTLS(ctx context.Context, ns string) (*tls.Config, error) {
 	return i.apiServerTLS(ctx, ns)
+}
+
+// ApplyEgressCalloutForTest applies only the egress callout correction (egresscallout.go) to the tree at dir.
+func (p Profile) ApplyEgressCalloutForTest(dir string) error {
+	if !p.EgressCallout.On() {
+		return nil
+	}
+	return p.EgressCallout.applyEgressCallout(filepath.Join(dir, filepath.FromSlash(egressManifest)))
 }
