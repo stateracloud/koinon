@@ -135,13 +135,17 @@ FOR UPDATE;
 -- The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
 -- caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
 -- keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
--- home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. No
--- row: a restore is owed, or the row names another sandbox.
+-- home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. Its
+-- restored-home mark is cleared too, as ClearSandboxRestoredMark does, so that no mark matches a later
+-- sandbox. No row: a restore is owed, or the row names another sandbox.
 UPDATE agent_sandboxes
 SET restore_checkpoint_id = sqlc.narg('checkpoint_id')::uuid,
     restore_claimed_at = NULL,
     sandbox_id = NULL,
-    home_dirtied_at = NULL
+    home_dirtied_at = NULL,
+    restored_sandbox_id = NULL,
+    restored_checkpoint_id = NULL,
+    restored_at = NULL
 WHERE org_id = @org_id AND agent_id = @agent_id
   AND restore_checkpoint_id IS NULL
   AND sandbox_id = @sandbox_id::text

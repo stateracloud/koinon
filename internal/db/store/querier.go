@@ -1696,8 +1696,9 @@ type Querier interface {
 	// The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
 	// caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
 	// keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
-	// home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. No
-	// row: a restore is owed, or the row names another sandbox.
+	// home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. Its
+	// restored-home mark is cleared too, as ClearSandboxRestoredMark does, so that no mark matches a later
+	// sandbox. No row: a restore is owed, or the row names another sandbox.
 	NoteSandboxGone(ctx context.Context, arg NoteSandboxGoneParams) (AgentSandbox, error)
 	// Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
 	// reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.

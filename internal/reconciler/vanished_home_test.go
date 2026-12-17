@@ -310,6 +310,25 @@ var _ = Describe("A vanished actor of an agent with a complete home checkpoint (
 		Expect(events(ctx, goneHomeEmpty)).To(BeZero())
 	})
 
+	It("clears the restored-home mark of the gone sandbox", func(ctx SpecContext) {
+		dirtyHome(ctx, org, user, agent.ID)
+		backUp(ctx, nil)
+		recreated(ctx, vanish(ctx))
+		By("koinon-agentd restores the home, which marks the sandbox as restored")
+		Expect(q.ClearSandboxRestore(ctx, store.ClearSandboxRestoreParams{OrgID: org, AgentID: agent.ID})).To(Succeed())
+		marked := row(ctx)
+		Expect(marked.RestoredSandboxID.Valid).To(BeTrue(), "the mark is set before the actor goes away")
+		Expect(marked.RestoredSandboxID.String).To(Equal(marked.SandboxID.String))
+		Expect(marked.RestoredCheckpointID.Valid).To(BeTrue())
+		Expect(marked.RestoredAt.Valid).To(BeTrue())
+
+		By("the actor goes away again")
+		sb := recreated(ctx, vanish(ctx))
+		Expect(sb.RestoredSandboxID.Valid).To(BeFalse(), "no mark of the gone sandbox stays")
+		Expect(sb.RestoredCheckpointID.Valid).To(BeFalse())
+		Expect(sb.RestoredAt.Valid).To(BeFalse())
+	})
+
 	When("checkpoints are restore-only", func() {
 		BeforeEach(func() { readOnly = true })
 		It("restores the checkpoint: a restore only reads", func(ctx SpecContext) {
