@@ -657,6 +657,9 @@ type EgressState struct {
 	// archived (issue #1386, ADR 0120 amendment item 5). The gateway finds the org and the agent of an actor
 	// JWT here (ActorLookup), never in the token. They hold names only, no token.
 	EgressActors []EgressActor
+	// EgressRegistryConnections are the grants of registry connections to agents (ADR 0139 decision 9). Each names
+	// its login in EgressCredentials (kind KindRegistry). No route uses one yet.
+	EgressRegistryConnections []RegistryConnection
 }
 
 // EgressActor is one Agent Substrate actor: the workspace (atespace), the actor name and the UID that

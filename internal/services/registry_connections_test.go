@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"strings"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -32,31 +31,12 @@ const (
 	plantedLoginB = "koinon_test_not-a-real-registry-login-b"
 )
 
-// textOfDatabase is every row of every table of the public schema as JSON text, one line for each row. A search of
-// it finds a value in any column of any table.
-func textOfDatabase(ctx context.Context, pool *pgxpool.Pool) string {
+// foundIn returns where the database holds needle (pgtest.Find).
+func foundIn(ctx context.Context, pool *pgxpool.Pool, needle string) []string {
 	GinkgoHelper()
-	rows, err := pool.Query(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`)
+	found, err := pgtest.Find(ctx, pool, needle)
 	Expect(err).NotTo(HaveOccurred())
-	var tables []string
-	for rows.Next() {
-		var t string
-		Expect(rows.Scan(&t)).To(Succeed())
-		tables = append(tables, t)
-	}
-	Expect(rows.Err()).NotTo(HaveOccurred())
-	var b strings.Builder
-	for _, t := range tables {
-		lines, err := pool.Query(ctx, `SELECT row_to_json(x)::text FROM public.`+t+` x`) //nolint:gosec // names from pg_tables
-		Expect(err).NotTo(HaveOccurred())
-		for lines.Next() {
-			var l string
-			Expect(lines.Scan(&l)).To(Succeed())
-			b.WriteString(l + "\n")
-		}
-		Expect(lines.Err()).NotTo(HaveOccurred())
-	}
-	return b.String()
+	return found
 }
 
 // The registry connections of an org (ADR 0139 decision 9, #2005): two orgs with the same host and two logins.
@@ -265,16 +245,15 @@ var _ = Describe("RegistryConnectionService", func() {
 		Expect(res.String()).NotTo(ContainSubstring(plantedLoginB))
 		Expect(list(ctx, adminA, orgA)[0].String()).NotTo(Or(ContainSubstring(plantedLoginA), ContainSubstring(plantedLoginB)))
 		Expect(logs.String()).NotTo(Or(ContainSubstring(plantedLoginA), ContainSubstring(plantedLoginB)))
-		db := textOfDatabase(ctx, pool)
-		Expect(db).NotTo(ContainSubstring(plantedLoginA))
-		Expect(db).NotTo(ContainSubstring(plantedLoginB))
+		Expect(foundIn(ctx, pool, plantedLoginA)).To(BeEmpty())
+		Expect(foundIn(ctx, pool, plantedLoginB)).To(BeEmpty())
 		// Only the sealed value is stored, and it opens to the login.
 		Expect(openLogin(recipient, orgA.String(), ca.GetId(), storedLogin(ctx, orgA, ca.GetId()))).To(Equal(plantedLoginB))
 
 		// The control: the same search finds a clear value in a column.
 		_, err = pool.Exec(ctx, `UPDATE agents SET display_name = $1 WHERE org_id = $2 AND id = $3`, plantedLoginB, orgA, agentA)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(textOfDatabase(ctx, pool)).To(ContainSubstring(plantedLoginB))
+		Expect(foundIn(ctx, pool, plantedLoginB)).To(ContainElement("agents"))
 	})
 })
 

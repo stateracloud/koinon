@@ -16,6 +16,7 @@ import (
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -36,7 +37,8 @@ var ErrEnvelopeMissing = errors.New("staterev: the state names a sealed credenti
 // the State gives it. The value of the credential is never here, only ciphertext.
 type Envelope struct {
 	Ref gateway.SealedRef
-	// Kind is gateway.KindForge.
+	// Kind is gateway.KindForge or gateway.KindRegistry. An ID of a registry login (registryconn.ID) has kind
+	// registry and no other, so a forge lookup never matches a registry login.
 	Kind string
 	// RecipientKeyID is the gateway key that the envelope is sealed to.
 	RecipientKeyID string
@@ -49,8 +51,10 @@ type Envelope struct {
 // key inside the envelope, or the key-admin Job could retire a key that a stored envelope needs.
 func (e Envelope) Validate() error {
 	switch {
-	case e.Kind != gateway.KindForge:
+	case e.Kind != gateway.KindForge && e.Kind != gateway.KindRegistry:
 		return fmt.Errorf("staterev: unknown credential kind %q", e.Kind)
+	case isRegistryID(e.Ref.ID) != (e.Kind == gateway.KindRegistry):
+		return fmt.Errorf("staterev: a sealed envelope of kind %q has the ID of another kind", e.Kind)
 	case len(e.Bytes) == 0 || len(e.Bytes) > MaxEnvelopeBytes:
 		return errors.New("staterev: a sealed envelope has 1 to 65536 bytes")
 	case forgecredfile.Hash(e.Bytes) != e.Ref.Hash:
@@ -67,6 +71,12 @@ func (e Envelope) Validate() error {
 	}
 	_, err := parseUUID(e.Ref.OrgID)
 	return err
+}
+
+// isRegistryID reports whether id names a registry login (registryconn.ID).
+func isRegistryID(id string) bool {
+	_, ok := registryconn.ParseID(id)
+	return ok
 }
 
 func parseUUID(s string) (pgtype.UUID, error) {

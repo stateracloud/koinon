@@ -248,3 +248,21 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1))
 	})
 })
+
+var _ = Describe("The kind of a sealed envelope (ADR 0139 decision 9, #2005)", func() {
+	const regID = "registry-0b9f1a2c-4444-4c2d-8e3f-000000000004"
+	envelope := func(kind, id string) staterev.Envelope {
+		b := fakeEnvelope(testKeyID, "k")
+		return staterev.Envelope{Ref: gateway.SealedRef{OrgID: testOrgID, ID: id, Hash: forgecredfile.Hash(b)}, Kind: kind, RecipientKeyID: testKeyID, Bytes: b}
+	}
+
+	It("accepts a registry login under a registry ID", func() {
+		Expect(envelope(gateway.KindRegistry, regID).Validate()).To(Succeed())
+	})
+
+	It("refuses a registry ID under another kind, and a registry kind under another ID", func() {
+		Expect(envelope(gateway.KindForge, regID).Validate()).To(MatchError(ContainSubstring("ID of another kind")))
+		Expect(envelope(gateway.KindRegistry, "forge-v").Validate()).To(MatchError(ContainSubstring("ID of another kind")))
+		Expect(envelope("cloud", "forge-v").Validate()).To(MatchError(ContainSubstring("unknown credential kind")))
+	})
+})

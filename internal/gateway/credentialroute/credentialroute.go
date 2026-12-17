@@ -131,11 +131,12 @@ func validCopyID(id string) error {
 	return nil
 }
 
-// kindServed says whether a copy may fetch a credential of kind, by the halves it serves. A forge credential
-// belongs to the MCP half. A kind that this build does not know is never served.
+// kindServed says whether a copy may fetch a credential of kind, by the halves it serves. A forge credential and
+// the login of a registry connection belong to the MCP half, with the egress routes. A kind that this build does
+// not know is never served.
 func kindServed(kind string, servesMCP bool) bool {
 	switch kind {
-	case gateway.KindForge:
+	case gateway.KindForge, gateway.KindRegistry:
 		return servesMCP
 	}
 	return false

@@ -1193,7 +1193,8 @@ type Querier interface {
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
 	// The reconciler: each grant of the org with its connection and the sealed login, for the gateway State. The login
-	// is ciphertext that only the gateway key opens.
+	// is ciphertext that only the gateway key opens; login_key_id is the gateway key that the envelope names (the
+	// key check trigger keeps it a v2 envelope sealed to an active or retiring key), so the reconciler never parses it.
 	ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error)
 	// The agents of the org that have a held trigger, for the sweep (runpark.ResolveUsableServers).
 	ListHeldAgentsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)

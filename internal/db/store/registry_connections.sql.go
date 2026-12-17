@@ -237,7 +237,8 @@ func (q *Queries) ListAgentRegistryConnectionIDs(ctx context.Context, arg ListAg
 
 const listGrantedRegistryConnections = `-- name: ListGrantedRegistryConnections :many
 SELECT g.agent_id, c.id, c.name, c.host, c.port, c.path_prefixes, c.formats, c.download_hosts, c.go_hosts,
-       c.placeholders, c.login_scheme, c.login_user, c.login
+       c.placeholders, c.login_scheme, c.login_user, c.login,
+       COALESCE(c.login ->> 'recipient_key_id', '')::text AS login_key_id
 FROM agent_registry_connections g
 JOIN registry_connections c ON c.org_id = g.org_id AND c.id = g.registry_connection_id
 WHERE g.org_id = $1
@@ -258,10 +259,12 @@ type ListGrantedRegistryConnectionsRow struct {
 	LoginScheme   string
 	LoginUser     string
 	Login         []byte
+	LoginKeyID    string
 }
 
 // The reconciler: each grant of the org with its connection and the sealed login, for the gateway State. The login
-// is ciphertext that only the gateway key opens.
+// is ciphertext that only the gateway key opens; login_key_id is the gateway key that the envelope names (the
+// key check trigger keeps it a v2 envelope sealed to an active or retiring key), so the reconciler never parses it.
 func (q *Queries) ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error) {
 	rows, err := q.db.Query(ctx, listGrantedRegistryConnections, orgID)
 	if err != nil {
@@ -285,6 +288,7 @@ func (q *Queries) ListGrantedRegistryConnections(ctx context.Context, orgID pgty
 			&i.LoginScheme,
 			&i.LoginUser,
 			&i.Login,
+			&i.LoginKeyID,
 		); err != nil {
 			return nil, err
 		}

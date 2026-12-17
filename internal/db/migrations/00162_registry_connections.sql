@@ -20,8 +20,8 @@
 --
 -- Nothing uses a connection for a request yet: slice 5 of #1998 adds the login to requests.
 --
--- Expand only (ADR 0085): new tables, a new trigger, and a function that keeps its signature
--- (gateway_recipient_key_in_use).
+-- Expand only (ADR 0085): new tables, a new trigger, a wider check of gateway_sealed_envelopes.kind, and a function
+-- that keeps its signature (gateway_recipient_key_in_use).
 
 -- +goose Up
 
@@ -75,6 +75,10 @@ CREATE TRIGGER agent_registry_connections_notify_reconciler
     AFTER INSERT OR DELETE OR UPDATE ON agent_registry_connections
     FOR EACH ROW EXECUTE FUNCTION notify_reconciler_mcp_server();
 
+-- The State carries the login as a sealed envelope of its own kind (staterev, gateway.KindRegistry).
+ALTER TABLE gateway_sealed_envelopes DROP CONSTRAINT gateway_sealed_envelopes_kind_check;
+ALTER TABLE gateway_sealed_envelopes ADD CONSTRAINT gateway_sealed_envelopes_kind_check CHECK (kind IN ('forge', 'registry'));
+
 -- A gateway key cannot retire while a registry login is sealed to it (ADR 0097 12.4).
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION gateway_recipient_key_in_use(p_key_id text) RETURNS bigint
@@ -106,5 +110,8 @@ CREATE OR REPLACE FUNCTION gateway_recipient_key_in_use(p_key_id text) RETURNS b
          + (SELECT count(*) FROM passport_signing_keys WHERE envelope ->> 'recipient_key_id' = p_key_id)
 $$;
 -- +goose StatementEnd
+DELETE FROM gateway_sealed_envelopes WHERE kind = 'registry';
+ALTER TABLE gateway_sealed_envelopes DROP CONSTRAINT gateway_sealed_envelopes_kind_check;
+ALTER TABLE gateway_sealed_envelopes ADD CONSTRAINT gateway_sealed_envelopes_kind_check CHECK (kind IN ('forge'));
 DROP TABLE agent_registry_connections;
 DROP TABLE registry_connections;

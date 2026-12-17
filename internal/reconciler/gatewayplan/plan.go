@@ -81,6 +81,9 @@ type Agent struct {
 	// Forge is the sealed code-host credential that the agent's forge routes name (#1086 part C), nil
 	// when it has none. Only an active agent's credential goes into the state.
 	Forge *ForgeCredential
+	// Registry are the registry connections that the agent has a grant of (ADR 0139 decision 9, #2005). Only an
+	// active agent's grants go into the state. No route names their logins yet.
+	Registry []RegistryGrant
 	// Actor is the agent's Agent Substrate actor (issue #1386), nil when it has none with a recorded UID
 	// (an actor not created yet). Only an active agent's actor goes into the state, so
 	// the gateway knows the org and the agent of the actor's JWT.
@@ -124,6 +127,18 @@ type ForgeCredential struct {
 	OrgID, ID, Hash string
 	// Scheme and User say how the gateway sends the value (route.Credential).
 	Scheme, User string
+}
+
+// RegistryGrant is one registry connection of an agent: the registry and its sealed login. The State names the
+// envelope by org ID, credential ID and hash; the plan never sees the value or the envelope.
+type RegistryGrant struct {
+	// Credential is the name of the login in the State (one for each agent and connection).
+	Credential string
+	// Conn is the connection, without its login.
+	Conn gateway.RegistryConnection
+	// OrgID, ID and Hash name the sealed envelope; Scheme and User say how the gateway will send it.
+	OrgID, ID, Hash string
+	Scheme, User    string
 }
 
 // Provider is a provider the pass serves.
@@ -472,6 +487,9 @@ func (d *Draft) Settle(ctx context.Context, written []string, present map[string
 	pl.servers = servers
 	maps.Copy(pl.Keep, keepMCP)
 	pl.State.EgressCredentials = forgeCredentials(in.Agents)
+	regCreds, regConns := registryConnections(in.Agents)
+	pl.State.EgressCredentials = append(pl.State.EgressCredentials, regCreds...)
+	pl.State.EgressRegistryConnections = regConns
 	probes, err := pl.applyMCP(ctx, lk)
 	if err != nil {
 		return nil, err
@@ -787,6 +805,28 @@ func forgeCredentials(agents []Agent) []route.Credential {
 		})
 	}
 	return out
+}
+
+// registryConnections returns the logins and the registry connections of the active agents' grants (ADR 0139
+// decision 9). Each login is a credential of kind registry that serves its own agent; no route names it yet.
+func registryConnections(agents []Agent) ([]route.Credential, []gateway.RegistryConnection) {
+	var creds []route.Credential
+	var conns []gateway.RegistryConnection
+	for _, a := range agents {
+		if !a.Active {
+			continue
+		}
+		for _, g := range a.Registry {
+			creds = append(creds, route.Credential{
+				Name: g.Credential, Kind: route.KindRegistry, Org: a.Ref.Org, Agent: a.Ref.Name, Scheme: g.Scheme, User: g.User,
+				OrgID: g.OrgID, ID: g.ID, Hash: g.Hash,
+			})
+			c := g.Conn
+			c.Org, c.OrgID, c.Agent, c.Credential = a.Ref.Org, g.OrgID, a.Ref.Name, g.Credential
+			conns = append(conns, c)
+		}
+	}
+	return creds, conns
 }
 
 // recordApplied remembers which key file each served provider was applied with.
