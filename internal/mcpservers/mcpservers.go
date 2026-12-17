@@ -259,6 +259,16 @@ func TargetName(orgSlug, server string) string { return orgSlug + "-" + server }
 // AskTargetName is the gateway target that offers the ask-tier tools of an org's server.
 func AskTargetName(orgSlug, server string) string { return TargetName(orgSlug, server) + AskSuffix }
 
+// ListsWithoutRun reports whether the two gateway targets of an org's server list their tools to a caller with no
+// run: auto for the server's own target, ask for its ask target (Koinon's approval proxy). A target that wants an agent
+// passport lists nothing to such a caller (ADR 0073 amendment 2026-12-15, D5.4). It applies the gateway's rule
+// (gateway.MCPTarget.WantsPassport) to the targets as the planner makes them (package gatewayplan); a spec there
+// fails when the two differ.
+func ListsWithoutRun(orgSlug string, passport bool) (auto, ask bool) {
+	return !gateway.MCPTarget{Org: orgSlug, Passport: passport}.WantsPassport(),
+		!gateway.MCPTarget{Org: orgSlug, Ask: true}.WantsPassport()
+}
+
 // Server is a server as callers see it: never its credential.
 type Server struct {
 	ID               string `json:"id"`

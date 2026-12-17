@@ -1081,7 +1081,7 @@ func (q *Queries) ListMCPServersLinkedToConnectionForUpdate(ctx context.Context,
 }
 
 const listMCPServersToCheckLive = `-- name: ListMCPServersToCheckLive :many
-SELECT s.name, o.slug AS org_slug,
+SELECT s.name, o.slug AS org_slug, s.passport,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'auto'), '{}')::text[] AS auto_tools,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'ask'), '{}')::text[] AS ask_tools
 FROM agent_mcp_servers a
@@ -1091,7 +1091,7 @@ LEFT JOIN mcp_tools t ON t.org_id = s.org_id AND t.server_id = s.id AND t.presen
   AND (a.tools IS NULL OR t.name = ANY(a.tools))
 WHERE a.org_id = $1 AND a.agent_id = $2
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL AND s.health <> 'unhealthy'
-GROUP BY s.id, s.name, o.slug
+GROUP BY s.id, s.name, o.slug, s.passport
 ORDER BY s.name
 `
 
@@ -1103,6 +1103,7 @@ type ListMCPServersToCheckLiveParams struct {
 type ListMCPServersToCheckLiveRow struct {
 	Name      string
 	OrgSlug   string
+	Passport  bool
 	AutoTools []string
 	AskTools  []string
 }
@@ -1111,7 +1112,8 @@ type ListMCPServersToCheckLiveRow struct {
 // list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 // unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 // its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
-// returned with empty lists and not expected to list anything.
+// returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+// check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
 func (q *Queries) ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error) {
 	rows, err := q.db.Query(ctx, listMCPServersToCheckLive, arg.OrgID, arg.AgentID)
 	if err != nil {
@@ -1124,6 +1126,7 @@ func (q *Queries) ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServ
 		if err := rows.Scan(
 			&i.Name,
 			&i.OrgSlug,
+			&i.Passport,
 			&i.AutoTools,
 			&i.AskTools,
 		); err != nil {

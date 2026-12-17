@@ -220,17 +220,65 @@ var _ = Describe("Checking the agent's MCP servers before the harness starts", f
 			Expect(payload(evs[1])).To(HaveKeyWithValue("attempt", BeNumerically("==", 2)))
 		})
 
-		It("expects an ask-tier tool under the ask target", func(ctx SpecContext) {
-			e := newEnv(ctx, harness.OpenCode)
-			allow(ctx, e, "tracker", "healthy", 0, "")
-			_, err := db.Exec(ctx, `UPDATE mcp_tools SET tier = 'ask' WHERE org_id = $1`, e.org)
+		// shape makes the tracker an ask-only server, an org server with the passport on, or both: the gateway lists
+		// none of its tools to a caller with no run (ADR 0073 amendment 2026-12-15, D5.4), so the live check, which
+		// lists with the agent's own key, never sees them.
+		type shape struct {
+			passport bool
+			tiers    []string
+		}
+		shapeOf := func(ctx context.Context, e *env, sh shape) {
+			GinkgoHelper()
+			_, err := db.Exec(ctx, `UPDATE mcp_servers SET passport = $2 WHERE org_id = $1 AND name = 'tracker'`, e.org, sh.passport)
 			Expect(err).NotTo(HaveOccurred())
-			liveTools.set([]string{slug(ctx, e) + "-tracker-ask_create_issue"}, nil)
-			r := e.enqueue(ctx, e.task(ctx, "hello"))
-			e.pool("agentd-a", withLive)
-			Eventually(runState(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).Should(Equal(store.RunStateSucceeded))
-			Expect(missing(ctx, r)()).To(BeEmpty())
-		})
+			_, err = db.Exec(ctx, `DELETE FROM mcp_tools WHERE org_id = $1`, e.org)
+			Expect(err).NotTo(HaveOccurred())
+			for i, tier := range sh.tiers {
+				tool(ctx, e, "tracker", []string{"create_issue", "close_issue"}[i], tier)
+			}
+		}
+		askOnly := shape{tiers: []string{"ask"}}
+		passportAuto := shape{passport: true, tiers: []string{"auto"}}
+		passportBoth := shape{passport: true, tiers: []string{"auto", "ask"}}
+
+		// The live check expects a tool only from a target that lists without a run. A server of which no such
+		// target offers a tool is judged by the health record alone (ADR 0057 amendment 2026-12-17).
+		DescribeTable("judges a server whose tools list only in a run by the health record alone: healthy, the run starts",
+			func(ctx SpecContext, sh shape) {
+				e := newEnv(ctx, harness.OpenCode)
+				allow(ctx, e, "tracker", "healthy", 0, "")
+				shapeOf(ctx, e, sh)
+				// The gateway lists another server's tool to the agent's own key, and none of the tracker's.
+				liveTools.set([]string{slug(ctx, e) + "-wiki_read"}, nil)
+				r := e.enqueue(ctx, e.task(ctx, "hello"))
+				e.pool("agentd-a", func(c *agentd.Config) { c.MCPTools = liveTools; c.MCPRetryDelay = time.Hour })
+				Eventually(runState(ctx, r)).WithTimeout(racescale.D(10*time.Second)).Should(Equal(store.RunStateSucceeded),
+					"no miss, so no wait of MCPRetryDelay")
+				Expect(missing(ctx, r)()).To(BeEmpty())
+				Expect(liveTools.calls()).To(BeNumerically(">=", 1), "the live check ran")
+			},
+			Entry("an ask-only server", askOnly),
+			Entry("an org server with the passport on", passportAuto),
+			Entry("an org server with the passport on and ask-tier tools", passportBoth),
+		)
+
+		DescribeTable("still counts such a server as missing when its health record says so",
+			func(ctx SpecContext, sh shape, health string, failures int) {
+				e := newEnv(ctx, harness.OpenCode)
+				allow(ctx, e, "tracker", health, failures, "")
+				shapeOf(ctx, e, sh)
+				r := e.enqueue(ctx, e.task(ctx, "hello"))
+				e.pool("agentd-a", withLive)
+				Eventually(missing(ctx, r)).WithTimeout(racescale.D(10 * time.Second)).ShouldNot(BeEmpty())
+				Expect(payload(missing(ctx, r)()[0])["servers"]).To(ConsistOf(HaveKeyWithValue("name", "tracker")))
+			},
+			Entry("an ask-only server, unhealthy", askOnly, "unhealthy", 3),
+			Entry("an ask-only server, failing probes", askOnly, "healthy", 2),
+			Entry("an org server with the passport on, unhealthy", passportAuto, "unhealthy", 3),
+			Entry("an org server with the passport on, failing probes", passportAuto, "healthy", 2),
+			Entry("both, unhealthy", passportBoth, "unhealthy", 3),
+			Entry("both, failing probes", passportBoth, "healthy", 2),
+		)
 
 		It("counts a server as missing when only its ask tools are listed, since the ask target is koinon-api's proxy", func(ctx SpecContext) {
 			e := newEnv(ctx, harness.OpenCode)

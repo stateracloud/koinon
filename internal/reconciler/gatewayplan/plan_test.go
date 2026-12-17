@@ -579,6 +579,32 @@ var _ = Describe("MCP servers", func() {
 		Expect(wants(in)).To(HaveKeyWithValue("acme-wiki", true))
 	})
 
+	// The live check of koinon-agentd (mcpservers.ListsWithoutRun) and the planner apply one rule: a target lists to
+	// a caller with no run only when it wants no passport. The spec fails when the two differ.
+	DescribeTable("gives the live check the same answer as the planned targets on a listing without a run",
+		func(passport bool) {
+			in := mcpInput()
+			in.Allowances = allow
+			in.MCP[0].Passport = passport
+			pl := settle(newPlanner(time.Minute).Begin(in), nil, nil, lk)
+			auto, ask := mcpservers.ListsWithoutRun("acme", passport)
+			seen := 0
+			for _, t := range pl.State.MCP {
+				switch t.Name {
+				case mcpservers.TargetName("acme", "wiki"):
+					Expect(!t.WantsPassport()).To(Equal(auto), "the server's own target")
+					seen++
+				case mcpservers.AskTargetName("acme", "wiki"):
+					Expect(!t.WantsPassport()).To(Equal(ask), "the ask target")
+					seen++
+				}
+			}
+			Expect(seen).To(Equal(2), "the plan has both targets of the server")
+		},
+		Entry("the passport off", false),
+		Entry("the passport on", true),
+	)
+
 	It("leaves a server out while its new CA bundle settles, and serves it with the previous bundle", func() {
 		withCA := func(file string) gatewayplan.Input {
 			in := mcpInput()

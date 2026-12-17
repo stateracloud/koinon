@@ -291,6 +291,8 @@ lists to the agent right now.
   already covers those) and has present tools in the auto or ask tier within the agent's allowlist, the
   gateway must list at least one of them under `<org>-<server>_<tool>` (auto) or
   `<org>-<server>-ask_<tool>` (ask). A server with none to offer is not expected to list anything.
+  _(Changed 2026-12-17, #1747, proposed: a target that wants an agent passport is not checked live – see the
+  [amendment of 2026-12-17](#amendment-2026-12-17-the-live-check-and-the-agent-passport-1747).)_
 - **Miss handling is old issue 326's, not a second path.** The live misses join the health-record misses in the
   one `waitMCPServers`: the `run.mcp_server_missing` event, the `koinon.mcp.missing_servers` trace
   attribute, one retry after `MCPRetryDelay`, a failed run on the second miss. The reason says the
@@ -381,6 +383,43 @@ Status: accepted (the maintainer's decision on #278).
   `gateway.mode=standalone`. That covers the API and declared Secrets. As guards the reconciler still leaves
   out a row that has either (a row saved before the mode changed) and reports it on that server, and the
   render refuses such a target.
+
+## Amendment 2026-12-17: the live check and the agent passport (#1747)
+
+- Status: **Proposed** (2026-12-17). It waits for the maintainer's decision on #1747.
+- It replaces the rule of the live check in the amendment of 2026-11-01. The other points of that amendment (the
+  credential, how agentd asks, the miss handling, a check that cannot be made) do not change.
+
+The live check lists with the agent's own gateway key, which names no run. A gateway target that wants an agent
+passport lists nothing to a caller with no run ([ADR 0073](0073-agent-passport.md), amendment 2026-12-15, D5.4):
+Koinon's ask proxy always wants one, and an org's server wants one when its passport setting is on.
+
+### The rule of the live check (whole rule)
+
+1. **A target is checked live only when it lists without a run.** The check expects a tool only from a target that
+   wants no passport. It decides that with the rule of the gateway (`MCPTarget.WantsPassport`) on the targets as the
+   planner makes them (`mcpservers.ListsWithoutRun`). A spec of the planner fails when the two differ.
+2. **What counts as a miss.** For each allowed, served server that is not unhealthy and has present tools in the
+   auto or ask tier within the agent's allowlist:
+   - When its own target lists without a run (the passport is off) and it has auto-tier tools, the gateway must
+     list at least one of them under `<org>-<server>_<tool>`. This checks the grant and that the server is up.
+   - Else, when its ask target lists without a run and it has ask-tier tools, the gateway must list at least one of
+     them under `<org>-<server>-ask_<tool>`. This checks the grant only.
+   - Else the server is not checked live. A server with no tool to offer is not checked either.
+3. **The health record applies to every server** (`ListMissingMCPServersOfAgent`): an unhealthy server, or one whose
+   probes fail, is a miss also when it is not checked live. The prober lists an org's server with the discovery
+   passport (ADR 0073, D5.3), so its health record stays current with the passport on.
+
+Today the ask proxy always wants a passport, so the ask target of point 2 is never checked live. The rule names it so
+that it holds if that changes.
+
+**Cost.** For an ask-only server and for an org's server with the passport on, the agent's grant is not checked live
+between two probes. A grant that an admin removes after the last probe shows only when the harness lists its tools.
+Their reachability is still in the health record, at most one probe interval (60 s) old.
+
+**Rejected.** koinon-api runs the live check as the run (agentd sends the run ID, and the gateway takes a run from
+koinon-api for an agent key). It keeps the full check, but it adds a new path by which the gateway trusts a run that
+the key does not name, for a check that the health record mostly covers.
 
 ## Upstream verification
 

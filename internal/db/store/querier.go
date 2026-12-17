@@ -1232,7 +1232,8 @@ type Querier interface {
 	// list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 	// unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 	// its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
-	// returned with empty lists and not expected to list anything.
+	// returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+	// check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
 	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
 	// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
