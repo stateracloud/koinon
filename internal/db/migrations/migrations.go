@@ -216,6 +216,8 @@ var gatewayKeyAdminGrants = []string{
 	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) TO ` + GatewayKeyAdminRole,
 	// The counts of keys status: what names a key, by kind (migration 00136), never a value.
 	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_usage(text) TO ` + GatewayKeyAdminRole,
+	// The forget of a lost gateway key (ADR 0097, amendment of 2026-12-17): one definer function makes every change.
+	`GRANT EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) TO ` + GatewayKeyAdminRole,
 }
 
 var gatewayResealGrants = []string{
@@ -248,6 +250,7 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			`REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON gateway_recipient_key_loads FROM koinon_app`,
 			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_in_use(text) FROM koinon_app`,
 			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_usage(text) FROM koinon_app`,
+			`REVOKE EXECUTE ON FUNCTION gateway_recipient_key_forget(text, text) FROM koinon_app`,
 		} {
 			if _, err := db.ExecContext(ctx, stmt); err != nil {
 				return granted, err
@@ -301,6 +304,7 @@ var AppSignInFlowUpdateColumns = []string{"code_verifier", "expires_at", "claime
 var AppOAuthClientColumns = []string{
 	"org_id", "id", "issuer", "source", "client_id", "token_endpoint_auth_method", "assertion_audience",
 	"assertion_key", "client_secret_expires_at", "registration_client_uri", "created_by", "created_at", "updated_at",
+	"secret_lost_at",
 }
 
 // AppOAuthClientInsertColumns and AppOAuthClientUpdateColumns are what koinon-api writes of an admin-entered

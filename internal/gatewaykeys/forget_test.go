@@ -113,7 +113,10 @@ var _ = Describe("the forget of a lost gateway key", func() {
 	}
 
 	// plant stores one value of each kind under keyID, for this org.
-	type planted struct{ server, signIn, revoked, dcr, adminClient pgtype.UUID }
+	type planted struct {
+		server, signIn, revoked, dcr, adminClient pgtype.UUID
+		passport                                  string
+	}
 	plant := func(ctx SpecContext, keyID string) planted {
 		GinkgoHelper()
 		var p planted
@@ -147,6 +150,7 @@ var _ = Describe("the forget of a lost gateway key", func() {
 		_, err = owner.Exec(ctx, `INSERT INTO passport_signing_keys (kid, public_jwk, state, envelope, current_at, previous_at)
 			VALUES ($1, $2, 'previous', $3, now(), now())`, jwk.Kid, jb, env)
 		Expect(err).NotTo(HaveOccurred())
+		p.passport = jwk.Kid
 		return p
 	}
 
@@ -272,8 +276,8 @@ var _ = Describe("the forget of a lost gateway key", func() {
 		Expect(count(ctx, `SELECT count(*) FROM mcp_oauth_clients WHERE id = ANY($1) AND client_secret IS NOT NULL`, []pgtype.UUID{q.dcr, q.adminClient})).To(Equal(2))
 
 		By("revoking the passport key sealed to it")
-		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE envelope->>'recipient_key_id' = $1 AND state = 'revoked'`, lost)).To(Equal(1))
-		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE envelope->>'recipient_key_id' = $1 AND state <> 'revoked'`, live)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE kid = $1 AND state = 'revoked' AND envelope IS NULL`, p.passport)).To(Equal(1))
+		Expect(count(ctx, `SELECT count(*) FROM passport_signing_keys WHERE kid = $1 AND state <> 'revoked' AND envelope->>'recipient_key_id' = $2`, q.passport, live)).To(Equal(1))
 
 		By("asking the reconciler for a new State revision")
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
