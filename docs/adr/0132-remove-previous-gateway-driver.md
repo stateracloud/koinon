@@ -13,6 +13,7 @@ relates: ["0119", "0120"]
   koinon-api replicas, the retry of a failed `Report` and the dial timeout of the State client); amendment of
   2026-12-14 accepted (procoduck, 2026-12-15, #1918, below: a per-agent tool surface, `full` or `progressive`); note
   of 2026-12-14 (#1838, below: koinon-gateway exports its own traces when an operator turns it on)
+- Amended by: [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-12-01
 - Area: models-spend
 - Tags: mcp, models, spend-ledger, leak-guard
