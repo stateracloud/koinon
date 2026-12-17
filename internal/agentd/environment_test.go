@@ -126,6 +126,49 @@ var _ = Describe("the agent environment in the sandbox", func() {
 		Expect(n).To(ContainSubstring("environment_request"))
 	})
 
+	// Issue #1974: a project's own default index wins over UV_INDEX_URL, and uv writes the gateway's address into
+	// uv.lock. When the gateway sets uv's index, a standing note opens the agent's prompt with the flag and the
+	// replacement that gives back the pypi.org lock; uvindex_test.go runs both with the real uv.
+	It("opens the prompt with the uv note only when the gateway sets uv's index, with the gateway base and no credential", func() {
+		notice := func(egressURL string, hosts []string, replay string) string {
+			return agentd.EnvironmentNotice(replay, agentd.BuildGuestEnvironment(agentenv.LevelDefault, egressURL, hosts, agentenv.Spec{}, start0))
+		}
+		n := notice("https://agent:koinon_test_not-a-real-token@gw.koinon.svc:8443/", []string{"pypi.org"}, "")
+		Expect(n).To(ContainSubstring(`--default-index "$UV_INDEX_URL"`))
+		Expect(n).To(ContainSubstring(`--index <name>="$UV_INDEX_URL"`))
+		Expect(n).To(ContainSubstring("`sed -i 's#https://gw.koinon.svc:8443/egress/#https://#g' uv.lock`"))
+		Expect(n).NotTo(ContainSubstring("koinon_test_not-a-real-token"), "no userinfo of the egress URL")
+		Expect(n).NotTo(ContainSubstring("agent:"))
+		Expect(n).NotTo(ContainSubstring(actortoken.Placeholder))
+
+		Expect(notice(egress, []string{"*"}, "")).To(ContainSubstring("$UV_INDEX_URL"), "* covers pypi.org")
+		Expect(notice("", []string{"pypi.org"}, "")).To(BeEmpty(), "no egress URL, no uv index")
+		Expect(notice(egress, []string{"registry.npmjs.org"}, "")).To(BeEmpty(), "pypi.org not allowed, no uv index")
+		Expect(notice(egress, []string{"registry.npmjs.org"}, "replay failed")).To(Equal("replay failed"))
+		Expect(notice(egress, []string{"pypi.org"}, "replay failed")).To(And(HavePrefix("replay failed\n\n"), ContainSubstring("$UV_INDEX_URL")))
+		Expect(notice(egress, []string{"*.org"}, "")).To(ContainSubstring("$UV_INDEX_URL"), "a glob covers pypi.org")
+		Expect(notice("http://u:koinon_test_not-a-real-token@gw.other.test:9000/prefix/", []string{"pypi.org"}, "")).To(
+			ContainSubstring("`sed -i 's#http://gw.other.test:9000/prefix/egress/#https://#g' uv.lock`"),
+			"the base comes from the agent's own egress URL")
+		Expect(n).To(And(ContainSubstring("mirror of PyPI"), ContainSubstring("private index, stop and tell the user"),
+			ContainSubstring("every uv command"), ContainSubstring("`uv run --frozen`")))
+	})
+
+	It("shows no uv note when the agent's own variables decide uv's index", func() {
+		withVar := func(name, value string) string {
+			spec := agentenv.Spec{Env: []agentenv.EnvVarValue{{Name: name, Value: value}}}
+			return agentd.EnvironmentNotice("", agentd.BuildGuestEnvironment(agentenv.LevelDefault, egress, []string{"pypi.org"}, spec, start0))
+		}
+		Expect(withVar("LANG_X", "en")).To(ContainSubstring("$UV_INDEX_URL"), "another variable keeps the note")
+		// The last UV_INDEX_URL is the one the guest sees.
+		Expect(withVar("UV_INDEX_URL", "https://example.invalid/simple")).To(BeEmpty())
+		// Only the gateway's own index URL, with the placeholder and under /egress/, gives the note.
+		Expect(withVar("UV_INDEX_URL", "https://mirror.example.invalid/egress/pypi.org/simple")).To(BeEmpty(), "no placeholder")
+		Expect(withVar("UV_INDEX_URL", "https://__token__:"+actortoken.Placeholder+"@mirror.example.invalid/pypi.org/simple")).To(BeEmpty(), "not under /egress/")
+		Expect(withVar("UV_DEFAULT_INDEX", "https://example.invalid/simple")).To(BeEmpty())
+		Expect(withVar("UV_NO_CONFIG", "1")).To(BeEmpty())
+	})
+
 	It("covers a registry by a glob and by *", func() {
 		Expect(managers(agentd.PackageEnv(egress, []string{"*.golang.org"}))).To(ConsistOf(
 			"GOPROXY=https://gw.koinon.svc:8443/egress/proxy.golang.org,off",
