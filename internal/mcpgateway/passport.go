@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/mcpargs"
 )
 
@@ -149,6 +150,9 @@ func (g *Gateway) passport(ctx context.Context, t gateway.MCPTarget, scope, tool
 	var pe *PassportError
 	switch {
 	case err == nil && p.Token != "":
+		// The passport is recorded before any use, so every later text of the gateway masks it: the tool list, a
+		// tool result, an error, a progress message, a log line and a span.
+		g.o.Scrub.Record(credkind.Passport, c.Agent.Org, p.Token)
 		return p, nil
 	case errors.As(err, &pe) && pe.Reason != "":
 		return Passport{}, &PassportError{Reason: "passport_" + pe.Reason, Transient: pe.Transient}
