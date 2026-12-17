@@ -248,7 +248,7 @@ func (q *Queries) SetAgentEgressClassStrict(ctx context.Context, arg SetAgentEgr
 const startEmptyHomeMark = `-- name: StartEmptyHomeMark :one
 UPDATE agent_sandboxes
 SET private_data_next = $1::bool
-WHERE org_id = $2 AND agent_id = $3
+WHERE org_id = $2 AND agent_id = $3 AND restore_checkpoint_id IS NULL
 RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
@@ -259,7 +259,10 @@ type StartEmptyHomeMarkParams struct {
 }
 
 // The reconciler makes a sandbox with no home to restore: the new home holds what the pass renders into it.
-// RecordAgentSandbox moves this to private_data_held when it records the new generation.
+// RecordAgentSandbox moves this to private_data_held when it records the new generation. With a restore pending
+// the new sandbox keeps the home and its mark (RecordAgentSandbox keeps the generation), so the row does not
+// change, also when the caller read it before the restore was set: a mark never goes down inside one home.
+// No row: a restore is pending.
 func (q *Queries) StartEmptyHomeMark(ctx context.Context, arg StartEmptyHomeMarkParams) (AgentSandbox, error) {
 	row := q.db.QueryRow(ctx, startEmptyHomeMark, arg.Listed, arg.OrgID, arg.AgentID)
 	var i AgentSandbox

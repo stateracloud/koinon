@@ -110,30 +110,29 @@ func (s *Server) egressClassView(ctx context.Context, q *store.Queries, a store.
 // a row (a config that does not parse) is missing, which gives listed; a failed database read is an error.
 func (s *Server) egressClassFacts(ctx context.Context, q *store.Queries, a store.Agent) (egressclass.Facts, error) {
 	f := egressclass.Facts{
-		SourcesKnown: true, Strict: a.EgressClassStrict, Level: agentenv.Level(a.EnvironmentLevel),
+		Strict: a.EgressClassStrict, Level: agentenv.Level(a.EnvironmentLevel),
 		UnrestrictedEnabled: s.environmentCeiling().UnrestrictedEnabled,
 	}
 	var cfg agentconfig.Config
+	cfgKnown := true
 	if a.ActiveVersionID.Valid {
 		v, err := q.GetAgentVersion(ctx, store.GetAgentVersionParams{OrgID: a.OrgID, ID: a.ActiveVersionID})
 		if err != nil {
 			return f, err
 		}
 		if cfg, err = agentconfig.Parse(v.Config); err != nil {
-			f.SourcesKnown = false
+			cfgKnown = false
 		}
 	}
 	rows, err := q.ListAgentEgressLinks(ctx, store.ListAgentEgressLinksParams{OrgID: a.OrgID, AgentID: a.ID})
 	if err != nil {
 		return f, err
 	}
-	var links egressclass.Links
+	links := make([]egressclass.Link, 0, len(rows))
 	for _, r := range rows {
-		if !links.Add(r.Kind, r.Name) {
-			f.SourcesKnown = false
-		}
+		links = append(links, egressclass.Link{Kind: r.Kind, Name: r.Name})
 	}
-	f.Sources = egressclass.SourcesOf(cfg, egressclass.IsCodeHost, links)
+	f.Sources, f.SourcesKnown = egressclass.SourceFacts(cfg, cfgKnown, links)
 	sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: a.OrgID, AgentID: a.ID})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):

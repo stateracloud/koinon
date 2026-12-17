@@ -42,6 +42,26 @@ func (l *Links) Add(kind, name string) bool {
 	return true
 }
 
+// Link is one row of ListAgentEgressLinks or ListEgressLinkedAgents: a source that an admin links to the agent.
+type Link struct {
+	Kind, Name string
+}
+
+// SourceFacts gives the sources of private data of an agent and whether Koinon knows all of them. The API
+// (Facts.Sources and Facts.SourcesKnown) and the reconciler (the home mark) both call it, so they count the same
+// sources. cfgKnown is false when the config of the active version cannot be read; a link of a kind that this
+// package does not know also makes the sources unknown. Unknown sources give listed.
+func SourceFacts(cfg agentconfig.Config, cfgKnown bool, links []Link) (sources []Source, known bool) {
+	known = cfgKnown
+	var l Links
+	for _, k := range links {
+		if !l.Add(k.Kind, k.Name) {
+			known = false
+		}
+	}
+	return SourcesOf(cfg, IsCodeHost, l), known
+}
+
 // IsCodeHost reports whether a connector type is a code host of the shipped providers. The service and the
 // reconciler both pass it to SourcesOf, so they count the same sources.
 func IsCodeHost(connector string) bool {

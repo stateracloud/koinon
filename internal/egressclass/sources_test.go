@@ -44,6 +44,23 @@ var _ = Describe("the sources of an agent", func() {
 		}))
 	})
 
+	It("gives the same facts to the API and the reconciler, and unknown sources when a fact is missing", func() {
+		cfg := agentconfig.Config{Triggers: []templates.Trigger{{ID: "dm", Type: templates.TriggerDirectMessage}}}
+		links := []egressclass.Link{{Kind: "mcp_server", Name: "crm"}, {Kind: "remote_agent", Name: "helper"}}
+		sources, known := egressclass.SourceFacts(cfg, true, links)
+		Expect(known).To(BeTrue())
+		Expect(sources).To(ConsistOf(
+			egressclass.Source{Kind: egressclass.SourceUnidentifiedSender, Name: "direct_message"},
+			egressclass.Source{Kind: egressclass.SourceMCPServer, Name: "crm"},
+			egressclass.Source{Kind: egressclass.SourceRemoteAgent, Name: "helper"},
+		))
+		_, known = egressclass.SourceFacts(agentconfig.Config{}, false, nil)
+		Expect(known).To(BeFalse(), "a config that cannot be read")
+		_, known = egressclass.SourceFacts(agentconfig.Config{}, true, []egressclass.Link{{Kind: "a_new_kind", Name: "x"}})
+		Expect(known).To(BeFalse(), "a link of a kind that this package does not know")
+		Expect(egressclass.Of(egressclass.Facts{SourcesKnown: false, Home: egressclass.HomeClean}).Class).To(Equal(egressclass.Listed))
+	})
+
 	It("counts a code-host grant as a connector when Koinon cannot tell the type", func() {
 		cfg := agentconfig.Config{Grants: []templates.Grant{{Connector: "github"}}}
 		Expect(egressclass.SourcesOf(cfg, nil, egressclass.Links{})).To(ConsistOf(egressclass.Source{Kind: egressclass.SourceConnector, Name: "github"}))

@@ -1953,7 +1953,8 @@ type Querier interface {
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
 	// with no restore pending. It writes only for a sandbox with a mark and no restore pending. No row:
-	// nothing to do.
+	// nothing to do. Each restore follows the rule of SetSandboxRestore on the home mark: a checkpoint of another
+	// home generation makes a clean mark unknown (internal/egressclass.HomeMark.RestoreFrom).
 	RestoreFromMark(ctx context.Context, arg RestoreFromMarkParams) (AgentSandbox, error)
 	// Clears the unhealthy mark and starts a new count of recreations. No row: not unhealthy.
 	ResumeAgent(ctx context.Context, arg ResumeAgentParams) (Agent, error)
@@ -2193,7 +2194,10 @@ type Querier interface {
 	// monthly cap and the platform ceiling.
 	SpendSystemSince(ctx context.Context, arg SpendSystemSinceParams) (SpendSystemSinceRow, error)
 	// The reconciler makes a sandbox with no home to restore: the new home holds what the pass renders into it.
-	// RecordAgentSandbox moves this to private_data_held when it records the new generation.
+	// RecordAgentSandbox moves this to private_data_held when it records the new generation. With a restore pending
+	// the new sandbox keeps the home and its mark (RecordAgentSandbox keeps the generation), so the row does not
+	// change, also when the caller read it before the restore was set: a mark never goes down inside one home.
+	// No row: a restore is pending.
 	StartEmptyHomeMark(ctx context.Context, arg StartEmptyHomeMarkParams) (AgentSandbox, error)
 	// A worker starts the run's harness under its epoch: the counts start at zero, and what an earlier
 	// worker read and never recorded is gone with it (the harness's replay reports it again). No row:

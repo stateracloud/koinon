@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { AgentService, AgentStatus, type Agent } from '@/gen/koinon/agent/v1alpha1/agent_pb'
 import { describeError } from '@/lib/api-error'
-import { kindLabels, reasonText } from './reasons'
+import { kindLabel, reasonText } from './reasons'
 
 /**
  * AgentEgressClass is the agent settings section that shows the listed or open class of the agent, its reasons and
@@ -81,7 +81,7 @@ export function AgentEgressClass({ agent }: { agent: Agent }) {
             {c.knownHosts.map((h) => (
               <tr key={h.host} className="border-t">
                 <td className="py-1 pr-2 font-mono">{h.host}</td>
-                <td className="py-1 pr-2">{kindLabels[h.kind] ?? h.kind}</td>
+                <td className="py-1 pr-2">{kindLabel(h.kind)}</td>
                 <td className="text-muted-foreground py-1">{h.source}</td>
               </tr>
             ))}
