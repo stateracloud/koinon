@@ -71,6 +71,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/declarative"
 	"github.com/stateracloud/koinon/internal/durable"
+	"github.com/stateracloud/koinon/internal/egressclass"
 	"github.com/stateracloud/koinon/internal/execution"
 	"github.com/stateracloud/koinon/internal/gateway/approvalroute"
 	"github.com/stateracloud/koinon/internal/gateway/credentialroute"
@@ -256,8 +257,10 @@ type config struct {
 	agentEnvAllowed, agentEnvBlocked string
 	agentEnvUnrestricted             bool
 	// agentEnvNoEgress says that the install has no gateway egress listener: no network or registry request is applied.
-	agentEnvNoEgress     bool
-	providerAllowedHosts string
+	agentEnvNoEgress bool
+	// knownHostsAdd and knownHostsReplace are the platform admin's part of the known-host list (ADR 0139 decision 7).
+	knownHostsAdd, knownHostsReplace string
+	providerAllowedHosts             string
 }
 
 // serveFlags registers the flags of "koinon-api serve" (and of a bare "koinon-api", which serves).
@@ -426,6 +429,10 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.agentEnvNoEgress, "agent-environment-no-egress-listener", false,
 		"the install runs no gateway egress listener (gateway.mcp.koinon.egress.enabled is false): an agent environment "+
 			"request for a network host or a registry is refused with a reason that says so, as it would open nothing")
+	fs.StringVar(&c.knownHostsAdd, "known-hosts-add", "",
+		"comma-separated exact hosts added to the known-host list of Koinon (ADR 0139 decision 7); platform-level")
+	fs.StringVar(&c.knownHostsReplace, "known-hosts-replace", "",
+		"comma-separated exact hosts that replace the known-host list of Koinon; not empty: --known-hosts-add is not read; platform-level")
 	fs.StringVar(&c.providerAllowedHosts, "provider-allowed-hosts", "",
 		"deprecated alias of --egress-allowed-hosts, kept for one release")
 	fs.BoolVar(&c.kekCreate, "kek-create", true, "create the --kek-secret Secret with a new key when it does not exist")
@@ -809,6 +816,11 @@ func serve(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	// The known-host list (ADR 0139 decision 7). A host that breaks a rule of the list stops the start.
+	knownHosts, err := egressclass.KnownHosts(splitList(cfg.knownHostsAdd), splitList(cfg.knownHostsReplace))
+	if err != nil {
+		return fmt.Errorf("--known-hosts-add or --known-hosts-replace: %w", err)
+	}
 	// The egress probe route of koinon-gateway (issue #1787). A missing or bad key file stops the start.
 	var gatewayProbe services.GatewayProber
 	if cfg.gatewayEgressProbeURL != "" {
@@ -836,6 +848,7 @@ func serve(ctx context.Context, cfg config) error {
 		Pool: pool, Kube: kube, Keyring: keyring, Binding: binding, BindingOwner: bindingOwner, Ready: gate.ReadyHandler(),
 	}, apiassembly.Settings{
 		AgentEnvironment: agentEnv,
+		KnownHosts:       knownHosts,
 		SandboxResources: cfg.sandboxResources, EgressAllowedHosts: splitList(cfg.egressAllowedHosts + "," + cfg.providerAllowedHosts),
 		Namespace: cfg.secretsNamespace, GatewayMCPURL: cfg.gatewayMCPURL, GatewayURL: cfg.gatewayURL, GitHubAPIURL: cfg.githubAPIURL, ClusterDomain: cfg.clusterDomain,
 		WatchPoll: cfg.watchPoll, TrustedOrigins: splitList(cfg.trustedOrigins), RestoreHold: cfg.restoreHold,

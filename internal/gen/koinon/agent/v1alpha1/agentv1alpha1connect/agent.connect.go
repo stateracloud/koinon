@@ -71,6 +71,12 @@ const (
 	// AgentServiceRevokeAgentEnvironmentEntryProcedure is the procedure name of the AgentService's
 	// RevokeAgentEnvironmentEntry RPC.
 	AgentServiceRevokeAgentEnvironmentEntryProcedure = "/koinon.agent.v1alpha1.AgentService/RevokeAgentEnvironmentEntry"
+	// AgentServiceGetAgentEgressClassProcedure is the procedure name of the AgentService's
+	// GetAgentEgressClass RPC.
+	AgentServiceGetAgentEgressClassProcedure = "/koinon.agent.v1alpha1.AgentService/GetAgentEgressClass"
+	// AgentServiceSetAgentEgressClassStrictProcedure is the procedure name of the AgentService's
+	// SetAgentEgressClassStrict RPC.
+	AgentServiceSetAgentEgressClassStrictProcedure = "/koinon.agent.v1alpha1.AgentService/SetAgentEgressClassStrict"
 	// AgentServiceRunAgentTriggerProcedure is the procedure name of the AgentService's RunAgentTrigger
 	// RPC.
 	AgentServiceRunAgentTriggerProcedure = "/koinon.agent.v1alpha1.AgentService/RunAgentTrigger"
@@ -222,6 +228,21 @@ var (
 			Procedure:  AgentServiceRevokeAgentEnvironmentEntryProcedure,
 		}
 	})
+	agentServiceGetAgentEgressClassSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("GetAgentEgressClass"),
+			Procedure:        AgentServiceGetAgentEgressClassProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	agentServiceSetAgentEgressClassStrictSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1alpha1.File_koinon_agent_v1alpha1_agent_proto.Services().ByName("AgentService").Methods().ByName("SetAgentEgressClassStrict"),
+			Procedure:  AgentServiceSetAgentEgressClassStrictProcedure,
+		}
+	})
 	agentServiceRunAgentTriggerSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -366,6 +387,12 @@ type AgentServiceClient interface {
 	// RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
 	// trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
 	RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error)
+	// GetAgentEgressClass returns the class of the agent (ADR 0139 decision 6): listed or open, the
+	// reasons, and the known-host list in effect. Admins and owners only.
+	GetAgentEgressClass(context.Context, *v1alpha1.GetAgentEgressClassRequest) (*v1alpha1.GetAgentEgressClassResponse, error)
+	// SetAgentEgressClassStrict makes the agent listed, or takes that choice back. Audited. Admins and
+	// owners only.
+	SetAgentEgressClassStrict(context.Context, *v1alpha1.SetAgentEgressClassStrictRequest) (*v1alpha1.SetAgentEgressClassStrictResponse, error)
 	// RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
@@ -496,6 +523,12 @@ type AgentServiceHandler interface {
 	// RevokeAgentEnvironmentEntry ends a pending or active entry at once. The row stays as the audit
 	// trail; the route and the replay stop at the next reconcile. Audited. Admins and owners only.
 	RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error)
+	// GetAgentEgressClass returns the class of the agent (ADR 0139 decision 6): listed or open, the
+	// reasons, and the known-host list in effect. Admins and owners only.
+	GetAgentEgressClass(context.Context, *v1alpha1.GetAgentEgressClassRequest) (*v1alpha1.GetAgentEgressClassResponse, error)
+	// SetAgentEgressClassStrict makes the agent listed, or takes that choice back. Audited. Admins and
+	// owners only.
+	SetAgentEgressClassStrict(context.Context, *v1alpha1.SetAgentEgressClassStrictRequest) (*v1alpha1.SetAgentEgressClassStrictResponse, error)
 	// RunAgentTrigger fires one schedule trigger of the active version now, as the scheduler would
 	// at a due time, with the trigger's instruction. The task is marked as a manual fire. Audited.
 	// Admins and owners only.
@@ -564,6 +597,8 @@ func RegisterAgentServiceHandler(server *connect.Server, svc AgentServiceHandler
 		connect.Method{Spec: agentServiceSetAgentEnvironmentSpec(), Handler: adapter.setAgentEnvironment},
 		connect.Method{Spec: agentServiceDecideAgentEnvironmentEntrySpec(), Handler: adapter.decideAgentEnvironmentEntry},
 		connect.Method{Spec: agentServiceRevokeAgentEnvironmentEntrySpec(), Handler: adapter.revokeAgentEnvironmentEntry},
+		connect.Method{Spec: agentServiceGetAgentEgressClassSpec(), Handler: adapter.getAgentEgressClass},
+		connect.Method{Spec: agentServiceSetAgentEgressClassStrictSpec(), Handler: adapter.setAgentEgressClassStrict},
 		connect.Method{Spec: agentServiceRunAgentTriggerSpec(), Handler: adapter.runAgentTrigger},
 		connect.Method{Spec: agentServiceListAgentTriggerHoldsSpec(), Handler: adapter.listAgentTriggerHolds},
 		connect.Method{Spec: agentServiceReleaseAgentTriggerHoldSpec(), Handler: adapter.releaseAgentTriggerHold},
@@ -645,6 +680,14 @@ func (UnimplementedAgentServiceHandler) DecideAgentEnvironmentEntry(context.Cont
 
 func (UnimplementedAgentServiceHandler) RevokeAgentEnvironmentEntry(context.Context, *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) GetAgentEgressClass(context.Context, *v1alpha1.GetAgentEgressClassRequest) (*v1alpha1.GetAgentEgressClassResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.GetAgentEgressClass is not implemented")
+}
+
+func (UnimplementedAgentServiceHandler) SetAgentEgressClassStrict(context.Context, *v1alpha1.SetAgentEgressClassStrictRequest) (*v1alpha1.SetAgentEgressClassStrictResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "koinon.agent.v1alpha1.AgentService.SetAgentEgressClassStrict is not implemented")
 }
 
 func (UnimplementedAgentServiceHandler) RunAgentTrigger(context.Context, *v1alpha1.RunAgentTriggerRequest) (*v1alpha1.RunAgentTriggerResponse, error) {
@@ -818,6 +861,22 @@ func (c *agentServiceClient) DecideAgentEnvironmentEntry(ctx context.Context, re
 func (c *agentServiceClient) RevokeAgentEnvironmentEntry(ctx context.Context, req *v1alpha1.RevokeAgentEnvironmentEntryRequest) (*v1alpha1.RevokeAgentEnvironmentEntryResponse, error) {
 	var res v1alpha1.RevokeAgentEnvironmentEntryResponse
 	if err := c.client.CallUnary(ctx, agentServiceRevokeAgentEnvironmentEntrySpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) GetAgentEgressClass(ctx context.Context, req *v1alpha1.GetAgentEgressClassRequest) (*v1alpha1.GetAgentEgressClassResponse, error) {
+	var res v1alpha1.GetAgentEgressClassResponse
+	if err := c.client.CallUnary(ctx, agentServiceGetAgentEgressClassSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *agentServiceClient) SetAgentEgressClassStrict(ctx context.Context, req *v1alpha1.SetAgentEgressClassStrictRequest) (*v1alpha1.SetAgentEgressClassStrictResponse, error) {
+	var res v1alpha1.SetAgentEgressClassStrictResponse
+	if err := c.client.CallUnary(ctx, agentServiceSetAgentEgressClassStrictSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1095,6 +1154,30 @@ func (h agentServiceHandler) revokeAgentEnvironmentEntry(ctx context.Context, _ 
 		return err
 	}
 	res, err := h.svc.RevokeAgentEnvironmentEntry(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) getAgentEgressClass(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.GetAgentEgressClassRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetAgentEgressClass(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h agentServiceHandler) setAgentEgressClassStrict(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1alpha1.SetAgentEgressClassStrictRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetAgentEgressClassStrict(ctx, &req)
 	if err != nil {
 		return err
 	}

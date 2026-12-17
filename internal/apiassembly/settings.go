@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentenv"
+	"github.com/stateracloud/koinon/internal/egressclass"
 
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/mcpservers"
@@ -36,6 +37,9 @@ type Settings struct {
 	// AgentEnvironment is the platform ceiling of the agent environment requests (ADR 0129 decision 5): the
 	// install config of the chart, never a hard-coded list.
 	AgentEnvironment agentenv.Ceiling
+	// KnownHosts is the known-host list in effect (ADR 0139 decision 7): the list of Koinon with the hosts of the
+	// platform admin. Nil: the list of Koinon.
+	KnownHosts []egressclass.KnownHost
 	// GatewayMCPURL is koinon-gateway's MCP endpoint as koinon-api reaches it, for approved MCP calls.
 	GatewayMCPURL string
 	// GatewayURL is koinon-gateway's model listener, for the provider echo check.

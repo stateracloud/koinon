@@ -529,6 +529,9 @@ type work struct {
 	// environmentRoutes says egress holds route(s) of the agent's environment spec (ADR 0129): the sandbox
 	// then needs the gateway's egress listener, with or without a code-host grant.
 	environmentRoutes bool
+	// homeKnown and homeListed are what markHomes found: the pass renders a source of private data into the
+	// agent's sandbox (ADR 0139 decision 6). Unknown counts as listed.
+	homeKnown, homeListed bool
 	// forge is the sealed code-host credential that egress names, and forgeEnv its envelope; nil
 	// when the agent has none.
 	forge    *gatewayplan.ForgeCredential
@@ -787,6 +790,12 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			r.m.PassErrors.WithLabelValues(errKindMCP).Inc()
 			return errors.Join(append(errs, err)...)
 		}
+	}
+	// The home mark is written before the gateway state and the sandbox work of this pass, which render the
+	// sources into the sandboxes. A failed write stops the pass: no new source reaches a sandbox unmarked.
+	if err := r.markHomes(ctx, items, allowances); err != nil {
+		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
+		return errors.Join(append(errs, err)...)
 	}
 	draft := r.plan.Begin(gatewayplan.Input{
 		Now: now, Orgs: orgRefs, Agents: agents,
@@ -1599,6 +1608,10 @@ func (r *Reconciler) reconcileActive(ctx context.Context, w *work, workspaces ma
 			spec, hash = r.sandboxSpec(w.org.ID, w.agent.ID, names, harness, r.sandboxResources(w))
 		}
 		if err := r.snapshotClock(ctx, w); err != nil { // the first-boot seal is a snapshot
+			release()
+			return err
+		}
+		if err := r.startEmptyHome(ctx, w); err != nil {
 			release()
 			return err
 		}

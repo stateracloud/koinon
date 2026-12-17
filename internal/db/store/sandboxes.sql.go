@@ -15,7 +15,7 @@ const clearAgentSandboxKey = `-- name: ClearAgentSandboxKey :one
 UPDATE agent_sandboxes
 SET gateway_key_id = NULL, gateway_key_hash = NULL
 WHERE org_id = $1 AND agent_id = $2
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type ClearAgentSandboxKeyParams struct {
@@ -65,6 +65,9 @@ func (q *Queries) ClearAgentSandboxKey(ctx context.Context, arg ClearAgentSandbo
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -103,7 +106,7 @@ func (q *Queries) CountAgentSandboxesByState(ctx context.Context) ([]CountAgentS
 const createAgentSandbox = `-- name: CreateAgentSandbox :one
 INSERT INTO agent_sandboxes (org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type CreateAgentSandboxParams struct {
@@ -164,6 +167,9 @@ func (q *Queries) CreateAgentSandbox(ctx context.Context, arg CreateAgentSandbox
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -246,7 +252,7 @@ func (q *Queries) GetAgentRunActivity(ctx context.Context, arg GetAgentRunActivi
 }
 
 const getAgentSandbox = `-- name: GetAgentSandbox :one
-SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at FROM agent_sandboxes
+SELECT org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next FROM agent_sandboxes
 WHERE org_id = $1 AND agent_id = $2
 `
 
@@ -297,6 +303,9 @@ func (q *Queries) GetAgentSandbox(ctx context.Context, arg GetAgentSandboxParams
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -438,7 +447,7 @@ func (q *Queries) ListAgentSandboxNotes(ctx context.Context, orgID pgtype.UUID) 
 }
 
 const listAgentsToReconcile = `-- name: ListAgentsToReconcile :many
-SELECT a.org_id, a.id, a.display_name, a.status, a.harness, a.template_id, a.active_version_id, a.latest_version, a.epoch, a.created_by, a.activated_by, a.activated_at, a.archived_at, a.created_at, a.updated_at, a.unhealthy_at, a.unhealthy_reason, a.resumed_at, a.model, a.thinking, a.keep_warm, a.sandbox_cpu_request, a.sandbox_cpu_limit, a.sandbox_memory_request, a.sandbox_memory_limit, a.keep_warm_granted, a.team, a.reports_to_agent_id, a.reports_to_user_id, a.archive_forced_at, a.environment_level, a.tool_surface FROM agents a
+SELECT a.org_id, a.id, a.display_name, a.status, a.harness, a.template_id, a.active_version_id, a.latest_version, a.epoch, a.created_by, a.activated_by, a.activated_at, a.archived_at, a.created_at, a.updated_at, a.unhealthy_at, a.unhealthy_reason, a.resumed_at, a.model, a.thinking, a.keep_warm, a.sandbox_cpu_request, a.sandbox_cpu_limit, a.sandbox_memory_request, a.sandbox_memory_limit, a.keep_warm_granted, a.team, a.reports_to_agent_id, a.reports_to_user_id, a.archive_forced_at, a.environment_level, a.tool_surface, a.egress_class_strict FROM agents a
 WHERE a.org_id = $1
   AND (a.status <> 'archived' OR EXISTS (
       SELECT 1 FROM agent_sandboxes s
@@ -491,6 +500,7 @@ func (q *Queries) ListAgentsToReconcile(ctx context.Context, orgID pgtype.UUID) 
 			&i.ArchiveForcedAt,
 			&i.EnvironmentLevel,
 			&i.ToolSurface,
+			&i.EgressClassStrict,
 		); err != nil {
 			return nil, err
 		}
@@ -581,7 +591,7 @@ const markSandboxArchived = `-- name: MarkSandboxArchived :one
 UPDATE agent_sandboxes
 SET archived_at = now()
 WHERE org_id = $1 AND agent_id = $2
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type MarkSandboxArchivedParams struct {
@@ -633,6 +643,9 @@ func (q *Queries) MarkSandboxArchived(ctx context.Context, arg MarkSandboxArchiv
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -643,7 +656,7 @@ SET revert_count = revert_count + 1,
     reverted_at = clock_timestamp(),
     revert_snapshot_at = last_snapshot_at
 WHERE org_id = $1 AND agent_id = $2
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type NoteSandboxRevertParams struct {
@@ -697,6 +710,9 @@ func (q *Queries) NoteSandboxRevert(ctx context.Context, arg NoteSandboxRevertPa
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -730,6 +746,25 @@ SET state = $1::sandbox_state,
             THEN agent_sandboxes.home_generation
         WHEN agent_sandboxes.restore_checkpoint_id IS NOT NULL THEN agent_sandboxes.home_generation
         ELSE $6::text END,
+    -- The home mark (ADR 0139 decision 6, internal/egressclass.HomeMark): a new generation is a new, empty
+    -- home, which holds what was rendered into it since the reconciler made it (private_data_next). The
+    -- CASE is the one of home_generation above.
+    private_data_held = CASE WHEN CASE
+            WHEN nullif($6::text, '') IS NULL THEN agent_sandboxes.home_generation
+            WHEN nullif(agent_sandboxes.home_generation, '') IS NULL THEN $6::text
+            WHEN $6::text = coalesce(agent_sandboxes.sandbox_id, agent_sandboxes.home_generation)
+                THEN agent_sandboxes.home_generation
+            WHEN agent_sandboxes.restore_checkpoint_id IS NOT NULL THEN agent_sandboxes.home_generation
+            ELSE $6::text END IS DISTINCT FROM agent_sandboxes.home_generation
+                             THEN agent_sandboxes.private_data_next ELSE agent_sandboxes.private_data_held END,
+    private_data_generation = CASE WHEN CASE
+            WHEN nullif($6::text, '') IS NULL THEN agent_sandboxes.home_generation
+            WHEN nullif(agent_sandboxes.home_generation, '') IS NULL THEN $6::text
+            WHEN $6::text = coalesce(agent_sandboxes.sandbox_id, agent_sandboxes.home_generation)
+                THEN agent_sandboxes.home_generation
+            WHEN agent_sandboxes.restore_checkpoint_id IS NOT NULL THEN agent_sandboxes.home_generation
+            ELSE $6::text END IS DISTINCT FROM agent_sandboxes.home_generation
+                                   THEN nullif($6::text, '') ELSE agent_sandboxes.private_data_generation END,
     sandbox_id = coalesce(nullif($6::text, ''), agent_sandboxes.sandbox_id),
     -- The home-written clock belongs to one sandbox: a new sandbox ID has had no harness in it.
     home_dirtied_at = CASE WHEN nullif($6::text, '') IS NOT NULL
@@ -760,7 +795,7 @@ SET state = $1::sandbox_state,
                        THEN NULL ELSE archived_at END,
     observed_at = now()
 WHERE org_id = $8 AND agent_id = $9
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type RecordAgentSandboxParams struct {
@@ -830,6 +865,9 @@ func (q *Queries) RecordAgentSandbox(ctx context.Context, arg RecordAgentSandbox
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -862,7 +900,7 @@ SET workspace = $1,
     actor_name = NULL,
     actor_uid = NULL
 WHERE a.org_id = $3 AND a.agent_id = $4
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type RehomeAgentSandboxParams struct {
@@ -929,6 +967,9 @@ func (q *Queries) RehomeAgentSandbox(ctx context.Context, arg RehomeAgentSandbox
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -943,7 +984,7 @@ UPDATE agent_sandboxes a
 SET actor_name = $1::text,
     actor_uid = NULL
 WHERE a.org_id = $2 AND a.agent_id = $3
-RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at
+RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at, a.private_data_held, a.private_data_generation, a.private_data_next
 `
 
 type SetAgentSandboxActorNameParams struct {
@@ -998,6 +1039,9 @@ func (q *Queries) SetAgentSandboxActorName(ctx context.Context, arg SetAgentSand
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -1015,7 +1059,7 @@ UPDATE agent_sandboxes a
 SET actor_uid = $1::text
 WHERE a.org_id = $2 AND a.agent_id = $3
   AND a.actor_name = $4::text AND a.actor_uid IS DISTINCT FROM $1::text
-RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at
+RETURNING a.org_id, a.agent_id, a.workspace, a.sandbox_name, a.provider_name, a.key_secret_name, a.gateway_key_id, a.gateway_key_hash, a.state, a.phase, a.message, a.spec_hash, a.started_at, a.stopped_at, a.observed_at, a.created_at, a.updated_at, a.home_generation, a.unhealthy_at, a.unhealthy_reason, a.unhealthy_generation, a.woken_at, a.sandbox_id, a.restore_checkpoint_id, a.restore_claimed_at, a.archived_at, a.reason, a.home_dirtied_at, a.enforcement, a.actor_name, a.actor_uid, a.restored_sandbox_id, a.restored_checkpoint_id, a.restored_at, a.last_snapshot_at, a.revert_count, a.reverted_at, a.revert_snapshot_at, a.private_data_held, a.private_data_generation, a.private_data_next
 `
 
 type SetAgentSandboxActorUIDParams struct {
@@ -1076,6 +1120,9 @@ func (q *Queries) SetAgentSandboxActorUID(ctx context.Context, arg SetAgentSandb
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -1084,7 +1131,7 @@ const setAgentSandboxKey = `-- name: SetAgentSandboxKey :one
 UPDATE agent_sandboxes
 SET gateway_key_id = $1, gateway_key_hash = $2
 WHERE org_id = $3 AND agent_id = $4
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type SetAgentSandboxKeyParams struct {
@@ -1142,6 +1189,9 @@ func (q *Queries) SetAgentSandboxKey(ctx context.Context, arg SetAgentSandboxKey
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -1150,7 +1200,7 @@ const setAgentSandboxMessage = `-- name: SetAgentSandboxMessage :one
 UPDATE agent_sandboxes
 SET message = $1
 WHERE org_id = $2 AND agent_id = $3
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type SetAgentSandboxMessageParams struct {
@@ -1204,6 +1254,9 @@ func (q *Queries) SetAgentSandboxMessage(ctx context.Context, arg SetAgentSandbo
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -1233,7 +1286,7 @@ SET sandbox_name = $1,
     reverted_at = NULL,
     revert_snapshot_at = NULL
 WHERE org_id = $2 AND agent_id = $3
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type SetAgentSandboxNameParams struct {
@@ -1288,6 +1341,9 @@ func (q *Queries) SetAgentSandboxName(ctx context.Context, arg SetAgentSandboxNa
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }

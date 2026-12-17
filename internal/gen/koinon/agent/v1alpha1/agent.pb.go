@@ -4837,7 +4837,7 @@ var File_koinon_agent_v1alpha1_agent_proto protoreflect.FileDescriptor
 
 const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\n" +
-	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xdb\r\n" +
+	"!koinon/agent/v1alpha1/agent.proto\x12\x15koinon.agent.v1alpha1\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a(koinon/agent/v1alpha1/egress_class.proto\x1a\x1dkoinon/run/v1alpha1/run.proto\x1a'koinon/template/v1alpha1/template.proto\"\xdb\r\n" +
 	"\x05Agent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
 	"\x06org_id\x18\x02 \x01(\tR\x05orgId\x12!\n" +
@@ -5196,7 +5196,7 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x12MODEL_SOURCE_AGENT\x10\x01\x12\x18\n" +
 	"\x14MODEL_SOURCE_VERSION\x10\x02\x12\x1c\n" +
 	"\x18MODEL_SOURCE_ORG_DEFAULT\x10\x03\x12\x15\n" +
-	"\x11MODEL_SOURCE_NONE\x10\x042\x80\x19\n" +
+	"\x11MODEL_SOURCE_NONE\x10\x042\x95\x1b\n" +
 	"\fAgentService\x12\x88\x01\n" +
 	"\x17CreateAgentFromTemplate\x125.koinon.agent.v1alpha1.CreateAgentFromTemplateRequest\x1a6.koinon.agent.v1alpha1.CreateAgentFromTemplateResponse\x12`\n" +
 	"\bGetAgent\x12&.koinon.agent.v1alpha1.GetAgentRequest\x1a'.koinon.agent.v1alpha1.GetAgentResponse\"\x03\x90\x02\x01\x12f\n" +
@@ -5215,7 +5215,9 @@ const file_koinon_agent_v1alpha1_agent_proto_rawDesc = "" +
 	"\x13GetAgentEnvironment\x121.koinon.agent.v1alpha1.GetAgentEnvironmentRequest\x1a2.koinon.agent.v1alpha1.GetAgentEnvironmentResponse\"\x03\x90\x02\x01\x12|\n" +
 	"\x13SetAgentEnvironment\x121.koinon.agent.v1alpha1.SetAgentEnvironmentRequest\x1a2.koinon.agent.v1alpha1.SetAgentEnvironmentResponse\x12\x94\x01\n" +
 	"\x1bDecideAgentEnvironmentEntry\x129.koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest\x1a:.koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse\x12\x94\x01\n" +
-	"\x1bRevokeAgentEnvironmentEntry\x129.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest\x1a:.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse\x12p\n" +
+	"\x1bRevokeAgentEnvironmentEntry\x129.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest\x1a:.koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse\x12\x81\x01\n" +
+	"\x13GetAgentEgressClass\x121.koinon.agent.v1alpha1.GetAgentEgressClassRequest\x1a2.koinon.agent.v1alpha1.GetAgentEgressClassResponse\"\x03\x90\x02\x01\x12\x8e\x01\n" +
+	"\x19SetAgentEgressClassStrict\x127.koinon.agent.v1alpha1.SetAgentEgressClassStrictRequest\x1a8.koinon.agent.v1alpha1.SetAgentEgressClassStrictResponse\x12p\n" +
 	"\x0fRunAgentTrigger\x12-.koinon.agent.v1alpha1.RunAgentTriggerRequest\x1a..koinon.agent.v1alpha1.RunAgentTriggerResponse\x12\x82\x01\n" +
 	"\x15ListAgentTriggerHolds\x123.koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest\x1a4.koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse\x12\x88\x01\n" +
 	"\x17ReleaseAgentTriggerHold\x125.koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest\x1a6.koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse\x12g\n" +
@@ -5312,14 +5314,18 @@ var file_koinon_agent_v1alpha1_agent_proto_goTypes = []any{
 	(*DecideAgentEnvironmentEntryResponse)(nil), // 68: koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
 	(*RevokeAgentEnvironmentEntryRequest)(nil),  // 69: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
 	(*RevokeAgentEnvironmentEntryResponse)(nil), // 70: koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
-	nil,                           // 71: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
-	(v1alpha1.Flavor)(0),          // 72: koinon.template.v1alpha1.Flavor
-	(*v1alpha1.Grant)(nil),        // 73: koinon.template.v1alpha1.Grant
-	(*v1alpha1.RunLimits)(nil),    // 74: koinon.template.v1alpha1.RunLimits
-	(*timestamppb.Timestamp)(nil), // 75: google.protobuf.Timestamp
-	(*v1alpha1.Trigger)(nil),      // 76: koinon.template.v1alpha1.Trigger
-	(v1alpha11.RunState)(0),       // 77: koinon.run.v1alpha1.RunState
-	(*fieldmaskpb.FieldMask)(nil), // 78: google.protobuf.FieldMask
+	nil,                                       // 71: koinon.agent.v1alpha1.EnvironmentCeiling.PresetsEntry
+	(v1alpha1.Flavor)(0),                      // 72: koinon.template.v1alpha1.Flavor
+	(*v1alpha1.Grant)(nil),                    // 73: koinon.template.v1alpha1.Grant
+	(*v1alpha1.RunLimits)(nil),                // 74: koinon.template.v1alpha1.RunLimits
+	(*timestamppb.Timestamp)(nil),             // 75: google.protobuf.Timestamp
+	(*v1alpha1.Trigger)(nil),                  // 76: koinon.template.v1alpha1.Trigger
+	(v1alpha11.RunState)(0),                   // 77: koinon.run.v1alpha1.RunState
+	(*fieldmaskpb.FieldMask)(nil),             // 78: google.protobuf.FieldMask
+	(*GetAgentEgressClassRequest)(nil),        // 79: koinon.agent.v1alpha1.GetAgentEgressClassRequest
+	(*SetAgentEgressClassStrictRequest)(nil),  // 80: koinon.agent.v1alpha1.SetAgentEgressClassStrictRequest
+	(*GetAgentEgressClassResponse)(nil),       // 81: koinon.agent.v1alpha1.GetAgentEgressClassResponse
+	(*SetAgentEgressClassStrictResponse)(nil), // 82: koinon.agent.v1alpha1.SetAgentEgressClassStrictResponse
 }
 var file_koinon_agent_v1alpha1_agent_proto_depIdxs = []int32{
 	0,   // 0: koinon.agent.v1alpha1.Agent.status:type_name -> koinon.agent.v1alpha1.AgentStatus
@@ -5414,43 +5420,47 @@ var file_koinon_agent_v1alpha1_agent_proto_depIdxs = []int32{
 	65,  // 89: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:input_type -> koinon.agent.v1alpha1.SetAgentEnvironmentRequest
 	67,  // 90: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryRequest
 	69,  // 91: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:input_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryRequest
-	41,  // 92: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:input_type -> koinon.agent.v1alpha1.RunAgentTriggerRequest
-	43,  // 93: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:input_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest
-	46,  // 94: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:input_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest
-	15,  // 95: koinon.agent.v1alpha1.AgentService.ArchiveAgent:input_type -> koinon.agent.v1alpha1.ArchiveAgentRequest
-	17,  // 96: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:input_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest
-	48,  // 97: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:input_type -> koinon.agent.v1alpha1.ListAgentSummariesRequest
-	51,  // 98: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:input_type -> koinon.agent.v1alpha1.SetAgentPlacementRequest
-	54,  // 99: koinon.agent.v1alpha1.AgentService.CreateAgent:input_type -> koinon.agent.v1alpha1.CreateAgentRequest
-	56,  // 100: koinon.agent.v1alpha1.AgentService.UpdateAgent:input_type -> koinon.agent.v1alpha1.UpdateAgentRequest
-	6,   // 101: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:output_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateResponse
-	8,   // 102: koinon.agent.v1alpha1.AgentService.GetAgent:output_type -> koinon.agent.v1alpha1.GetAgentResponse
-	10,  // 103: koinon.agent.v1alpha1.AgentService.ListAgents:output_type -> koinon.agent.v1alpha1.ListAgentsResponse
-	12,  // 104: koinon.agent.v1alpha1.AgentService.ActivateAgent:output_type -> koinon.agent.v1alpha1.ActivateAgentResponse
-	20,  // 105: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:output_type -> koinon.agent.v1alpha1.SetAgentTriggersResponse
-	14,  // 106: koinon.agent.v1alpha1.AgentService.ResumeAgent:output_type -> koinon.agent.v1alpha1.ResumeAgentResponse
-	23,  // 107: koinon.agent.v1alpha1.AgentService.GetAgentModel:output_type -> koinon.agent.v1alpha1.GetAgentModelResponse
-	26,  // 108: koinon.agent.v1alpha1.AgentService.SetAgentModel:output_type -> koinon.agent.v1alpha1.SetAgentModelResponse
-	28,  // 109: koinon.agent.v1alpha1.AgentService.SetAgentThinking:output_type -> koinon.agent.v1alpha1.SetAgentThinkingResponse
-	38,  // 110: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:output_type -> koinon.agent.v1alpha1.SetAgentKeepWarmResponse
-	40,  // 111: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:output_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceResponse
-	34,  // 112: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse
-	36,  // 113: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse
-	64,  // 114: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:output_type -> koinon.agent.v1alpha1.GetAgentEnvironmentResponse
-	66,  // 115: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:output_type -> koinon.agent.v1alpha1.SetAgentEnvironmentResponse
-	68,  // 116: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
-	70,  // 117: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
-	42,  // 118: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:output_type -> koinon.agent.v1alpha1.RunAgentTriggerResponse
-	45,  // 119: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:output_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse
-	47,  // 120: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:output_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse
-	16,  // 121: koinon.agent.v1alpha1.AgentService.ArchiveAgent:output_type -> koinon.agent.v1alpha1.ArchiveAgentResponse
-	18,  // 122: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:output_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse
-	49,  // 123: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:output_type -> koinon.agent.v1alpha1.ListAgentSummariesResponse
-	52,  // 124: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:output_type -> koinon.agent.v1alpha1.SetAgentPlacementResponse
-	55,  // 125: koinon.agent.v1alpha1.AgentService.CreateAgent:output_type -> koinon.agent.v1alpha1.CreateAgentResponse
-	57,  // 126: koinon.agent.v1alpha1.AgentService.UpdateAgent:output_type -> koinon.agent.v1alpha1.UpdateAgentResponse
-	101, // [101:127] is the sub-list for method output_type
-	75,  // [75:101] is the sub-list for method input_type
+	79,  // 92: koinon.agent.v1alpha1.AgentService.GetAgentEgressClass:input_type -> koinon.agent.v1alpha1.GetAgentEgressClassRequest
+	80,  // 93: koinon.agent.v1alpha1.AgentService.SetAgentEgressClassStrict:input_type -> koinon.agent.v1alpha1.SetAgentEgressClassStrictRequest
+	41,  // 94: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:input_type -> koinon.agent.v1alpha1.RunAgentTriggerRequest
+	43,  // 95: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:input_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsRequest
+	46,  // 96: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:input_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldRequest
+	15,  // 97: koinon.agent.v1alpha1.AgentService.ArchiveAgent:input_type -> koinon.agent.v1alpha1.ArchiveAgentRequest
+	17,  // 98: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:input_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupRequest
+	48,  // 99: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:input_type -> koinon.agent.v1alpha1.ListAgentSummariesRequest
+	51,  // 100: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:input_type -> koinon.agent.v1alpha1.SetAgentPlacementRequest
+	54,  // 101: koinon.agent.v1alpha1.AgentService.CreateAgent:input_type -> koinon.agent.v1alpha1.CreateAgentRequest
+	56,  // 102: koinon.agent.v1alpha1.AgentService.UpdateAgent:input_type -> koinon.agent.v1alpha1.UpdateAgentRequest
+	6,   // 103: koinon.agent.v1alpha1.AgentService.CreateAgentFromTemplate:output_type -> koinon.agent.v1alpha1.CreateAgentFromTemplateResponse
+	8,   // 104: koinon.agent.v1alpha1.AgentService.GetAgent:output_type -> koinon.agent.v1alpha1.GetAgentResponse
+	10,  // 105: koinon.agent.v1alpha1.AgentService.ListAgents:output_type -> koinon.agent.v1alpha1.ListAgentsResponse
+	12,  // 106: koinon.agent.v1alpha1.AgentService.ActivateAgent:output_type -> koinon.agent.v1alpha1.ActivateAgentResponse
+	20,  // 107: koinon.agent.v1alpha1.AgentService.SetAgentTriggers:output_type -> koinon.agent.v1alpha1.SetAgentTriggersResponse
+	14,  // 108: koinon.agent.v1alpha1.AgentService.ResumeAgent:output_type -> koinon.agent.v1alpha1.ResumeAgentResponse
+	23,  // 109: koinon.agent.v1alpha1.AgentService.GetAgentModel:output_type -> koinon.agent.v1alpha1.GetAgentModelResponse
+	26,  // 110: koinon.agent.v1alpha1.AgentService.SetAgentModel:output_type -> koinon.agent.v1alpha1.SetAgentModelResponse
+	28,  // 111: koinon.agent.v1alpha1.AgentService.SetAgentThinking:output_type -> koinon.agent.v1alpha1.SetAgentThinkingResponse
+	38,  // 112: koinon.agent.v1alpha1.AgentService.SetAgentKeepWarm:output_type -> koinon.agent.v1alpha1.SetAgentKeepWarmResponse
+	40,  // 113: koinon.agent.v1alpha1.AgentService.SetAgentToolSurface:output_type -> koinon.agent.v1alpha1.SetAgentToolSurfaceResponse
+	34,  // 114: koinon.agent.v1alpha1.AgentService.GetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.GetAgentSandboxResourcesResponse
+	36,  // 115: koinon.agent.v1alpha1.AgentService.SetAgentSandboxResources:output_type -> koinon.agent.v1alpha1.SetAgentSandboxResourcesResponse
+	64,  // 116: koinon.agent.v1alpha1.AgentService.GetAgentEnvironment:output_type -> koinon.agent.v1alpha1.GetAgentEnvironmentResponse
+	66,  // 117: koinon.agent.v1alpha1.AgentService.SetAgentEnvironment:output_type -> koinon.agent.v1alpha1.SetAgentEnvironmentResponse
+	68,  // 118: koinon.agent.v1alpha1.AgentService.DecideAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.DecideAgentEnvironmentEntryResponse
+	70,  // 119: koinon.agent.v1alpha1.AgentService.RevokeAgentEnvironmentEntry:output_type -> koinon.agent.v1alpha1.RevokeAgentEnvironmentEntryResponse
+	81,  // 120: koinon.agent.v1alpha1.AgentService.GetAgentEgressClass:output_type -> koinon.agent.v1alpha1.GetAgentEgressClassResponse
+	82,  // 121: koinon.agent.v1alpha1.AgentService.SetAgentEgressClassStrict:output_type -> koinon.agent.v1alpha1.SetAgentEgressClassStrictResponse
+	42,  // 122: koinon.agent.v1alpha1.AgentService.RunAgentTrigger:output_type -> koinon.agent.v1alpha1.RunAgentTriggerResponse
+	45,  // 123: koinon.agent.v1alpha1.AgentService.ListAgentTriggerHolds:output_type -> koinon.agent.v1alpha1.ListAgentTriggerHoldsResponse
+	47,  // 124: koinon.agent.v1alpha1.AgentService.ReleaseAgentTriggerHold:output_type -> koinon.agent.v1alpha1.ReleaseAgentTriggerHoldResponse
+	16,  // 125: koinon.agent.v1alpha1.AgentService.ArchiveAgent:output_type -> koinon.agent.v1alpha1.ArchiveAgentResponse
+	18,  // 126: koinon.agent.v1alpha1.AgentService.ArchiveAgentWithoutBackup:output_type -> koinon.agent.v1alpha1.ArchiveAgentWithoutBackupResponse
+	49,  // 127: koinon.agent.v1alpha1.AgentService.ListAgentSummaries:output_type -> koinon.agent.v1alpha1.ListAgentSummariesResponse
+	52,  // 128: koinon.agent.v1alpha1.AgentService.SetAgentPlacement:output_type -> koinon.agent.v1alpha1.SetAgentPlacementResponse
+	55,  // 129: koinon.agent.v1alpha1.AgentService.CreateAgent:output_type -> koinon.agent.v1alpha1.CreateAgentResponse
+	57,  // 130: koinon.agent.v1alpha1.AgentService.UpdateAgent:output_type -> koinon.agent.v1alpha1.UpdateAgentResponse
+	103, // [103:131] is the sub-list for method output_type
+	75,  // [75:103] is the sub-list for method input_type
 	75,  // [75:75] is the sub-list for extension type_name
 	75,  // [75:75] is the sub-list for extension extendee
 	0,   // [0:75] is the sub-list for field type_name
@@ -5461,6 +5471,7 @@ func file_koinon_agent_v1alpha1_agent_proto_init() {
 	if File_koinon_agent_v1alpha1_agent_proto != nil {
 		return
 	}
+	file_koinon_agent_v1alpha1_egress_class_proto_init()
 	file_koinon_agent_v1alpha1_agent_proto_msgTypes[1].OneofWrappers = []any{
 		(*AgentReportsTo_AgentId)(nil),
 		(*AgentReportsTo_UserId)(nil),

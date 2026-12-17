@@ -367,8 +367,16 @@ WHERE org_id = @org_id AND agent_id = @agent_id;
 -- name: SetSandboxRestore :one
 -- The sandbox is being deleted for a recreation whose home is in this checkpoint: the next
 -- sandbox keeps the home generation and the first run restores it (RecordAgentSandbox).
+-- A checkpoint of another home generation can hold what that home held: a clean home mark becomes unknown
+-- (ADR 0139 decision 6, internal/egressclass.HomeMark.RestoreFrom).
 UPDATE agent_sandboxes
-SET restore_checkpoint_id = @checkpoint_id, restore_claimed_at = NULL
+SET restore_checkpoint_id = @checkpoint_id, restore_claimed_at = NULL,
+    private_data_held = CASE
+        WHEN private_data_held = false AND (
+            SELECT c.generation FROM home_checkpoints c
+            WHERE c.org_id = @org_id AND c.agent_id = @agent_id AND c.id = @checkpoint_id
+        ) IS DISTINCT FROM home_generation THEN NULL
+        ELSE private_data_held END
 WHERE org_id = @org_id AND agent_id = @agent_id
 RETURNING *;
 
