@@ -150,13 +150,22 @@ const calloutFilter = `# Koinon: the egress callout (ADR 0139). See internal/sub
       disallow_is_error: true`
 
 // calloutClusterBlock is the cluster: ate-setup's emitAdditionalEgressExtprocCluster of v1.1.0, plus the health
-// check, the outlier detection and a faster DNS refresh. The arguments are the address, the port and the server name.
+// check, the outlier detection, a faster DNS refresh and a panic threshold of 0. With the default threshold (50 %)
+// Envoy sends to every copy when too few are healthy, also to a stuck or a draining one; with 0 it sends to no
+// unhealthy copy, and with no healthy copy the call fails, which is a refusal. The arguments are the address, the
+// port and the server name.
+//
+// The edit takes effect on a running atenet-egress because ate-setup restarts it when a credential provider is set
+// (applyAtenetEgress of v1.1.0), and the installer always sets one (egressProviderFlag).
 const calloutClusterBlock = `# Koinon: the egress callout (ADR 0139). See internal/substrateinstall/egresscallout.go.
 - name: ` + calloutCluster + `
   type: STRICT_DNS
   lb_policy: ROUND_ROBIN
   connect_timeout: 1s
   dns_refresh_rate: 2s
+  common_lb_config:
+    healthy_panic_threshold:
+      value: 0
   typed_extension_protocol_options:
     envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
       "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions

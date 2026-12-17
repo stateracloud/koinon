@@ -140,6 +140,8 @@ func checkCallout(g Gomega, manifest string) {
 	g.Expect(cl.GetHealthChecks()).To(HaveLen(1))
 	g.Expect(cl.GetHealthChecks()[0].GetGrpcHealthCheck().GetAuthority()).To(Equal("koinon-gateway-callout.koinon.svc"))
 	g.Expect(cl.GetOutlierDetection().GetConsecutiveLocalOriginFailure().GetValue()).To(BeEquivalentTo(1))
+	g.Expect(cl.GetCommonLbConfig().GetHealthyPanicThreshold()).NotTo(BeNil(), "a stuck or draining copy never gets a call in panic mode")
+	g.Expect(cl.GetCommonLbConfig().GetHealthyPanicThreshold().GetValue()).To(BeZero())
 	addr := cl.GetLoadAssignment().GetEndpoints()[0].GetLbEndpoints()[0].GetEndpoint().GetAddress().GetSocketAddress()
 	g.Expect(addr.GetAddress()).To(Equal("koinon-gateway-callout.koinon.svc.cluster.local"))
 	g.Expect(addr.GetPortValue()).To(BeEquivalentTo(9443))
@@ -207,4 +209,15 @@ func TestEgressCalloutFitsThePinnedTree(t *testing.T) {
 	out := readFile(t, dir, egressPath)
 	checkCallout(g, out)
 	checkEgressTLSCache(g, envoyClusters(g, out))
+}
+
+// TestEgressCalloutRestartsAtenetEgress: the callout edit changes envoy.yaml, which a running atenet-egress reads
+// only at start. ate-setup v1.1.0 restarts it only when a credential provider is set (applyAtenetEgress), so the
+// installer must always set one, also with the callout on, or a change of the step takes effect only at a later
+// restart.
+func TestEgressCalloutRestartsAtenetEgress(t *testing.T) {
+	g := NewWithT(t)
+	p := substrateinstall.Profile{EgressCallout: testCallout}
+	g.Expect(p.SetupArgs("ate-system")).To(ContainElement(HavePrefix("--credential-provider=")))
+	g.Expect(substrateinstall.Profile{}.SetupArgs("ate-system")).To(ContainElement(HavePrefix("--credential-provider=")))
 }
