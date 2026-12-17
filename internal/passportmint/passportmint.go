@@ -37,6 +37,13 @@ const (
 	MaxLifetime = passport.MaxLifetime
 	// MaxScope is the longest scope claim in bytes.
 	MaxScope = 1024
+	// MaxTool is the longest tool claim in bytes: the longest tool name of the MCP specification (2025-11-25).
+	MaxTool = 128
+	// ScopeToolsCall is the scope of a passport for one tool call, the only scope that takes a tool
+	// (ADR 0073 amendment 2026-12-14, D4).
+	ScopeToolsCall = "tools/call"
+	// ScopeList is the scope of a passport for a tools/list (D4.1).
+	ScopeList = "tools/list"
 )
 
 // Errors of Claims. #1847 maps them to the fixed refusal reasons of the Mint call.
@@ -146,6 +153,34 @@ type Request struct {
 	Audience string
 	// Scope is at most MaxScope bytes, or empty.
 	Scope string
+	// Tool is the exact name of the called tool, at most MaxTool bytes, on a ScopeToolsCall passport only.
+	Tool string
+	// Act is the subject of the party that acts for the agent (RFC 8693 act), or empty. It is a fixed name, not an
+	// internal ID (ADR 0073 amendment 2026-12-14, D3.6).
+	Act string
+	// Approval is the decision that an approved call runs under, or nil.
+	Approval *Approval
+	// Discovery makes the prober's discovery passport (D5.2): Agent is empty, and the subject is ProberSubject.
+	Discovery bool
+}
+
+// Approval is the approval claim (D3.6). Approvers and Scope.ID are internal IDs, pairwise on an org's server.
+type Approval struct {
+	// Decision is "ask" (a person decided) or "allow" (an approval scope or the Trusted preset did).
+	Decision string
+	// Approvers are the user IDs of the people who approved; none for "allow".
+	Approvers []string
+	// Scope is the approval scope the call ran under, or nil.
+	Scope *ApprovalScope
+	// ArgsSHA256 is the hex SHA-256 of the canonical arguments.
+	ArgsSHA256 string
+}
+
+// ApprovalScope is the approval scope of an approval claim.
+type ApprovalScope struct {
+	ID, Kind string
+	// Expiry is the scope's expiry in seconds since the epoch.
+	Expiry int64
 }
 
 // Minted is the payload of a passport and what the mint row records of it.
@@ -166,11 +201,17 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 	if _, err := uuid.Parse(r.Org); err != nil {
 		return Minted{}, ErrInvalidRequest
 	}
-	if _, err := uuid.Parse(r.Agent); err != nil {
+	if _, err := uuid.Parse(r.Agent); err != nil && !r.Discovery {
+		return Minted{}, ErrInvalidRequest
+	}
+	if r.Discovery && (r.Agent != "" || r.Run != "" || r.Task != "" || r.Tool != "" || r.Approval != nil || r.Act != "") {
 		return Minted{}, ErrInvalidRequest
 	}
 	if len(r.Scope) > MaxScope {
 		return Minted{}, ErrScopeTooLong
+	}
+	if r.Tool != "" && (r.Scope != ScopeToolsCall || len(r.Tool) > MaxTool) {
+		return Minted{}, ErrInvalidRequest
 	}
 	kind, err := s.kind(ctx, r.Org, r.Audience)
 	if err != nil {
@@ -186,7 +227,11 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 	// id gives the value of an ID claim for the audience: the ID itself for Koinon's own servers, the pairwise
 	// value for an org's server. An empty ID stays empty, so the claim is left out (P5.3).
 	id := func(_, v string) string { return v }
-	sub := "koinon:" + r.Org + ":" + r.Agent
+	subject := r.Agent
+	if r.Discovery {
+		subject = ProberSubject
+	}
+	sub := "koinon:" + r.Org + ":" + subject
 	agent := r.Agent
 	if kind == OrgServer {
 		secret, err := CurrentPairwise(ctx, s.db, s.keys)
@@ -199,7 +244,7 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 			}
 			return secret.Value(claim, r.Audience, r.Org, v)
 		}
-		sub, agent = id("sub", r.Agent), ""
+		sub, agent = id("sub", subject), ""
 	}
 
 	k := map[string]any{}
@@ -223,12 +268,32 @@ func (s *Service) Claims(ctx context.Context, r Request) (Minted, error) {
 		k["requested_by"] = by
 	}
 	put("scope", r.Scope)
+	put("tool", r.Tool)
+	if a := r.Approval; a != nil {
+		ap := map[string]any{"decision": a.Decision, "args_sha256": a.ArgsSHA256}
+		var approvers []string
+		for _, u := range a.Approvers {
+			approvers = append(approvers, id("approval.approvers", u))
+		}
+		if len(approvers) > 0 {
+			ap["approvers"] = approvers
+		}
+		if a.Scope != nil {
+			ap["scope"] = map[string]any{"id": id("approval.scope", a.Scope.ID), "kind": a.Scope.Kind, "exp": a.Scope.Expiry}
+		}
+		k["approval"] = ap
+	}
 
-	payload, err := json.Marshal(map[string]any{
+	top := map[string]any{
 		"iss": s.issuer, "sub": sub, "aud": r.Audience,
 		"iat": iat.Unix(), "exp": exp.Unix(), "jti": jti,
 		project.Domain: k,
-	})
+	}
+	if r.Act != "" {
+		// act.sub is the fixed name of the executor, not an internal ID: it stays clear (D3.6).
+		top["act"] = map[string]string{"sub": r.Act}
+	}
+	payload, err := json.Marshal(top)
 	if err != nil {
 		return Minted{}, err
 	}

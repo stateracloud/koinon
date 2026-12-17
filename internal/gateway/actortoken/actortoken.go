@@ -45,7 +45,9 @@ var (
 
 // Actor is who a token speaks for.
 type Actor struct {
-	Org   string
+	Org string
+	// OrgID is the UUID of the org that Org names, empty when Koinon's record does not give it.
+	OrgID string
 	Agent string
 	// Run is the run the sandbox belongs to. It may be empty for an actor outside a run.
 	Run string

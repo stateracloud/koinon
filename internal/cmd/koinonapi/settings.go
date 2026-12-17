@@ -72,6 +72,7 @@ var recordedSettings = []platformSetting{
 	setting("session-idle-timeout", kindValue),
 	setting("session-max-lifetime", kindValue),
 	setting("public-url", kindURL),
+	setting("passport-issuer", kindURL),
 	setting("trusted-origins", kindValue),
 	setting("trusted-proxies", kindValue),
 	setting("trusted-proxy-header", kindValue),

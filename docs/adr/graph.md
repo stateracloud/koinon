@@ -122,6 +122,7 @@ flowchart LR
   n0136["0136: The URL policy refuses addresses that IANA marks not globally reachable"]
   n0137["0137: Outside contributions"]
   n0138["0138: GHCR retention rule and a cleanup tool for old package versions"]
+  n0139["0139: Package access at normal addresses: Substrate ends TLS, koinon-gateway decides"]
   n0056 --> n0030
   n0013 --> n0040
   n0014 --> n0040
@@ -342,4 +343,14 @@ flowchart LR
   n0105 --> n0135
   n0056 --> n0136
   n0027 ==>|supersedes| n0138
+  n0075 --> n0139
+  n0080 --> n0139
+  n0091 --> n0139
+  n0092 --> n0139
+  n0097 --> n0139
+  n0113 --> n0139
+  n0119 --> n0139
+  n0120 --> n0139
+  n0129 --> n0139
+  n0132 --> n0139
 ```

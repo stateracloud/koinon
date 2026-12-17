@@ -14,6 +14,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/cli"
+	"github.com/stateracloud/koinon/internal/passport"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 )
@@ -113,6 +114,9 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 			if c.oidcRedirectURL == "" && c.publicURL != "" {
 				c.oidcRedirectURL = strings.TrimRight(c.publicURL, "/") + "/auth/oidc/callback"
 			}
+			if err := c.resolvePassportIssuer(); err != nil {
+				return err
+			}
 			policy, err := sandboxres.FromConfig(func(key string, out any) error { return v.UnmarshalKey(key, out) })
 			if err != nil {
 				return err
@@ -187,4 +191,16 @@ func mustRequire(cmd *cobra.Command, names ...string) {
 			panic(fmt.Sprintf("%s: %v", cmd.Name(), err))
 		}
 	}
+}
+
+// resolvePassportIssuer sets the issuer of the agent passports (ADR 0073 amendment 2026-12-14, D6): --passport-issuer,
+// which must be an origin, else the origin of --public-url, else none.
+func (c *config) resolvePassportIssuer() error {
+	switch {
+	case c.passportIssuer != "" && passport.IssuerOf(c.passportIssuer) != c.passportIssuer:
+		return fmt.Errorf("--passport-issuer %q must be an origin: an http or https URL with a host and nothing after it", c.passportIssuer)
+	case c.passportIssuer == "":
+		c.passportIssuer = passport.IssuerOf(c.publicURL)
+	}
+	return nil
 }

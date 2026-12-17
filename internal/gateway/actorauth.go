@@ -52,18 +52,34 @@ func IdentifyActor(id ActorIdentifier, bearer string) (AgentRef, *ActorRefusal) 
 // IdentifyActorRun is IdentifyActor that also returns the run Koinon's record binds the actor to (the
 // actor's current run, ADR 0073 decision 7), "" when the record names none.
 func IdentifyActorRun(id ActorIdentifier, bearer string) (AgentRef, string, *ActorRefusal) {
+	c, refusal := IdentifyCaller(id, bearer)
+	return c.Agent, c.Run, refusal
+}
+
+// Caller is who sends a request: the agent, the UUID of its org ("" when the State does not give it) and its
+// run ("" for none). The MCP path asks for an agent passport with it (ADR 0073 amendment 2026-12-14).
+type Caller struct {
+	Agent      AgentRef
+	OrgID, Run string
+}
+
+// KeyCaller is the caller of a request made with key k.
+func KeyCaller(k Key) Caller { return Caller{Agent: k.Agent, OrgID: k.OrgID, Run: k.Run} }
+
+// IdentifyCaller is IdentifyActorRun that returns the caller with the UUID of its org.
+func IdentifyCaller(id ActorIdentifier, bearer string) (Caller, *ActorRefusal) {
 	if bearer == "" {
-		return AgentRef{}, "", &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: no actor token", Reason: "no_token", Final: true}
+		return Caller{}, &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: no actor token", Reason: "no_token", Final: true}
 	}
 	a, err := id.Identify(bearer)
 	switch {
 	case err == nil:
-		return AgentRef{Org: a.Org, Name: a.Agent}, a.Run, nil
+		return Caller{Agent: AgentRef{Org: a.Org, Name: a.Agent}, OrgID: a.OrgID, Run: a.Run}, nil
 	case errors.Is(err, actortoken.ErrUnavailable):
-		return AgentRef{}, "", &ActorRefusal{Status: http.StatusServiceUnavailable, Text: "refused: the actor token issuer keys are not available", Reason: actortoken.Reason(err)}
+		return Caller{}, &ActorRefusal{Status: http.StatusServiceUnavailable, Text: "refused: the actor token issuer keys are not available", Reason: actortoken.Reason(err)}
 	case errors.Is(err, actortoken.ErrUnknownActor):
-		return AgentRef{}, "", &ActorRefusal{Status: http.StatusForbidden, Text: "refused: the actor is not known to the gateway", Reason: actortoken.Reason(err), Final: true}
+		return Caller{}, &ActorRefusal{Status: http.StatusForbidden, Text: "refused: the actor is not known to the gateway", Reason: actortoken.Reason(err), Final: true}
 	default:
-		return AgentRef{}, "", &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: the actor token is not valid", Reason: actortoken.Reason(err), Final: true}
+		return Caller{}, &ActorRefusal{Status: http.StatusUnauthorized, Text: "refused: the actor token is not valid", Reason: actortoken.Reason(err), Final: true}
 	}
 }

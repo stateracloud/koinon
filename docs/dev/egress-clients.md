@@ -68,8 +68,9 @@ and the minimum age. The CI job `go-test` installs uv (the pin in `hack/versions
 Other options, and why koinon-agentd does not use them:
 
 - A `uv.toml` with an `[[index]]` entry and `default = true` (in the home, or named by `UV_CONFIG_FILE`):
-  both flags win too, but ADR 0129 decision 7 writes nothing to the home. `UV_CONFIG_FILE` also makes uv
-  ignore the user's own `uv.toml`, and `UV_NO_CONFIG` turns the file off.
+  ADR 0129 decision 7 writes nothing to the home. With `UV_CONFIG_FILE`, `--index-url` wins in `uv pip
+  install` but not in `uv lock`: the default index of the file wins there (checked with uv 0.13.14).
+  `UV_CONFIG_FILE` also makes uv ignore the project's and the user's own settings, such as `no-binary`.
 - Keep `UV_DEFAULT_INDEX` and tell the agent to use `--default-index`: `--index-url` fails with no hint.
 
 The costs of `UV_INDEX_URL`:
@@ -81,9 +82,8 @@ The costs of `UV_INDEX_URL`:
   agent's own `UV_DEFAULT_INDEX` still wins over the gateway route.
 - A project index has a higher rank than `UV_INDEX_URL`. With `UV_DEFAULT_INDEX`, the gateway route
   replaced the default index of a project (`[[tool.uv.index]]` with `default = true` in `pyproject.toml`).
-  Now `uv lock` and `uv sync` use the project's default index (checked with uv 0.13.14). uv connects to
-  that host directly, and the sandbox reaches no host directly, so the request fails. The agent can give
-  the gateway route with `--default-index`. Issue #1974 tracks indexes of a project.
+  Now `uv lock` and `uv sync` use the project's default index. See [A project's own default
+  index](#a-projects-own-default-index-issue-1974).
 
 The listener is on by default (`gateway.mcp.koinon.egress.enabled`). It is the only way out of a sandbox on
 Agent Substrate. With it off, an agent reaches no host, and `environment_request` refuses a network or
@@ -123,6 +123,46 @@ was not run.
 
 A command that puts the escaped name in a later segment, such as `npm dist-tag ls` (`/-/package/@s%2fn/dist-tags`),
 still gets 400. These are not install paths.
+
+### A project's own default index (issue #1974)
+
+A project can set its own default index: `[[tool.uv.index]]` with `default = true` in `pyproject.toml`.
+That index wins over `UV_INDEX_URL`, and `--index-url` does not change it. So every uv command that locks or
+syncs (`uv lock`, `uv sync`, `uv run`, `uv add`, `uv remove`) asks the project's host directly. The sandbox
+reaches no host directly, and uv fails after its retries with `Failed to fetch: <the project's index
+URL><package>/` and a DNS or connect error. The error does not name the gateway. All of this was checked
+with uv 0.13.14 ([#1974](https://github.com/stateracloud/koinon/issues/1974)).
+
+The agent uses the gateway route in place of the project's index only when that index is a mirror of PyPI.
+When it is a private index, the agent stops and tells the user. For a mirror of PyPI:
+
+- `--default-index "$UV_INDEX_URL"` replaces the project's default index. The agent gives it to every uv
+  command in the project, because each of them locks again.
+- A package pinned to a named index of the project (`[tool.uv.sources] pkg = { index = "<name>" }`)
+  needs `--index <name>="$UV_INDEX_URL"`. An index with the same name replaces the project's index.
+- uv then writes the gateway route into `uv.lock` as the registry, without the userinfo, so without the
+  placeholder. Each uv command with the flag writes it again. After each uv command with the flag, and
+  always before a commit, `sed -i 's#<gateway base>/egress/#https://#g' uv.lock` gives back the
+  lock with the pypi.org addresses: the same versions, hashes and sizes as a lock made against pypi.org.
+  The note gives the gateway base that the agent has. After the replacement, `uv run --frozen` and
+  `uv sync --frozen` pass when the packages are already installed. They cannot download from the
+  pypi.org addresses in the sandbox, so the agent installs before the replacement, with
+  `uv sync --default-index "$UV_INDEX_URL"`. `uv sync --locked` with
+  the flag refuses the lock, because its index is no longer configured. This replacement is an interim
+  step until [#1998](https://github.com/stateracloud/koinon/issues/1998).
+- That lock names pypi.org, not the project's index. Where the project's index is reachable (the user's
+  machine, CI), `uv lock --check` refuses the lock. In the sandbox it fails with the DNS error. The agent
+  tells the user before it commits the lock. When the project's index is `https://pypi.org/simple` itself,
+  `uv lock --check` and `uv sync --locked` accept the lock there.
+
+No uv environment setting fixes this without a cost. `UV_DEFAULT_INDEX` makes `--index-url` lose (issue
+#1932). `UV_NO_CONFIG` and `UV_CONFIG_FILE` also drop other settings of the project, and they do not move a
+package pinned in `[tool.uv.sources]`. Only `UV_INDEX=<name>=...` moves such a pin, but it needs the name of
+the project's index, which agentd does not know. So koinon-agentd tells the agent: when the gateway sets
+`UV_INDEX_URL`, a note with the flags and the `sed` command opens the agent's prompt (`uvIndexNote` in
+`internal/agentd/environment.go`). There is no note when the agent's own variables set `UV_INDEX_URL`,
+`UV_DEFAULT_INDEX` or `UV_NO_CONFIG`. `internal/agentd/uvindex_test.go` runs the flag, the `sed` command and
+`uv run --frozen` of the note with the real uv.
 
 ## Minimum package age
 

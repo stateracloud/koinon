@@ -47,7 +47,13 @@ var _ = Describe("the MCP path", func() {
 
 		guard = &recordingGuard{refuse: map[string]string{}}
 		audit = &auditLog{}
-		gw = mcpgateway.New(mcpgateway.Options{Guard: guard, Audit: audit, Credentials: testCredentials})
+		// The agents that call Koinon's own tool server use an actor token with a run, so it gets its passport.
+		actors := fakeActors{}
+		for _, a := range []gateway.AgentRef{agentAcme, agentTools} {
+			tok, actor := runActor(a)
+			actors[tok] = actor
+		}
+		gw = mcpgateway.New(mcpgateway.Options{Guard: guard, Audit: audit, Credentials: testCredentials, Actors: actors, Passports: &fakePassports{}})
 		DeferCleanup(gw.Drain)
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", gw.Handler())
@@ -136,7 +142,8 @@ var _ = Describe("the MCP path", func() {
 		_, err := gw.ApplyMCP(ctx, cfg)
 		Expect(err).NotTo(HaveOccurred())
 
-		s := connect(ctx, front.URL, keyAcme.Material)
+		acmeJWT, _ := runActor(agentAcme)
+		s := connect(ctx, front.URL, acmeJWT)
 		_, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "koinon-tools_read_item", Arguments: map[string]any{"text": "x"}})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "acme-wiki_read_item", Arguments: map[string]any{"text": "x"}})
@@ -181,7 +188,7 @@ var _ = Describe("the MCP path", func() {
 		c := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
 		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: front.URL + "/mcp", DisableStandaloneSSE: true, MaxRetries: -1,
-			HTTPClient: &http.Client{Transport: headerSetter{key: keyTools.Material, name: gateway.AgentHeader, value: "globex/someone-else"}},
+			HTTPClient: &http.Client{Transport: headerSetter{key: func() string { t, _ := runActor(agentTools); return t }(), name: gateway.AgentHeader, value: "globex/someone-else"}},
 		}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = s.Close() })

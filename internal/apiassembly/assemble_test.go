@@ -117,7 +117,7 @@ var _ = Describe("Assemble", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		srv, err := start(ready, apiassembly.Settings{PublicURL: "https://koinon.example.com"})
+		srv, err := start(ready, apiassembly.Settings{PublicURL: "https://koinon.example.com", PassportIssuer: "https://koinon.example.com"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(get(ctx, srv, api.OpenIDConfigurationPath)).To(Equal(http.StatusOK))
 		res, err := srv.Client().Get(srv.URL + api.JWKSPath)

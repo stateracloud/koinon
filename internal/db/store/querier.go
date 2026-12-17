@@ -1238,7 +1238,8 @@ type Querier interface {
 	// list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 	// unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 	// its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
-	// returned with empty lists and not expected to list anything.
+	// returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+	// check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
 	ListMCPServersToCheckLive(ctx context.Context, arg ListMCPServersToCheckLiveParams) ([]ListMCPServersToCheckLiveRow, error)
 	ListMCPSignInIDs(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
 	// Every sign-in to the server: the delete of the server removes them all, so each is revoked first. The org's own
@@ -1257,8 +1258,9 @@ type Querier interface {
 	// The servers an agent may use that Koinon has found not serving tools right now, and has not
 	// withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 	// ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
-	// threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
-	// this before it starts the harness; a server never probed (unknown) is not a miss.
+	// threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+	// every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+	// harness; a server with no failed probe and unknown health is not a miss.
 	ListMissingMCPServersOfAgent(ctx context.Context, arg ListMissingMCPServersOfAgentParams) ([]ListMissingMCPServersOfAgentRow, error)
 	ListModels(ctx context.Context, orgID pgtype.UUID) ([]Model, error)
 	// The enabled models of enabled providers of one type, with their org, for the unpriced-model count.
@@ -1530,6 +1532,9 @@ type Querier interface {
 	LockAPITokenTree(ctx context.Context, arg LockAPITokenTreeParams) ([]pgtype.UUID, error)
 	// Serialises reports-to changes in one org, so two changes cannot make a cycle together.
 	LockAgentReportsTo(ctx context.Context, orgID pgtype.UUID) error
+	// The row, locked until the end of the transaction (issue #1991): the reconciler decides the home of a gone
+	// sandbox from the row as it is, while a run that enters or leaves running waits.
+	LockAgentSandbox(ctx context.Context, arg LockAgentSandboxParams) (AgentSandbox, error)
 	// Serialises decisions on one request.
 	LockApprovalRequest(ctx context.Context, arg LockApprovalRequestParams) (ApprovalRequest, error)
 	// TryLockAuditAnchor, waiting for the lock (an anchor made on demand).
@@ -1688,6 +1693,13 @@ type Querier interface {
 	// The earliest next_poll_at over every org's pollers, NULL when there are none: how long the
 	// leader may sleep. A time only, no org.
 	NextCodeHostPollAt(ctx context.Context) (pgtype.Timestamptz, error)
+	// The sandbox of the row went away outside Koinon (issue #1991), and the reconciler makes a new one. The
+	// caller holds the row lock (LockAgentSandbox). A set @checkpoint_id becomes the restore: the new sandbox
+	// keeps the home generation (RecordAgentSandbox). The gone sandbox is no longer observed, so its ID and its
+	// home-written clock are cleared: a later pass finds no sandbox ID and notes the loss no second time. Its
+	// restored-home mark is cleared too, as ClearSandboxRestoredMark does, so that no mark matches a later
+	// sandbox. No row: a restore is owed, or the row names another sandbox.
+	NoteSandboxGone(ctx context.Context, arg NoteSandboxGoneParams) (AgentSandbox, error)
 	// Records that the reconciler reverted the agent's sandbox to its last snapshot (issue #1526). The
 	// reconciler does not own a run, so it writes this fact and the run's owner turns it into a run event.
 	// The count goes up once per accepted revert; the snapshot time is the one known at the revert (NULL:
@@ -2058,6 +2070,9 @@ type Querier interface {
 	// What the server exposes (ADR 0084 decision 8). Allowed for every source: a declared server's
 	// Secret does not carry it, and UpdateDeclaredMCPServer leaves it alone.
 	SetMCPServerDataClass(ctx context.Context, arg SetMCPServerDataClassParams) (McpServer, error)
+	// The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+	// carry it, and UpdateDeclaredMCPServer leaves it alone.
+	SetMCPServerPassport(ctx context.Context, arg SetMCPServerPassportParams) (McpServer, error)
 	// The declaration of a linked sink catalog entry (ADR 0092 amendment 2026-12-14). No row when an
 	// admin declared the tool: the admin's declaration wins.
 	SetMCPToolCatalogDeclaration(ctx context.Context, arg SetMCPToolCatalogDeclarationParams) (McpTool, error)

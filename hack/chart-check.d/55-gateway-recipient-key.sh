@@ -49,6 +49,18 @@ j4=$(gjob --set gateway.mcp.koinon.recipientKey.keyAdmin.action=rotate --set gat
 if render "${gkey_only[@]}" "${gk[@]}" --set gateway.mcp.koinon.recipientKey.keyAdmin.action=rotate >/dev/null 2>&1; then
 	fail "action=rotate without a rotationId must fail the render"
 fi
+# forget gives up a lost key (ADR 0097, amendment of 2026-12-17): the key ID is the confirmation.
+if render "${gkey_only[@]}" "${gk[@]}" --set gateway.mcp.koinon.recipientKey.keyAdmin.action=forget >/dev/null 2>&1; then
+	fail "action=forget without a forgetKeyId must fail the render"
+fi
+if render "${gkey_only[@]}" "${gk[@]}" --set gateway.mcp.koinon.recipientKey.keyAdmin.action=forget \
+	--set gateway.mcp.koinon.recipientKey.keyAdmin.forgetKeyId=not-a-key >/dev/null 2>&1; then
+	fail "a forgetKeyId that is not a gateway key ID must fail the render"
+fi
+has "forget passes the key ID to the Job" '- "--key-id=gk-00000000000000c1"' "${gkey_only[@]}" "${gk[@]}" \
+	--set gateway.mcp.koinon.recipientKey.keyAdmin.action=forget --set gateway.mcp.koinon.recipientKey.keyAdmin.forgetKeyId=gk-00000000000000c1
+lacks "init passes no key ID" '--key-id' "${gkey_only[@]}" "${gk[@]}" \
+	--set gateway.mcp.koinon.recipientKey.keyAdmin.forgetKeyId=gk-00000000000000c1
 
 # The Job accepts no connections, as the other Jobs.
 has "gateway key Job accepts no connections" '^# key-admin accepts no connections' "${gk[@]}" --show-only templates/networkpolicy.yaml

@@ -100,6 +100,13 @@ message RSAKey {
   string x5t_s256 = 6;
   // not_after is the end of the validity of the certificate.
   google.protobuf.Timestamp not_after = 7;
+  // created_at is when koinon-gateway made the key, by the clock of the database.
+  google.protobuf.Timestamp created_at = 8;
+  // earliest_current_at is set for the "next" key only: the earliest time at which it becomes "current" and signs
+  // every client assertion of the RSA clients, by the rule of the key rotation (ADR 0073 P1.7) and the clock of the
+  // database. Upload the key to the authorization server before then: after it, the server refuses the client
+  // assertions of a client whose server does not have the key.
+  google.protobuf.Timestamp earliest_current_at = 9;
 }
 
 // OAuthClient is an OAuth client of the org at one authorization server. It never holds the secret.
@@ -120,6 +127,9 @@ message OAuthClient {
   AssertionAudience assertion_audience = 9;
   // assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others.
   AssertionKey assertion_key = 10;
+  // secret_lost_at is set when the client secret was cleared because the gateway key that sealed it is lost (ADR
+  // 0097, amendment of 2026-12-17). An admin enters the secret again; until then a sign-in at this issuer is refused.
+  google.protobuf.Timestamp secret_lost_at = 11;
 }
 
 message ListOAuthClientsRequest {

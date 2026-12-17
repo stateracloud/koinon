@@ -3,6 +3,7 @@
 package koinongateway
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,11 +23,14 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
+	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/gateway/passportroute"
 	"github.com/stateracloud/koinon/internal/gateway/podauth"
 	"github.com/stateracloud/koinon/internal/gateway/stateclient"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
 	"github.com/stateracloud/koinon/internal/jws"
+	"github.com/stateracloud/koinon/internal/mcpgateway"
 	"github.com/stateracloud/koinon/internal/passportkeys"
 	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/secretstore"
@@ -75,6 +80,17 @@ var _ = Describe("the passport signer without an issuer", func() {
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "no keeper")
 		r.keeper.Store(passportkeys.NewKeeper(passportkeys.Gateway{}, slog.New(slog.NewTextHandler(GinkgoWriter, nil))))
 		Expect(gaugeValue(reg, "koinon_gateway_passport_signer_ready")).To(BeNumerically("==", 0), "a keeper with no current key")
+	})
+
+	It("logs one error at start when the MCP path has no passport signer, and none when it has one (ADR 0073 D6)", func() {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&buf, nil))
+		noteSigner(log, nil)
+		Expect(strings.Count(buf.String(), "level=ERROR")).To(Equal(1))
+		Expect(buf.String()).To(ContainSubstring("passport_unavailable"))
+		buf.Reset()
+		noteSigner(log, passportSource{})
+		Expect(buf.String()).To(BeEmpty())
 	})
 
 	It("refuses a --passport-issuer that is not an origin", func() {
@@ -190,3 +206,32 @@ var _ = Describe("startRecipientKeys", func() {
 		}).WithTimeout(racescale.D(2 * passportkeys.Interval)).ShouldNot(Equal(first))
 	})
 })
+
+// fakeActorToken is the actor token of runActorHook: not a gateway key, so the MCP path checks it as an actor JWT.
+const fakeActorToken = "koinon_test_not-a-real-actor-jwt"
+
+// runActorHook makes the MCP path of a spec's gateway serve agent by fakeActorToken, with a run, and give every
+// request a passport (ADR 0073 amendment 2026-12-14): a gateway key names no run, so a call with one to Koinon's own
+// tool server is refused. The spec's own subject (tracing, the drain) is not the passport.
+func runActorHook(agent gateway.AgentRef) func(*mcpgateway.Options) {
+	actor := actortoken.Actor{Org: agent.Org, OrgID: "0b5d3c1e-6a3f-4c3e-9a51-6f1d2b7c8e90", Agent: agent.Name, Run: "run-test"}
+	return func(o *mcpgateway.Options) {
+		o.Actors = oneActor{actor: actor}
+		o.Passports = staticPassports{}
+	}
+}
+
+type oneActor struct{ actor actortoken.Actor }
+
+func (a oneActor) Identify(token string) (actortoken.Actor, error) {
+	if token != fakeActorToken {
+		return actortoken.Actor{}, actortoken.ErrSignature
+	}
+	return a.actor, nil
+}
+
+type staticPassports struct{}
+
+func (staticPassports) Passport(context.Context, mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
+	return mcpgateway.Passport{Token: "koinon_test_not-a-real-passport", ID: "jti-test"}, nil
+}

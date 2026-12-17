@@ -20,10 +20,7 @@
 package mcpask
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +39,7 @@ import (
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/githubtools"
+	"github.com/stateracloud/koinon/internal/mcpargs"
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/project"
 )
@@ -278,22 +276,8 @@ func text(s string) *mcp.CallToolResult {
 }
 
 // Canonical re-encodes arguments with sorted keys and no insignificant space, numbers as written, so
-// the same call hashes the same.
-func Canonical(raw json.RawMessage) ([]byte, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return []byte("{}"), nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var v map[string]any
-	if err := dec.Decode(&v); err != nil {
-		return nil, fmt.Errorf("the arguments must be a JSON object: %w", err)
-	}
-	if v == nil {
-		v = map[string]any{}
-	}
-	return json.Marshal(v)
-}
+// the same call hashes the same (mcpargs.Canonical).
+func Canonical(raw json.RawMessage) ([]byte, error) { return mcpargs.Canonical(raw) }
 
 func (s *Server) callTool(serverName, tool string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -373,10 +357,7 @@ func scopeBindingMatches(scoped, current []byte) bool {
 	return a == b && a.ContentHash != "" && a.URLHash != ""
 }
 
-func hash(canonical []byte) string {
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
-}
+func hash(canonical []byte) string { return mcpargs.Hash(canonical) }
 
 // record stores the call as an approval request, or returns the existing one for the same call in
 // the same run.

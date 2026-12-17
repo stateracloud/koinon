@@ -226,6 +226,7 @@ var _ = Describe("Service", func() {
 			Entry("a Koinon namespace host", mcpservers.Input{Name: "wiki", URL: "http://koinon-api.koinon.svc/mcp"}, "egress.allowedInternalHosts"),
 			Entry("an unknown transport", mcpservers.Input{Name: "wiki", URL: "https://x.example.com/mcp", Transport: "websocket"}, "transport must be"),
 			Entry("a reserved credential header", mcpservers.Input{Name: "wiki", URL: "https://x.example.com/mcp", CredentialHeader: "Host", CredentialValue: "x"}, "cannot carry a credential"),
+			Entry("the passport header as a credential header", mcpservers.Input{Name: "wiki", URL: "https://x.example.com/mcp", CredentialHeader: "KOINON-PASSPORT", CredentialValue: "x"}, "cannot carry a credential"),
 			Entry("an invalid header name", mcpservers.Input{Name: "wiki", URL: "https://x.example.com/mcp", CredentialHeader: "Bad Header", CredentialValue: "x"}, "HTTP header name"),
 		)
 

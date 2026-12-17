@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +19,8 @@ import (
 
 const egressPath = "manifests/ate-install/atenet-egress.yaml"
 
-// egressFixture has the shape of the pinned atenet-egress.yaml: one DNS cache anchor, two clusters that originate
-// TLS and one cleartext cluster.
+// egressFixture has the shape of the pinned atenet-egress.yaml: one DNS cache anchor, three clusters that originate
+// TLS (plain, gRPC, WebSocket) and one cleartext cluster.
 const egressFixture = `apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -45,6 +46,19 @@ data:
                   filename: /etc/ssl/certs/ca-certificates.crt
 
       - name: egress_forward_proxy_grpc
+        cluster_type:
+          typed_config:
+            dns_cache_config: *egress_dns_cache
+        transport_socket:
+          name: envoy.transport_sockets.tls
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+            common_tls_context:
+              validation_context:
+                trusted_ca:
+                  filename: /etc/ssl/certs/ca-certificates.crt
+
+      - name: egress_forward_proxy_websocket
         cluster_type:
           typed_config:
             dns_cache_config: *egress_dns_cache
@@ -102,10 +116,13 @@ func dnsFamily(c map[string]any) any {
 	return ct["dns_cache_config"].(map[string]any)["dns_lookup_family"]
 }
 
-// checkEgressTLSCache is the check of issue #1486: both TLS-originating forward-proxy clusters turn the upstream
+// egressTLSClusters are the TLS-originating forward-proxy clusters of the pinned atenet-egress.yaml.
+var egressTLSClusters = []string{"egress_forward_proxy", "egress_forward_proxy_grpc", "egress_forward_proxy_websocket"}
+
+// checkEgressTLSCache is the check of issue #1486: every TLS-originating forward-proxy cluster turns the upstream
 // TLS session cache off, and no other cluster gets the setting.
 func checkEgressTLSCache(g Gomega, clusters map[string]map[string]any) {
-	for _, name := range []string{"egress_forward_proxy", "egress_forward_proxy_grpc"} {
+	for _, name := range egressTLSClusters {
 		c, ok := clusters[name]
 		g.Expect(ok).To(BeTrue(), name)
 		tc := tlsContext(c)
@@ -113,14 +130,14 @@ func checkEgressTLSCache(g Gomega, clusters map[string]map[string]any) {
 		g.Expect(tc).To(HaveKey("common_tls_context"), name)
 	}
 	for name, c := range clusters {
-		if name == "egress_forward_proxy" || name == "egress_forward_proxy_grpc" {
+		if slices.Contains(egressTLSClusters, name) {
 			continue
 		}
 		g.Expect(tlsContext(c)).NotTo(HaveKey("max_session_keys"), name)
 	}
 }
 
-func TestEgressCorrectionSetsMaxSessionKeysOnBothTLSClusters(t *testing.T) {
+func TestEgressCorrectionSetsMaxSessionKeysOnEveryTLSCluster(t *testing.T) {
 	g := NewWithT(t)
 	dir := writeTree(t, map[string]string{egressPath: egressFixture})
 	g.Expect(substrateinstall.Profile{}.ApplyEgressCorrections(dir)).To(Succeed())

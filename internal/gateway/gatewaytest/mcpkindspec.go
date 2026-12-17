@@ -211,7 +211,7 @@ func mcpKindSpec(env Env) {
 			guard = startGuard()
 			k, err := gateway.NewKey(agent)
 			Expect(err).NotTo(HaveOccurred())
-			key = k.Material
+			key = env.bearer(k)
 			state := gateway.State{MCP: []gateway.MCPTarget{{Name: target, Org: "acme", URL: "http://" + env.Host + ":" + itoa(port(srv)) + "/mcp"}}}
 			state.AddKey(k.Key)
 			state.GrantTools(agent, gateway.ToolGrant{Target: target, Tools: []string{"echo", "rpc_error", "log", "sample", "elicit", "elicit_url", "record"}})

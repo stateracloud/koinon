@@ -2828,6 +2828,7 @@ token, only names.
 | org | 4 | `string` | singular |  | org is the org slug (actortoken.Actor.Org), agent the agent ID and run the run that holds the sandbox, empty when the State does not name one. |
 | agent | 5 | `string` | singular |  |  |
 | run | 6 | `string` | singular |  |  |
+| org_id | 7 | `string` | singular |  | org_id is the UUID of the org that org names (see Key.org_id). |
 
 ### Message EgressCABundle
 
@@ -2959,6 +2960,7 @@ Key is the gateway-side record of an API key: id, owner and hash. The key itself
 | agent | 2 | `koinon.gateway.v1alpha1.AgentRef` | singular |  |  |
 | hash | 3 | `string` | singular |  | hash is "sha256:&lt;hex&gt;" of the key material. |
 | run | 4 | `string` | singular |  | run is the run ID of a per-run key (ADR 0073 decision 7). It is set only on a key of ModelState.run_keys, and empty on a key of StateUpdate.keys. The model path puts it in the usage record of each request the key makes. |
+| org_id | 5 | `string` | singular |  | org_id is the UUID of the org of agent (agent.org is its slug). The MCP path names the org by it when it asks for an agent passport. Empty from a copy that does not set it. |
 
 ### Message Limit
 
@@ -3004,6 +3006,7 @@ where the target's own CA bundle (public certificates) is mounted, empty for the
 | credential_hash | 15 | `string` | singular |  |  |
 | org_id | 16 | `string` | singular |  | org_id and server_id name the org's MCP server of the target (ADR 0096, amendment of 2026-12-14). The gateway reads the server's sign-in by them for each upstream call. Empty for a platform, ask or built-in target. |
 | server_id | 17 | `string` | singular |  |  |
+| passport | 18 | `bool` | singular |  | passport marks an org's server whose admin turned the agent passport on (ADR 0073 amendment 2026-12-14, D2). Koinon's own tool servers get a passport without it. |
 
 ### Message MintRequest
 
@@ -3018,6 +3021,10 @@ MintRequest names the actor (from the State) and one audience and scope (P2.1).
 | audience | 5 | `string` | singular |  | audience is exactly one audience: the canonical URL of an MCP server of the org, or one of Koinon's own tool server audiences. Any other value is refused with MINT_REFUSAL_AUDIENCE_REFUSED. |
 | scope | 6 | `string` | singular |  | scope is the scope claim, at most 1 KiB, or empty. |
 | approval_scope_id | 7 | `string` | singular |  | approval_scope_id is the UUID of the approval scope that the call runs under, or empty. |
+| tool | 8 | `string` | singular |  | tool is the exact name of the called tool, at most 128 bytes, when scope is "tools/call"; empty otherwise. |
+| approval_id | 9 | `string` | singular |  | approval_id is the UUID of the approval of an executor's call (ADR 0073 amendment 2026-12-14, D3), or empty. With it the request names no agent_id, run_id or approval_scope_id: koinon-api reads them from the approval. |
+| args_sha256 | 10 | `string` | singular |  | args_sha256 is the hex SHA-256 of the canonical arguments of the call, with approval_id only. |
+| discovery | 11 | `bool` | singular |  | discovery asks for the discovery passport of the prober (ADR 0073 amendment 2026-12-14, D5.2): no agent_id, run_id, tool or approval, scope "tools/list", and an audience that is an MCP server of the org. |
 
 ### Message MintResponse
 
@@ -3252,6 +3259,7 @@ MintRefusal is the fixed reason of a refusal (P2.2).
 | MINT_REFUSAL_RUN_ENDED | 4 | MINT_REFUSAL_RUN_ENDED: the run succeeded, failed or was canceled. |
 | MINT_REFUSAL_SCOPE_REVOKED | 5 | MINT_REFUSAL_SCOPE_REVOKED: the approval scope is revoked or expired, or is not a scope of the agent. |
 | MINT_REFUSAL_AUDIENCE_REFUSED | 6 | MINT_REFUSAL_AUDIENCE_REFUSED: the audience is not one known audience of the org. |
+| MINT_REFUSAL_APPROVAL_REFUSED | 7 | MINT_REFUSAL_APPROVAL_REFUSED: the approval is not approved now, already ran, or is for another server, tool or arguments. |
 
 ## koinon.leakguard.v1alpha1
 
@@ -3402,6 +3410,7 @@ be set here. Credentials are write-only; they are never returned.
 | RevokeSignIn | `koinon.mcpserver.v1alpha1.RevokeSignInRequest` | `koinon.mcpserver.v1alpha1.RevokeSignInResponse` | - | RevokeSignIn removes the org's sign-in to a server (ADR 0096 A4, issue #1803). koinon-gateway revokes its tokens at the authorization server (RFC 7009), and Koinon deletes its copy in every case. When the authorization server did not confirm the revocation, the answer holds a warning that names the provider, and ListSignIns returns it until an admin dismisses it. NOT_FOUND when the org has no such sign-in. The sign-in is deleted when the call goes through, so a retry of a call that went through gets NOT_FOUND (as a Delete of AIP-135 without allow_missing): a client that retries reads NOT_FOUND as "the sign-in is gone". |
 | SetAgentServers | `koinon.mcpserver.v1alpha1.SetAgentServersRequest` | `koinon.mcpserver.v1alpha1.SetAgentServersResponse` | - | SetAgentServers replaces the servers an agent may use. |
 | SetServerClass | `koinon.mcpserver.v1alpha1.SetServerClassRequest` | `koinon.mcpserver.v1alpha1.SetServerClassResponse` | - | SetServerClass sets what a server exposes: its kind and the legs of the leak guard (ADR 0084) it carries. It works for declared servers too, which the declaring Secret does not describe. Audited as mcp_server.data_class.set. |
+| SetServerPassport | `koinon.mcpserver.v1alpha1.SetServerPassportRequest` | `koinon.mcpserver.v1alpha1.SetServerPassportResponse` | - | SetServerPassport turns the agent passport of a server on or off (ADR 0073 decision 8). It is off for every server that an org registers. Admins and owners only. Audited as mcp_server.passport.set. |
 | SetToolSink | `koinon.mcpserver.v1alpha1.SetToolSinkRequest` | `koinon.mcpserver.v1alpha1.SetToolSinkResponse` | - | SetToolSink declares a tool's sink class, address arguments and result legs (ADR 0091). The request names the content hash of the tool the admin reviewed; if the server republished the tool since, the call fails with ABORTED (HTTP 409) and nothing changes. Audited as mcp_tool.declaration.set. A changed server URL or tool content hash puts the declaration back to the default, audited as mcp_tool.declaration.reset. |
 | SetToolTier | `koinon.mcpserver.v1alpha1.SetToolTierRequest` | `koinon.mcpserver.v1alpha1.SetToolTierResponse` | - | SetToolTier moves a tool to a tier and clears its review flag. |
 | SetToolTwoApprovers | `koinon.mcpserver.v1alpha1.SetToolTwoApproversRequest` | `koinon.mcpserver.v1alpha1.SetToolTwoApproversResponse` | - | SetToolTwoApprovers turns on or off the requirement that a call to the tool in the ask tier needs two approvers: distinct admins or owners, neither the ticket's creator. Off by default. |
@@ -3658,6 +3667,7 @@ OAuthClient is an OAuth client of the org at one authorization server. It never 
 | updated_at | 8 | `google.protobuf.Timestamp` | singular |  |  |
 | assertion_audience | 9 | `koinon.mcpserver.v1alpha1.AssertionAudience` | singular |  | assertion_audience is the aud of the client assertions of a PRIVATE_KEY_JWT client; ISSUER for the others. |
 | assertion_key | 10 | `koinon.mcpserver.v1alpha1.AssertionKey` | singular |  | assertion_key is the key type of the client assertions of a PRIVATE_KEY_JWT client; EC for the others. |
+| secret_lost_at | 11 | `google.protobuf.Timestamp` | singular |  | secret_lost_at is set when the client secret was cleared because the gateway key that sealed it is lost (ADR 0097, amendment of 2026-12-17). An admin enters the secret again; until then a sign-in at this issuer is refused. |
 
 ### Message RSAKey
 
@@ -3673,6 +3683,8 @@ authorization server. It holds no private key: the private key never leaves koin
 | certificate_pem | 5 | `string` | singular |  | certificate_pem is the self-signed certificate of the key, a PEM "CERTIFICATE" block: for Microsoft Entra ID. |
 | x5t_s256 | 6 | `string` | singular |  | x5t_s256 is the SHA-256 thumbprint of the certificate, base64url. Each client assertion names it in its x5t#S256 header. |
 | not_after | 7 | `google.protobuf.Timestamp` | singular |  | not_after is the end of the validity of the certificate. |
+| created_at | 8 | `google.protobuf.Timestamp` | singular |  | created_at is when koinon-gateway made the key, by the clock of the database. |
+| earliest_current_at | 9 | `google.protobuf.Timestamp` | singular |  | earliest_current_at is set for the "next" key only: the earliest time at which it becomes "current" and signs every client assertion of the RSA clients, by the rule of the key rotation (ADR 0073 P1.7) and the clock of the database. Upload the key to the authorization server before then: after it, the server refuses the client assertions of a client whose server does not have the key. |
 
 ### Message ReplaceOAuthClientRequest
 
@@ -3771,6 +3783,7 @@ Server is a remote MCP server of the org. It never holds the credential.
 | unreviewed_tools_capped_at | 27 | `google.protobuf.Timestamp` | singular |  | unreviewed_tools_capped_at is set while the server is at the limit of tools that no admin reviewed (256, ADR 0125): the sync stores no new tool of it. Reviewing its tools (ReviewAllTools) makes room. Unset otherwise. |
 | show_unreviewed_tools | 28 | `bool` | singular |  | show_unreviewed_tools says agents see a tool of this server that no admin reviewed, as sanitised text, before the review (ADR 0125 decision 4). A changed tool stays hidden. False by default. |
 | sign_in_required | 29 | `bool` | singular |  | sign_in_required says the server asks each user to sign in with OAuth (ADR 0096, issue #1805): the add-time check found a 401 that names the protected resource metadata. Until the org has an active sign-in to it (ListSignIns), the UI shows "needs sign-in" and a run of an agent that may use it waits before its sandbox. |
+| passport | 30 | `bool` | singular |  | passport is whether koinon-gateway sends the server an agent passport with each call (ADR 0073 decision 8). It is off until an org admin turns it on. |
 
 ### Message ServerClass
 
@@ -3805,6 +3818,20 @@ ServerClass is what a server declares it exposes (ADR 0084 decision 8).
 | class | 3 | `koinon.mcpserver.v1alpha1.ServerClass` | singular |  |  |
 
 ### Message SetServerClassResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| server | 1 | `koinon.mcpserver.v1alpha1.Server` | singular |  |  |
+
+### Message SetServerPassportRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| server_id | 2 | `string` | singular |  |  |
+| passport | 3 | `bool` | singular |  |  |
+
+### Message SetServerPassportResponse
 
 | Field | Number | Type | Label | Oneof | Description |
 | --- | --- | --- | --- | --- | --- |

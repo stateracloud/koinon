@@ -189,6 +189,16 @@ func AgentFromHeader(h http.Header) (AgentRef, error) {
 // targets trust it only because they are reachable from the gateway alone.
 const AgentHeader = "X-Koinon-Agent"
 
+// PassportHeader is the request header that carries the agent passport to an MCP server (ADR 0073 amendment
+// 2026-12-14, D1). It is never Authorization, which belongs to the server's own sign-in, and no server credential
+// uses it.
+const PassportHeader = "Koinon-Passport"
+
+// CodeNotSent is the JSON-RPC error code with which koinon-gateway answers a call that it sent nowhere and that may
+// pass on a later try, for example when it could not get an agent passport because koinon-api did not answer. It is
+// in the range of server errors of JSON-RPC 2.0.
+const CodeNotSent = -32003
+
 // Names of the agents Koinon itself runs to use MCP servers through the gateway: a prober per
 // server and an executor per org for approved calls. They hold keys like agents do, ask for no
 // model, and are not rows in the agents table.
@@ -260,6 +270,10 @@ type Key struct {
 	// ModelState.RunKeys has one; a key of State.Keys (the agent's own key, a system or internal key)
 	// has none. Budgets stay keyed by agent, so a run key does not start a fresh budget window.
 	Run string
+	// OrgID is the UUID of the org that Agent.Org names. The MCP path names the org by it when it asks for
+	// an agent passport (ADR 0073); the slug can name a later org after a delete, the UUID never does.
+	// Empty when the State does not give it.
+	OrgID string
 }
 
 // IssuedKey is a new key with its material. Material must only be written to
@@ -517,6 +531,9 @@ type MCPTarget struct {
 	// tool pins apply as to the server), it carries no credential or TLS trust of its own, and the
 	// gateway sends it AgentHeader (see [MCPTarget.TrustsAgentHeader]).
 	Ask bool
+	// Passport is the passport setting of an org's server (ADR 0073 decision 8): an org admin turned it on.
+	// It is never set on Koinon's own targets, which get a passport anyway (see [MCPTarget.WantsPassport]).
+	Passport bool `json:",omitempty"`
 	// HandleKeyFile is the path, inside the gateway, of the secret that signs the task handles of a
 	// [BuiltinA2A] target (ADR 0123 decision 10). All replicas read the same file. It is a secret:
 	// only the path is public.
@@ -533,6 +550,17 @@ type MCPTarget struct {
 // the ask targets ([MCPTarget.Ask]). An org's own server never gets the header: it trusts nothing of
 // Koinon's and needs no agent ID (ADR 0097 decision 5).
 func (t MCPTarget) TrustsAgentHeader() bool { return t.Org == "" || t.Ask }
+
+// WantsPassport says the gateway sends t an agent passport (ADR 0073 decision 8). Koinon's own tool servers always
+// get one: the platform targets with an upstream URL (Org "") and the ask targets ([MCPTarget.Ask]). An org's server
+// gets one only when an org admin turned its setting on ([MCPTarget.Passport]): it is off for every server that an
+// org registers. A built-in target runs in the gateway itself and gets none.
+func (t MCPTarget) WantsPassport() bool {
+	if t.Builtin != "" {
+		return false
+	}
+	return t.Org == "" || t.Ask || t.Passport
+}
 
 // Same reports whether t and o are the same config. MCPTarget is not comparable with == since a
 // built-in target holds a list.
@@ -636,6 +664,8 @@ type EgressState struct {
 type EgressActor struct {
 	Atespace, Name, UID string
 	Org, Agent, Run     string
+	// OrgID is the UUID of the org that Org names, empty when the State does not give it.
+	OrgID string
 }
 
 // ActorLookup returns the actors of e by their Substrate identity, for the gateway's check of an actor
@@ -654,7 +684,7 @@ func (e EgressState) ActorLookup() (map[actortoken.SubstrateActor]actortoken.Act
 			errs = append(errs, fmt.Errorf("gateway: egress actor %q of workspace %q names no workspace, name or UID: skipped", a.Name, a.Atespace))
 			continue
 		}
-		actor := actortoken.Actor{Org: a.Org, Agent: a.Agent, Run: a.Run}
+		actor := actortoken.Actor{Org: a.Org, OrgID: a.OrgID, Agent: a.Agent, Run: a.Run}
 		if err := actor.Validate(); err != nil {
 			errs = append(errs, fmt.Errorf("gateway: egress actor %s/%s: %w: skipped", a.Atespace, a.Name, err))
 			// A second claim on a complete identity makes it ambiguous, also when this row is the bad one.
@@ -1038,6 +1068,9 @@ func (s MCPState) validate() []error {
 		}
 		if t.CredentialHeader != "" && !headerName.MatchString(t.CredentialHeader) {
 			errs = append(errs, fmt.Errorf("mcp target %q: invalid credential header name", t.Name))
+		}
+		if strings.EqualFold(t.CredentialHeader, PassportHeader) {
+			errs = append(errs, fmt.Errorf("mcp target %q: the credential header cannot be %s, the header of the agent passport", t.Name, PassportHeader))
 		}
 		if t.CredentialFile != "" && !keyPath.MatchString(t.CredentialFile) {
 			errs = append(errs, fmt.Errorf("mcp target %q: invalid credential file path", t.Name))

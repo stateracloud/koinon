@@ -190,6 +190,24 @@ func (t *credentialTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if t.target.TrustsAgentHeader() {
 		req.Header.Set(gateway.AgentHeader, t.agent.String())
 	}
+	if pass, ok := passportOf(req.Context()); ok && t.target.WantsPassport() {
+		switch passportUseOf(req) {
+		case passportUnknown:
+			// A request whose method is not known gets no passport and is not sent.
+			return nil, errors.New("mcpgateway: refused a request whose JSON-RPC method cannot be read: it gets no passport and is not sent")
+		case passportCarry:
+			// The passport goes to the target's host only. An org's server gets it over https (or loopback) only;
+			// Koinon's own tool servers take it on the in-cluster URL of the chart, which only the gateway reaches.
+			if u, perr := url.Parse(t.target.URL); perr != nil || u.Host != req.URL.Host {
+				return nil, errors.New("mcpgateway: refused to send a passport to another host")
+			}
+			if !t.target.TrustsAgentHeader() && !credentialSafeURL(req.URL.String()) {
+				return nil, errors.New("mcpgateway: refused to send a passport over a URL that is not https")
+			}
+			req.Header.Set(gateway.PassportHeader, pass)
+		case passportNone:
+		}
+	}
 	if cred.Header == "" {
 		return t.base.RoundTrip(req)
 	}
@@ -295,3 +313,57 @@ func drain(resp *http.Response) {
 
 // credentialSafeURL says a credential may travel to raw (see gateway.CredentialSafeURL).
 func credentialSafeURL(raw string) bool { return gateway.CredentialSafeURL(raw) }
+
+// passportUse is what the credential transport does with a request that may carry a passport.
+type passportUse int
+
+const (
+	// passportNone: the request goes without a passport.
+	passportNone passportUse = iota
+	// passportCarry: the request is a tools/call or a tools/list and carries the passport.
+	passportCarry
+	// passportUnknown: a POST whose JSON-RPC method the transport cannot read. It is not sent.
+	passportUnknown
+)
+
+// passportUseOf reads req. Only a tools/call and a tools/list carry a passport (ADR 0073 amendment 2026-12-14, D4.2). A
+// message that the SDK sends with the context of a call (notifications/cancelled) does not. A request that has no
+// method by design goes without a passport: the GET of the stream, the DELETE at the end of the session, and a
+// JSON-RPC response (an object with an id and a result or an error). A POST whose method cannot be read (no GetBody,
+// a body that is not one JSON-RPC object) is passportUnknown.
+func passportUseOf(req *http.Request) passportUse {
+	if req.Method != http.MethodPost {
+		return passportNone
+	}
+	if req.GetBody == nil {
+		return passportUnknown
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return passportUnknown
+	}
+	defer func() { _ = body.Close() }()
+	var msg map[string]json.RawMessage
+	// GetBody gives the SDK's request body again, from memory.
+	if json.NewDecoder(body).Decode(&msg) != nil || msg == nil {
+		return passportUnknown
+	}
+	raw, ok := msg["method"]
+	if !ok {
+		_, id := msg["id"]
+		_, result := msg["result"]
+		_, rpcErr := msg["error"]
+		if id && (result || rpcErr) {
+			return passportNone
+		}
+		return passportUnknown
+	}
+	var method string
+	if json.Unmarshal(raw, &method) != nil {
+		return passportUnknown
+	}
+	if method == PassportScopeCall || method == PassportScopeList {
+		return passportCarry
+	}
+	return passportNone
+}

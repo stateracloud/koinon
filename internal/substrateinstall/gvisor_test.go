@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -26,8 +27,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/yaml"
 
 	"github.com/stateracloud/koinon/internal/substrateinstall"
+	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
 
 // fakeBody stands for the tarball: the pin of the tests is its SHA-256 (PinGVisorForTest).
@@ -423,6 +426,39 @@ func TestANewReleaseAddsAVersionAndKeepsTheOldOne(t *testing.T) {
 	g.Expect(cfg.GetAnnotations()).To(HaveKeyWithValue("sandboxconfig.ate.dev/is-class-default", "true"))
 }
 
+// A gVisor release that the pinned Substrate disables (GHSA fixes in a newer release) is disabled in the Koinon config too.
+// The version stays in the list: it is never removed, only its state changes.
+func TestAReleaseDisabledUpstreamIsDisabled(t *testing.T) {
+	g := NewWithT(t)
+	old := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "ate.dev/v1", "kind": "SandboxConfig",
+		"metadata": map[string]any{"name": substrateinstall.GVisorSandboxConfigName},
+		"spec": map[string]any{"sandboxClass": "gvisor", "defaultVersion": "gvisor-20261102-0", "versions": []any{
+			map[string]any{"name": "gvisor-20261102-0", "state": "Enabled", "assets": map[string]any{"amd64": map[string]any{}}},
+			map[string]any{"name": "gvisor-20260101-0", "state": "Enabled", "assets": map[string]any{}},
+		}},
+	}}
+	dyn, get := sandboxConfigClient(old)
+	changed, err := substrateinstall.ApplySandboxConfig(t.Context(), dyn, "snapshots", stagedAssets())
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(changed).To(BeTrue())
+	versions, _, _ := unstructured.NestedSlice(get(t).Object, "spec", "versions")
+	g.Expect(versions).To(HaveLen(3))
+	state := map[string]any{}
+	for _, v := range versions {
+		state[v.(map[string]any)["name"].(string)] = v.(map[string]any)["state"]
+	}
+	g.Expect(state).To(Equal(map[string]any{
+		"gvisor-20261102-0": "Disabled",
+		"gvisor-20260101-0": "Enabled", // the pinned Substrate does not disable it
+		"gvisor-" + strings.ReplaceAll(substrateinstall.GVisorRelease, ".", "-"): "Enabled",
+	}))
+	g.Expect(versions[0].(map[string]any)["assets"]).To(Equal(map[string]any{"amd64": map[string]any{}}), "the assets stay")
+	changed, err = substrateinstall.ApplySandboxConfig(t.Context(), dyn, "snapshots", stagedAssets())
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(changed).To(BeFalse(), "a second run changes nothing")
+}
+
 func TestAVersionWithOtherAssetsIsNeverRewritten(t *testing.T) {
 	g := NewWithT(t)
 	dyn, _ := sandboxConfigClient()
@@ -461,6 +497,60 @@ func TestThePinMatchesVersionsEnv(t *testing.T) {
 	g.Expect(val("GVISOR_VERSION")).To(Equal(substrateinstall.GVisorRelease))
 	g.Expect(val("GVISOR_SHA256_AMD64")).To(Equal(substrateinstall.GVisorSHA256AMD64))
 	g.Expect(val("GVISOR_SHA256_ARM64")).To(Equal(substrateinstall.GVisorSHA256ARM64))
+}
+
+// The pin is the gVisor release of the default version of gvisor-default in the pinned Substrate tree
+// (manifests/ate-install/sandboxconfig-gvisor.yaml), with the same checksums. When the Substrate pin moves to a
+// release with another default, this fails until the gVisor pin follows.
+func TestThePinIsTheDefaultGVisorOfThePinnedTree(t *testing.T) {
+	testenv.RequireT(t, substrateSource, gitBinary)
+	g := NewWithT(t)
+	inst := &substrateinstall.Installer{Runner: execRunner{}, SourceRepo: os.Getenv("KOINON_SUBSTRATE_SOURCE"), Out: io.Discard}
+	dir := filepath.Join(t.TempDir(), "src")
+	g.Expect(inst.ExportPin(t.Context(), t.TempDir(), dir)).To(Succeed())
+	var cfg struct {
+		Spec struct {
+			DefaultVersion string `json:"defaultVersion"`
+			Versions       []struct {
+				Name   string `json:"name"`
+				State  string `json:"state"`
+				Assets map[string]struct {
+					GVisor struct {
+						URL    string `json:"url"`
+						SHA256 string `json:"sha256"`
+					} `json:"gvisor"`
+				} `json:"assets"`
+			} `json:"versions"`
+		} `json:"spec"`
+	}
+	g.Expect(yaml.Unmarshal([]byte(readFile(t, dir, "manifests/ate-install/sandboxconfig-gvisor.yaml")), &cfg)).To(Succeed())
+	// Every release that the pinned Substrate disables is in the list that the installer disables.
+	release := regexp.MustCompile(`^gs://gvisor/releases/release/([0-9]+\.[0-9]+)/`)
+	for _, v := range cfg.Spec.Versions {
+		if v.State != "Disabled" {
+			continue
+		}
+		m := release.FindStringSubmatch(v.Assets["amd64"].GVisor.URL)
+		g.Expect(m).NotTo(BeNil(), "version %s has a gVisor release URL", v.Name)
+		g.Expect(substrateinstall.GVisorDisabledReleases).To(ContainElement(m[1]), "version %s is disabled upstream", v.Name)
+	}
+	found := false
+	for _, v := range cfg.Spec.Versions {
+		if v.Name != cfg.Spec.DefaultVersion {
+			continue
+		}
+		found = true
+		g.Expect(v.State).To(Equal("Enabled"))
+		for arch, want := range map[string]struct{ dir, sha string }{
+			"amd64": {"x86_64", substrateinstall.GVisorSHA256AMD64},
+			"arm64": {"aarch64", substrateinstall.GVisorSHA256ARM64},
+		} {
+			a := v.Assets[arch].GVisor
+			g.Expect(a.URL).To(Equal("gs://gvisor/releases/release/"+substrateinstall.GVisorRelease+"/"+want.dir+"/gvisor.tar.zstd"), arch)
+			g.Expect(a.SHA256).To(Equal(want.sha), arch)
+		}
+	}
+	g.Expect(found).To(BeTrue(), "the default version %q is in the list", cfg.Spec.DefaultVersion)
 }
 
 func TestInstallerStagesOnGenericAndSkipsGKE(t *testing.T) {

@@ -24,7 +24,7 @@ koinon-api substrate install --substrate-source /path/to/substrate \
 
 ## Platforms
 
-`ate-setup` v1.0.1 has two install routes: GKE (GCS for snapshots, a Google service account, the GKE
+`ate-setup` (v1.1.0) has two install routes: GKE (GCS for snapshots, a Google service account, the GKE
 credential provider) and kind. The kind route is mostly "not GCP": it installs an in-cluster object store
 (rustfs) for snapshots and an atelet without the GKE credential-provider hostPaths, which a read-only-root
 node such as Talos cannot create (upstream issue #2669). So Koinon uses it on any Kubernetes flavor and
@@ -106,7 +106,7 @@ the install when the pinned text is not there the expected number of times.
    the certificate again and refuses the call with `expected SAN api.anthropic.com, got npmjs.org`. A failed resume
    stores no new session, so every later call to that host fails for all actors until the pod restarts. The cache is
    also shared by all actors. The installer sets `max_session_keys: 0` in the `UpstreamTlsContext` of
-   `egress_forward_proxy` and `egress_forward_proxy_grpc`. Exit condition: remove the edit when a Substrate release sets
+   `egress_forward_proxy`, `egress_forward_proxy_grpc` and `egress_forward_proxy_websocket`. Exit condition: remove the edit when a Substrate release sets
    it, or keys the sessions by SNI.
 2. **IPv4-first DNS** (`--egress-dns-v4-preferred`, default off). Substrate resolves with `dns_lookup_family: ALL`.
    On a cluster without an IPv6 route, a call can fail at random with `503 Network is unreachable`. The option sets
@@ -161,11 +161,14 @@ server image with no tag fails the preflight. The preflight finds the api server
 (`ate-api-server`), not by position.
 
 The images are pinned by tag, not by digest. When Substrate publishes image digests with a release, they
-get pinned in `substratepin.go`. The images live at `ghcr.io/agent-substrate/substrate/<component>:v1.0.1`,
+get pinned in `substratepin.go`. The images live at `ghcr.io/agent-substrate/substrate/<component>:v1.1.0`,
 named by component (`ateapi` for the container `ate-api-server`), not by Deployment. The preflight reads the
 tag of the image of that container and never the image name.
 
-Order of the step:
+Order of the step. Before step 1, the installer checks the Substrate that the cluster runs. It refuses an install
+of Substrate v1.0.1 with the same result as the chart's preflight, and the message names
+[Move to Substrate v1.1.0](#move-to-substrate-v110). A cluster without Substrate and an install of the pinned
+release pass. When the check fails, nothing was built or created.
 
 1. Build and check `ate-setup` (above).
 2. Run the prerequisite checks that need no namespace: the Kubernetes version and whether the service-account
@@ -264,7 +267,7 @@ The kubeconfig of the installer needs these rules:
   filesystem of the node root or of `/var/lib/kubelet` gets a warning. A node without `/var/lib/ate` gets a
   warning too. See "Node protection: /var/lib/ate on its own filesystem".
 - Substrate's api server can validate service-account tokens. The probe pod runs in the probe namespace. See below.
-- The Substrate CRDs (`workerpools.ate.dev`, `sandboxconfigs.ate.dev`, `csidriverconfigs.ate.dev`),
+- The Substrate CRDs (`workerpools.ate.dev`, `sandboxconfigs.ate.dev`),
   a ready `ate-api-server` of exactly the pinned release, the `atenet-router` allow-list, and per tier a
   WorkerPool with all its workers ready (`status.readyReplicas`) and every sandbox class resolved.
 
@@ -275,11 +278,17 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 
 - the cluster runs Kubernetes below 1.37,
 - the Substrate CRDs are missing,
-- `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release,
+- `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release (on
+  Substrate v1.0.1 the message names [Move to Substrate v1.1.0](#move-to-substrate-v110); with the chart's
+  WorkerPool, Helm stops before the hook on v1.0.1, see that section),
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
 true.
+
+The hook Job has weight -20. Before it, Helm creates only the hook's own ServiceAccount, ClusterRole and Role
+(weight -30) and their bindings (weight -29). A failed hook stops `helm upgrade` before any other object of the
+release changes. Helm does not change the CRDs of the chart (`crds/`) on an upgrade.
 
 The hook does not run the probe pods (issuer, node devices, user namespaces, `/var/lib/ate` filesystem). These pods need a probe namespace
 with Pod Security `privileged`, and a hook must not create a namespace. The hook reports these four checks as
@@ -287,7 +296,7 @@ warnings. `koinon-api substrate install` runs them, and `koinon-api preflight --
 again on request. The hook does not check the WorkerPools: at pre-install the chart's own pool does not exist
 yet.
 
-The ClusterRole of the hook is read-only: `get` on the three Substrate CRDs and on the Deployments
+The ClusterRole of the hook is read-only: `get` on the two Substrate CRDs and on the Deployments
 `ate-api-server` and `atenet-router` by name (a ClusterRole, because Substrate's namespace may not exist yet),
 plus the CNPG read of the chosen mode. The NetworkPolicy probe adds a Role in the release namespace only: create, get and delete pods,
 get pod logs, and create and delete NetworkPolicies.
@@ -378,8 +387,8 @@ small pod of its own, the provisioner, holds that role. The reconciler and agent
 
 ## Service-account issuer
 
-The probe repeats what Substrate v1.0.1's api server does to validate a token, from a pod with the default
-ServiceAccount of the probe namespace (source at commit `20778a6d`). The issuer and the `iss` of a token are the
+The probe repeats what Substrate v1.1.0's api server does to validate a token, from a pod with the default
+ServiceAccount of the probe namespace (source at commit `16a64bfc`). The issuer and the `iss` of a token are the
 same in every namespace. The probe pod does not pass the NetworkPolicies of `ate-system`: before the install there
 are none, and after the install they allow the api server's own egress, not the probe's.
 
@@ -415,8 +424,8 @@ Supported fixes, in this order:
    to `https://kubernetes.default.svc/openid/v1/jwks`.
 2. Or set it to a URL that pods reach with a certificate from the system roots.
 
-The real requirement: pods in the Substrate namespace reach the issuer Substrate trusts, because Substrate v1.0.1
-has no separate discovery URL (`cmd/ateapi/main.go` line 674 passes the issuer to `HTTPKeySource`). Kubernetes
+The real requirement: pods in the Substrate namespace reach the issuer Substrate trusts, because Substrate v1.1.0
+has no separate discovery URL (`cmd/ateapi/main.go` line 611 passes the issuer to `HTTPKeySource`). Kubernetes
 signs tokens with the first issuer and writes the same value as `issuer` in the discovery document, so
 `--expected-jwt-issuer` cannot turn an unroutable issuer into a reachable one. It is only an override that must
 equal the `iss` of the cluster's tokens. In particular, `--expected-jwt-issuer=https://kubernetes.default.svc` on a
@@ -504,7 +513,9 @@ What the installer does:
    `sandboxconfig.ate.dev/is-class-default: "true"`, so it is newer than `gvisor-default` and wins). Its
    version `gvisor-<release>` has `s3://<bucket>/gvisor-assets/<arch>/<sha256><suffix>` and the same SHA-256 for each
    architecture. A new release adds a version and keeps the old ones, because a snapshot restores its memory only on
-   the version it was taken with. A version that exists with other assets is an error, never a rewrite. The one exception is the version of an
+   the version it was taken with. An old version stays enabled, unless the pinned Substrate disables its release in
+   `gvisor-default`: then the installer sets its state to `Disabled` too (with v1.1.0: 20261026.0 and 20261102.0).
+   A version that exists with other assets is an error, never a rewrite. The one exception is the version of an
    older installer whose URLs are exactly the new ones without the archive suffix. atelet refused it, so no
    snapshot depends on it. The installer replaces it in place.
 
@@ -666,12 +677,13 @@ Worker pods run in their own namespace, not in `ate-system` (ADR 0120 section 6)
 `execution.substrate.workerNamespace`, default `ate-workers`. The default WorkerPool
 (`execution.substrate.workerPool`), its ServiceAccount and the worker NetworkPolicy live there. A
 WorkerPool in another namespace needs no Substrate change (checked on kind with Substrate v1.0.1): the
-controller applies the pool Deployment and a per-pool NetworkPolicy in the pool's namespace.
+controller applies the pool Deployment in the pool's namespace. Substrate v1.1.0 also applies a per-pool
+NetworkPolicy there; for the chart's pool the chart refuses it (see [The per-pool NetworkPolicy](#the-per-pool-networkpolicy)).
 
 - The chart creates the default WorkerPool (issue #1089). It is on by default with `execution.driver: substrate`.
   `koinon-api substrate install` and ate-setup create no pool. `helm upgrade` changes the pool, and `helm uninstall`
   removes it. The default pool is `koinon-gvisor`: one replica of the pinned worker image
-  `ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.0.1`. Each replica requests 500m CPU and 1Gi memory (the
+  `ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0`. Each replica requests 500m CPU and 1Gi memory (the
   idle cost), with limits of 4 CPU and 8704Mi (8.5Gi). The pool needs one node that runs the gvisor class: the node
   scheduler reserves the requests, and the largest sandbox needs 4 CPU and 8.5Gi free on that node. Change the size
   with `workerPool.replicas` and `workerPool.resources` (see "Worker capacity" below). The pool carries the label
@@ -683,11 +695,11 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   (the image follows the class). Set `workerPool.enabled: false` to manage the pools yourself. The WorkerPool CRD must
   exist before `helm install`, so install Substrate first. Only the installer identities write a WorkerPool, so the
   identity that runs helm must be in `workerPolicy.installerIdentities` or `installerGroups` (for example a GitOps
-  ServiceAccount), or set `workerPool.enabled: false`. The default image is the tag `v1.0.1`: the interim digest
+  ServiceAccount), or set `workerPool.enabled: false`. The default image is the tag `v1.1.0`: the interim digest
   exemption (#1140) admits it, and the chart refuses the render when that exemption is gone. If you installed
   Substrate with `--image-repo`, set `workerPool.workerImage` or a registry mirror (`global.registryMirrors`), or the
   pool pulls from `ghcr.io`.
-- **Worker capacity** (Substrate v1.0.1). Read this before you change the pool size.
+- **Worker capacity** (Substrate v1.1.0). Read this before you change the pool size.
   - One worker pod runs many sandboxes. Its pod **limits** are one capacity that all its sandboxes share. The worker
     keeps 64Mi of the memory limit for itself. The pod requests do not add capacity: they only tell the node
     scheduler what to reserve.
@@ -751,7 +763,7 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   list names it. Their ingress stays Substrate's own policies (`ate-system-networkpolicies.yaml`,
   `kind/rustfs.yaml`), because NetworkPolicies add up. Confirm the lists against your Substrate manifests.
 - The worker container may have extra privileges in one exact shape, and only in the worker namespace. Substrate
-  sets it in `workerpool_apply.go` (lines 377-468 at the pinned commit): user and group 0, not privileged, no
+  sets it in `workerpool_apply.go` (lines 402-501 at the pinned commit): user and group 0, not privileged, no
   privilege escalation, drop `ALL`, add the capabilities of the sandbox class, and seccomp and AppArmor
   `Unconfined`. The policy accepts this shape only on the main container named `worker` whose image is in
   `workerPolicy.workerShapes.gvisor.images` or `workerPolicy.workerShapes.microvm.images`. The list of the image
@@ -788,8 +800,8 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   on the GKE route set `otelSystem.enabled=false` and point `telemetry` at `gke-managed-otel` and its collector pods.
 - atelet and the other control-plane pods export OTLP to the collector in `otel-system`. The default-deny egress
   policy of `ate-system` blocked that route, and atelet logged "OpenTelemetry SDK error ... deadline exceeded".
-  `workerNetworkPolicy.telemetry` opens the OTLP ports of the collector pods to the `controlPlaneApps` and nothing
-  else. Worker pods also export OTLP, and their egress stays atenet-egress and DNS only (ADR 0120 section 2.4), so their
+  `workerNetworkPolicy.telemetry` opens the OTLP ports of the collector pods to the `controlPlaneApps` and the
+  `apiOnlyApps` (`k8s-credential-provider` exports OTLP too) and nothing else. Worker pods also export OTLP, and their egress stays atenet-egress and DNS only (ADR 0120 section 2.4), so their
   export stays blocked: a known gap. Set `telemetry.namespace` and `telemetry.podSelector` for another collector.
 - In `ate-system`, `pods/exec`, `attach` and `portforward` are allowed for the identities in
   `workerPolicy.installerIdentities` and `installerGroups` only, and each request gets the audit annotation `connect` (user, resource,
@@ -827,6 +839,372 @@ controller applies the pool Deployment and a per-pool NetworkPolicy in the pool'
   IDs it added. A stale ID of an uninstalled install stays until you remove it: run
   `koinon-api substrate install --remove-router-id <spiffe id>` (repeat the flag for more IDs). The installer
   refuses to remove the atenet client and the agentd ID of this install (ADR 0120: keep the grant small).
+
+### The per-pool NetworkPolicy
+
+Substrate v1.1.0's `ate-controller` applies a NetworkPolicy `substrate-<pool>` for each WorkerPool
+(`cmd/atecontroller/internal/controllers/networkpolicy_controller.go:150-217`). Its DNS rule has no `to`, so it opens
+UDP and TCP port 53 to every address. Koinon does not use it. The chart owns the name `substrate-<pool>` of each pool
+that it makes:
+
+- The chart makes a NetworkPolicy `substrate-<pool>` for each pool that it makes, with `workerNetworkPolicy.enabled`
+  on or off. It has no `ate.dev/worker-pool` label, its pod selector matches no pod, and it has no rules, so it
+  changes no traffic. The controller refuses to take over a policy that it does not control and that has no pool
+  label (`networkpolicy_controller.go:108-118` and `:135-148`), so it never writes `substrate-<pool>`.
+- The admission policy `<namespace>-<fullname>-worker-netpol` is the second layer: the controller may not write or
+  delete the chart's policies, and it refuses a controller policy with an egress rule without `to`.
+- A pool that an operator makes outside the chart is covered only by the admission policy.
+
+With `workerNetworkPolicy.enabled`, the chart's worker policy (`<fullname>-substrate-workers`) is the effective policy
+of the worker namespace.
+
+`ate-controller` logs this error for each chart pool, and retries it with back-off. It is expected:
+
+```text
+ERROR  Failed to reconcile NetworkPolicy  {"error": "refusing to take over NetworkPolicy ate-workers:substrate-koinon-gvisor: label ate.dev/worker-pool is \"\", want \"koinon-gvisor\""}
+```
+
+The WorkerPool also gets a Warning event with the reason `NetworkPolicyConflict`. The pool still becomes ready, and its
+actors reach the gateway (the kind e2e checks both). For a pool that you make yourself (`workerPool.enabled: false`
+or another pool), the chart holds no name: the admission policy refuses the controller's policy, and the controller
+logs `Failed to reconcile NetworkPolicy` with `failed to apply NetworkPolicy <namespace>:substrate-<pool>` and the
+denial of the admission policy.
+
+The chart's worker policy admits everything that a v1.1.0 worker needs (compared with the per-pool policy and the
+worker pod template at the pinned commit): ingress from `atenet-router` on TCP 443 and 8443 (the chart admits every port
+from the control-plane namespace and Koinon's namespace), egress to `atenet-egress` on TCP 443 and 8443 (the chart
+admits every port of the `atenetEgressSelector` pods), and DNS on port 53 (the chart admits it to `kube-system` only).
+The worker's pprof port (6060) is off by default and has no rule in either policy.
+
+## Move to Substrate v1.1.0
+
+The move loses the home of each agent (its files, sessions and memory), also when the agent has home checkpoints,
+unless its sandbox has a restore: an archived sandbox, or a sandbox that waits for a restore. Koinon has no in-place
+upgrade from Substrate v1.0.1. On an install that runs v1.0.1, a Koinon release that pins v1.1.0 stops as follows:
+
+- `koinon-api substrate install` fails before it builds or applies anything, and its message names this section.
+- `helm upgrade` stops before the chart's preflight hook when the chart makes the WorkerPool
+  (`execution.substrate.workerPool.enabled`, the default). The controller of v1.0.1 made the NetworkPolicy
+  `substrate-<pool>` in the worker namespace, and the new chart makes a policy with the same name. Helm changes
+  nothing in the cluster and prints this error (Helm 4; `<release>` and `<release namespace>` are those of the Koinon
+  release):
+
+  ```text
+  Error: UPGRADE FAILED: unable to continue with update: NetworkPolicy "substrate-<pool>" in namespace "<worker namespace>" exists and cannot be imported into the current release: invalid ownership metadata; label validation error: missing key "app.kubernetes.io/managed-by": must be set to "Helm"; annotation validation error: missing key "meta.helm.sh/release-name": must be set to "<release>"; annotation validation error: missing key "meta.helm.sh/release-namespace": must be set to "<release namespace>"
+  ```
+
+  On an install that runs v1.0.1, this error means: follow this section. Do not make Helm take over this policy.
+- `helm upgrade` without the chart's WorkerPool reaches the preflight hook. The hook fails, and its message names
+  this section.
+
+What stays:
+
+- Koinon's database: the move does not touch the Koinon namespace.
+- The home checkpoints (`checkpoints.enabled`): they are in Koinon's checkpoint bucket, not in Substrate.
+- The home of an agent whose sandbox has a restore (`restore_checkpoint_id` of its row in `agent_sandboxes`). The
+  archive tier sets the restore when it archives a sandbox (phase `Archived`, `archiveAfter`), and a recreation sets
+  it before it deletes a sandbox. The row is in Koinon's database, so the restore stays when Substrate goes. The next
+  run of the agent gets a new sandbox that keeps the home generation, and it restores the newest complete home
+  checkpoint before the harness starts. The agent keeps its session.
+
+What is lost:
+
+- The home of every other agent. Its next run gets a new sandbox with an empty home and a new home generation, and
+  no restore: the agent starts a fresh session. Its home checkpoints stay in the bucket. To keep a copy, a platform
+  admin copies the home out before step 3 (below).
+- The process state of each stopped sandbox: its processes start again.
+- Substrate's database (`atepg`), with the actors and their snapshots, and the snapshot store in the
+  Substrate namespace (`rustfs-data`, on the `generic` and `kind` platforms).
+
+To copy a home out, run `koinon-agentd home export` in the `koinon-agentd` pod, with `-i` and without `-t`. It writes
+the home of the newest complete home checkpoint of the agent as a tar file (the variables are those of the steps
+below):
+
+```sh
+kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT" -n "$NS" exec -i "deploy/$FULL-agentd" -- \
+  koinon-agentd home export --org <org-uuid> --agent <agent-uuid> -o - > home-<agent-uuid>.tar
+```
+
+Steps. Run them in this order, with the kube context of the cluster on each command. The variables are those of
+the first install (`test/e2e/commands/quickstart.e1`, block `substrate-install`), plus the release, its namespace
+and the two charts:
+
+```sh
+KUBECONFIG_FILE=...   # the kubeconfig file of the cluster
+CONTEXT=...           # its context
+SUBSTRATE_SOURCE=...  # a clone of github.com/agent-substrate/substrate with the tags v1.0.1 and v1.1.0
+PROBE_IMAGE=...       # the koinon-api image of the Koinon release that pins v1.1.0
+BUCKET=...            # the snapshot bucket of the first install
+PLATFORM=...          # the platform of the first install: kind, generic or gke
+REL=koinon NS=koinon  # the Koinon release and its namespace
+FULL=$REL             # the prefix of the release's objects: <release>, or <release>-koinon when the release name
+                      # has no "koinon" in it; the fullnameOverride when you set one
+OLD_CHART=...         # the chart that the installed release came from (a directory, or the OCI reference)
+NEW_CHART=...         # the chart of the Koinon release that pins v1.1.0
+WORKER_NS=ate-workers # execution.substrate.workerNamespace of the release
+SHELL_IMAGE=...       # an image with sh, awk and GNU find, pinned by digest (for example debian:12-slim@sha256:...),
+                      # for the node cleanup of step 3. Not busybox: its find -delete goes into other filesystems.
+K=(kubectl --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT")
+H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$NS")
+```
+
+1. Stop the agents. Let the runs end, and start no new run until step 6. An agent that is marked keep-warm keeps
+   its sandbox running: turn keep-warm off for it. With checkpoints on, wait until each sandbox is stopped: an idle
+   stop takes a home checkpoint first. Then, before step 3, make sure that the newest home checkpoint of each agent
+   is complete. An idle stop also goes on when its checkpoint failed or is not done, and a restore and `home export`
+   read the newest complete checkpoint. With the bundled database (CNPG):
+
+   ```sh
+   sql() { "${K[@]}" -n "$NS" exec "$("${K[@]}" -n "$NS" get pod -l "cnpg.io/cluster=$FULL-pg,cnpg.io/instanceRole=primary" -o name)" -c postgres -- psql --dbname=koinon -v ON_ERROR_STOP=1 -Atq -c "$1"; }
+   # 0: no run is queued, starting, running or parked. A parked run comes back after the move, with a new home.
+   sql "SELECT count(*) FROM runs WHERE state IN ('queued', 'starting', 'running', 'parked')"
+   # One line per agent with a sandbox: agent, sandbox state, restore (t/f), status of the newest home checkpoint.
+   sql "SELECT s.agent_id, s.state, s.restore_checkpoint_id IS NOT NULL, coalesce(c.status::text, 'none') FROM agent_sandboxes s LEFT JOIN LATERAL (SELECT h.status FROM home_checkpoints h WHERE h.org_id = s.org_id AND h.agent_id = s.agent_id ORDER BY h.requested_at DESC LIMIT 1) c ON true ORDER BY s.agent_id"
+   ```
+
+   Each line must show a state other than `pending`, `starting`, `ready` and `stopping`, and the status `complete`. An
+   ephemeral agent has no home checkpoint (`none`). Copy out the homes that you want to keep now (see above).
+
+   Then make sure that steps 4 and 5 will not refuse. Do these checks now: after step 3, you cannot go back to
+   v1.0.1.
+
+   - The MCP credentials. The migration Job of step 5 refuses while a stored MCP credential is in envelope v1
+     ([Move the credentials to v2](gateway-recipient-key.md#move-the-credentials-to-v2)). Move them with the
+     installed release. `keys seal-mcp` needs an active gateway recipient key
+     (`gateway.mcp.koinon.recipientKey.enabled=true`, the default):
+
+     ```sh
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys seal-mcp --dry-run
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys seal-mcp
+     "${K[@]}" -n "$NS" exec "deploy/$FULL-api" -- koinon-api keys verify
+     ```
+
+     `keys verify` must print `MCP credentials: 0 in v1`. Add no MCP server credential until step 5 is done.
+   - The values. The new chart refuses some values that the installed chart accepts (for example
+     `gateway.model.koinon.drainTimeoutSeconds` below 600). Render the new chart with your values. The two
+     `--api-versions` options stand for the monitoring CRDs, which the installed release already checked:
+
+     ```sh
+     "${H[@]}" get values "$REL" -o json > koinon-values-check.json
+     "${H[@]}" template "$REL" "$NEW_CHART" -f koinon-values-check.json \
+       --api-versions monitoring.coreos.com/v1/PrometheusRule --api-versions monitoring.coreos.com/v1/ServiceMonitor > /dev/null
+     ```
+
+     The command must print no error. When it fails, change the value in the installed release to one that both
+     charts accept, and run the command again.
+   - The options of step 4. Write down the options of the first install (see step 4).
+   - The Substrate source. The clone must hold the tag v1.1.0. The command must print
+     `16a64bfcacc70d0c151d3a4be810fe87632f34a5`:
+
+     ```sh
+     git -C "$SUBSTRATE_SOURCE" rev-parse 'v1.1.0^{commit}'
+     ```
+
+   - The gVisor mirror, when the first install had `--gvisor-mirror`. Step 4 fetches gVisor release `20261207.3`
+     for both architectures from `<mirror>/20261207.3/<x86_64|aarch64>/gvisor.tar.zstd`, and checks the pinned
+     SHA-256. Both commands must succeed:
+
+     ```sh
+     MIRROR=...   # the --gvisor-mirror value of the first install, without a trailing slash
+     curl -fsI "$MIRROR/20261207.3/x86_64/gvisor.tar.zstd"
+     curl -fsI "$MIRROR/20261207.3/aarch64/gvisor.tar.zstd"
+     ```
+
+   Since Koinon v0.1.0-rc.41, the checks of steps 4 and 5 on the Kubernetes version, the service-account issuer,
+   the router and CloudNativePG did not change. When the installed release is older than v0.1.0-rc.41, read the
+   release notes of the releases between.
+2. While Substrate v1.0.1 runs, add `/var/lib/atelet` to `execution.substrate.workerPolicy.nodeAgent.allowedHostPaths`
+   of the installed Koinon release. The atelet of v1.1.0 mounts this path, and the admission policy of the installed
+   release does not admit it, so step 4 would fail. This step must come before step 3: the chart's preflight hook
+   runs in this upgrade too, and without Substrate it fails ("CRDs not found ... Substrate is not installed").
+   `helm --set` replaces a whole list, so the command sets the full list: the list in force now (your own entries,
+   or the defaults of the installed chart) plus the new path. The first file keeps the values that you set, for
+   step 5.
+
+   ```sh
+   "${H[@]}" get values "$REL" -o json > koinon-values-before-move.json
+   paths=$("${H[@]}" get values "$REL" --all -o json | jq -c '.execution.substrate.workerPolicy.nodeAgent.allowedHostPaths | if any(.[]; . == "/var/lib/atelet") then . else . + ["/var/lib/atelet"] end')
+   "${H[@]}" upgrade "$REL" "$OLD_CHART" --version "$("${H[@]}" get metadata "$REL" -o json | jq -r .version)" \
+     --reuse-values --set-json "execution.substrate.workerPolicy.nodeAgent.allowedHostPaths=$paths" --wait --timeout 10m
+   ```
+
+3. Remove Substrate v1.0.1 with the `ate-setup` of the v1.0.1 tag. It deletes the Substrate namespace with its
+   database and snapshot store, and the Substrate CRDs. With the CRDs, Kubernetes deletes every WorkerPool, the pool
+   of the chart too, and the worker pods of each pool. The chart's objects in the namespaces that `ate-setup`
+   deletes (`ate-system`, `otel-system`, `podcertificate-controller-system`) go with them. Helm still records all of
+   these objects, and step 5 makes them again. The worker namespace and the chart's objects in it stay. A
+   WorkerPool that you made outside the chart is gone too: keep its manifest (the first command saves a copy of
+   each pool), and make it again after step 5, when the admission policy of the new release admits the v1.1.0 worker. Remove
+   `metadata.uid`, `metadata.resourceVersion`, `metadata.creationTimestamp` and `status` from the copy before you
+   apply it.
+
+   ```sh
+   "${K[@]}" get workerpools.ate.dev -A -o yaml > workerpools-before-move.yaml
+   old=$(mktemp -d)
+   git -C "$SUBSTRATE_SOURCE" archive 'v1.0.1^{commit}' | tar -x -C "$old"
+   (cd "$old" && go build -trimpath -o "$old/ate-setup" ./cmd/ate-setup)
+   kind_flag=; [[ $PLATFORM == kind || $PLATFORM == generic ]] && kind_flag=--kind
+   (cd "$old" && ./ate-setup delete ate-system --no-dev-env $kind_flag --namespace=ate-system \
+     --kubeconfig="$KUBECONFIG_FILE" --context="$CONTEXT")
+   # The volumes of the deleted claims with the reclaim policy Retain stay: delete them. This deletes the PV objects
+   # only: delete the disk or host directory behind each one too, as it holds Substrate's database and snapshots.
+   "${K[@]}" get pv -o json | jq -r '.items[] | select(.spec.claimRef.namespace == "ate-system") | .metadata.name' |
+     xargs -r "${K[@]}" delete pv
+   ```
+
+   With an external snapshot bucket (`gke`), also empty the bucket.
+
+   The move ends with no data of old actors on the nodes. `ate-setup delete` does not clear the node directories.
+   Do not wait for the atelet of v1.1.0 to clear them: it gives no time for that. So clear them on each node now,
+   after the delete above and before step 4. These directories under `/var/lib/ate` hold the data of the
+   old actors (home files, checkpoint memory and snapshots), and the cleanup deletes their contents:
+
+   - `actors` and `snapshots`: one directory per actor.
+   - `snapshot-cache` and `snapshot-scratch`: snapshot files of v1.0.1. The cache also holds snapshots that actors
+     share, and a snapshot holds the memory of its actor.
+
+   The other entries under `/var/lib/ate` (for example `image-cache` and `sandbox-asset-cache`) are only a cache
+   and hold no actor data: keep them. `/var/lib/atelet` is new in v1.1.0.
+
+   The cleanup is one Job per node, in a namespace of its own with Pod Security `privileged`. It mounts the host's
+   `/var/lib`, and needs no shell on the node. A node without `/var/lib/ate` has nothing to clear. The Job deletes
+   nothing and fails when a filesystem is mounted below one of these directories, or when `/var/lib/ate` or one of
+   these directories is a symbolic link or not a directory. A directory that is not there is skipped. Start it when
+   the Substrate namespace and the worker pods are gone:
+
+   ```sh
+   "${K[@]}" wait --for=delete namespace/ate-system --timeout 10m
+   "${K[@]}" wait --for=delete pod -A -l ate.dev/worker-pool --timeout 10m
+   "${K[@]}" create namespace koinon-node-cleanup
+   "${K[@]}" label namespace koinon-node-cleanup pod-security.kubernetes.io/enforce=privileged
+   cat > clean-node.sh <<'EOF'
+   # Clears the actor data of Substrate v1.0.1 on one node. The host's /var/lib is at /host/var/lib.
+   set -eu
+   ate=/host/var/lib/ate
+   dirs="actors snapshots snapshot-cache snapshot-scratch"
+   if [ -L "$ate" ]; then
+     echo "/var/lib/ate is a symbolic link on this node"; exit 1
+   fi
+   if [ ! -e "$ate" ]; then
+     echo "no /var/lib/ate on this node: nothing to clear"; exit 0
+   fi
+   if [ ! -d "$ate" ]; then
+     echo "/var/lib/ate is not a directory on this node"; exit 1
+   fi
+   for d in $dirs; do
+     if [ -L "$ate/$d" ]; then
+       echo "/var/lib/ate/$d is a symbolic link on this node"; exit 1
+     fi
+     if [ -e "$ate/$d" ] && [ ! -d "$ate/$d" ]; then
+       echo "/var/lib/ate/$d is not a directory on this node"; exit 1
+     fi
+   done
+   # Field 5 of mountinfo is the mount point in this container.
+   mounts=$(awk '$5 ~ "^/host/var/lib/ate/(actors|snapshots|snapshot-cache|snapshot-scratch)/" {n++} END {print n + 0}' /proc/self/mountinfo)
+   if [ "$mounts" != 0 ]; then
+     echo "a filesystem is mounted below /var/lib/ate on this node: unmount it"; exit 1
+   fi
+   for d in $dirs; do
+     if [ -d "$ate/$d" ]; then
+       find "$ate/$d" -xdev -mindepth 1 -delete
+     fi
+   done
+   echo "cleared /var/lib/ate on this node"
+   EOF
+   "${K[@]}" -n koinon-node-cleanup create configmap clean-node --from-file=clean-node.sh
+   i=0
+   for node in $("${K[@]}" get nodes -o jsonpath='{.items[*].metadata.name}'); do
+     i=$((i + 1))
+     "${K[@]}" -n koinon-node-cleanup apply -f - <<EOF
+   apiVersion: batch/v1
+   kind: Job
+   metadata:
+     name: clean-$i
+   spec:
+     backoffLimit: 0
+     template:
+       spec:
+         nodeName: $node
+         restartPolicy: Never
+         automountServiceAccountToken: false
+         tolerations:
+           - operator: Exists
+         containers:
+           - name: clean
+             image: $SHELL_IMAGE
+             securityContext:
+               privileged: true
+             command: ["sh", "/script/clean-node.sh"]
+             volumeMounts:
+               - name: var-lib
+                 mountPath: /host/var/lib
+               - name: script
+                 mountPath: /script
+                 readOnly: true
+         volumes:
+           - name: var-lib
+             hostPath:
+               path: /var/lib
+               type: Directory
+           - name: script
+             configMap:
+               name: clean-node
+   EOF
+   done
+   # Wait until every Job is complete, or one Job failed.
+   for _ in $(seq 120); do
+     state=$("${K[@]}" -n koinon-node-cleanup get jobs -o json | jq -r '.items |
+       if any(.[]; (.status.failed // 0) > 0) then "failed"
+       elif all(.[]; (.status.succeeded // 0) > 0) then "complete" else "running" end')
+     [[ $state != running ]] && break
+     sleep 5
+   done
+   echo "node cleanup: $state"
+   ```
+
+   When the state is `complete`, delete the namespace: `"${K[@]}" delete namespace koinon-node-cleanup`. When it is
+   `failed`, find the failed Job and its node (`"${K[@]}" -n koinon-node-cleanup get pods -o wide`) and read its log
+   (`"${K[@]}" -n koinon-node-cleanup logs job/clean-<n>`). When it is `running`, use the same command to find the pod
+   that did not finish, and its node. Fix the cause on that node, delete the namespace, and run the cleanup again.
+   When the log names a symbolic link, clear the actor data in the directory that the link points to on that node, or
+   replace the link with a mount, then run the cleanup again.
+4. Install Substrate v1.1.0 with `koinon-api substrate install` of the Koinon release that pins v1.1.0, with the
+   options of the first install:
+
+   ```sh
+   koinon-api substrate install --substrate-source "$SUBSTRATE_SOURCE" --kubeconfig "$KUBECONFIG_FILE" --context "$CONTEXT" \
+     --probe-image "$PROBE_IMAGE" --storage-bucket "$BUCKET" --platform "$PLATFORM" \
+     --koinon-namespace "$NS" --koinon-release "$REL" --substrate-worker-namespace "$WORKER_NS"
+   ```
+
+   Give again every other option of the first install, also the class options and `--gvisor-mirror`. For example,
+   on a cluster without microVM nodes the first install had `--sandbox-classes gvisor --substrate-vm-tier=false`:
+   without them, the device probe fails.
+
+5. `helm upgrade` Koinon to the release that pins v1.1.0, with the values that you set and without the defaults of
+   the installed chart: `--reset-values` and a values file from `helm get values` (only the values that you set).
+   Do not use `--reuse-values`: it keeps the defaults of the installed chart. Do not use
+   `--reset-then-reuse-values` alone: it keeps the list of step 2 as your own value. The new chart has
+   `/var/lib/atelet` in its default list, so the file drops the list of step 2. When you had set your own list
+   before step 2, the file keeps it, with the new path.
+
+   ```sh
+   "${H[@]}" get values "$REL" -o json > koinon-values-move.json
+   if jq -e '(.execution.substrate.workerPolicy.nodeAgent // {}) | has("allowedHostPaths")' koinon-values-before-move.json >/dev/null; then
+     cp koinon-values-move.json koinon-values-after-move.json
+   else
+     jq 'del(.execution.substrate.workerPolicy.nodeAgent.allowedHostPaths)' koinon-values-move.json > koinon-values-after-move.json
+   fi
+   "${H[@]}" upgrade "$REL" "$NEW_CHART" --reset-values -f koinon-values-after-move.json --wait --timeout 10m
+   ```
+
+   Its preflight passes, and the chart makes its WorkerPool and its other objects again.
+6. Start the agents: start work again. The next run of each agent makes its sandbox in the new WorkerPool. To see
+   that the pool is ready:
+
+   ```sh
+   "${K[@]}" get workerpools.ate.dev -A
+   ```
 
 ## Snapshot bucket: encryption, credential, checksums
 
@@ -876,8 +1254,27 @@ kopia, not from the snapshots in the Substrate bucket.
 - To keep the Substrate state, the operator must back up `atepg` and the snapshot bucket, and restore
   them together. A restore of one without the other gives a mismatch between the actors and their
   snapshots. Use `pg_dump` of `atepg` or a volume snapshot of the `postgres` claim.
-- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon can still
-  restore the homes from kopia and create new sandboxes.
+- Without such a backup, a lost Substrate database loses the actors and their snapshots. Koinon then
+  restores the homes from kopia in new sandboxes, as follows.
+
+When the sandbox of an agent is gone, the reconciler creates a new sandbox when the agent next needs one.
+Before it creates the sandbox, it sets the restore pointer. The pointer is set only for a checkpoint of the
+current home generation:
+
+- When that checkpoint is of the current home generation, the new sandbox restores it before the harness
+  starts, and the home generation does not change. The restore-only mode (`checkpoints.readOnly`) also
+  restores.
+- When the home was written after the checkpoint started, the work after that time is lost. The audit
+  event `agent.sandbox_gone_restore_older` on the agent gives the time of the checkpoint, the time of the
+  last write and the ID of the old sandbox. While a run of the agent is running, its harness writes the
+  home all the time, so the time of the last write is the time of the decision.
+- When the pointer is not set (no checkpoint of the current home generation), the new sandbox starts with an empty home and a new home generation. When a harness wrote
+  the old home, the audit event `agent.sandbox_gone_home_empty` on the agent says so.
+- A restore that is not done yet stays: the new sandbox restores the checkpoint that it names. An archived
+  agent has such a restore.
+- An ephemeral agent, and an agent with checkpoints off, start with an empty home and get no event.
+
+Each loss gets one audit event, also when the create fails and the next pass tries again.
 
 ### Storage of the Substrate database
 
@@ -892,12 +1289,14 @@ See [Options](#options).
 
 ## Verified and unverified
 
-Verified against the Substrate v1.0.1 source (commit `20778a6d`), its `ate-setup --help` and
-an install of the pinned version: the CRD names and the `v1` version, the Deployment names `ate-api-server`
+Verified against the Substrate v1.1.0 source (commit `16a64bfc`): the CRD names and the `v1` version, the Deployment names `ate-api-server`
 and `atenet-router`, the router flag `--ingress-allowed-spiffe-ids`, the SPIFFE ID
 `ns/<namespace>/sa/atenet-client`, the WorkerPool status (`replicas`, `readyReplicas`, a `Resolved`
 condition per sandbox class), the `ate-setup` command `deploy ate-system` and the flags used here, and
-that `internal/version` takes its version and commit from `-ldflags -X`, and that the release has no `ate-setup` asset (only `kubectl-ate` with `.sha256` files).
+that `internal/version` takes its version and commit from `-ldflags -X`. The same names were verified with
+`ate-setup --help` and an install of Substrate v1.0.1 (commit `20778a6d`), and that release has no `ate-setup`
+asset (only `kubectl-ate` with `.sha256` files). The kind e2e (`test/e2e/run.sh`) checks these names on an install of
+v1.1.0.
 
 ### Unverified
 

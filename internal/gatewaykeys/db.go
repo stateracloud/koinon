@@ -41,6 +41,9 @@ type Row struct {
 	ActivatedAt *time.Time
 	RetiringAt  *time.Time
 	RetiredAt   *time.Time
+	// LostAt is set when the key was forgotten as lost (ADR 0097, amendment of 2026-12-17): it is retired, and the
+	// values under it were cleared.
+	LostAt *time.Time
 }
 
 // PublicKey returns the key of the row. It refuses a key whose ID is not the hash of its public bytes.
@@ -65,7 +68,7 @@ func undefinedTable(err error) bool {
 
 // List returns every row, oldest first.
 func List(ctx context.Context, db store.DBTX) ([]Row, error) {
-	rows, err := db.Query(ctx, `SELECT key_id, recipient, public_key, state, created_at, activated_at, retiring_at, retired_at
+	rows, err := db.Query(ctx, `SELECT key_id, recipient, public_key, state, created_at, activated_at, retiring_at, retired_at, lost_at
 		FROM gateway_recipient_keys ORDER BY created_at, key_id`)
 	if undefinedTable(err) {
 		return nil, ErrNotMigrated
@@ -78,7 +81,7 @@ func List(ctx context.Context, db store.DBTX) ([]Row, error) {
 	for rows.Next() {
 		var r Row
 		var st string
-		if err := rows.Scan(&r.KeyID, &r.Recipient, &r.Public, &st, &r.CreatedAt, &r.ActivatedAt, &r.RetiringAt, &r.RetiredAt); err != nil {
+		if err := rows.Scan(&r.KeyID, &r.Recipient, &r.Public, &st, &r.CreatedAt, &r.ActivatedAt, &r.RetiringAt, &r.RetiredAt, &r.LostAt); err != nil {
 			return nil, fmt.Errorf("gatewaykeys: read a key row: %w", err)
 		}
 		r.State = State(st)

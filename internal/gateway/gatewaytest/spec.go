@@ -39,6 +39,18 @@ type Env struct {
 	// gateway.ForwardedHeaders (the model path); the MCP path passes the other headers on. Both paths
 	// refuse a request that carries a gateway key in any header but Authorization.
 	HeaderAllowlist bool
+	// Bearer returns what an agent that holds key k sends in Authorization on the MCP path. Nil sends the key.
+	// koinon-gateway's agents send an actor token that names their run (ADR 0073 amendment 2026-12-14): a gateway
+	// key names no run, so Koinon's own tool servers get no passport for it.
+	Bearer func(k gateway.IssuedKey) string
+}
+
+// bearer is what an agent with key k sends on the MCP path (Env.Bearer).
+func (e Env) bearer(k gateway.IssuedKey) string {
+	if e.Bearer != nil {
+		return e.Bearer(k)
+	}
+	return k.Material
 }
 
 // Gateway is a started gateway under test.

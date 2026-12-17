@@ -14,6 +14,8 @@ import (
 	"math/big"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
@@ -162,13 +164,21 @@ type UploadKey struct {
 	// X5tS256 is the SHA-256 thumbprint of the certificate, as the header of each client assertion names it.
 	X5tS256  string
 	NotAfter time.Time
+	// CreatedAt is when the gateway made the key (database time).
+	CreatedAt time.Time
+	// EarliestCurrentAt is, for the next key, the earliest time at which it becomes current, by the rule of the
+	// rotation (passport_signing_key_next_due, database time). The admin uploads the key before then. It is zero for
+	// the other states.
+	EarliestCurrentAt time.Time
 }
 
 // UploadKeys returns the published RSA client-assertion keys (next, current and previous), by algorithm and oldest
 // first. A row whose public key or certificate does not pass the checks of openRSA is left out. It reads the public
 // columns only, which koinon_app may read.
 func (t Table) UploadKeys(ctx context.Context) ([]UploadKey, error) {
-	rows, err := t.DB.Query(ctx, `SELECT kid, alg, state, public_jwk, x509_certificate FROM `+KeysTable+`
+	rows, err := t.DB.Query(ctx, `SELECT kid, alg, state, public_jwk, x509_certificate, created_at,
+			CASE WHEN state = $4 THEN passport_signing_key_next_due(purpose, alg) END
+		FROM `+KeysTable+`
 		WHERE purpose = $1 AND alg IN ($2, $3) AND state IN ($4, $5, $6) ORDER BY alg, created_at, kid`,
 		string(PurposeClientAssertion), jws.AlgPS256, jws.AlgRS256, Next, Current, Previous)
 	if err != nil {
@@ -180,8 +190,9 @@ func (t Table) UploadKeys(ctx context.Context) ([]UploadKey, error) {
 		var (
 			k         UploadKey
 			jwk, cert []byte
+			due       pgtype.Timestamptz
 		)
-		if err := rows.Scan(&k.Kid, &k.Alg, &k.State, &jwk, &cert); err != nil {
+		if err := rows.Scan(&k.Kid, &k.Alg, &k.State, &jwk, &cert, &k.CreatedAt, &due); err != nil {
 			return nil, fmt.Errorf("passportkeys: read an RSA key: %w", err)
 		}
 		pub, err := rsaRowKey(k.Kid, k.Alg, jwk, cert)
@@ -199,6 +210,9 @@ func (t Table) UploadKeys(ctx context.Context) ([]UploadKey, error) {
 		k.PublicKeyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: spki}))
 		k.CertificatePEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
 		k.X5tS256, k.NotAfter = jws.X5tS256(cert), c.NotAfter
+		if due.Valid {
+			k.EarliestCurrentAt = due.Time
+		}
 		out = append(out, k)
 	}
 	if err := rows.Err(); err != nil {

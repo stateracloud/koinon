@@ -83,10 +83,14 @@ type RSAKeySource interface {
 }
 
 func rsaKeyProto(k passportkeys.UploadKey) *mcpserverv1alpha1.RSAKey {
-	return &mcpserverv1alpha1.RSAKey{
+	out := &mcpserverv1alpha1.RSAKey{
 		Kid: k.Kid, Alg: k.Alg, State: k.State, PublicKeyPem: k.PublicKeyPEM, CertificatePem: k.CertificatePEM,
-		X5TS256: k.X5tS256, NotAfter: timestamppb.New(k.NotAfter),
+		X5TS256: k.X5tS256, NotAfter: timestamppb.New(k.NotAfter), CreatedAt: timestamppb.New(k.CreatedAt),
 	}
+	if !k.EarliestCurrentAt.IsZero() {
+		out.EarliestCurrentAt = timestamppb.New(k.EarliestCurrentAt)
+	}
+	return out
 }
 
 // assertionAudience maps the audience of a request. An unknown value is refused; UNSPECIFIED is the issuer.
@@ -99,11 +103,15 @@ func assertionAudience(a mcpserverv1alpha1.AssertionAudience) (string, error) {
 }
 
 func oauthClientProto(c mcpsignin.Client) *mcpserverv1alpha1.OAuthClient {
-	return &mcpserverv1alpha1.OAuthClient{
+	out := &mcpserverv1alpha1.OAuthClient{
 		Id: c.ID, Issuer: c.Issuer, Source: c.Source, ClientId: c.ClientID, Auth: clientAuthToProto[c.AuthMethod], SecretSet: c.SecretSet,
 		CreatedAt: timestamppb.New(c.CreatedAt), UpdatedAt: timestamppb.New(c.UpdatedAt), AssertionAudience: audienceToProto[c.AssertionAudience],
 		AssertionKey: keyToProto[c.AssertionKey],
 	}
+	if c.SecretLostAt != nil {
+		out.SecretLostAt = timestamppb.New(*c.SecretLostAt)
+	}
+	return out
 }
 
 // clientAuth maps the client authentication of a request. An unknown value is refused; UNSPECIFIED is "", which

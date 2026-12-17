@@ -137,13 +137,13 @@ func mcpPathSpec(env Env) {
 		})
 
 		It("lists the granted tools only, each named target_tool", func(ctx SpecContext) {
-			Expect(toolNames(ctx, keyReader.Material)).To(ConsistOf("alpha_read_item"))
-			Expect(toolNames(ctx, keyBoth.Material)).To(ConsistOf("alpha_read_item", "alpha_write_item", "beta_read_item"))
-			Expect(toolNames(ctx, keyNone.Material)).To(BeEmpty())
+			Expect(toolNames(ctx, env.bearer(keyReader))).To(ConsistOf("alpha_read_item"))
+			Expect(toolNames(ctx, env.bearer(keyBoth))).To(ConsistOf("alpha_read_item", "alpha_write_item", "beta_read_item"))
+			Expect(toolNames(ctx, env.bearer(keyNone))).To(BeEmpty())
 		})
 
 		It("sends a call to the target that owns the tool, with the target's credential and never the gateway key", func(ctx SpecContext) {
-			s := connect(ctx, keyReader.Material)
+			s := connect(ctx, env.bearer(keyReader))
 			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "alpha_read_item"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.IsError).To(BeFalse())
@@ -155,7 +155,7 @@ func mcpPathSpec(env Env) {
 		})
 
 		It("sends no credential to a target that has none", func(ctx SpecContext) {
-			s := connect(ctx, keyBoth.Material)
+			s := connect(ctx, env.bearer(keyBoth))
 			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "beta_read_item"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Content[0].(*mcp.TextContent).Text).To(Equal("beta saw "))
@@ -163,7 +163,7 @@ func mcpPathSpec(env Env) {
 		})
 
 		It("replaces the agent header that the caller sends with the agent of the key", func(ctx SpecContext) {
-			s := connectAs(ctx, bearer{key: keyTools.Material, base: http.DefaultTransport, spoof: "globex/someone-else"})
+			s := connectAs(ctx, bearer{key: env.bearer(keyTools), base: http.DefaultTransport, spoof: "globex/someone-else"})
 			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "github_create_pull_request"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.IsError).To(BeFalse())
@@ -173,7 +173,7 @@ func mcpPathSpec(env Env) {
 
 		It("refuses a tool the key has no grant for, and never contacts the target for it", func(ctx SpecContext) {
 			before := len(betaLog.values("Mcp-Method"))
-			s := connect(ctx, keyReader.Material)
+			s := connect(ctx, env.bearer(keyReader))
 			res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "beta_read_item"})
 			Expect(err != nil || res.IsError).To(BeTrue(), "a call without a grant must fail")
 			res, err = s.CallTool(ctx, &mcp.CallToolParams{Name: "alpha_write_item"})
@@ -182,11 +182,11 @@ func mcpPathSpec(env Env) {
 		})
 
 		It("serves a revoked key's refusal on the request after the Apply that revokes it", func(ctx SpecContext) {
-			Expect(status(ctx, keyOld.Material)).To(Equal(http.StatusOK))
+			Expect(status(ctx, env.bearer(keyOld))).To(Equal(http.StatusOK))
 			Expect(state.RevokeKey(keyOld.ID)).To(BeTrue())
 			_, err := gw.Driver.Apply(ctx, state)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(status(ctx, keyOld.Material)).To(Equal(http.StatusUnauthorized))
+			Expect(status(ctx, env.bearer(keyOld))).To(Equal(http.StatusUnauthorized))
 		})
 	})
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/stateracloud/koinon/internal/catalog"
 	"github.com/stateracloud/koinon/internal/db/store"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/harness"
 	"github.com/stateracloud/koinon/internal/mcpask"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
@@ -63,7 +64,6 @@ var _ = Describe("the ask-tier proxy behind koinon-gateway", func() {
 	var (
 		slug              string
 		agentRef          gateway.AgentRef
-		key               gateway.IssuedKey
 		proxyURL, orgURL  string
 		askLog, serverLog *headerLog
 		front             *httptest.Server
@@ -112,20 +112,22 @@ var _ = Describe("the ask-tier proxy behind koinon-gateway", func() {
 		upstream := httptest.NewServer(serverLog.wrap(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return orgSrv }, nil)))
 		DeferCleanup(func() { upstream.CloseClientConnections(); upstream.Close() })
 		orgURL = upstream.URL
-
-		key, err = gateway.NewKey(agentRef)
-		Expect(err).NotTo(HaveOccurred())
 	})
 
 	// apply starts koinon-gateway with the org's server and its ask target, as the gateway plan
 	// renders them (gatewayplan: mcpTarget and the ask target).
 	apply := func(ctx SpecContext, ask bool) {
 		GinkgoHelper()
-		gw := mcpgateway.New(mcpgateway.Options{Guard: passGuard{}})
+		// The agent calls with an actor token that names its run, so the ask proxy (Koinon's own tool server) gets
+		// a passport (ADR 0073 amendment 2026-12-14).
+		gw := mcpgateway.New(mcpgateway.Options{
+			Guard:     passGuard{},
+			Actors:    oneActor{token: actorJWT, actor: actortoken.Actor{Org: agentRef.Org, OrgID: "0b5d3c1e-6a3f-4c3e-9a51-6f1d2b7c8e90", Agent: agentRef.Name, Run: "run-test"}},
+			Passports: anyPassport{},
+		})
 		DeferCleanup(gw.Drain)
 		server, askTarget := mcpservers.TargetName(slug, "tracker"), mcpservers.AskTargetName(slug, "tracker")
 		_, err := gw.ApplyMCP(ctx, gateway.MCPConfig{
-			Keys: []gateway.Key{key.Key},
 			MCPState: gateway.MCPState{
 				MCP: []gateway.MCPTarget{
 					{Name: server, URL: orgURL, Org: slug},
@@ -149,7 +151,7 @@ var _ = Describe("the ask-tier proxy behind koinon-gateway", func() {
 		c := mcp.NewClient(&mcp.Implementation{Name: "koinon-test", Version: "0"}, nil)
 		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
 			Endpoint: front.URL + "/mcp", DisableStandaloneSSE: true, MaxRetries: -1,
-			HTTPClient: &http.Client{Transport: bearer{key: key.Material}},
+			HTTPClient: &http.Client{Transport: bearer{key: actorJWT}},
 		}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { _ = s.Close() })
@@ -188,4 +190,27 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.key)
 	return http.DefaultTransport.RoundTrip(r)
+}
+
+// actorJWT is the fake actor token of the agent.
+const actorJWT = "koinon_test_not-a-real-actor-jwt"
+
+// oneActor stands in for the Substrate actor table: it knows one token.
+type oneActor struct {
+	token string
+	actor actortoken.Actor
+}
+
+func (o oneActor) Identify(token string) (actortoken.Actor, error) {
+	if token != o.token {
+		return actortoken.Actor{}, actortoken.ErrSignature
+	}
+	return o.actor, nil
+}
+
+// anyPassport stands in for the passport cache of koinon-gateway: it gives a fake passport for every request.
+type anyPassport struct{}
+
+func (anyPassport) Passport(context.Context, mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
+	return mcpgateway.Passport{Token: "koinon_test_not-a-real-passport", ID: "jti-test"}, nil
 }

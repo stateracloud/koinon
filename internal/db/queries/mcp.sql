@@ -30,6 +30,13 @@ SET kind = @kind, exposes_untrusted_input = @exposes_untrusted_input,
 WHERE org_id = @org_id AND id = @id
 RETURNING *;
 
+-- name: SetMCPServerPassport :one
+-- The passport setting (ADR 0073 decision 8). Allowed for every source: a declared server's Secret does not
+-- carry it, and UpdateDeclaredMCPServer leaves it alone.
+UPDATE mcp_servers SET passport = @passport
+WHERE org_id = @org_id AND id = @id
+RETURNING *;
+
 -- name: GetMCPServer :one
 SELECT * FROM mcp_servers
 WHERE org_id = @org_id AND id = @id;
@@ -488,7 +495,7 @@ SELECT org_id, id, name, url, transport, credential_header, credential_prefix, s
        consecutive_failures, tools_synced_at, created_by, created_at, updated_at, kind, exposes_untrusted_input,
        exposes_private_data, code_host_connection_id, credential_lost_at, admin_disabled_at, admin_disabled_by,
        admin_disabled_note, admin_disabled_under_by, admin_disabled_under_note, ca_bundle, insecure_skip_verify,
-       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required
+       show_unreviewed_tools, unreviewed_tools_capped_at, sign_in_required, passport
 FROM mcp_servers
 WHERE org_id = @org_id AND name = @name AND disabled_reason IS NULL AND admin_disabled_at IS NULL AND removed_at IS NULL AND credential_lost_at IS NULL;
 
@@ -512,14 +519,15 @@ ORDER BY s.name;
 -- The servers an agent may use that Koinon has found not serving tools right now, and has not
 -- withdrawn on purpose (a disabled, removed or credential-lost server is only mentioned in the note, see
 -- ListUnavailableMCPServersOfAgent): unhealthy, or failing probes that have not yet reached the
--- threshold, which is what a server overloaded for a minute looks like (old issue 326). agentd checks
--- this before it starts the harness; a server never probed (unknown) is not a miss.
+-- threshold, which is what a server overloaded for a minute looks like (old issue 326). Failing probes are a miss in
+-- every health, also in unknown after a change of the URL or the credential. agentd checks this before it starts the
+-- harness; a server with no failed probe and unknown health is not a miss.
 SELECT s.name, s.health::text AS health, s.health_reason, s.consecutive_failures
 FROM agent_mcp_servers a
 JOIN mcp_servers s ON s.org_id = a.org_id AND s.id = a.server_id
 WHERE a.org_id = @org_id AND a.agent_id = @agent_id
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL
-  AND (s.health = 'unhealthy' OR (s.health = 'healthy' AND s.consecutive_failures > 0))
+  AND (s.health = 'unhealthy' OR s.consecutive_failures > 0)
 ORDER BY s.name;
 
 -- name: ListMCPServersToCheckLive :many
@@ -527,8 +535,9 @@ ORDER BY s.name;
 -- list for each by tier, for the live check agentd runs before the harness starts (old issue 488). An
 -- unhealthy server is left out: ListMissingMCPServersOfAgent has it already and the planner withdraws
 -- its tools. A server with no present, permitted tool (never probed, or all in the never tier) is
--- returned with empty lists and not expected to list anything.
-SELECT s.name, o.slug AS org_slug,
+-- returned with empty lists and not expected to list anything. passport is the server's passport setting: the live
+-- check expects a tool only from a target that lists without a run (mcpservers.ListsWithoutRun).
+SELECT s.name, o.slug AS org_slug, s.passport,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'auto'), '{}')::text[] AS auto_tools,
        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.tier = 'ask'), '{}')::text[] AS ask_tools
 FROM agent_mcp_servers a
@@ -538,7 +547,7 @@ LEFT JOIN mcp_tools t ON t.org_id = s.org_id AND t.server_id = s.id AND t.presen
   AND (a.tools IS NULL OR t.name = ANY(a.tools))
 WHERE a.org_id = @org_id AND a.agent_id = @agent_id
   AND s.disabled_reason IS NULL AND s.admin_disabled_at IS NULL AND s.removed_at IS NULL AND s.credential_lost_at IS NULL AND s.health <> 'unhealthy'
-GROUP BY s.id, s.name, o.slug
+GROUP BY s.id, s.name, o.slug, s.passport
 ORDER BY s.name;
 
 -- name: SetMCPToolTwoApprovers :one

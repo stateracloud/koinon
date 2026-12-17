@@ -16,6 +16,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/askuser"
 	"github.com/stateracloud/koinon/internal/gateway"
+	"github.com/stateracloud/koinon/internal/gateway/actortoken"
 	"github.com/stateracloud/koinon/internal/githubtools"
 	"github.com/stateracloud/koinon/internal/mcpgateway"
 )
@@ -52,13 +53,16 @@ func (r *replicas) session(ctx context.Context, f fixture, target string, handle
 		handlers[i].ServeHTTP(w, req)
 	}))
 	DeferCleanup(func() { svc.CloseClientConnections(); svc.Close() })
-	gw := mcpgateway.New(mcpgateway.Options{})
+	agent := gateway.AgentRef{Org: f.org.Slug, Name: f.agent.ID.String()}
+	// The agent calls with an actor token that names a run, so Koinon's own server gets a passport (ADR 0073
+	// amendment 2026-12-14). These specs run the server's handler with no passport check of its own.
+	actor := actortoken.Actor{Org: agent.Org, OrgID: f.org.ID.String(), Agent: agent.Name, Run: "run-test"}
+	gw := mcpgateway.New(mcpgateway.Options{Actors: oneActor{actor: actor}, Passports: staticPassports{}})
 	DeferCleanup(gw.Drain)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", gw.Handler())
 	front := httptest.NewServer(mux)
 	DeferCleanup(func() { front.CloseClientConnections(); front.Close() })
-	agent := gateway.AgentRef{Org: f.org.Slug, Name: f.agent.ID.String()}
 	key, err := gateway.NewKey(agent)
 	Expect(err).NotTo(HaveOccurred())
 	_, err = gw.ApplyMCP(ctx, gateway.MCPConfig{Keys: []gateway.Key{key.Key}, MCPState: gateway.MCPState{
@@ -68,7 +72,7 @@ func (r *replicas) session(ctx context.Context, f fixture, target string, handle
 	Expect(err).NotTo(HaveOccurred())
 	c := mcp.NewClient(&mcp.Implementation{Name: "test-agent", Version: "0"}, nil)
 	s, err := c.Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: front.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{key: key.Material}},
+		Endpoint: front.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{key: fakeActorToken}},
 		DisableStandaloneSSE: true, MaxRetries: -1,
 	}, nil)
 	Expect(err).NotTo(HaveOccurred())
@@ -175,3 +179,22 @@ var _ = Describe("Koinon's own MCP servers on two replicas behind the gateway", 
 		})
 	})
 })
+
+// fakeActorToken is the agent's actor token: not a gateway key, so the gateway checks it as an actor JWT.
+const fakeActorToken = "koinon_test_not-a-real-actor-jwt"
+
+type oneActor struct{ actor actortoken.Actor }
+
+func (a oneActor) Identify(token string) (actortoken.Actor, error) {
+	if token != fakeActorToken {
+		return actortoken.Actor{}, actortoken.ErrSignature
+	}
+	return a.actor, nil
+}
+
+// staticPassports stands in for the passport cache of koinon-gateway.
+type staticPassports struct{}
+
+func (staticPassports) Passport(context.Context, mcpgateway.PassportRequest) (mcpgateway.Passport, error) {
+	return mcpgateway.Passport{Token: "koinon_test_not-a-real-passport", ID: "jti-test"}, nil
+}

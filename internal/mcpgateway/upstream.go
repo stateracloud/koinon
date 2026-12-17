@@ -48,6 +48,10 @@ type upstream struct {
 	stop    context.CancelFunc // ends the stream context of the session
 	gt      *guardTransport    // its liveness tells that the connection is lost
 
+	// caller is the last caller that used the session. A relist that the target asks for (list_changed) has no
+	// caller of its own and gets its passport for this one (ADR 0073 amendment 2026-12-14).
+	caller atomic.Pointer[gateway.Caller]
+
 	mu       sync.Mutex
 	lastUsed time.Time
 	refs     int  // calls in flight
@@ -101,6 +105,17 @@ func (u *upstream) idle(ttl time.Duration) bool {
 // caller must call release on it. The
 // client advertises no sampling and no elicitation, and answers roots/list with RootURI.
 func (g *Gateway) session(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef) (*upstream, error) {
+	u, err := g.openSession(ctx, t, agent)
+	if err == nil {
+		if c, ok := callerOf(ctx); ok {
+			u.caller.Store(&c)
+		}
+	}
+	return u, err
+}
+
+// openSession is session: the pooled session of t for agent, or a new one.
+func (g *Gateway) openSession(ctx context.Context, t gateway.MCPTarget, agent gateway.AgentRef) (*upstream, error) {
 	key := poolKey{target: t.Name, agent: agent}
 	g.mu.Lock()
 	if g.drain {

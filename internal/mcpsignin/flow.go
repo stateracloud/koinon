@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ const FlowTTL = 10 * time.Minute
 const (
 	ResultPage  = "/mcp-servers"
 	ResultParam = "mcp_sign_in"
+	// KeyParam holds, with ResultKeyRefused, the x5t#S256 of the RSA client-assertion key that the authorization
+	// server refused (issue #1964). The admin uploads that key.
+	KeyParam = "mcp_sign_in_key"
 )
 
 // Result is the outcome of a callback. The set is fixed; the page shows a text for each.
@@ -64,6 +68,9 @@ const (
 	ResultRefused Result = "refused"
 	// ResultFailed: Koinon or the gateway failed.
 	ResultFailed Result = "failed"
+	// ResultKeyRefused: the token endpoint refused the client assertion of an RSA key with invalid_client: the
+	// authorization server does not have that key. KeyParam names it (issue #1964).
+	ResultKeyRefused Result = "key_refused"
 )
 
 // Errors of Start. Each is safe to show.
@@ -80,6 +87,10 @@ var (
 	ErrServerRemoved = errors.New("the MCP server is removed")
 	// ErrGatewayRefused: the gateway could not give a client for the authorization server.
 	ErrGatewayRefused = errors.New("koinon-gateway could not register a client at the authorization server")
+	// ErrClientSecretLost: the admin-entered client of the issuer lost its client secret with a lost gateway key
+	// (ADR 0097, amendment of 2026-12-17).
+	ErrClientSecretLost = errors.New("the gateway key that sealed the client secret of the OAuth client of this authorization server is lost: " +
+		"an org admin enters the client secret again on the OAuth clients page")
 	// ErrSignInOff: MCP sign-in is off in this build. An OAuth MCP server is refused when it is added, and a
 	// sign-in cannot start, until slice 9 of issue #237 turns both on (FlowConfig.Enabled).
 	ErrSignInOff = errors.New("MCP sign-in is not turned on yet")
@@ -501,13 +512,23 @@ func verifierBinding(org, flow pgtype.UUID) secretstore.Binding {
 // Callback is where the authorization server sends the browser back. It always redirects to ResultPage with the
 // result; details go to the log, never to the browser.
 func (f *Flows) Callback(w http.ResponseWriter, r *http.Request) {
-	res := f.callback(r)
+	var key string
+	res := f.callback(r, &key)
+	q := url.Values{ResultParam: {string(res)}}
+	if res == ResultKeyRefused && x5tPattern.MatchString(key) {
+		q.Set(KeyParam, key)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, ResultPage+"?"+url.Values{ResultParam: {string(res)}}.Encode(), http.StatusSeeOther)
+	http.Redirect(w, r, ResultPage+"?"+q.Encode(), http.StatusSeeOther)
 }
 
-func (f *Flows) callback(r *http.Request) Result {
+// x5tPattern is an x5t#S256: the base64url SHA-256 of a certificate, with no padding.
+var x5tPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// callback runs the callback and returns its result. With ResultKeyRefused, key is the x5t#S256 of the refused RSA
+// key.
+func (f *Flows) callback(r *http.Request, key *string) Result {
 	ctx := r.Context()
 	if !f.cfg.Enabled || f.cfg.Auth == nil || f.cfg.KEK == nil || f.cfg.Gateway == nil {
 		// No sign-in can have started without these (Start refuses), so there is nothing to finish.
@@ -579,7 +600,7 @@ func (f *Flows) callback(r *http.Request) Result {
 	ctx = context.WithoutCancel(ctx)
 	spend()
 	if err != nil && !answerLost(err) {
-		return f.redeemFailed(ctx, log, err)
+		return f.redeemFailed(ctx, log, err, key)
 	}
 	signedIn := f.auditFlow(ctx, org, flow.ID)
 	switch {
@@ -589,11 +610,11 @@ func (f *Flows) callback(r *http.Request) Result {
 		log.WarnContext(ctx, "mcp sign-in: the answer of the gateway was lost, but the sign-in is stored", "err", err)
 		return ResultSignedIn
 	}
-	return f.redeemFailed(ctx, log, err)
+	return f.redeemFailed(ctx, log, err, key)
 }
 
 // redeemFailed maps a failed redemption to a result. The error names a fixed reason of the gateway, never a token.
-func (f *Flows) redeemFailed(ctx context.Context, log *slog.Logger, err error) Result {
+func (f *Flows) redeemFailed(ctx context.Context, log *slog.Logger, err error, key *string) Result {
 	var ce *signinroute.CallError
 	if errors.As(err, &ce) {
 		log.WarnContext(ctx, "mcp sign-in: the gateway did not redeem the code", "status", ce.Status, "reason", ce.Reason)
@@ -604,6 +625,9 @@ func (f *Flows) redeemFailed(ctx context.Context, log *slog.Logger, err error) R
 			return ResultRevoked
 		case signinroute.ReasonAuthServer, signinroute.ReasonNoClient:
 			return ResultRefused
+		case signinroute.ReasonClientKeyRefused:
+			*key = ce.Key
+			return ResultKeyRefused
 		}
 		return ResultFailed
 	}

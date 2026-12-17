@@ -13,7 +13,8 @@ relates: ["0023", "0045", "0068", "0069", "0074", "0075", "0085", "0096", "0129"
 - Amended by: [0056](0056-model-providers-pricing-and-budgets-per-org.md) (amendment of 2026-12-10: the ledger's fallback price for unpriced models); [0132](0132-remove-previous-gateway-driver.md) (step 3 in v0.1: the previous gateway driver deleted; decision 6 replaces
   the 2-minute stale rule of the State client with a 10 s freshness lease); [0119](0119-agent-substrate-execution-layer.md) (Agent Substrate execution layer); [0120](0120-execution-hardening-defaults.md) (execution hardening defaults); [0096](0096-mcp-oauth-sign-in.md) (amendment 2026-12-09:
   decision 12 covers MCP sign-in tokens, which the gateway redeems and seals to its own key in their own table;
-  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function)
+  the gateway role gets a narrow UPDATE grant on that table for refresh and one store function);
+  [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md)
 - Date: 2026-11-06
 - Area: models-spend
 - Tags: gateway, mcp, models, spend-ledger, leak-guard
@@ -505,7 +506,7 @@ binary; slice 3 reads the credential from the secret store and drops the OpenShe
 
 Record (2026-11-24, #1086 part A; the choices below are decided): the transport of the forge and registry
 routes is a path-addressed reverse proxy, `<gateway>/egress/<host>[:port]/<path>`, in the package
-`internal/gateway/egress`. There is no CONNECT, no TLS interception and no gateway CA in the guest. The guest
+`internal/gateway/egress`. There is no CONNECT, no TLS interception and no gateway CA in the guest. _(Changed by [0139](0139-package-access-at-normal-addresses-substrate-ends-tls-koinon.md): Agent Substrate ends TLS; Koinon holds no CA key.)_ The guest
 reaches the gateway by name (ADR 0119 P-B), and git `insteadOf` and the npm, pip and Go registry settings
 point at that prefix. The upstream leg is `https` only. The upstream is the matched route's host and port,
 not the guest's text. It dials through `catalog.URLPolicy.GatewayDialContext`: the dialer resolves each host
@@ -982,7 +983,7 @@ claims "koinon-api cannot decrypt" on the `local` backend.
   identity (it needs the private key), with its own database login whose role has UPDATE on the
   `credential` column only (a column grant). The gateway's normal role has SELECT and no UPDATE. For each v2 value under a `retiring` key, it opens
   the value, seals it to the active key, and writes it with a compare-and-swap on the old bytes, so a
-  write by koinon-api in between is not lost. (4) When no row names the old key (`keys verify`), the old key becomes `retired`, after a wait longer than the reload interval of koinon-api, and the key-admin identity deletes its wrapped private key. The trigger above is the last guard. Rotation
+  write by koinon-api in between is not lost. (4) When no row names the old key (`keys verify`), the old key becomes `retired`, after a wait longer than the reload interval of koinon-api, and the key-admin identity deletes its wrapped private key. The trigger above is the last guard. _(Changed by #1829: a key whose private key is lost is `retired` while rows name it, by the `forget` action of the key-admin Job; see the [amendment of 2026-12-17](#amendment-2026-12-17-a-lost-gateway-key-1829).)_ Rotation
   re-seals; it never rewraps a DEK, because a DEK can be read only with the private key.
   _(Changed by 0096: the re-seal role also gets SELECT and UPDATE of the token columns of the sign-in table and of
   the client secret and registration access token columns of the client registration table; each of those tables
@@ -2548,6 +2549,134 @@ failure) and `DF` (DNS resolution failed)
 ([`utility.h`](https://github.com/envoyproxy/envoy/blob/b2239adaf1fd3a69f217006e1a500f26467efb06/source/common/stream_info/utility.h#L80-L104)).
 LiteLLM labels its metric of failed proxy requests with the exception status and the exception class
 ([`types/integrations/prometheus.py`](https://github.com/BerriAI/litellm/blob/main/litellm/types/integrations/prometheus.py)).
+
+## Amendment 2026-12-17: a lost gateway key (#1829)
+
+- Status: **Accepted** (2026-12-17). The maintainer decided it on #1829.
+- It adds item 12.9 to decision 12. It changes 12.4 (a key retires only when no row names it) and item 4 of the
+  ADR 0096 amendment of 2026-12-10 for #1804 (no command retires a key while a sealed row names it). The markers
+  there point here.
+
+**The problem.** The private key of a gateway key can be lost: its entry in the Secret is deleted, or the KMS key that
+wraps it is deleted. ADR 0085 decision 13 gives up a lost KEK with `koinon-api keys forget`. This
+amendment gives the same command for a gateway key.
+
+1. **Who declares a key lost.** The operator, through the gateway key-admin Job, with the action `forget` and the
+   chart value `forgetKeyId`. The value is the key ID, and it is the confirmation (as `--yes` is for `keys
+   forget`). One `SECURITY DEFINER` function, `gateway_recipient_key_forget(key_id)`, makes every database change
+   in one transaction. Only the key-admin role has EXECUTE on it.
+2. **What is lost: an entry that is not in the Secret.** A key whose wrapped private key is still in the Secret is
+   not lost, whatever the KMS answers. The Job refuses it and changes nothing. The refusal says what to do: correct
+   the access to the KMS; or, when the KMS key is really gone, back up the entry, remove it from the Secret, and run
+   the Job again. A `pending` key is refused too: `init` and `rotate` already retire a pending key with no entry.
+   This is Koinon's own rule, from ADR 0085 decision 13 and its #255 note ("a KEK still in the key set is not lost";
+   "the operator removes the dead KEKs' entries first; `keys forget` then runs as for any lost KEK"). No code
+   classifies KMS errors, so an outage of the KMS never counts as a loss.
+   - **A read that fails is not a missing entry.** The Job reads the Secret itself. A Secret that it cannot read
+     (not found, denied, an error) is not a missing entry: the Job refuses and changes nothing. When the whole
+     Secret is really gone, the operator makes the Secret again with the entries that a backup still has (or
+     empty) and then runs `forget` for each key that has no entry.
+   - **A gateway pod that still holds the key does not help.** A running gateway pod can keep a private key in
+     memory after its entry is gone, but no command can use that copy. The re-seal Job is a new process that loads
+     its keys from the mounted Secret only, and it stops when an `active` or `retiring` key has no entry. No
+     command takes a private key out of a running pod, and this amendment adds none.
+3. **The key row.** The function moves the key to `retired` from `active` or `retiring`, also while values name
+   it, and sets a new nullable column `lost_at`. Only the function sets `lost_at`; a trigger refuses any other
+   write of it. There is no new state, so every guard on `retired` holds as it is: the key-check triggers refuse a
+   new v2 value, the sign-in check of the gateway (ADR 0096 #1804 item 4) takes the key as lost, and retention
+   knows the state. `koinon-gateway keys status` shows `lost` next to a retired key with `lost_at`. The state
+   trigger allows `active` to `retired` only inside the function. Install audit event `gateway_key.lost`: the key
+   ID, the state before, the counts by kind and the actor.
+4. **MCP credentials.** Each v2 `mcp_servers.credential` under the key is marked lost as a lost KEK marks it:
+   credential NULL, `credential_lost_at` set. The page says "credential lost, enter it again". One org audit
+   event `gateway_key.forget` per org, with the counts.
+5. **Sign-ins.** Each sign-in in status `active` or `needs_sign_in` whose token names the key becomes `lost` in the
+   same transaction: both tokens and the refresh lease cleared, the refresh version increased, the last error set
+   ("sign in again"). A `revoked` sign-in stays until koinon-api deletes it. The check of the gateway (#1804 item
+   4) stays as the guard.
+6. **OAuth clients.** A DCR client with a value sealed to the key (client secret or registration access token) is
+   deleted. No RFC 7592 delete is possible, because the registration access token is lost. The next sign-in at
+   that issuer registers a new client (ADR 0096 amendment of 2026-12-16 for #1856). An admin-entered client keeps
+   its row: its secret is cleared and a new column `secret_lost_at` is set, in the form of `credential_lost_at`.
+   The page names the cause ("the gateway key that sealed the client secret is lost; enter it again"), and a
+   sign-in start refuses that client with the same cause. A replace with a new secret clears `secret_lost_at`.
+   This changes item 5 of the #1804 amendment: after a forget, the store writes the admin client.
+7. **Passport signing keys.** Each passport key sealed to the key becomes `revoked`, as the emergency rotation
+   does (ADR 0073 P1.9). koinon-gateway makes a new key at its next check, sealed to the active gateway key.
+8. **State envelopes.** The rows of `gateway_sealed_envelopes` stay as they are: the table is append-only (ADR
+   0132 decision 6, migration 00129). The mechanism that exists already makes the new revision:
+   - koinon-reconciler reseals a credential whose cached seal names a key that is not the active key, or whose
+     gateway copy reported a fault (`internal/reconciler/forgecred.go`). Its resync runs every 30 s, and a
+     NOTIFY on the reconcile channel starts a pass at once.
+   - The function sends that NOTIFY (`pg_notify` on the reconcile channel) at commit, as a hint. The resync is the
+     guarantee.
+   - When koinon-reconciler is down while the Job runs, its seal cache is in memory and empty when it starts, so
+     its first pass seals each credential to the active key and publishes a new revision. The revision comes
+     later, but it comes.
+   - When the lost key was `retiring`, the active key did not change, and the latest revision already names it.
+   A gateway copy never opens the old rows (fail closed, 12.6), and retention deletes them (100 revisions and 10
+   minutes).
+9. **One Job run, in this order.** A new key cannot be activated in the transaction of the forget. Activation
+   waits until each gateway pod reports the pending key loaded (12.4, the settle step: the kubelet needs up to
+   about a minute to update the mounted Secret). So the Job does:
+   1. the forget transaction (items 3 to 8); the gateway pods become ready again, because no live row names the
+      lost key;
+   2. when no key is `active`: add a `pending` key (Secret entry, then row), as `init` does;
+   3. wait for the load reports;
+   4. activate it.
+   A crash after step 1 leaves no active key: a sign-in start refuses with "no gateway key", and koinon-api seals
+   no v2 value. A crash after step 2 leaves a pending key. In both cases a second run with the same `forgetKeyId`
+   finds nothing to forget and continues with steps 2 to 4.
+10. **A value that stays set.** The forget is idempotent. A second run, or any later upgrade with the same
+    `forgetKeyId` still set, finds the key `retired` with `lost_at`, changes nothing and writes no event. The Job
+    logs that the key is already forgotten. An ID that names no key is refused.
+11. **The counts before the change.** `koinon-gateway keys status` already prints the counts per key and kind
+    (`gateway_recipient_key_usage`, #1804 item 6): MCP credentials, State envelopes, sign-ins, revoked sign-ins,
+    OAuth clients and passport keys. The recovery document names it as the first step. The Job logs the same
+    counts before the forget, and the audit event holds them.
+12. **Recovery document.** `docs/dev/gateway-recipient-key.md`, section "A lost gateway key and MCP sign-ins":
+    read `keys status`; back up and remove the entry; set the action `forget` and `forgetKeyId`; read `keys
+    status` again; the admins enter the credentials and the client secrets again; people sign in again. Delete
+    nothing by hand.
+
+**Prior art.** Each source was read again for this amendment.
+
+- Kubernetes KEP-3926: a delete option for objects that the API server cannot read from storage
+  (`ignoreStoreReadErrorWithClusterBreakingPotential`). It needs its own RBAC verb
+  (`unsafe-delete-ignore-read-errors`, the name in `k8s.io/apiserver` `pkg/endpoints/handlers/delete.go`),
+  so the right to give up data is separate from the normal rights. Item 1 does the same with one function and one
+  role.
+- Kubernetes, "Encrypting Confidential Data at Rest": "If you lose all copies of this key you would need to delete
+  all the resources were encrypted under the lost key". Items 4 to 8 do this for each kind of value.
+- AWS KMS, "Delete an AWS KMS key" (read 2026-12-17): "AWS KMS requires you to set a waiting period of 7 – 30
+  days."; "After the waiting period ends you cannot cancel key deletion."; "You can re-enable a disabled KMS key."
+  The page does not say whether a denied access means that a key is lost. So item 2 does not try to tell a
+  disabled key from a deleted one: the entry in the Secret decides.
+- The rule "an entry in the Secret means not lost" is Koinon's own rule, from ADR 0085 decision 13. The sources
+  above do not have it.
+
+**Specs.** Each rule has a spec with a negative control:
+
+| Item | Spec | Negative control |
+| --- | --- | --- |
+| 1 | `internal/db/migrations`: koinon_app, the gateway role and the re-seal role get "permission denied" on the function | the key-admin role runs it |
+| 2 | `internal/gatewaykeys` (Docker Postgres): entry present and it unwraps; entry present and the KMS denies; entry present and the KMS is not reachable: each refused, and no row changes | the same key with its entry removed is forgotten |
+| 2 | the Secret is not found; the read is denied; the read fails with another error: each refused, and no row changes | the same key with a readable Secret that has no entry is forgotten |
+| 3 | after the forget the row is `retired` with `lost_at` and `retired_at`, and the event holds the counts | a plain UPDATE to `retired` or of `lost_at` as the key-admin role is refused |
+| 4 | a v2 credential under the key is NULL with `credential_lost_at` | a credential under another key is untouched |
+| 5 | `active` and `needs_sign_in` rows under the key are `lost` | a row under another key and a `revoked` row are not changed |
+| 6 | the DCR client is gone; the admin client has no secret and has `secret_lost_at` | clients under another key are untouched |
+| 7 | the passport keys under the key are `revoked` | passport keys under another key are not |
+| 8 | a listener on the reconcile channel gets the NOTIFY at commit | a refused forget sends none |
+| 9 | the forget of the `active` key ends with a new `active` key | the forget of a `retiring` key adds no key |
+| 10 | a second run, and a later run with the same `forgetKeyId`, change nothing and write no event | the first run changes rows |
+| 9, 10 | `charts/`: the chart check renders the action `forget` only with `forgetKeyId` set | a missing `forgetKeyId` fails the render |
+
+No kind e2e: the integration specs and the chart check cover the issue's "an e2e or integration spec".
+
+**What is only judgement.** `retired` with `lost_at` and no new state (item 3); the DCR row deleted but the admin
+row kept (item 6); one Job run (item 9); the existing resync and NOTIFY for the State (item 8), not a new
+mechanism.
 
 ## Amendment 2026-12-17: the scoped package names of the npm registry (#1996)
 

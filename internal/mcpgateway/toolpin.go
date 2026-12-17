@@ -336,6 +336,15 @@ func (g *Gateway) refresh(t gateway.MCPTarget, agent gateway.AgentRef) {
 	}()
 	ctx, cancel := context.WithTimeout(WithScrubOrg(context.Background(), agent.Org), g.o.ListTimeout)
 	defer cancel()
+	// The relist gets its passport for the last caller of the session (ADR 0073 amendment 2026-12-14).
+	g.mu.Lock()
+	u := g.pool[key]
+	g.mu.Unlock()
+	if u != nil {
+		if c := u.caller.Load(); c != nil {
+			ctx = context.WithValue(ctx, callerKey{}, *c)
+		}
+	}
 	got, err := g.targetTools(ctx, t, agent)
 	if err != nil {
 		g.o.Logger.WarnContext(ctx, "tools/list_changed: relist failed", "target", t.Name, "error_kind", errKind(err))

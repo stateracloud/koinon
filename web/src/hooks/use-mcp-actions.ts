@@ -30,6 +30,7 @@ export function useMcpActions(orgId: string) {
       createServer: (i: CreateServerInput) => done(client.createServer({ orgId, ...i })),
       updateServer: (serverId: string, i: UpdateServerInput) => done(client.updateServer({ orgId, serverId, ...i })),
       setServerClass: (serverId: string, kind: string, dataClass: string[], codeHostConnectionId = '') => done(client.setServerClass({ orgId, serverId, class: { kind, dataClass, codeHostConnectionId } })),
+      setServerPassport: (serverId: string, passport: boolean) => done(client.setServerPassport({ orgId, serverId, passport })),
       deleteServer: (serverId: string) => done(client.deleteServer({ orgId, serverId })),
       // toolHash is the hash of the tool text the admin read (Tool.toolHash). The server refuses the
       // decision when the text changed since (#1173).

@@ -514,6 +514,11 @@ func (d *Delivery) refreshHeld(ctx context.Context, st store.GetMCPSignInStateFo
 		return tok, refused(mcpgateway.SignInGrantEnded)
 	case err != nil:
 		d.onRefresh(RefreshError)
+		if ce, ok := errors.AsType[*clientRefusedError](err); ok && ce.key != "" {
+			// No person waits for a refresh: the log names the RSA key that the AS does not have (#1964).
+			d.log.Warn("mcp sign-in: the authorization server refused the client assertion of an RSA key",
+				"org", st.OrgID.String(), "sign_in", st.ID.String(), "x5t_s256", ce.key)
+		}
 		return tok, err
 	}
 	version, err := d.storeRefresh(ctx, q, st, got)
@@ -691,6 +696,9 @@ func (d *Delivery) tokenRequest(ctx context.Context, meta *oauthex.AuthServerMet
 	if resp.StatusCode != http.StatusOK {
 		if jsonErr == nil && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized) && a.Error != "" {
 			code := a.Error
+			if code == "invalid_client" {
+				return token{}, "other", &clientRefusedError{status: resp.StatusCode, key: assertionX5t(form.Get("client_assertion"))}
+			}
 			if code != "invalid_grant" {
 				code = "other"
 			}
