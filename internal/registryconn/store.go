@@ -197,18 +197,26 @@ func (s *Store) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, 
 		if login == nil && (old.Host != in.Host || int(old.Port) != in.Port || old.LoginScheme != in.Scheme || old.LoginUser != in.User) {
 			return ErrNewLogin
 		}
-		c, err := q.UpdateRegistryConnection(ctx, store.UpdateRegistryConnectionParams{
-			OrgID: org, ID: cid, Name: in.Name, Host: in.Host, Port: int32(in.Port), //nolint:gosec // Normalize bounds it
-			PathPrefixes: in.PathPrefixes, Formats: in.Formats, DownloadHosts: in.DownloadHosts, GoHosts: in.GoHosts,
-			Placeholders: in.Placeholders, LoginScheme: in.Scheme, LoginUser: in.User,
-		})
+		// The trigger registry_connections_login_follows checks the same rule again in the UPDATE itself, so a
+		// concurrent change between the read above and here cannot keep a login for another registry.
+		var c store.UpdateRegistryConnectionRow
+		if login == nil {
+			c, err = q.UpdateRegistryConnection(ctx, store.UpdateRegistryConnectionParams{
+				OrgID: org, ID: cid, Name: in.Name, Host: in.Host, Port: int32(in.Port), //nolint:gosec // Normalize bounds it
+				PathPrefixes: in.PathPrefixes, Formats: in.Formats, DownloadHosts: in.DownloadHosts, GoHosts: in.GoHosts,
+				Placeholders: in.Placeholders, LoginScheme: in.Scheme, LoginUser: in.User,
+			})
+		} else {
+			var w store.UpdateRegistryConnectionWithLoginRow
+			w, err = q.UpdateRegistryConnectionWithLogin(ctx, store.UpdateRegistryConnectionWithLoginParams{
+				OrgID: org, ID: cid, Name: in.Name, Host: in.Host, Port: int32(in.Port), //nolint:gosec // Normalize bounds it
+				PathPrefixes: in.PathPrefixes, Formats: in.Formats, DownloadHosts: in.DownloadHosts, GoHosts: in.GoHosts,
+				Placeholders: in.Placeholders, LoginScheme: in.Scheme, LoginUser: in.User, Login: login,
+			})
+			c = store.UpdateRegistryConnectionRow(w)
+		}
 		if err != nil {
 			return err
-		}
-		if login != nil {
-			if _, err := q.SetRegistryConnectionLogin(ctx, store.SetRegistryConnectionLoginParams{OrgID: org, ID: cid, Login: login}); err != nil {
-				return err
-			}
 		}
 		r = row(c)
 		after := r.summary()
@@ -352,6 +360,8 @@ func mapErr(err error) error {
 		return ErrNotFound
 	case errors.As(err, &pg) && pg.Code == "23505":
 		return ErrExists
+	case errors.As(err, &pg) && pg.ConstraintName == "registry_connections_login_follows":
+		return ErrNewLogin
 	case errors.As(err, &pg):
 		return &storeError{err: err}
 	}

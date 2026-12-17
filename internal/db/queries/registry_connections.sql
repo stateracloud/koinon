@@ -29,10 +29,10 @@ WHERE org_id = @org_id
 ORDER BY name, id;
 
 -- name: UpdateRegistryConnection :one
--- Everything but the login: an admin who changes the paths does not enter the login again. A change of the host,
--- the port, the scheme or the user needs a new login (the service checks it), which SetRegistryConnectionLogin
--- writes in the same transaction. koinon-api's role cannot read the login, so no query of it names the column but
--- to write it.
+-- Everything but the login: an admin who changes the paths does not enter the login again. The trigger
+-- registry_connections_login_follows refuses a change of the host, the port, the scheme or the user name here: that
+-- needs UpdateRegistryConnectionWithLogin. koinon-api's role cannot read the login, so no query of it names the
+-- column but to write it.
 UPDATE registry_connections
 SET name = @name, host = @host, port = @port, path_prefixes = @path_prefixes, formats = @formats,
     download_hosts = @download_hosts, go_hosts = @go_hosts, placeholders = @placeholders,
@@ -41,11 +41,15 @@ WHERE org_id = @org_id AND id = @id
 RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
           login_scheme, login_user, created_by, created_at, updated_at;
 
--- name: SetRegistryConnectionLogin :execrows
--- A new sealed login (the trigger sets login_hash).
+-- name: UpdateRegistryConnectionWithLogin :one
+-- Every field and a new sealed login, in one UPDATE (the trigger sets login_hash).
 UPDATE registry_connections
-SET login = @login
-WHERE org_id = @org_id AND id = @id;
+SET name = @name, host = @host, port = @port, path_prefixes = @path_prefixes, formats = @formats,
+    download_hosts = @download_hosts, go_hosts = @go_hosts, placeholders = @placeholders,
+    login_scheme = @login_scheme, login_user = @login_user, login = @login
+WHERE org_id = @org_id AND id = @id
+RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
+          login_scheme, login_user, created_by, created_at, updated_at;
 
 -- name: DeleteRegistryConnection :execrows
 -- The grants go with it (ON DELETE CASCADE).

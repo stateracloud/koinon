@@ -2140,8 +2140,6 @@ type Querier interface {
 	SetProviderCostKey(ctx context.Context, arg SetProviderCostKeyParams) (Provider, error)
 	SetProviderDisabled(ctx context.Context, arg SetProviderDisabledParams) error
 	SetRecoveryResult(ctx context.Context, arg SetRecoveryResultParams) error
-	// A new sealed login (the trigger sets login_hash).
-	SetRegistryConnectionLogin(ctx context.Context, arg SetRegistryConnectionLoginParams) (int64, error)
 	// Records, before the prompt is sent, the task timeline seq through which
 	// the task's messages are in it.
 	SetRunPromptThrough(ctx context.Context, arg SetRunPromptThroughParams) (Run, error)
@@ -2290,11 +2288,13 @@ type Querier interface {
 	// Setting the key, or removing it, ends a lost key (#85): the trigger credential_lost_clear covers
 	// a stored key, this a removed one.
 	UpdateProvider(ctx context.Context, arg UpdateProviderParams) (Provider, error)
-	// Everything but the login: an admin who changes the paths does not enter the login again. A change of the host,
-	// the port, the scheme or the user needs a new login (the service checks it), which SetRegistryConnectionLogin
-	// writes in the same transaction. koinon-api's role cannot read the login, so no query of it names the column but
-	// to write it.
+	// Everything but the login: an admin who changes the paths does not enter the login again. The trigger
+	// registry_connections_login_follows refuses a change of the host, the port, the scheme or the user name here: that
+	// needs UpdateRegistryConnectionWithLogin. koinon-api's role cannot read the login, so no query of it names the
+	// column but to write it.
 	UpdateRegistryConnection(ctx context.Context, arg UpdateRegistryConnectionParams) (UpdateRegistryConnectionRow, error)
+	// Every field and a new sealed login, in one UPDATE (the trigger sets login_hash).
+	UpdateRegistryConnectionWithLogin(ctx context.Context, arg UpdateRegistryConnectionWithLoginParams) (UpdateRegistryConnectionWithLoginRow, error)
 	// A change of the URL is a different agent: the pin moves to the card that was read at the new URL (@set_card),
 	// and health starts over. A change of the credential or of the TLS trust starts health over too: the new
 	// settings are unproven. credential is written only when @set_credential is true, and credential_header and

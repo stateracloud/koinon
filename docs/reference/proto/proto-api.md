@@ -5224,7 +5224,7 @@ Nothing uses a connection for a request yet: a later slice of #1998 adds the log
 | GrantRegistryConnection | `koinon.registry.v1alpha1.GrantRegistryConnectionRequest` | `koinon.registry.v1alpha1.GrantRegistryConnectionResponse` | - | GrantRegistryConnection gives an agent of the org a connection. Audited as registry_connection.grant. |
 | ListRegistryConnections | `koinon.registry.v1alpha1.ListRegistryConnectionsRequest` | `koinon.registry.v1alpha1.ListRegistryConnectionsResponse` | - |  |
 | RevokeRegistryConnection | `koinon.registry.v1alpha1.RevokeRegistryConnectionRequest` | `koinon.registry.v1alpha1.RevokeRegistryConnectionResponse` | - | RevokeRegistryConnection takes the grant back. Audited as registry_connection.revoke. |
-| UpdateRegistryConnection | `koinon.registry.v1alpha1.UpdateRegistryConnectionRequest` | `koinon.registry.v1alpha1.UpdateRegistryConnectionResponse` | - | UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login, unless the scheme or the user name changes: then a new login is required. Audited as registry_connection.update. |
+| UpdateRegistryConnection | `koinon.registry.v1alpha1.UpdateRegistryConnectionRequest` | `koinon.registry.v1alpha1.UpdateRegistryConnectionResponse` | - | UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login, unless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT without one), so a login never goes to another registry. Audited as registry_connection.update. |
 
 ### Message CreateRegistryConnectionRequest
 

@@ -78,6 +78,27 @@ REVOKE EXECUTE ON FUNCTION registry_connections_login_hash() FROM PUBLIC;
 CREATE TRIGGER registry_connections_login_hash BEFORE INSERT OR UPDATE ON registry_connections
     FOR EACH ROW EXECUTE FUNCTION registry_connections_login_hash();
 
+-- A login belongs to one registry (ADR 0139 decision 9: it goes only to that host and port). A change of the host,
+-- the port, the login scheme or the user name must write a new login in the same UPDATE, else it fails. So no writer,
+-- and no race of two writers, can keep a login for another registry.
+-- +goose StatementBegin
+CREATE FUNCTION registry_connections_login_follows() RETURNS trigger
+    LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+    IF (NEW.host, NEW.port, NEW.login_scheme, NEW.login_user) IS DISTINCT FROM (OLD.host, OLD.port, OLD.login_scheme, OLD.login_user)
+        AND NEW.login IS NOT DISTINCT FROM OLD.login THEN
+        RAISE EXCEPTION 'a new host, port, login scheme or user name of a registry connection needs a new login'
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'registry_connections_login_follows';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- +goose StatementEnd
+REVOKE EXECUTE ON FUNCTION registry_connections_login_follows() FROM PUBLIC;
+
+CREATE TRIGGER registry_connections_login_follows BEFORE UPDATE ON registry_connections
+    FOR EACH ROW EXECUTE FUNCTION registry_connections_login_follows();
+
 CREATE TRIGGER registry_connections_notify_reconciler
     AFTER INSERT OR DELETE OR UPDATE ON registry_connections
     FOR EACH ROW EXECUTE FUNCTION notify_reconciler_mcp_server();
@@ -146,6 +167,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_app') THEN
         REVOKE EXECUTE ON FUNCTION gateway_recipient_key_usage(text) FROM koinon_app;
         REVOKE EXECUTE ON FUNCTION registry_connections_login_hash() FROM koinon_app;
+        REVOKE EXECUTE ON FUNCTION registry_connections_login_follows() FROM koinon_app;
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koinon_gateway_key_admin') THEN
         GRANT EXECUTE ON FUNCTION gateway_recipient_key_usage(text) TO koinon_gateway_key_admin;
@@ -205,3 +227,4 @@ $$;
 DROP TABLE agent_registry_connections;
 DROP TABLE registry_connections;
 DROP FUNCTION registry_connections_login_hash();
+DROP FUNCTION registry_connections_login_follows();

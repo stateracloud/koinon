@@ -65,11 +65,19 @@ export function initialRegistryForm(c?: RegistryConnection): RegistryForm {
 }
 
 /**
- * keepsLogin is true when an update can keep the stored login: the scheme and the user name are the same. Any other
- * change needs a new password or token, because the stored one belongs to the old login.
+ * keepsLogin is true when an update can keep the stored login: the host, the port, the scheme and the user name are
+ * the same. Any other change needs a new password or token, because the stored one belongs to the old registry and
+ * login. The server checks the same rule.
  */
 export function keepsLogin(f: RegistryForm, c?: RegistryConnection): boolean {
-  return !!c && f.scheme === c.loginScheme && (f.scheme !== LoginScheme.BASIC || f.user.trim() === c.loginUser)
+  if (!c) return false
+  const port = f.port.trim() === '' ? 443 : Number(f.port.trim())
+  return (
+    f.host.trim().toLowerCase() === c.host &&
+    port === (c.port || 443) &&
+    f.scheme === c.loginScheme &&
+    (f.scheme !== LoginScheme.BASIC || f.user.trim() === c.loginUser)
+  )
 }
 
 const hostRe = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -81,7 +89,10 @@ export function registryFormErrors(f: RegistryForm, c?: RegistryConnection) {
   const keep = keepsLogin(f, c)
   return {
     name: f.name.trim() ? undefined : 'Enter a name.',
-    host: hostRe.test(host) ? undefined : 'Enter a DNS name, for example artifactory.example.com, with no scheme, port or path.',
+    host:
+      hostRe.test(host) && host !== 'localhost' && !host.endsWith('.localhost')
+        ? undefined
+        : 'Enter a DNS name, for example artifactory.example.com, with no scheme, port or path. Do not enter localhost.',
     port: port === '' || (/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535) ? undefined : 'Enter a port from 1 to 65535, or leave it empty for 443.',
     pathPrefixes: splitList(f.pathPrefixes).every((p) => p.startsWith('/')) ? undefined : 'Each path starts with "/".',
     formats: f.formats.length > 0 ? undefined : 'Choose at least one format.',

@@ -573,8 +573,8 @@ export const RegistryConnectionService: GenService<{
   },
   /**
    * UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,
-   * unless the scheme or the user name changes: then a new login is required. Audited as
-   * registry_connection.update.
+   * unless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT
+   * without one), so a login never goes to another registry. Audited as registry_connection.update.
    *
    * @generated from rpc koinon.registry.v1alpha1.RegistryConnectionService.UpdateRegistryConnection
    */

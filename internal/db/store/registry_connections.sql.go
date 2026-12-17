@@ -415,27 +415,6 @@ func (q *Queries) RevokeRegistryConnection(ctx context.Context, arg RevokeRegist
 	return result.RowsAffected(), nil
 }
 
-const setRegistryConnectionLogin = `-- name: SetRegistryConnectionLogin :execrows
-UPDATE registry_connections
-SET login = $1
-WHERE org_id = $2 AND id = $3
-`
-
-type SetRegistryConnectionLoginParams struct {
-	Login []byte
-	OrgID pgtype.UUID
-	ID    pgtype.UUID
-}
-
-// A new sealed login (the trigger sets login_hash).
-func (q *Queries) SetRegistryConnectionLogin(ctx context.Context, arg SetRegistryConnectionLoginParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setRegistryConnectionLogin, arg.Login, arg.OrgID, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const updateRegistryConnection = `-- name: UpdateRegistryConnection :one
 UPDATE registry_connections
 SET name = $1, host = $2, port = $3, path_prefixes = $4, formats = $5,
@@ -479,10 +458,10 @@ type UpdateRegistryConnectionRow struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
-// Everything but the login: an admin who changes the paths does not enter the login again. A change of the host,
-// the port, the scheme or the user needs a new login (the service checks it), which SetRegistryConnectionLogin
-// writes in the same transaction. koinon-api's role cannot read the login, so no query of it names the column but
-// to write it.
+// Everything but the login: an admin who changes the paths does not enter the login again. The trigger
+// registry_connections_login_follows refuses a change of the host, the port, the scheme or the user name here: that
+// needs UpdateRegistryConnectionWithLogin. koinon-api's role cannot read the login, so no query of it names the
+// column but to write it.
 func (q *Queries) UpdateRegistryConnection(ctx context.Context, arg UpdateRegistryConnectionParams) (UpdateRegistryConnectionRow, error) {
 	row := q.db.QueryRow(ctx, updateRegistryConnection,
 		arg.Name,
@@ -499,6 +478,88 @@ func (q *Queries) UpdateRegistryConnection(ctx context.Context, arg UpdateRegist
 		arg.ID,
 	)
 	var i UpdateRegistryConnectionRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.ID,
+		&i.Name,
+		&i.Host,
+		&i.Port,
+		&i.PathPrefixes,
+		&i.Formats,
+		&i.DownloadHosts,
+		&i.GoHosts,
+		&i.Placeholders,
+		&i.LoginScheme,
+		&i.LoginUser,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateRegistryConnectionWithLogin = `-- name: UpdateRegistryConnectionWithLogin :one
+UPDATE registry_connections
+SET name = $1, host = $2, port = $3, path_prefixes = $4, formats = $5,
+    download_hosts = $6, go_hosts = $7, placeholders = $8,
+    login_scheme = $9, login_user = $10, login = $11
+WHERE org_id = $12 AND id = $13
+RETURNING org_id, id, name, host, port, path_prefixes, formats, download_hosts, go_hosts, placeholders,
+          login_scheme, login_user, created_by, created_at, updated_at
+`
+
+type UpdateRegistryConnectionWithLoginParams struct {
+	Name          string
+	Host          string
+	Port          int32
+	PathPrefixes  []string
+	Formats       []string
+	DownloadHosts []string
+	GoHosts       []string
+	Placeholders  []string
+	LoginScheme   string
+	LoginUser     string
+	Login         []byte
+	OrgID         pgtype.UUID
+	ID            pgtype.UUID
+}
+
+type UpdateRegistryConnectionWithLoginRow struct {
+	OrgID         pgtype.UUID
+	ID            pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	PathPrefixes  []string
+	Formats       []string
+	DownloadHosts []string
+	GoHosts       []string
+	Placeholders  []string
+	LoginScheme   string
+	LoginUser     string
+	CreatedBy     pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// Every field and a new sealed login, in one UPDATE (the trigger sets login_hash).
+func (q *Queries) UpdateRegistryConnectionWithLogin(ctx context.Context, arg UpdateRegistryConnectionWithLoginParams) (UpdateRegistryConnectionWithLoginRow, error) {
+	row := q.db.QueryRow(ctx, updateRegistryConnectionWithLogin,
+		arg.Name,
+		arg.Host,
+		arg.Port,
+		arg.PathPrefixes,
+		arg.Formats,
+		arg.DownloadHosts,
+		arg.GoHosts,
+		arg.Placeholders,
+		arg.LoginScheme,
+		arg.LoginUser,
+		arg.Login,
+		arg.OrgID,
+		arg.ID,
+	)
+	var i UpdateRegistryConnectionWithLoginRow
 	err := row.Scan(
 		&i.OrgID,
 		&i.ID,

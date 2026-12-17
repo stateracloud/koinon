@@ -21622,7 +21622,7 @@
             },
             {
               "name": "UpdateRegistryConnection",
-              "description": "UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,\nunless the scheme or the user name changes: then a new login is required. Audited as\nregistry_connection.update.",
+              "description": "UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,\nunless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT\nwithout one), so a login never goes to another registry. Audited as registry_connection.update.",
               "requestType": "koinon.registry.v1alpha1.UpdateRegistryConnectionRequest",
               "responseType": "koinon.registry.v1alpha1.UpdateRegistryConnectionResponse",
               "clientStreaming": false,

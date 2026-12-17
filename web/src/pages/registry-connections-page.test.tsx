@@ -160,6 +160,18 @@ describe('Package registries page (#2005)', () => {
     expect(within(form).getByLabelText('Token')).toHaveValue('')
   })
 
+  it('asks for the login again for a new host, as the server does', async () => {
+    const calls = setup()
+    await userEvent.click(await screen.findByRole('button', { name: 'Change the registry Artifactory' }))
+    const form = screen.getByRole('form', { name: 'Change the registry Artifactory' })
+    await userEvent.clear(within(form).getByLabelText('Host'))
+    await userEvent.type(within(form).getByLabelText('Host'), 'nexus.example.com')
+    expect(within(form).getByLabelText('Password or token')).toHaveAccessibleDescription(/A new host, port, user name or kind of login needs/)
+    await userEvent.click(within(form).getByRole('button', { name: 'Save changes' }))
+    expect(within(form).getByText(/Enter the password or token/)).toBeInTheDocument()
+    expect(calls.updates).toHaveLength(0)
+  })
+
   it('changes a registry and keeps the stored login when none is typed, but asks for one for a new user name', async () => {
     const calls = setup()
     await userEvent.click(await screen.findByRole('button', { name: 'Change the registry Artifactory' }))

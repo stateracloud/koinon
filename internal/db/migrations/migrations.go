@@ -424,6 +424,7 @@ func grantAppRegistryConnections(ctx context.Context, db Execer) error {
 		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON registry_connections, agent_registry_connections FROM ` + AppRole,
 		`REVOKE UPDATE ON agent_registry_connections FROM ` + AppRole,
 		`REVOKE EXECUTE ON FUNCTION registry_connections_login_hash() FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION registry_connections_login_follows() FROM ` + AppRole,
 	}, appRegistryConnectionGrants)
 }
 

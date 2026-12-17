@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/pressly/goose/v3"
 
 	"github.com/stateracloud/koinon/internal/db/migrations"
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -165,16 +166,32 @@ var _ = Describe("Registry connections", Ordered, func() {
 			PathPrefixes: none, Formats: none, DownloadHosts: none, GoHosts: none, Placeholders: none,
 		})
 		Expect(err).NotTo(HaveOccurred())
-		n, err := q.SetRegistryConnectionLogin(ctx, store.SetRegistryConnectionLoginParams{OrgID: org, ID: id, Login: []byte(v2(liveKey, "q2"))})
+		_, err = q.UpdateRegistryConnectionWithLogin(ctx, store.UpdateRegistryConnectionWithLoginParams{
+			OrgID: org, ID: id, Name: "r3", Host: "q2.example.com", Port: 443, LoginScheme: "bearer", Login: []byte(v2(liveKey, "q2")),
+			PathPrefixes: none, Formats: none, DownloadHosts: none, GoHosts: none, Placeholders: none,
+		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(n).To(Equal(int64(1)))
 		_, err = q.ListGrantedRegistryConnections(ctx, org)
 		Expect(err).NotTo(HaveOccurred())
 		_, err = q.ListRegistryConnectionGrants(ctx, store.ListRegistryConnectionGrantsParams{OrgID: org, RegistryConnectionID: id})
 		Expect(err).NotTo(HaveOccurred())
-		n, err = q.DeleteRegistryConnection(ctx, store.DeleteRegistryConnectionParams{OrgID: org, ID: id})
+		n, err := q.DeleteRegistryConnection(ctx, store.DeleteRegistryConnectionParams{OrgID: org, ID: id})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(Equal(int64(1)))
+	})
+
+	It("keeps a login with its registry: a new host, port, scheme or user name needs a new login in the same UPDATE", func(ctx SpecContext) {
+		id := add(ctx, "l.example.com", liveKey)
+		follows := MatchError(ContainSubstring("needs a new login"))
+		for _, set := range []string{`host = 'attacker.example.com'`, `port = 8443`, `login_scheme = 'basic', login_user = 'u'`} {
+			Expect(as(ctx, api, `UPDATE registry_connections SET `+set+` WHERE id = $1`, []any{id})).To(follows, set)
+		}
+		Expect(as(ctx, api, `UPDATE registry_connections SET name = 'renamed' WHERE id = $1`, []any{id})).To(Succeed())
+		Expect(as(ctx, api, `UPDATE registry_connections SET host = 'm.example.com', login = $2::jsonb WHERE id = $1`,
+			[]any{id, v2(liveKey, "m")})).To(Succeed())
+		// The re-seal Job writes the login only.
+		Expect(as(ctx, reseal, `UPDATE registry_connections SET login = $3::jsonb WHERE org_id = $1 AND id = $2`,
+			[]any{org, id, v2(otherKey, "m2")})).To(Succeed())
 	})
 
 	It("sets the login hash itself, as a gateway copy reads the login", func(ctx SpecContext) {
@@ -228,5 +245,31 @@ var _ = Describe("Registry connections", Ordered, func() {
 		Expect(as(ctx, api, `INSERT INTO registry_connections (org_id, id, name, host, login_scheme, login)
 			VALUES ($1, gen_random_uuid(), 'r', 'k.example.com', 'bearer', $2::jsonb)`,
 			[]any{org, v2("gk-00000000000000ff", "unknown")})).To(HaveOccurred())
+	})
+
+	It("goes down to 00162 and up again", func(ctx SpecContext) {
+		add(ctx, "n.example.com", liveKey)
+		provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = provider.DownTo(ctx, 162)
+		Expect(err).NotTo(HaveOccurred())
+		var table, hashFn, followsFn *string
+		Expect(pool.QueryRow(ctx, `SELECT to_regclass('registry_connections')::text, to_regprocedure('registry_connections_login_hash()')::text,
+			to_regprocedure('registry_connections_login_follows()')::text`).Scan(&table, &hashFn, &followsFn)).To(Succeed())
+		Expect([]*string{table, hashFn, followsFn}).To(Equal([]*string{nil, nil, nil}))
+		var inUse int64
+		Expect(pool.QueryRow(ctx, `SELECT gateway_recipient_key_in_use($1)`, liveKey).Scan(&inUse)).To(Succeed())
+		var usageCols int
+		Expect(pool.QueryRow(ctx, `SELECT count(*) FROM gateway_recipient_key_usage($1)`, liveKey).Scan(&usageCols)).To(Succeed())
+		var keyAdmin bool
+		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege($1, 'gateway_recipient_key_usage(text)', 'EXECUTE')`,
+			migrations.GatewayKeyAdminRole).Scan(&keyAdmin)).To(Succeed())
+		Expect(keyAdmin).To(BeTrue())
+
+		_, err = provider.Up(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		var logins int64
+		Expect(pool.QueryRow(ctx, `SELECT registry_logins FROM gateway_recipient_key_usage($1)`, liveKey).Scan(&logins)).To(Succeed())
+		Expect(logins).To(BeZero())
 	})
 })

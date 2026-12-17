@@ -102,8 +102,8 @@ type RegistryConnectionServiceClient interface {
 	// registry_connection.create, with no login.
 	CreateRegistryConnection(context.Context, *v1alpha1.CreateRegistryConnectionRequest) (*v1alpha1.CreateRegistryConnectionResponse, error)
 	// UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,
-	// unless the scheme or the user name changes: then a new login is required. Audited as
-	// registry_connection.update.
+	// unless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT
+	// without one), so a login never goes to another registry. Audited as registry_connection.update.
 	UpdateRegistryConnection(context.Context, *v1alpha1.UpdateRegistryConnectionRequest) (*v1alpha1.UpdateRegistryConnectionResponse, error)
 	// DeleteRegistryConnection removes a connection and its grants. Audited as registry_connection.delete.
 	DeleteRegistryConnection(context.Context, *v1alpha1.DeleteRegistryConnectionRequest) (*v1alpha1.DeleteRegistryConnectionResponse, error)
@@ -129,8 +129,8 @@ type RegistryConnectionServiceHandler interface {
 	// registry_connection.create, with no login.
 	CreateRegistryConnection(context.Context, *v1alpha1.CreateRegistryConnectionRequest) (*v1alpha1.CreateRegistryConnectionResponse, error)
 	// UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login,
-	// unless the scheme or the user name changes: then a new login is required. Audited as
-	// registry_connection.update.
+	// unless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT
+	// without one), so a login never goes to another registry. Audited as registry_connection.update.
 	UpdateRegistryConnection(context.Context, *v1alpha1.UpdateRegistryConnectionRequest) (*v1alpha1.UpdateRegistryConnectionResponse, error)
 	// DeleteRegistryConnection removes a connection and its grants. Audited as registry_connection.delete.
 	DeleteRegistryConnection(context.Context, *v1alpha1.DeleteRegistryConnectionRequest) (*v1alpha1.DeleteRegistryConnectionResponse, error)
