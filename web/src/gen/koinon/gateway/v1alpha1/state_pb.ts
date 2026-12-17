@@ -1224,7 +1224,9 @@ export type EgressCredential = Message<"koinon.gateway.v1alpha1.EgressCredential
   /**
    * kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from
    * before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR
-   * 0139 decision 9). Code that looks for one kind never matches another.
+   * 0139 decision 9). Code that looks for one kind never matches another. A gateway copy from before the field
+   * reads a registry login as forge: it asks koinon-api for it, gets NOT_FOUND and reports a fault until it is
+   * upgraded. The forge binding does not open a registry envelope, and the copy never gets one.
    *
    * @generated from field: string kind = 10;
    */

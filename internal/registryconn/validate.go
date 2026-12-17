@@ -84,8 +84,22 @@ func checkHost(what, h string) error {
 	if len(h) > 253 {
 		return invalid("%s %q is longer than 253 characters", what, h)
 	}
+	// The same rule as the CHECK of the host column (migration 00163), so a bad name is an InvalidArgument and not a
+	// database error.
+	if !hostName.MatchString(h) {
+		return invalid("%s %q is not a DNS name: use labels of a to z, 0 to 9 and \"-\", at most 63 characters each, "+
+			"with at least one dot", what, h)
+	}
+	// A last label of digits only is a short form of an IP address (for example 10.1 or 127.1): many clients read it
+	// as one.
+	if last := h[strings.LastIndexByte(h, '.')+1:]; strings.Trim(last, "0123456789") == "" {
+		return invalid("%s %q is a short form of an IP address: enter the DNS name of the registry", what, h)
+	}
 	return nil
 }
+
+// hostName is the CHECK of the host column of registry_connections (migration 00163).
+var hostName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 var (
 	placeholderName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)

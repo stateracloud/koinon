@@ -6,8 +6,9 @@
 //
 // The login is sealed to the gateway key when an admin enters it (envelope v2, ADR 0097 decision 12): Store seals
 // it with the public key alone, so koinon-api and koinon-reconciler never hold it in clear text. No read of an
-// admin returns it, and no audit record or log names it. The reconciler puts the envelope in the gateway State as a
-// credential of its own kind (gateway.KindRegistry), and only a gateway copy can open it.
+// admin returns it, and no audit record or log names it. The reconciler puts a reference to the login in the gateway
+// State as a credential of its own kind (gateway.KindRegistry): the org ID, the ID and login_hash, never the
+// envelope. A gateway copy reads the envelope from registry_connections with its own role, and only it can open it.
 //
 // Nothing uses a connection for a request yet: slice 5 of #1998 adds the login to requests.
 package registryconn

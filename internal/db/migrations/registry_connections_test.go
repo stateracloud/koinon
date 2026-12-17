@@ -238,6 +238,15 @@ var _ = Describe("Registry connections", Ordered, func() {
 		Expect(as(ctx, api, `SELECT registry_logins FROM gateway_recipient_key_usage($1)`, []any{liveKey}, &logins)).To(denied)
 	})
 
+	It("refuses a host that is not a DNS name or is a short form of an IP address", func(ctx SpecContext) {
+		for _, host := range []string{"10.1", "127.1", "registry.127", "10.0.0.5", "a_b.example.com", "localhost"} {
+			Expect(as(ctx, api, `INSERT INTO registry_connections (org_id, id, name, host, login_scheme, login)
+				VALUES ($1, gen_random_uuid(), 'r', $2, 'bearer', $3::jsonb)`,
+				[]any{org, host, v2(liveKey, host)})).To(MatchError(ContainSubstring("registry_connections_host")), host)
+		}
+		add(ctx, "registry.example2.com", liveKey)
+	})
+
 	It("refuses a login that is not sealed to an active gateway key", func(ctx SpecContext) {
 		Expect(as(ctx, api, `INSERT INTO registry_connections (org_id, id, name, host, login_scheme, login)
 			VALUES ($1, gen_random_uuid(), 'r', 'j.example.com', 'bearer', $2::jsonb)`,

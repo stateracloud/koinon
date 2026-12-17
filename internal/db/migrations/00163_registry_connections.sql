@@ -40,7 +40,7 @@ CREATE TABLE registry_connections (
     id              uuid        NOT NULL,
     name            text        NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
     host            text        NOT NULL CHECK (host ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
-                                                AND length(host) <= 253),
+                                                AND length(host) <= 253 AND host !~ '\.[0-9]+$'),
     port            integer     NOT NULL DEFAULT 443 CHECK (port BETWEEN 1 AND 65535),
     path_prefixes   text[]      NOT NULL DEFAULT '{}' CHECK (cardinality(path_prefixes) <= 32),
     formats         text[]      NOT NULL DEFAULT '{}' CHECK (cardinality(formats) <= 16),

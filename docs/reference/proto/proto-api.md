@@ -2859,7 +2859,7 @@ stays, because fields are only added.
 | credential_id | 7 | `string` | singular |  | credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed envelope and "sha256:&lt;hex&gt;" of its bytes. With org_id they are the SealedRef that the copy fetches (GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential without them is refused (credential_unavailable): no gateway reads a credential from a file any more. |
 | hash | 8 | `string` | singular |  |  |
 | org_id | 9 | `string` | singular |  | org_id is the org's UUID (the envelope is bound to it); org above is the slug. |
-| kind | 10 | `string` | singular |  | kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR 0139 decision 9). Code that looks for one kind never matches another. |
+| kind | 10 | `string` | singular |  | kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR 0139 decision 9). Code that looks for one kind never matches another. A gateway copy from before the field reads a registry login as forge: it asks koinon-api for it, gets NOT_FOUND and reports a fault until it is upgraded. The forge binding does not open a registry envelope, and the copy never gets one. |
 
 ### Message EgressRegistryConnection
 
