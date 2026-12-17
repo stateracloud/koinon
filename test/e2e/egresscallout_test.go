@@ -27,6 +27,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	agentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1"
 	connectionv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/connection/v1alpha1"
@@ -53,6 +54,10 @@ const (
 )
 
 var calloutTargets = []string{"model", "mcp", "git"}
+
+// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 300 s, the
+// agent's own turns, and room to spare.
+const calloutProbeRequests = 1000
 
 // calloutWindow is one window of failed calls of one target, in Unix ms: from the start of the first failed
 // call to the start of the next call that passed.
@@ -252,8 +257,16 @@ func calloutProbeAgent(ctx context.Context, c *e2eclient.Client, org string) str
 		Grants: []*agentv1alpha1.GrantBinding{{Connector: "gitea", ConnectionId: created.GetConnection().GetId(), Repositories: []string{fakeGiteaRepo}}},
 	})
 	Expect(err).NotTo(HaveOccurred())
+	// The probe calls the model once a second through the agent's key, and each call counts against the run's
+	// request limit (200 by default). At 80 % of it agentd would cancel the probe's turn with a wrap-up prompt.
+	up, err := c.Agents.UpdateAgent(ctx, &agentv1alpha1.UpdateAgentRequest{
+		OrgId: org, AgentId: ag.GetAgent().GetId(), BaseVersion: ag.GetAgent().GetLatestVersion(),
+		Definition: &agentv1alpha1.AgentDefinition{RunLimits: &templatev1alpha1.RunLimits{MaxModelRequests: calloutProbeRequests}},
+		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"run_limits"}},
+	})
+	Expect(err).NotTo(HaveOccurred())
 	act, err := c.Agents.ActivateAgent(ctx, &agentv1alpha1.ActivateAgentRequest{
-		OrgId: org, AgentId: ag.GetAgent().GetId(), Version: ag.GetAgent().GetLatestVersion(),
+		OrgId: org, AgentId: up.GetAgent().GetId(), Version: up.GetAgent().GetLatestVersion(),
 	})
 	Expect(err).NotTo(HaveOccurred())
 	return act.GetAgent().GetId()
