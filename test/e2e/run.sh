@@ -48,6 +48,10 @@
 #   exits as the other steps say, prints a warning and writes $OUT/stories-red, which the workflow turns into the
 #   job output `stories` that the `stories issue` job reports (#1926). A dispatch with stories=true is not advisory. Its reports are
 #   $OUT/stories-junit.xml and $OUT/stories-report.json, its log $OUT/stories.log.
+#   The quickstart pass also runs the proof bench of ADR 0139 (label bench, test/e2e/bench_kind_test.go; issue #2003): it
+#   checks the counters of the fake hosts, the fake private registry, the search for a planted value and the helpers
+#   that stop, delay, kill and roll a copy (they reach the kind nodes with docker). The specs of the ADR's decisions
+#   (label egress-0139) are skipped until their slice is built.
 #   SUITE=go also writes $OUT/junit.xml and $OUT/report.json (Ginkgo's JUnit and JSON reports); CI uploads $OUT.
 #   UPGRADE_FROM=<release tag> (SUITE=go, for example v0.1.0-rc.27) runs the N-1 to N upgrade e2e instead of the quickstart: it
 #   installs that release from its published chart and images, seeds it with that tag's own quickstart driver, runs
@@ -78,6 +82,11 @@ FAKES=koinon-e2e-fakes
 # environment_story_test.go names the same host.
 FAKE_PUBLIC_HOST=public.koinon-e2e.example
 FAKE_PUBLIC_IP=192.0.0.9
+# The proof bench of ADR 0139 (issue #2003, test/e2e/bench/fakes.go names the same hosts): a second name of the fake
+# public host (the download host of the private registry), and a public-looking name that resolves to the cluster
+# address of the fake private registry.
+FAKE_DOWNLOADS_HOST=downloads.koinon-e2e.example
+FAKE_PRIVATE_HOST=private.koinon-e2e.example
 KEEP=${KEEP:-0}
 SUITE=${SUITE:-go}
 case "$SUITE" in go | web) ;; *) echo "SUITE must be go or web" >&2; exit 2 ;; esac
@@ -180,7 +189,7 @@ diagnostics() {
   done
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=key-admin --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/key-admin-jobs.log" 2>&1 || true
-  for c in fakemodel fakegithub fakemcp fakegitea fakepublic; do
+  for c in fakemodel fakegithub fakemcp fakegitea fakepublic fakeregistry; do
     "${K[@]}" -n "$FAKES" logs "deploy/$c" --tail=-1 >"$d/$c.log" 2>&1 || true
   done
   # Substrate: its control plane and the worker pools (the worker namespace is the chart's default, ate-workers).
@@ -309,9 +318,9 @@ step "fakes ($FAKES)"
 # the Gitea connection names the CA, and the install's gateway.mcp.koinon.egress.caBundle gets it below.
 FAKETLS="$OUT/faketls"
 (cd "$root" && go run ./cmd/koinon-faketls -dir "$FAKETLS" \
-  -hosts "fakemcp.$FAKES.svc,fakemcp.$FAKES.svc.cluster.local,fakemcp.$FAKES,fakemcp,fakegitea.$FAKES.svc,fakegitea.$FAKES.svc.cluster.local,$FAKE_PUBLIC_HOST,localhost,127.0.0.1")
+  -hosts "fakemcp.$FAKES.svc,fakemcp.$FAKES.svc.cluster.local,fakemcp.$FAKES,fakemcp,fakegitea.$FAKES.svc,fakegitea.$FAKES.svc.cluster.local,$FAKE_PUBLIC_HOST,$FAKE_DOWNLOADS_HOST,$FAKE_PRIVATE_HOST,fakeregistry.$FAKES.svc,fakeregistry.$FAKES.svc.cluster.local,localhost,127.0.0.1")
 "${K[@]}" get ns "$FAKES" >/dev/null 2>&1 || "${K[@]}" create ns "$FAKES"
-for tls in fakemcp-tls fakegitea-tls fakepublic-tls; do
+for tls in fakemcp-tls fakegitea-tls fakepublic-tls fakeregistry-tls; do
   "${K[@]}" -n "$FAKES" create secret generic "$tls" --from-file=tls.crt="$FAKETLS/tls.crt" --from-file=tls.key="$FAKETLS/tls.key" \
     --dry-run=client -o yaml | "${K[@]}" apply -f -
 done
@@ -319,15 +328,28 @@ done
 # drill fills the same line with the same function (test/e2e/kindvalues, #1487).
 (cd "$root" && go run ./test/e2e/kindvalues/fill-egress-ca -values "$OUT/quickstart/values.yaml" -ca "$FAKETLS/ca.crt")
 sed "s#localhost:5001#$IMAGE_REPO#g" "$here/kind/fakes.yaml" | "${K[@]}" apply -f -
-"${K[@]}" -n "$FAKES" rollout restart deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic >/dev/null
-"${K[@]}" -n "$FAKES" rollout status deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic --timeout=120s
-# The fake public host (fakes.yaml): its name resolves in the cluster to the Service's external IP, an address
-# outside every range that the gateway's URL policy refuses (agent environment stories, ADR 0129). A hosts block in
-# the CoreDNS configuration, applied once; the restart makes it take effect now and not at the next reload.
+"${K[@]}" -n "$FAKES" rollout restart deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic deploy/fakeregistry >/dev/null
+"${K[@]}" -n "$FAKES" rollout status deploy/fakemodel deploy/fakegithub deploy/fakemcp deploy/fakegitea deploy/fakepublic deploy/fakeregistry --timeout=120s
+# The fake public host (fakes.yaml): its names resolve in the cluster to the Service's external IP, an address
+# outside every range that the gateway's URL policy refuses (agent environment stories, ADR 0129). The private name
+# of the bench resolves to the cluster address of the fake private registry. A hosts block in the CoreDNS
+# configuration, applied once; the restart makes it take effect now and not at the next reload.
 corefile=$("${K[@]}" -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}')
-if [[ $corefile != *"$FAKE_PUBLIC_HOST"* ]]; then
+if [[ $corefile == *"$FAKE_PUBLIC_HOST"* && $corefile != *"$FAKE_PRIVATE_HOST"* ]]; then
+  echo "run.sh: CoreDNS has the hosts block of an older run.sh, without $FAKE_PRIVATE_HOST; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
+  exit 1
+fi
+registry_ip=$("${K[@]}" -n "$FAKES" get service fakeregistry -o jsonpath='{.spec.clusterIP}')
+[[ -n $registry_ip ]] || { echo "run.sh: no cluster IP for the Service fakeregistry" >&2; exit 1; }
+# A KEEP run after the Service fakeregistry was made again: the block of the earlier run names an old address.
+if [[ $corefile == *"$FAKE_PRIVATE_HOST"* && $corefile != *" $registry_ip $FAKE_PRIVATE_HOST"* ]]; then
+  echo "run.sh: CoreDNS gives $FAKE_PRIVATE_HOST an address that is not the cluster IP $registry_ip of the Service fakeregistry; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
+  exit 1
+fi
+if [[ $corefile != *"$FAKE_PRIVATE_HOST"* ]]; then
   # The block is a variable of its own: a "}" in the replacement text of ${corefile/…/…} would end the expansion.
-  hosts_block=$(printf 'ready\n    hosts {\n       %s %s\n       fallthrough\n    }' "$FAKE_PUBLIC_IP" "$FAKE_PUBLIC_HOST")
+  hosts_block=$(printf 'ready\n    hosts {\n       %s %s %s\n       %s %s\n       fallthrough\n    }' \
+    "$FAKE_PUBLIC_IP" "$FAKE_PUBLIC_HOST" "$FAKE_DOWNLOADS_HOST" "$registry_ip" "$FAKE_PRIVATE_HOST")
   corefile=${corefile/ready/"$hosts_block"}
   "${K[@]}" -n kube-system create configmap coredns --from-literal=Corefile="$corefile" --dry-run=client -o yaml | "${K[@]}" apply -f -
   "${K[@]}" -n kube-system rollout restart deploy/coredns >/dev/null

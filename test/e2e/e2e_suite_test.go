@@ -16,6 +16,8 @@
 //	KOINON_E2E_PASSWORD        the bootstrap admin's one-time password
 //	KOINON_E2E_T0              optional: Unix time `helm install` started, for the total and the 20-minute bound
 //	KOINON_E2E_REPORT          optional: file to write the step timings to (Markdown)
+//	KOINON_E2E_DOCKER          optional: the docker CLI that reaches the kind nodes (default docker); the proof bench
+//	                           of ADR 0139 (label bench, test/e2e/bench) stops, delays and kills a copy there
 //
 // Without KOINON_E2E_API_URL the suite is skipped, so `go test ./...` stays offline.
 package e2e_test
