@@ -159,7 +159,7 @@ snapshot apt with retries, a licences stage and a non-root user.
   in `quick checks`).
   The full list of required checks is `hack/ci-required.txt` (it also covers the docs build, the
   chart smoke test, the dependency age check and the script tests); a check that does not apply to
-  your change reports success. `harnesses` is required but runs only in the merge queue and on main (on a pull request its job is skipped, which reports success); `chart smoke` is required and runs the same way, except that a pull request that changes `.github/**` keeps its own run (it may merge with `--admin` and skip the queue); `harness-publish` is advisory and push-only. `hack/ci-required-test.sh` keeps
+  your change reports success. `harnesses` is required but runs only in the merge queue and on main (on a pull request its job is skipped, which reports success); `chart smoke` is required and runs the same way, except that a pull request that changes `.github/**` keeps its own run (until ADR 0135 decision 4 is live the maintainer's own workflow pull request may merge with `--break-glass` and skip the queue); `harness-publish` is advisory and push-only. `hack/ci-required-test.sh` keeps
   the list and `ci.yml` in step.
 - `main` is protected by a ruleset: changes land only through pull requests, with the checks
   above passing and every review thread resolved; force-pushes and deletion are blocked.
@@ -172,7 +172,7 @@ snapshot apt with retries, a licences stage and a non-root user.
 - Before you start, comment on the issue that you work on it. A pull request names the issue it
   closes with `Closes #N`. The advisory `claim` check names the holder when a maintainer's agent
   already holds the issue. There is no updater bot: merge `main` into
-  your branch only when GitHub reports a conflict (the merge queue tests the pull request on main's tip). For an `--admin` merge, merge
+  your branch only when GitHub reports a conflict (the merge queue tests the pull request on main's tip). For a `--break-glass` merge, merge
   `origin/main` and wait for green first.
 - ADR numbers are unique and contiguous (`hack/adr-lint.sh`): if yours collides, renumber it. An ADR that
   amends another is named in that one's header, and it puts a one-line marker at each decision it changes

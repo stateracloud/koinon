@@ -703,7 +703,7 @@ run 7 --interval 0
 expect "queued, two API failures, then two real not-queued polls: DEQUEUED" 8 "in the merge queue (2 QUEUED)
 merge queue state unreadable; waiting
 DEQUEUED: PR 7 left the merge queue without merging (the queue build failed, it conflicted with an entry ahead, or it was removed); read the queue build's failures on the PR page, fix, and enqueue again with hack/pr-merge.sh"
-# --checks judges the head's checks and never asks the queue (pr-merge --admin on an enqueued PR).
+# --checks judges the head's checks and never asks the queue (pr-merge --break-glass on an enqueued PR).
 seq_set "$(pr OPEN CLEAN "" "$lint_ok,$go_ok,$web_ok")"
 printf '%s\n' "$q1" >"$FAKE_DIR/queue"
 rm -f "$FAKE_DIR/qn"

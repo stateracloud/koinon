@@ -60,4 +60,4 @@ has an issue type and no `type:` label (closed issues keep theirs; `type:refacto
 
 `break-glass` is not a triage label: `hack/pr-merge.sh --break-glass` and
 `.github/workflows/route-guard.yml` put it on the issue for a main commit that the merge queue did not
-build (ADR 0105). An `--admin` merge of a `.github/**` pull request with green checks is the expected route and opens no issue.
+build (ADR 0105). Every such merge opens an issue, an `--admin` merge of a `.github/**` pull request with green checks included (ADR 0135 decision 5).

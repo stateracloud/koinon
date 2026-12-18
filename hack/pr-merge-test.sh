@@ -161,6 +161,8 @@ export PR_MERGE_MIGRATE_LINT="$tmp/bin/mlint"
 export PR_MERGE_NEEDS_E2E="$tmp/bin/needs" PR_MERGE_CI_CHANGES="$tmp/bin/cich"
 
 fail=0
+# --break-glass is the only way to `gh pr merge --admin` (ADR 0135 decision 5); the owner approves.
+BG=(--break-glass "emergency: queue down" --approved-at 2026-11-10T09:00:00Z)
 setup() { # <isDraft> <runs rows, one JSON object per line>
   rm -rf "$FAKE_DIR"
   mkdir -p "$FAKE_DIR"
@@ -222,15 +224,15 @@ check "a context that never reported is refused" 1 nomerge
 setup false "$(r go 2026-11-01T10:00:00Z failure)
 $(r go 2026-11-01T11:00:00Z success)
 $(r 'quick checks' 2026-11-01T10:00:00Z success)"
-run 7 --admin --approved-at 2026-11-04T01:00:00Z
+run 7 "${BG[@]}"
 check "all green (newest run per name) merges" 0 merge
-grep -q '^gh pr merge 7 --merge --admin --match-head-commit abc1234def' "$FAKE_DIR/calls" || { echo "FAIL: admin merge pinned to the head" >&2; fail=1; }
+grep -q '^gh pr merge 7 --merge --admin --match-head-commit abc1234def' "$FAKE_DIR/calls" || { echo "FAIL: break-glass merge pinned to the head" >&2; fail=1; }
 grep -q '^claim ' "$FAKE_DIR/calls" && { echo "FAIL: pr-merge calls no claim.sh (ADR 0104: the merge releases the claim)" >&2; fail=1; }
 grep -q '^gh pr comment 7 --body .*read 3 required contexts on head .abc1234def' "$FAKE_DIR/calls" || { echo "FAIL: comment names the SHA and the count" >&2; fail=1; }
 
 setup false "$green"
 run 7
-check "without --admin it enables auto-merge" 0 merge
+check "without a flag it enables auto-merge" 0 merge
 grep -q -- '--auto' "$FAKE_DIR/calls" || { echo "FAIL: --auto" >&2; fail=1; }
 grep -q -- '--require' "$FAKE_DIR/calls" && { echo "FAIL: pr-wait gets no --require (no e2e gate on the head, ADR 0105)" >&2; fail=1; }
 grep -q 'pulls/7/files' "$FAKE_DIR/calls" && { echo "FAIL: the default route reads no file list" >&2; fail=1; }
@@ -246,81 +248,89 @@ grep -q -- '--merge --auto --match-head-commit abc1234def' "$FAKE_DIR/calls" || 
 grep -q 'added to the merge queue' <<<"$out" || { echo "FAIL: queue: output says queued: $out" >&2; fail=1; }
 setup false "$green"
 echo true >"$FAKE_DIR/rules"
-run 7 --admin
-check "with a merge queue --admin on a .github/ PR still merges directly" 0 merge
+run 7 "${BG[@]}"
+check "with a merge queue --break-glass on a .github/ PR still merges directly" 0 merge
 grep -q -- '--merge --admin --match-head-commit' "$FAKE_DIR/calls" || { echo "FAIL: queue: admin bypass" >&2; fail=1; }
 grep -q 'added to the merge queue' <<<"$out" && { echo "FAIL: queue: admin is not queued" >&2; fail=1; }
 grep -q 'skips the merge queue and so the queue e2e' <<<"$out" || { echo "FAIL: admin says it skips the queue e2e: $out" >&2; fail=1; }
-# --admin stays fail-closed for the e2e: an e2e-relevant .github PR needs a green quickstart on the head
+# --break-glass of a .github PR stays fail-closed for the e2e (ADR 0135 decision 5, until decision 4 is live): an e2e-relevant .github PR needs a green quickstart on the head
 setup false "$green"
-NEEDS_RC=0 run 7 --admin
-check "--admin, e2e needed, no quickstart: refused (10)" 10 nomerge
+NEEDS_RC=0 run 7 "${BG[@]}"
+check "--break-glass, .github PR, e2e needed, no quickstart: refused (10)" 10 nomerge
 grep -q 'no green quickstart (missing)' <<<"$out" || { echo "FAIL: refusal names the missing quickstart: $out" >&2; fail=1; }
 setup false "$green
 $(r quickstart 2026-11-01T10:00:00Z failure)"
-NEEDS_RC=0 run 7 --admin
-check "--admin, e2e needed, red quickstart: refused (10)" 10 nomerge
+NEEDS_RC=0 run 7 "${BG[@]}"
+check "--break-glass, .github PR, e2e needed, red quickstart: refused (10)" 10 nomerge
 setup false "$green
 $(r quickstart 2026-11-01T10:00:00Z skipped)"
-NEEDS_RC=0 run 7 --admin
-check "--admin, e2e needed, skipped quickstart: refused (10)" 10 nomerge
+NEEDS_RC=0 run 7 "${BG[@]}"
+check "--break-glass, .github PR, e2e needed, skipped quickstart: refused (10)" 10 nomerge
 setup false "$green
 $(r quickstart 2026-11-01T10:00:00Z success)"
-NEEDS_RC=0 run 7 --admin
-check "--admin, e2e needed, green quickstart: merges" 0 merge
+NEEDS_RC=0 run 7 "${BG[@]}"
+check "--break-glass, .github PR, e2e needed, green quickstart: merges" 0 merge
 setup false "$green"
-NEEDS_RC=2 run 7 --admin
-check "--admin, the e2e rule cannot say (2): treated as needed, refused (10)" 10 nomerge
+NEEDS_RC=2 run 7 "${BG[@]}"
+check "--break-glass, .github PR, the e2e rule cannot say (2): treated as needed, refused (10)" 10 nomerge
 setup false "$green"
-NEEDS_RC=1 run 7 --admin
-check "--admin, .github only, e2e not needed: merges without a quickstart" 0 merge
-# --admin and harnesses: the head only has the green skip, so a change that affects the harnesses suite is refused
+NEEDS_RC=1 run 7 "${BG[@]}"
+check "--break-glass, .github PR, .github only, e2e not needed: merges without a quickstart" 0 merge
+# --break-glass of a .github PR and harnesses (the #572 split rule): the head only has the green skip, so a change that affects the harnesses suite is refused
 setup false "$green
 $(r harnesses 2026-11-01T10:00:00Z skipped)"
-NEEDS_RC=1 HARNESSES=true run 7 --admin
-check "--admin, harnesses affected, skipped harnesses: refused (10)" 10 nomerge
+NEEDS_RC=1 HARNESSES=true run 7 "${BG[@]}"
+check "--break-glass, .github PR, harnesses affected, skipped harnesses: refused (10)" 10 nomerge
 { grep -q 'changes harness inputs and .github paths together' <<<"$out" && grep -q 'split it' <<<"$out"; } || { echo "FAIL: harnesses refusal says to split the pull request: $out" >&2; fail=1; }
 setup false "$green
 $(r harnesses 2026-11-01T10:00:00Z success)"
-NEEDS_RC=1 HARNESSES=true run 7 --admin
-check "--admin, harnesses affected, real harnesses success: merges" 0 merge
+NEEDS_RC=1 HARNESSES=true run 7 "${BG[@]}"
+check "--break-glass, .github PR, harnesses affected, real harnesses success: merges" 0 merge
 # A ci.yml-only change (harnesses=true only through the plumbing rule) is not held for harnesses.
 setup false "$green
 $(r harnesses 2026-11-01T10:00:00Z skipped)"
-NEEDS_RC=1 HARNESSES=false HARNESSES_ALL=true run 7 --admin
-check "--admin, ci.yml-only change, skipped harnesses: merges" 0 merge
+NEEDS_RC=1 HARNESSES=false HARNESSES_ALL=true run 7 "${BG[@]}"
+check "--break-glass, .github PR, ci.yml-only change, skipped harnesses: merges" 0 merge
 # Real harness inputs together with a .github path: refused unless a real harnesses success exists.
 setup false "$green
 $(r harnesses 2026-11-01T10:00:00Z skipped)"
-NEEDS_RC=1 HARNESSES=true HARNESSES_ALL=true run 7 --admin
-check "--admin, harness input plus .github path, skipped harnesses: refused (10)" 10 nomerge
+NEEDS_RC=1 HARNESSES=true HARNESSES_ALL=true run 7 "${BG[@]}"
+check "--break-glass, .github PR, harness input plus .github path, skipped harnesses: refused (10)" 10 nomerge
 setup false "$green
 $(r harnesses 2026-11-01T10:00:00Z skipped)"
-NEEDS_RC=1 HARNESSES=false run 7 --admin
-check "--admin, harnesses not affected: merges" 0 merge
-setup false "$green"
-NEEDS_RC=0 run 7 --break-glass "queue down" --approved-at 2026-11-10T09:00:00Z
-check "--break-glass does not need the quickstart" 0 merge
-# ADR 0105: --admin only for a PR with a .github/ path
+NEEDS_RC=1 HARNESSES=false run 7 "${BG[@]}"
+check "--break-glass, .github PR, harnesses not affected: merges" 0 merge
+# ADR 0135 decision 5: the PR-head guards belong to a --break-glass of a PR that changes `.github/`; any other
+# --break-glass has none (the emergency route, whatever the e2e rule says).
 setup false "$green"
 echo true >"$FAKE_DIR/rules"
 printf 'hack/x.sh\nAGENTS.md\n' >"$FAKE_DIR/files"
-run 7 --admin
-check "--admin on a PR with no .github/ path is refused (9)" 9 nomerge
-grep -q 'merge queue.*--break-glass\|--break-glass' <<<"$out" || { echo "FAIL: --admin refusal names the queue and --break-glass: $out" >&2; fail=1; }
-grep -q '^wait' "$FAKE_DIR/calls" 2>/dev/null && { echo "FAIL: the refusal comes before any wait" >&2; fail=1; }
+NEEDS_RC=0 HARNESSES=true run 7 "${BG[@]}"
+check "--break-glass on a PR with no .github/ path: no PR-head guard, merges" 0 merge
+grep -q 'skips the merge queue and so the queue e2e' <<<"$out" && { echo "FAIL: a non-.github break glass runs no .github guard: $out" >&2; fail=1; }
 setup false "$green"
 printf 'docs/.github/x.md\nhack/github/y\n' >"$FAKE_DIR/files"
-run 7 --admin
-check "--admin: a path that only contains .github/ is not under .github/" 9 nomerge
+NEEDS_RC=0 run 7 "${BG[@]}"
+check "--break-glass: a path that only contains .github/ is not under .github/ (no guard)" 0 merge
 setup false "$green"
 rm "$FAKE_DIR/files"
-run 7 --admin
-check "--admin with an unreadable file list is a tool failure (2)" 2 nomerge
+run 7 "${BG[@]}"
+check "--break-glass with an unreadable file list is a tool failure (2)" 2 nomerge
 setup false "$green"
 : >"$FAKE_DIR/files"
+run 7 "${BG[@]}"
+check "--break-glass with an empty file list is a tool failure (2)" 2 nomerge
+# ADR 0135 decision 5 (#2023): --admin is gone. It is refused before any gh call, with a pointer to --break-glass.
+setup false "$green"
 run 7 --admin
-check "--admin with an empty file list is a tool failure (2)" 2 nomerge
+check "--admin is refused (64)" 64 nomerge
+grep -q -- '--admin is gone' <<<"$out" || { echo "FAIL: --admin refusal says it is gone: $out" >&2; fail=1; }
+grep -q -- '--break-glass "<reason>" --approved-at <time>' <<<"$out" || { echo "FAIL: --admin refusal points to --break-glass: $out" >&2; fail=1; }
+grep -q 'hack/pr-merge.sh <PR>' <<<"$out" || { echo "FAIL: --admin refusal points to the queue: $out" >&2; fail=1; }
+grep -q '^gh \|^wait' "$FAKE_DIR/calls" 2>/dev/null && { echo "FAIL: the --admin refusal comes before any gh call or wait" >&2; fail=1; }
+setup false "$green"
+run 7 --admin --approved-at 2026-11-04T01:00:00Z
+check "--admin with --approved-at is refused too (64)" 64 nomerge
 # --jump: the front of the queue through GraphQL, pinned to the head; needs the queue rule
 setup false "$green"
 echo true >"$FAKE_DIR/rules"
@@ -339,8 +349,8 @@ echo true >"$FAKE_DIR/rules"
 JUMP_FAILS=1 run 7 --jump
 check "--jump: a failing mutation fails" 1 nomerge
 setup false "$green"
-run 7 --jump --admin
-check "--jump and --admin are exclusive (64)" 64 nomerge
+run 7 --jump "${BG[@]}"
+check "--jump and --break-glass are exclusive (64)" 64 nomerge
 # --e2e: the label before the enqueue; too late once queued
 setup false "$green"
 echo true >"$FAKE_DIR/rules"
@@ -354,8 +364,8 @@ run 7 --e2e
 check "--e2e on a queued PR is refused (2): the label is read when the entry is built" 2 nomerge
 grep -q 'Remove the PR from the queue' <<<"$out" || { echo "FAIL: --e2e says how: $out" >&2; fail=1; }
 setup false "$green"
-run 7 --e2e --admin
-check "--e2e with --admin is a usage error" 64 nomerge
+run 7 --e2e "${BG[@]}"
+check "--e2e with --break-glass is a usage error" 64 nomerge
 # --break-glass: needs a reason and --approved-at, merges with --admin, opens the issue
 setup false "$green"
 run 7 --break-glass "queue down" 
@@ -407,9 +417,6 @@ ISSUE_NOLABEL_FAILS=1 run 7 --break-glass "queue down" --approved-at 2026-11-10T
 check "--break-glass: a missing label does not stop the merge or the issue" 0 merge
 [ "$(grep -c '^gh issue create' "$FAKE_DIR/calls")" = 2 ] || { echo "FAIL: the unlabelled retry opens the issue" >&2; fail=1; }
 setup false "$green"
-run 7 --break-glass "queue down" --approved-at 2026-11-10T09:00:00Z --admin
-check "--break-glass and --admin are exclusive (64)" 64 nomerge
-setup false "$green"
 echo false >"$FAKE_DIR/rules"
 run 7
 check "a ruleset without the queue keeps auto-merge" 0 merge
@@ -442,19 +449,19 @@ grep -q 'then auto-merge enabled' "$FAKE_DIR/calls" || { echo "FAIL: comment say
 
 # 5. --lane is gone (ADR 0104): a usage error, nothing merged
 setup false "$green"
-run 7 --admin --lane cloud5
+run 7 --lane cloud5
 check "--lane is a usage error" 64 nomerge
 grep -q -- '--lane is gone' <<<"$out" || { echo "FAIL: --lane names why: $out" >&2; fail=1; }
 
 # 6. a stale PR head
 setup false "$green"
 printf 'eac36103ffff' >"$FAKE_DIR/remote"
-run 7 --admin
+run 7
 check "a stale head is refused" 6 nomerge
 grep -q 'STALE-HEAD' <<<"$out" || { echo "FAIL: STALE-HEAD message" >&2; fail=1; }
 setup false "$green"
 printf 'abc1234def' >"$FAKE_DIR/remote"
-run 7 --admin
+run 7
 check "a matching remote head merges" 0 merge
 
 # 7. unresolved review threads (#187): pr-wait's exit 7 passes through; a BLOCKED re-read looks again
@@ -462,24 +469,24 @@ setup false "$green"
 WAIT_RC=7 run 7
 check "pr-wait exit 7 (unresolved threads) stops the merge" 7 nomerge
 setup false "$green"
-MSTATE=BLOCKED THREADS_RC=7 run 7 --admin
+MSTATE=BLOCKED THREADS_RC=7 run 7
 check "BLOCKED by unresolved threads right before the merge is refused" 7 nomerge
 grep -q 'UNRESOLVED hack/x.sh:42 deepsource-io' <<<"$out" || { echo "FAIL: lists the thread" >&2; fail=1; }
 grep -q 'BLOCKED by unresolved review threads' <<<"$out" || { echo "FAIL: names the block" >&2; fail=1; }
 setup false "$green"
-MSTATE=BLOCKED THREADS_RC=0 run 7 --admin
+MSTATE=BLOCKED THREADS_RC=0 run 7
 check "BLOCKED without unresolved threads still merges" 0 merge
 setup false "$green"
-MSTATE=BLOCKED THREADS_RC=2 run 7 --admin
+MSTATE=BLOCKED THREADS_RC=2 run 7
 check "BLOCKED with unreadable threads is refused (fail closed)" 2 nomerge
 grep -q 'cannot read review threads; not merging' <<<"$out" || { echo "FAIL: names the unreadable threads" >&2; fail=1; }
 setup false "$green"
-THREADS_RC=7 run 7 --admin
+THREADS_RC=7 run 7
 check "a CLEAN PR with unresolved threads is refused (threads are always read)" 7 nomerge
 grep -q '^threads' "$FAKE_DIR/calls" || { echo "FAIL: threads not read on a CLEAN PR" >&2; fail=1; }
 setup false "$green"
-MSTATE=UNKNOWN THREADS_RC=7 run 7 --admin
-check "an UNKNOWN PR with unresolved threads is refused under --admin" 7 nomerge
+MSTATE=UNKNOWN THREADS_RC=7 run 7
+check "an UNKNOWN PR with unresolved threads is refused" 7 nomerge
 
 # #133: one verdict per workflow run (hack/lib/pr-verdict.sh). The old read took the newest row of each name by
 # started_at only, so a cancelled run's row (never started) sorted first and an older green won.
@@ -490,19 +497,19 @@ $(r go 2026-11-01T10:05:00Z cancelled 72)
 $(r 'quick checks' 2026-11-01T10:00:00Z success 71)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#133: a newer cancelled run with an older green is not merged" 1 nomerge
 grep -q 'NOT GREEN go (cancelled, run 72)' <<<"$out" || { echo "FAIL: names the cancelled run: $out" >&2; fail=1; }
 setup false "$(r go 2026-11-01T10:00:00Z success 71)
 $(r go '' cancelled 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#133: the same without a start time on the cancelled row" 1 nomerge
 setup false "$(r go 2026-11-01T10:00:00Z success 71)
 $(r 'quick checks' 2026-11-01T10:00:00Z success 71)"
 wfruns "$ci_old" "$(wfrun 72 ci.yml ci 2026-11-01T10:05:00Z 1 queued "")"
-run 7 --admin
+run 7
 check "#133: a newer run that has no checks yet: the older green is not read" 1 nomerge
 grep -q 'NOT GREEN go (missing)' <<<"$out" || { echo "FAIL: missing, not green: $out" >&2; fail=1; }
 setup false "$(r go 2026-11-01T10:00:00Z failure 71)
@@ -510,27 +517,27 @@ $(r 'quick checks' 2026-11-01T10:00:00Z failure 71)
 $(r go 2026-11-01T10:05:00Z success 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#133: a green newer run supersedes a red older run" 0 merge
 setup false "$(r go 2026-11-01T10:00:00Z success 71)
 $(r go 2026-11-01T10:05:00Z pending 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#133: a newer run still in progress is pending, not green" 1 nomerge
 # review of 1f76b6ca5: inside one run an unfinished row outranks an older green of the same name
 setup false "$(r go 2026-11-01T10:00:00Z success 72)
 $(r go 2026-11-01T11:00:00Z pending 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#133: a live re-run attempt hides an older green of the same run" 1 nomerge
 grep -q 'NOT GREEN go (pending, run 72)' <<<"$out" || { echo "FAIL: names the unfinished row: $out" >&2; fail=1; }
 # the newest run ended with no jobs at all (startup_failure): a failure naming the run
 setup false "$(r go 2026-11-01T10:00:00Z success 71)
 $(r 'quick checks' 2026-11-01T10:00:00Z success 71)"
 wfruns "$ci_old" "$(wfrun 72 ci.yml ci 2026-11-01T10:05:00Z 1 completed startup_failure)"
-run 7 --admin
+run 7
 check "#133: a completed newest run with no jobs is refused" 1 nomerge
 grep -q 'NOT GREEN ci: run has no jobs (startup_failure) (failure, run 72)' <<<"$out" || { echo "FAIL: names the empty run: $out" >&2; fail=1; }
 # a re-run attempt inside the chosen run: the newest row of the name decides
@@ -538,7 +545,7 @@ setup false "$(r go 2026-11-01T10:05:00Z failure 72)
 $(r go 2026-11-01T10:09:00Z success 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$(wfrun 72 ci.yml ci 2026-11-01T10:05:00Z 2)"
-run 7 --admin
+run 7
 check "#133: a re-run attempt that passed replaces its failed attempt" 0 merge
 # the draft-era run stops counting once the PR is ready, whatever its age
 d_run=$(wfrun 70 ci.yml "ci (draft)" 2026-11-01T10:06:00Z)
@@ -547,13 +554,13 @@ $(r go 2026-11-01T10:06:00Z failure 70)
 $(r 'quick checks' 2026-11-01T10:00:00Z success 71)
 $(r 'quick checks' 2026-11-01T10:06:00Z success 70)"
 wfruns "$ci_old" "$d_run"
-run 7 --admin
+run 7
 check "#133: a newer draft-era run is ignored on a ready PR (the ready run's green stands)" 0 merge
 # gh cannot list the workflow runs: nothing is dropped and the verdict is stricter, never looser
 setup false "$(r go 2026-11-01T10:00:00Z success 71)
 $(r go 2026-11-01T10:05:00Z cancelled 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
-run 7 --admin
+run 7
 check "#133: unreadable workflow runs: the newest row of a name still decides, and says so" 1 nomerge
 grep -q 'cannot list the workflow runs' <<<"$out" || { echo "FAIL: says the runs were unreadable" >&2; fail=1; }
 
@@ -566,7 +573,7 @@ setup false ""
 jq -c '.check_runs[]' "$fx/check-runs-386-draft-era.json" | jq -sc '{check_runs: .}' >"$FAKE_DIR/runs"
 cp "$fx/status-386-draft-era.json" "$FAKE_DIR/statuses"
 cp "$fx/runs-386-draft-era.json" "$FAKE_DIR/wfruns"
-run 7 --admin
+run 7
 check "#133 recorded answer: a draft-era head is not merge evidence" 1 nomerge
 grep -q 'NOT GREEN go (missing)' <<<"$out" || { echo "FAIL: recorded: go missing: $out" >&2; fail=1; }
 grep -q 'NOT GREEN dco' <<<"$out" && { echo "FAIL: recorded: dco is green" >&2; fail=1; }
@@ -589,7 +596,7 @@ setup false "$(r go 2026-11-01T10:00:00Z success 72)
 $(r go 2026-11-01T11:00:00Z cancelled 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_old" "$ci_new"
-run 7 --admin
+run 7
 check "#399: a newer cancelled row in the same run beats an older green" 1 nomerge
 grep -q 'NOT GREEN go (cancelled, run 72)' <<<"$out" || { echo "FAIL: newest cancelled decides: $out" >&2; fail=1; }
 
@@ -597,7 +604,7 @@ grep -q 'NOT GREEN go (cancelled, run 72)' <<<"$out" || { echo "FAIL: newest can
 setup false "$(r go 2026-11-01T10:00:00Z success 72)
 $(r 'quick checks' 2026-11-01T10:05:00Z success 72)"
 wfruns "$ci_new" "$(wfrun 90 mirror.yml mirror 2026-11-01T10:06:00Z 1 completed startup_failure)"
-run 7 --admin
+run 7
 check "#399: an advisory workflow's empty run does not block the merge" 0 merge
 
 # #399: a commit status whose target_url contains /runs/<id> is not dropped by the run filter.
@@ -634,26 +641,26 @@ run 7
 grep -q 'armed but' <<<"$out" && { echo "FAIL: no auto-merge request, must not say armed: $out" >&2; fail=1; }
 grep -q 'auto-merge is NOT armed.*review is required' <<<"$out" || { echo "FAIL: says not armed, review required: $out" >&2; fail=1; }
 
-# ADR 0103 is deprecated (#546): --admin and --break-glass never run a review gate.
+# ADR 0103 is deprecated (#546): --break-glass never runs a review gate.
 setup false "$green"
-run 7 --admin
-check "--admin of a sensitive PR with no review verdict proceeds" 0 merge
-grep -q '^review ' "$FAKE_DIR/calls" && { echo "FAIL: a review gate ran under --admin" >&2; fail=1; }
+run 7 "${BG[@]}"
+check "--break-glass of a sensitive PR with no review verdict proceeds" 0 merge
+grep -q '^review ' "$FAKE_DIR/calls" && { echo "FAIL: a review gate ran under --break-glass" >&2; fail=1; }
 grep -q 'review-gate\|review-verdict' <<<"$out" && { echo "FAIL: the output mentions the review gate: $out" >&2; fail=1; }
-# --admin still decides the e2e from the base's rule: fetch the base, build its hack/cmd/changes, run that (fail closed).
+# --break-glass of a .github PR decides the e2e from the base's rule: fetch the base, build its hack/cmd/changes, run that (fail closed).
 setup false "$green"
-FETCH_RC=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
+FETCH_RC=1 PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "a failed base fetch is a tool failure" 2 nomerge
 setup false "$green"
-ARCHIVE_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
+ARCHIVE_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "a base tree git archive cannot read is a tool failure" 2 nomerge
 grep -q 'cannot read go.mod, go.sum and hack/ from origin/main' <<<"$out" || { echo "FAIL: a failed archive does not say so: $out" >&2; fail=1; }
 grep -q '^go build' "$FAKE_DIR/calls" && { echo "FAIL: the tool was built after the archive failed" >&2; fail=1; }
 setup false "$green"
-GO_BUILD_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 --admin
+GO_BUILD_FAIL=1 PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "a base tool that does not build is a tool failure" 2 nomerge
 setup false "$green"
-GOFLAGS=-mod=mod HACK_PATHS_RULES=/nonexistent PR_MERGE_NEEDS_E2E="" run 7 --admin
+GOFLAGS=-mod=mod HACK_PATHS_RULES=/nonexistent PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "the base rule path: fetch ok, tool built from the base, e2e not needed: merges" 0 merge
 grep -q '^git fetch .*origin main' "$FAKE_DIR/calls" || { echo "FAIL: the base was not fetched" >&2; fail=1; }
 grep -qx 'git archive refs/remotes/origin/main go.mod go.sum hack' "$FAKE_DIR/calls" || { echo "FAIL: the base tree was not read from origin/main" >&2; fail=1; }
@@ -666,18 +673,18 @@ grep -qx 'changes: root holds the base rules' "$FAKE_DIR/calls" || { echo "FAIL:
 grep -qx 'changes: HACK_PATHS_RULES leaked' "$FAKE_DIR/calls" && { echo "FAIL: a caller override reached the base tool" >&2; fail=1; }
 [ "$(grep -c '^go build' "$FAKE_DIR/calls")" = 1 ] || { echo "FAIL: the base tool was not built exactly once" >&2; fail=1; }
 setup false "$green"
-NEEDS_RC=0 PR_MERGE_NEEDS_E2E="" run 7 --admin
+NEEDS_RC=0 PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "the base tool says the e2e is needed and the head has no quickstart: refused" 10 nomerge
 
 # The harnesses guard asks the same base tool (PR_MERGE_CI_CHANGES="" selects it).
 setup false "$green"
-PR_MERGE_CI_CHANGES="" GO_BUILD_FAIL=1 run 7 --admin
+PR_MERGE_CI_CHANGES="" GO_BUILD_FAIL=1 run 7 "${BG[@]}"
 check "the harnesses guard: a base tool that does not build is a tool failure" 2 nomerge
 # A base copy that echoes its environment: the plumbing flag and the root reach it, caller overrides do not.
 # shellcheck disable=SC2016 # the $FAKE_DIR must expand in the fake script, not here
 printf '#!/usr/bin/env bash\ncat >/dev/null\nenv >"$FAKE_DIR/cich-env"\necho harnesses=false\n' >"$tmp/cich-env.sh"
 setup false "$green"
-HACK_PATHS_RULES=/nonexistent CI_CHANGES_HARNESSES_DIRS=nonexistent CICH_BODY="$tmp/cich-env.sh" PR_MERGE_CI_CHANGES="" PR_MERGE_NEEDS_E2E="" run 7 --admin
+HACK_PATHS_RULES=/nonexistent CI_CHANGES_HARNESSES_DIRS=nonexistent CICH_BODY="$tmp/cich-env.sh" PR_MERGE_CI_CHANGES="" PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
 check "the base tool answers harnesses=false: merges" 0 merge
 grep -q '^changes --root .* ci --stdin$' "$FAKE_DIR/calls" || { echo "FAIL: the base tool was not asked for the harnesses" >&2; fail=1; }
 grep -qx 'CI_CHANGES_IGNORE_PLUMBING=1' "$FAKE_DIR/cich-env" || { echo "FAIL: the base copy did not get CI_CHANGES_IGNORE_PLUMBING=1" >&2; fail=1; }
@@ -688,7 +695,7 @@ printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 3\n' >"$tmp/cich-err.sh"
 printf '#!/usr/bin/env bash\ncat >/dev/null\n' >"$tmp/cich-empty.sh"
 for b in err empty; do
   setup false "$green"
-  CICH_BODY="$tmp/cich-$b.sh" PR_MERGE_CI_CHANGES="" PR_MERGE_NEEDS_E2E="" run 7 --admin
+  CICH_BODY="$tmp/cich-$b.sh" PR_MERGE_CI_CHANGES="" PR_MERGE_NEEDS_E2E="" run 7 "${BG[@]}"
   check "a base copy that gives no answer ($b) is treated as harnesses needed" 10 nomerge
 done
 
@@ -753,7 +760,7 @@ setup false "$green"
 LINT_RC=2 run 7
 check "a lint that cannot run (bad base) is not enqueued" 2 nomerge
 setup false "$green"
-LINT_RC=1 run 7 --admin --approved-at 2026-11-04T01:00:00Z
-check "--admin does not skip the lint" 1 nomerge
+LINT_RC=1 run 7 "${BG[@]}"
+check "--break-glass does not skip the lint" 1 nomerge
 
 exit "$fail"

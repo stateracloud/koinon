@@ -11,10 +11,10 @@
 # REQUIRED job (hack/ci-required.txt) passed: the run itself can still be in progress or red (a job that
 # is not required, or a required one still running), so this judges the jobs, not the run's conclusion, and polls an in-progress run for up to POLL_MAX seconds
 # (default 600). When no such run exists for the pushed tree it opens an issue keyed by the sha, or comments on the
-# open one, labelled `break-glass`, unless the commit is the merge of a pull request that changes a path under
-# `.github/` and whose required checks were green on its head: that is the expected `--admin` route
-# (ADR 0105) and gets no issue. When GitHub lists no pull request for the commit, the merge commit of a merged pull
-# request still counts as reached through that pull request (GitHub can list none right after the merge, #1641).
+# open one, labelled `break-glass`. There is no expected exception: since ADR 0135 decision 5 (#2023) every merge to
+# main without a queue run reports, a `--admin` merge of a `.github/**` pull request with green checks included. When
+# GitHub lists no pull request for the commit, the merge commit of a merged pull request still counts as reached
+# through that pull request (GitHub can list none right after the merge, #1641).
 # A push with no pull request at all is a real hit. When it cannot tell (an API read
 # failed), it opens the issue anyway and says "could not verify". The comparison is by TREE, as
 # `changes skip-heavy` (hack/cmd/changes) and hack/release-gate.sh do; whether the landed sha equals merge_group.head_sha is ADR
@@ -40,12 +40,9 @@ if [[ -z ${SHA:-} || -z ${REPO:-} ]]; then
 	exit 0
 fi
 
-# Required job names of the ci workflow (aggregators and plain jobs), and all required check names of a pull request
-# head (those plus the external ones).
+# Required job names of the ci workflow (aggregators and plain jobs).
 ci_jobs=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$REQUIRED" 2>/dev/null |
 	awk 'NF && $1 != "advisory" && $1 != "external" { sub(/^aggregator /, ""); print }')
-pr_checks=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$REQUIRED" 2>/dev/null |
-	awk 'NF && $1 != "advisory" { sub(/^(aggregator|external) /, ""); print }' | sort -u)
 
 # run_state <run id>: ok | bad | pending | unknown, from the jobs of one merge_group run.
 run_state() {
@@ -126,7 +123,7 @@ merged_pr_of() {
 	[[ $row != "true"$'\t'"$SHA" ]] || echo "${BASH_REMATCH[1]}"
 }
 
-# Which pull request, and is this the expected --admin route (a .github/ PR whose required checks were green)?
+# Which pull request does the issue name?
 label=break-glass
 pr="" nopr=0
 if ! pr=$("$GH" api "repos/$REPO/commits/$SHA/pulls" --jq '.[0].number // empty' 2>/dev/null) ||
@@ -136,35 +133,6 @@ if ! pr=$("$GH" api "repos/$REPO/commits/$SHA/pulls" --jq '.[0].number // empty'
 elif [[ -z $pr ]]; then
 	nopr=1
 	[[ $verdict == unknown ]] || why="$why; no pull request is associated with this commit: a direct push"
-else
-	if files=$("$GH" api "repos/$REPO/pulls/$pr/files" --paginate --jq '.[].filename' 2>/dev/null) && [[ -n $files ]]; then
-		if grep -q '^\.github/' <<<"$files"; then
-			head=$("$GH" api "repos/$REPO/pulls/$pr" --jq .head.sha 2>/dev/null) || head=""
-			checks=""
-			# 15368 is the GitHub Actions app id; hack/release-gate.sh (conclusion_in_run) uses the same id.
-			[[ -z $head ]] || checks=$("$GH" api "repos/$REPO/commits/$head/check-runs?per_page=100" --paginate \
-				--jq '.check_runs[] | select(.app.id == 15368) | [.id, .name, .status, (.conclusion // "none")] | @tsv' 2>/dev/null) || checks=""
-			if [[ -z $checks ]]; then
-				verdict=unknown why="$why; could not read the checks of the head of PR #$pr"
-			else
-				allgreen=1
-				while IFS= read -r name; do
-					row=$(sort -t$'\t' -k1,1n <<<"$checks" | awk -F'\t' -v n="$name" '$2 == n { r = $0 } END { print r }')
-					IFS=$'\t' read -r _ _ cst ccon <<<"$row"
-					if [[ -z $row || $cst != completed || ($ccon != success && $ccon != skipped) ]]; then
-						allgreen=0
-						why="$why; check '$name' was not green on the head of PR #$pr (${ccon:-missing})"
-					fi
-				done <<<"$pr_checks"
-				if ((allgreen)); then
-					echo "route-guard: $SHA is the --admin merge of .github PR #$pr with every required check green on its head; expected route, nothing to report"
-					exit 0
-				fi
-			fi
-		fi
-	else
-		verdict=unknown why="$why; could not read the files of PR #$pr"
-	fi
 fi
 
 short=${SHA:0:12}
@@ -190,7 +158,7 @@ body="Commit \`$SHA\` is on main.
 - $note
 - Label: \`$label\`
 
-Why this exists: ADR 0105. The queue is the route to main; the expected exception is \`--admin\` for a \`.github/**\` PR with green checks, which gets no issue. The overnight report reads GitHub's rule-suites record of every bypass. Reason and approver of a break-glass merge are in the \`break-glass\` issue \`hack/pr-merge.sh --break-glass\` opens. Close this issue with a line saying what happened."
+Why this exists: ADR 0105. The queue is the route to main, \`.github/**\` pull requests included (ADR 0135). Every merge without a queue run gets an issue. The overnight report reads GitHub's rule-suites record of every bypass. Reason and approver of a break-glass merge are in the \`break-glass\` issue \`hack/pr-merge.sh --break-glass\` opens. Close this issue with a line saying what happened."
 
 existing=$("$GH" issue list --state open --search "\"$key\" in:title" --json number --jq '.[0].number // empty' 2>/dev/null) || existing=""
 if [[ -n $existing ]]; then

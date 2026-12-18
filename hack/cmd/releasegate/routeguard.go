@@ -10,9 +10,9 @@ package main
 // every REQUIRED job (hack/ci-required.txt) passed: the run itself can still be in progress or red, so
 // this judges the jobs, not the run's conclusion, and polls an in-progress run for up to POLL_MAX seconds
 // (default 600). When no such run exists for the pushed tree it opens an issue keyed by the sha, or
-// comments on the open one, labelled `break-glass`, unless the commit is the merge of a pull request that
-// changes a path under `.github/` and whose required checks were green on its head: that is the expected
-// `--admin` route (ADR 0105) and gets no issue. The pull request is the one GitHub lists for the commit;
+// comments on the open one, labelled `break-glass`. There is no expected exception: since ADR 0135 decision 5
+// (#2023) every merge to main without a queue run reports, a `--admin` merge of a `.github/**` pull request
+// with green checks included. The pull request named in the issue is the one GitHub lists for the commit;
 // when it lists none, the merge commit of a merged pull request still counts as reached through that pull
 // request (#1694: GitHub can list none right after the merge, #1641). A push with no pull request at all is
 // a real hit. When it cannot tell (an API read failed), it opens the issue anyway and says "could not
@@ -27,12 +27,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -51,7 +49,7 @@ type routeGuard struct {
 	sha, repo          string
 	gh                 ghReader
 	pollMax, pollSleep int
-	ciJobs, prChecks   []string
+	ciJobs             []string
 }
 
 // sleepCtx waits d or until ctx ends.
@@ -101,7 +99,7 @@ func (r *routeGuard) main() int {
 		}
 	}
 
-	// Which pull request, and is this the expected --admin route (a .github/ PR whose required checks were green)?
+	// Which pull request does the issue name?
 	const label = "break-glass"
 	nopr := false
 	pr, err := r.listedPR()
@@ -116,41 +114,6 @@ func (r *routeGuard) main() int {
 		nopr = true
 		if verdict != "unknown" {
 			why += "; no pull request is associated with this commit: a direct push"
-		}
-	default:
-		files, err := r.files(pr)
-		if err != nil || files == "" {
-			verdict, why = "unknown", why+"; could not read the files of PR #"+pr
-			break
-		}
-		if !hasLinePrefix(files, ".github/") {
-			break
-		}
-		checks := r.checks(r.headOf(pr))
-		if len(checks) == 0 {
-			verdict, why = "unknown", why+"; could not read the checks of the head of PR #"+pr
-			break
-		}
-		allGreen := true
-		names := r.prChecks
-		if len(names) == 0 {
-			names = []string{""} // the bash loop read one empty line
-		}
-		for _, name := range names {
-			row := lastRow(checks, 1, name)
-			f := readIFS(row, 4)
-			cst, ccon := f[2], f[3]
-			if row == "" || cst != "completed" || (ccon != "success" && ccon != "skipped") {
-				allGreen = false
-				if ccon == "" {
-					ccon = "missing"
-				}
-				why += fmt.Sprintf("; check '%s' was not green on the head of PR #%s (%s)", name, pr, ccon)
-			}
-		}
-		if allGreen {
-			_, _ = fmt.Fprintf(r.stdout, "route-guard: %s is the --admin merge of .github PR #%s with every required check green on its head; expected route, nothing to report\n", r.sha, pr)
-			return 0
 		}
 	}
 	if r.ctx.Err() != nil {
@@ -188,7 +151,7 @@ func (r *routeGuard) main() int {
 		"- Pull request: " + prRef + "\n" +
 		"- " + note + "\n" +
 		"- Label: `" + label + "`\n\n" +
-		"Why this exists: ADR 0105. The queue is the route to main; the expected exception is `--admin` for a `.github/**` PR with green checks, which gets no issue. The overnight report reads GitHub's rule-suites record of every bypass. Reason and approver of a break-glass merge are in the `break-glass` issue `hack/pr-merge.sh --break-glass` opens. Close this issue with a line saying what happened."
+		"Why this exists: ADR 0105. The queue is the route to main, `.github/**` pull requests included (ADR 0135). Every merge without a queue run gets an issue. The overnight report reads GitHub's rule-suites record of every bypass. Reason and approver of a break-glass merge are in the `break-glass` issue `hack/pr-merge.sh --break-glass` opens. Close this issue with a line saying what happened."
 
 	if existing := r.openIssue(key); existing != "" {
 		if r.ghRun("issue", "comment", existing, "--body", "Seen again for the same sha. "+why) != nil {
@@ -220,8 +183,7 @@ func (r *routeGuard) seconds(name string, def int) int {
 	return n
 }
 
-// readRequired reads the required job names of the ci workflow (aggregators and plain jobs), and all
-// required check names of a pull request head (those plus the external ones, sorted, unique). A file that
+// readRequired reads the required job names of the ci workflow (aggregators and plain jobs). A file that
 // cannot be read gives none, as the bash form's sed 2>/dev/null did.
 func (r *routeGuard) readRequired() {
 	path := r.getenv("REQUIRED")
@@ -248,14 +210,7 @@ func (r *routeGuard) readRequired() {
 		if fields[0] != "external" {
 			r.ciJobs = append(r.ciJobs, strings.TrimPrefix(line, "aggregator "))
 		}
-		if rest, ok := strings.CutPrefix(line, "aggregator "); ok {
-			line = rest
-		} else if rest, ok := strings.CutPrefix(line, "external "); ok {
-			line = rest
-		}
-		r.prChecks = append(r.prChecks, line)
 	}
-	r.prChecks = sortUnique(r.prChecks)
 }
 
 // tree is `--jq .tree.sha` of the pushed commit.
@@ -518,126 +473,6 @@ func (r *routeGuard) mergedPROf() (string, error) {
 		return m[1], nil
 	}
 	return "", nil
-}
-
-// files are the file names of the pull request, one per line (`.[].filename` of every page), without
-// the trailing newlines (as $(...) drops them).
-func (r *routeGuard) files(pr string) (string, error) {
-	pages, err := r.gh.api(true, "repos/"+r.repo+"/pulls/"+pr+"/files")
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	for _, p := range pages {
-		items, err := each(p, "", false)
-		if err != nil {
-			return "", err
-		}
-		for _, it := range items {
-			name, err := field(it, "filename")
-			if err != nil {
-				return "", err
-			}
-			b.WriteString(raw(name) + "\n")
-		}
-	}
-	return strings.TrimRight(b.String(), "\n"), nil
-}
-
-// hasLinePrefix is `grep -q '^<prefix>'`.
-func hasLinePrefix(text, prefix string) bool {
-	for _, l := range strings.Split(text, "\n") {
-		if strings.HasPrefix(l, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// headOf is `.head.sha` of the pull request, or "" when it cannot be read.
-func (r *routeGuard) headOf(pr string) string {
-	doc, err := r.gh.one("repos/" + r.repo + "/pulls/" + pr)
-	if err != nil {
-		return ""
-	}
-	h, err := field(doc, "head", "sha")
-	if err != nil {
-		return ""
-	}
-	return raw(h)
-}
-
-// checks are the check runs of the GitHub Actions app (15368, as hack/release-gate.sh) on head, as
-// `id<TAB>name<TAB>status<TAB>conclusion` rows sorted as `sort -t$'\t' -k1,1n` (C locale) sorts them; none
-// when head is empty or a read fails.
-func (r *routeGuard) checks(head string) []string {
-	if head == "" {
-		return nil
-	}
-	pages, err := r.gh.api(true, "repos/"+r.repo+"/commits/"+head+"/check-runs?per_page=100")
-	if err != nil {
-		return nil
-	}
-	var rows []string
-	for _, p := range pages {
-		items, err := each(p, "check_runs", false)
-		if err != nil {
-			return nil
-		}
-		for _, it := range items {
-			app, err := field(it, "app", "id")
-			if err != nil {
-				return nil
-			}
-			if n, ok := app.(json.Number); !ok || !isActionsApp(n) {
-				continue
-			}
-			row, err := tsvRow(it, []string{"id", "name", "status", "conclusion"}, map[string]any{"conclusion": "none"})
-			if err != nil {
-				return nil
-			}
-			rows = append(rows, row)
-		}
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		ki, kj := numericKey(rows[i]), numericKey(rows[j])
-		if ki != kj {
-			return ki < kj
-		}
-		return rows[i] < rows[j] // sort's last resort: the whole line
-	})
-	return rows
-}
-
-// isActionsApp is jq's `.app.id == 15368`: a number equal to it (15368.0 too).
-func isActionsApp(n json.Number) bool {
-	f, err := n.Float64()
-	return err == nil && f == 15368
-}
-
-// numericKey is the key of `sort -k1,1n` in the C locale: the number at the start of the first tab
-// field (leading blanks, an optional minus, digits, an optional fraction); 0 when there is none.
-func numericKey(row string) float64 {
-	f, _, _ := strings.Cut(row, "\t")
-	f = strings.TrimLeft(f, " ")
-	end := 0
-	if end < len(f) && f[end] == '-' {
-		end++
-	}
-	for end < len(f) && f[end] >= '0' && f[end] <= '9' {
-		end++
-	}
-	if end < len(f) && f[end] == '.' {
-		end++
-		for end < len(f) && f[end] >= '0' && f[end] <= '9' {
-			end++
-		}
-	}
-	v, err := strconv.ParseFloat(strings.TrimSuffix(f[:end], "."), 64)
-	if err != nil {
-		return 0
-	}
-	return v
 }
 
 // openIssue is the number of the open issue whose title has key (`.[0].number // empty`), or "".

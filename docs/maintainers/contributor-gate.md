@@ -62,7 +62,7 @@ Do these in one sitting; each needs a maintainer.
    `types: [checks_requested]`. Then change the first word of the job's switch line,
    `if: false && (github.event_name == 'merge_group' || github.event_name == 'pull_request')`, to `true`.
    Nothing else on the line changes. `hack/contributor-gate-test.sh` accepts only these two forms and prints
-   which one is set. This is a `.github/**` change, so it merges with `hack/pr-merge.sh <PR> --admin` (ADR 0105).
+   which one is set. This is a `.github/**` change, so it merges through the queue like every pull request, with `hack/pr-merge.sh <PR>` (ADR 0135).
 4. Make the check required, or it is only a red mark that does not block the merge:
    - add `contributor gate   .github/workflows/contributor-gate.yml` to the header of
      `hack/ci-required.txt` and `external contributor gate` to its list (in the same pull request as
@@ -96,4 +96,4 @@ not a vouch; the gate then runs and fails until the label or the line is there.
    no `contributor gate` check, which `hack/release-gate.sh` refuses while the check is required.
 2. In one pull request: set the switch back to `false`, remove the `pull_request` and `merge_group` triggers, and remove the two `contributor gate` lines from
    `hack/ci-required.txt` (`hack/ci-merge-group-test.sh` fails on a required job that a queue build skips).
-   It merges with `hack/pr-merge.sh <PR> --admin` (a `.github/**` change, ADR 0105).
+   It merges with `hack/pr-merge.sh <PR>` (a `.github/**` change goes through the queue, ADR 0135).
