@@ -575,6 +575,15 @@ agentEnvironment:
   # Allows the "unrestricted" level and the host pattern "*" for an agent. A request for "*" from an
   # agent still asks a human, always. Off: "*" is refused for everyone, operators included.
   unrestrictedEnabled: false
+  # The known-host list of ADR 0139 decision 7: package registries, toolchain download sites, code hosts and
+  # documentation sites that a listed agent reaches. Koinon ships the list (internal/egressclass/knownhosts.yaml).
+  # Exact names only: no wildcard, no public suffix, no cloud domain where anybody can make a bucket or a page.
+  # Nothing uses the list yet (issue #2004); the agent page shows it.
+  knownHosts:
+    # Hosts added to the list of Koinon.
+    add: []
+    # Hosts that replace the list of Koinon. Not empty: add is not read.
+    replace: []
 
 # DEPRECATED: the old name of egress.allowedInternalHosts. Both are joined. Exit: remove this key and
 # its join in the chart once the release after the one that introduced egress.allowedInternalHosts

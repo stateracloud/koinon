@@ -143,6 +143,9 @@ spec:
             {{- end }}
             {{- if eq $component "api" }}
             {{- include "koinon.apiEnv" $ | trim | nindent 12 }}
+            {{- with include "koinon.knownHostsEnv" $ | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- end }}
             {{- if eq $component "agentd" }}
             {{- include "koinon.agentdEnv" $ | nindent 12 }}

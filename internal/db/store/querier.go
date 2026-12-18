@@ -212,7 +212,10 @@ type Querier interface {
 	ClearOrgDefaultModelIfGone(ctx context.Context, orgID pgtype.UUID) (string, error)
 	// The restore is done. The restored-home mark says no snapshot of the sandbox holds the home yet
 	// (issue #1481); the reconciler clears it after the stop that takes the snapshot. The checkpoint ID
-	// is a flag with a usable ID: a restore takes the newest complete checkpoint of the home.
+	// is a flag with a usable ID: agentd restores the newest complete checkpoint, of any home generation, and
+	// falls back to older ones, so the restored ID can name another checkpoint than the one agentd restored.
+	// agentd marks the home from the checkpoint it restores (MarkHomeRestoringFrom); RestoreFromMark alone is
+	// not enough for the home mark.
 	ClearSandboxRestore(ctx context.Context, arg ClearSandboxRestoreParams) error
 	// A stop of this sandbox took the snapshot that holds the restored home. The sandbox ID keeps a clear
 	// from touching the mark of another sandbox.
@@ -556,6 +559,9 @@ type Querier interface {
 	// A platform admin's one-shot request to archive an archived agent without its final home backup
 	// (#1568). No row: the agent is not archived, or the request was already made.
 	ForceArchiveAgent(ctx context.Context, arg ForceArchiveAgentParams) (Agent, error)
+	// ForgetCleanHomeMarks is egressclass.HomeMark.DatabaseRestored for every home: koinon-api runs it when it
+	// starts in restore hold. A clean mark becomes unknown (NULL); a held mark stays.
+	ForgetCleanHomeMarks(ctx context.Context) (int64, error)
 	GetAPIToken(ctx context.Context, arg GetAPITokenParams) (ApiToken, error)
 	// Authentication: the org is not known before the token is. Looked up by the unique prefix
 	// and then compared by hash in constant time.
@@ -1047,6 +1053,10 @@ type Querier interface {
 	// trigger fires nothing that was due before the version took effect (ADR 0066, TR2).
 	ListAgentActivationsAllOrgs(ctx context.Context) ([]ListAgentActivationsAllOrgsRow, error)
 	ListAgentBudgets(ctx context.Context, orgID pgtype.UUID) ([]ListAgentBudgetsRow, error)
+	// The sources of private data of an agent that an admin links to it apart from its version: the org MCP
+	// servers it can call (each one, whatever its exposes_private_data says) and the remote agents it can call.
+	// A removed MCP server is not one the agent can call.
+	ListAgentEgressLinks(ctx context.Context, arg ListAgentEgressLinksParams) ([]ListAgentEgressLinksRow, error)
 	// Every entry of one agent, oldest first, for the agent page and the audit trail.
 	ListAgentEnvironmentEntries(ctx context.Context, arg ListAgentEnvironmentEntriesParams) ([]AgentEnvironmentEntry, error)
 	ListAgentEnvironmentEntriesByApproval(ctx context.Context, arg ListAgentEnvironmentEntriesByApprovalParams) ([]AgentEnvironmentEntry, error)
@@ -1153,6 +1163,8 @@ type Querier interface {
 	// platform counts manual rows, idp counts IdP rows plus the manual owner,
 	// hybrid counts both. The highest role wins.
 	ListEffectiveMemberships(ctx context.Context, userID pgtype.UUID) ([]ListEffectiveMembershipsRow, error)
+	// ListEgressLinkedAgents is ListAgentEgressLinks for every agent of every org, for one reconciler pass.
+	ListEgressLinkedAgents(ctx context.Context) ([]ListEgressLinkedAgentsRow, error)
 	// Display names of the people who wrote events of this org, by user id: what a task read shows beside
 	// each message (#1031). Only the id and the display name, never an email. The org join keeps a name
 	// inside the org whose events name the user; a deleted user has no name.
@@ -1623,6 +1635,14 @@ type Querier interface {
 	// snapshot_missing_at tells it apart from a backup that failed: the recreate gate does not block on
 	// it (#263).
 	MarkHomeCheckpointSnapshotMissing(ctx context.Context, arg MarkHomeCheckpointSnapshotMissingParams) (int64, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// The class of an agent (ADR 0139 decision 6, issue #2004). internal/egressclass.HomeMark is the model of
+	// these writes and of the parts of RecordAgentSandbox and SetSandboxRestore that keep the home mark.
+	// A reconciler pass renders a source of private data into the agent's sandbox: the present home, and a home
+	// that is being made, hold private data. Written before the gateway state and the sandbox work of the pass.
+	// The mark only goes up; a new, empty home (RecordAgentSandbox) starts a new one.
+	MarkHomePrivateData(ctx context.Context, arg MarkHomePrivateDataParams) (AgentSandbox, error)
 	MarkHomeRepositoryDeleted(ctx context.Context, arg MarkHomeRepositoryDeletedParams) (int64, error)
 	MarkHomeRepositoryEpochDeleted(ctx context.Context, arg MarkHomeRepositoryEpochDeletedParams) (int64, error)
 	// The same for a later epoch.
@@ -1631,6 +1651,11 @@ type Querier interface {
 	// so the sweeper never deletes those blobs. Only while no checkpoint was written to it (one that
 	// was opened it with this password).
 	MarkHomeRepositoryPrefixTaken(ctx context.Context, arg MarkHomeRepositoryPrefixTakenParams) (int64, error)
+	// koinon-agentd restores a checkpoint of home generation @generation into the agent's home. It restores the newest
+	// checkpoint that restores, of any home generation, so it writes this before the first byte of each one reaches
+	// the sandbox. A checkpoint of another home can hold what that home held: a clean mark becomes unknown
+	// (internal/egressclass.HomeMark.RestoreFrom), as in SetSandboxRestore and RestoreFromMark.
+	MarkHomeRestoringFrom(ctx context.Context, arg MarkHomeRestoringFromParams) error
 	MarkLeakGuardEvicted(ctx context.Context, arg MarkLeakGuardEvictedParams) error
 	// The declaring Secret was deleted: keep the row, stop serving it.
 	MarkMCPServerRemoved(ctx context.Context, arg MarkMCPServerRemovedParams) error
@@ -1936,7 +1961,8 @@ type Querier interface {
 	// at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 	// (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
 	// with no restore pending. It writes only for a sandbox with a mark and no restore pending. No row:
-	// nothing to do.
+	// nothing to do. Each restore follows the rule of SetSandboxRestore on the home mark: a checkpoint of another
+	// home generation makes a clean mark unknown (internal/egressclass.HomeMark.RestoreFrom).
 	RestoreFromMark(ctx context.Context, arg RestoreFromMarkParams) (AgentSandbox, error)
 	// Clears the unhealthy mark and starts a new count of recreations. No row: not unhealthy.
 	ResumeAgent(ctx context.Context, arg ResumeAgentParams) (Agent, error)
@@ -1976,6 +2002,8 @@ type Querier interface {
 	SetAgentBudget(ctx context.Context, arg SetAgentBudgetParams) (SetAgentBudgetRow, error)
 	// Replaces the agent's continuation overrides only; the run-limit overrides stay. NULL clears one.
 	SetAgentContinuationLimits(ctx context.Context, arg SetAgentContinuationLimitsParams) error
+	// The choice of an org admin to make the agent listed. The caller audits it.
+	SetAgentEgressClassStrict(ctx context.Context, arg SetAgentEgressClassStrictParams) (Agent, error)
 	// Links a pending entry to the approval request that a human decides.
 	SetAgentEnvironmentEntryApproval(ctx context.Context, arg SetAgentEnvironmentEntryApprovalParams) error
 	SetAgentEnvironmentLevel(ctx context.Context, arg SetAgentEnvironmentLevelParams) (Agent, error)
@@ -2133,6 +2161,8 @@ type Querier interface {
 	SetRunSummarizing(ctx context.Context, arg SetRunSummarizingParams) (int64, error)
 	// The sandbox is being deleted for a recreation whose home is in this checkpoint: the next
 	// sandbox keeps the home generation and the first run restores it (RecordAgentSandbox).
+	// A checkpoint of another home generation can hold what that home held: a clean home mark becomes unknown
+	// (ADR 0139 decision 6, internal/egressclass.HomeMark.RestoreFrom).
 	SetSandboxRestore(ctx context.Context, arg SetSandboxRestoreParams) (AgentSandbox, error)
 	// Stores the harness session for the task with the home generation of the
 	// sandbox it was created in. Fenced by the run epoch: only the current owner
@@ -2171,6 +2201,12 @@ type Querier interface {
 	// The system checks of an org since @since: requests and cost. They count against the org's
 	// monthly cap and the platform ceiling.
 	SpendSystemSince(ctx context.Context, arg SpendSystemSinceParams) (SpendSystemSinceRow, error)
+	// The reconciler makes a sandbox with no home to restore: the new home holds what the pass renders into it.
+	// RecordAgentSandbox moves this to private_data_held when it records the new generation. With a restore pending
+	// the new sandbox keeps the home and its mark (RecordAgentSandbox keeps the generation), so the row does not
+	// change, also when the caller read it before the restore was set: a mark never goes down inside one home.
+	// No row: a restore is pending.
+	StartEmptyHomeMark(ctx context.Context, arg StartEmptyHomeMarkParams) (AgentSandbox, error)
 	// A worker starts the run's harness under its epoch: the counts start at zero, and what an earlier
 	// worker read and never recorded is gone with it (the harness's replay reports it again). No row:
 	// a newer epoch already owns the feed.

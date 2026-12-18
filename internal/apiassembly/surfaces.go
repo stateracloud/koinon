@@ -95,7 +95,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 	signIns := mcpsignin.NewFlows(signInCfg)
 	links := githublink.New(out.Pool, githublink.Options{Keys: d.opener, Hosts: d.hosts, PublicURL: set.PublicURL, Auth: pre.Auth, Logger: out.Logger})
 	svc := services.New(out.Pool, services.Options{
-		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold, Environment: &d.env,
+		SandboxResources: &set.SandboxResources, ScopeSync: scopeSync, ModelCheck: d.echo, Traces: d.traces, RestoreHold: d.hold, Environment: &d.env, KnownHosts: set.KnownHosts,
 		Hub: pre.Hub, WatchPollInterval: set.WatchPoll, WatchHeartbeatInterval: set.WatchHeartbeat, WatchCancelGrace: set.WatchCancelGrace, Keys: d.keys, Tokens: d.tokens, Hosts: d.hosts, Approvals: d.approvals, GitHubLinks: links, Catalog: d.catalog, MCP: d.mcp, RemoteAgents: d.remoteAgents, Notifier: pre.Notifier, DirectMessages: pre.DirectMessages, RunNow: pre.RunNow, URLPolicy: d.urlPolicy, Prices: pricing.Embedded(), Logger: out.Logger,
 		GatewayProbe: set.GatewayProbe, SignIns: signIns,
 		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
