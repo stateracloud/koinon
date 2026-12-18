@@ -5,6 +5,7 @@ package probelimit_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,6 +114,17 @@ var _ = Describe("Limiter", func() {
 		}
 		Expect(ok).To(Equal(4))
 		Expect(events(ctx, org)).To(HaveLen(4))
+	})
+
+	It("records a long host with many-byte characters cut at a character, not in a character", func(ctx SpecContext) {
+		l, err := probelimit.New(pool, 3)
+		Expect(err).NotTo(HaveOccurred())
+		p := probe(org)
+		p.URL = "https://" + strings.Repeat("ä", 400) + ".example/mcp"
+		Expect(l.Admit(ctx, p)).To(Succeed())
+		got := events(ctx, org)
+		Expect(got).To(HaveLen(1))
+		Expect([]rune(got[0].TargetID)).To(HaveLen(300))
 	})
 
 	It("refuses when no limiter is configured", func(ctx SpecContext) {

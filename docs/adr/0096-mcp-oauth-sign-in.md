@@ -1888,18 +1888,26 @@ can make. The URL policy and the dialer do not change.
    default 20, recorded with the other platform settings (ADR 0100 decision 3). The limit covers every way in to the
    check: the Connect API, the admin API and the UI. A declared server (a Secret) runs no check and does not count.
 2. **The count is the audit log.** Before a call sends a request, koinon-api writes an org audit event
-   `outward.probe`: the actor, the target kind `host`, the host (with its port when the URL names one), and the call
-   (`CreateMcpServer`, `UpdateMcpServer` or `DiscoverOAuthClient`) in the summary. The limit counts these events of the
+   `outward.probe`: the actor, the target kind `host`, the host of the URL that the admin entered (with its port when
+   the URL names one), and the call (`CreateMcpServer`, `UpdateMcpServer` or `DiscoverOAuthClient`) in the summary. A
+   discovery can then also read the resource metadata and the authorization server that the server names; the event
+   does not name those hosts. The limit counts these events of the
    org in the last minute, by the database clock. The count and the write happen in one transaction under an advisory
    lock of the org, so the limit holds across replicas and for calls at the same time. The event commits in its own
    transaction, so a check that refuses the server, or a change that fails after the check, still counts: its request
    went out.
-3. **The refusal.** A call over the limit sends no request and writes no event. The Connect API answers
+3. **The refusal.** A call over the limit sends no request, makes no name lookup of the host, and writes no event.
+   The lookup of the host is part of the check, so a host whose name does not resolve counts too. The Connect API answers
    `RESOURCE_EXHAUSTED`, and the admin API answers HTTP 429 with the code `resource_exhausted`. The text is the same
    for each refusal. A restore hold refuses first, and a hold refusal does not count.
-4. **What does not count.** A `DiscoverOAuthClient` call whose URL is not an https URL with a host gets the fixed
-   reason of `mcpsignin.ErrNotHTTPS` at once and sends nothing. An update that does not change the connection runs no
-   check.
+4. **What does not count.** A `DiscoverOAuthClient` call whose URL is not an https URL with a host and no user
+   information (`mcpsignin.HTTPSURL`, the test of discovery itself) gets the fixed reason of `mcpsignin.ErrNotHTTPS`
+   at once and sends nothing. An update that does not change the connection runs no check.
+5. **The check of an update runs outside the write.** An update reads the server, runs the limit and the check of the
+   new connection, and then writes in its own transaction. The limiter writes in a transaction of its own, so a check
+   inside the write would hold one connection of the pool and wait for a second one. The write reads the server
+   again: when another update changed the connection in between, it starts over, and after three tries it refuses
+   with a conflict (`ABORTED`, HTTP 409).
 
 **Prior art.** Read on 2026-12-18 on the default branch of each project.
 

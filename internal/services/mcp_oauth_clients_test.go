@@ -148,12 +148,14 @@ var _ = Describe("McpOAuthClientService.DiscoverOAuthClient", func() {
 		Expect(seen).To(HaveLen(3))
 	})
 
-	It("sends and counts nothing for a URL that is not https", func(ctx SpecContext) {
+	It("sends and counts nothing for a URL that discovery does not request", func(ctx SpecContext) {
 		s.signInDiscovery = fakeDiscovery{as: oauthex.AuthServerMeta{Issuer: issuer}, seen: &seen}
-		res, err := s.DiscoverOAuthClient(rctx(ctx), &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: orgID, ServerUrl: "http://mcp.example.com/mcp"})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(res.GetIdentity()).To(Equal(mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN))
-		Expect(res.GetReason()).To(Equal(mcpsignin.ErrNotHTTPS.Error()))
+		for _, u := range []string{"http://mcp.example.com/mcp", "https://user@mcp.example.com/mcp", "https:///mcp"} {
+			res, err := s.DiscoverOAuthClient(rctx(ctx), &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: orgID, ServerUrl: u})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.GetIdentity()).To(Equal(mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN))
+			Expect(res.GetReason()).To(Equal(mcpsignin.ErrNotHTTPS.Error()))
+		}
 		Expect(seen).To(BeEmpty())
 		got, _, err := audit.List(ctx, s.q, audit.Filter{Org: who.Memberships[0].OrgID, ActionPrefix: probelimit.ActionProbe})
 		Expect(err).NotTo(HaveOccurred())

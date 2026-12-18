@@ -5,9 +5,13 @@ package mcpservers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -107,5 +111,69 @@ var _ = Describe("the per-org limit of outward probes", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		Expect(probes(ctx, org)).To(HaveLen(1))
+	})
+
+	// The check of an update runs outside the transaction of its write, so the limiter never waits for a connection
+	// that an update holds: more updates at the same time than the pool has connections all end.
+	It("ends updates at the same time beyond the size of the pool", func(ctx SpecContext) {
+		cfg := pool.Config()
+		cfg.MaxConns = 2
+		small, err := pgxpool.NewWithConfig(ctx, cfg)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(small.Close)
+		limiter, err := probelimit.New(small, probelimit.MaxLimit)
+		Expect(err).NotTo(HaveOccurred())
+		svc = mcpservers.New(small, nil).WithURLPolicy(catalog.URLPolicy{Namespace: "koinon", Resolver: pgtest.PublicResolver}).
+			WithPreflight(func(context.Context, mcpservers.PreflightRequest) error { sent.Add(1); return nil }).
+			WithProbeLimit(limiter)
+		const n = 4
+		ids := make([]string, n)
+		for i := range n {
+			s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://s%d.example.test/mcp", i)})
+			Expect(err).NotTo(HaveOccurred())
+			ids[i] = s.ID
+		}
+		uctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		errs := make([]error, n)
+		for i := range n {
+			wg.Go(func() {
+				u := fmt.Sprintf("https://t%d.example.test/mcp", i)
+				_, errs[i] = svc.Update(uctx, org, actor, ids[i], mcpservers.Patch{URL: &u})
+			})
+		}
+		wg.Wait()
+		for _, err := range errs {
+			Expect(err).NotTo(HaveOccurred())
+		}
+	})
+
+	It("checks the connection that it writes when another update changes it during the check", func(ctx SpecContext) {
+		s, err := svc.Create(ctx, org, actor, user, mcpservers.Input{Name: "one", URL: "https://one.example.test/mcp"})
+		Expect(err).NotTo(HaveOccurred())
+		limiter, err := probelimit.New(pool, probelimit.MaxLimit)
+		Expect(err).NotTo(HaveOccurred())
+		var checked []string
+		raced := false
+		svc.WithProbeLimit(limiter).WithPreflight(func(ctx context.Context, p mcpservers.PreflightRequest) error {
+			checked = append(checked, p.URL)
+			if !raced {
+				raced = true
+				// Another admin moves the server to a third URL while this check runs.
+				other := "https://three.example.test/mcp"
+				_, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{URL: &other})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			return nil
+		})
+		// The patch changes only the transport, so the URL it writes is the one in the row at the write.
+		sse := mcpservers.TransportSSE
+		got, err := svc.Update(ctx, org, actor, s.ID, mcpservers.Patch{Transport: &sse})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.URL).To(Equal("https://three.example.test/mcp"))
+		Expect(got.Transport).To(Equal(sse))
+		// one with SSE (raced), three (the other update), three with SSE: the write follows a check of its own connection.
+		Expect(checked).To(Equal([]string{"https://one.example.test/mcp", "https://three.example.test/mcp", "https://three.example.test/mcp"}))
 	})
 })

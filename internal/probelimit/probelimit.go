@@ -4,8 +4,9 @@
 // check of a remote MCP server (internal/mcpservers, Diagnose) and the discovery of its authorization server
 // (DiscoverOAuthClient). Both share one limit per org.
 //
-// Admit records each probe as an org audit event (ActionProbe, with the actor, the call and the host) before the
-// probe sends a request. The limit counts these events: an org may make at most Limit probes in Window. The count
+// Admit records each probe as an org audit event (ActionProbe, with the actor, the call and the host of the URL that
+// the admin entered) before the probe sends a request. A discovery can then also read the resource metadata and the
+// authorization server that the server names; the event names only the host of the entered URL. The limit counts these events: an org may make at most Limit probes in Window. The count
 // and the record happen in one transaction under a per-org advisory lock, so the limit holds across API replicas.
 // A refused call writes no event and sends no request, and it gets the fixed error ErrLimited.
 //
@@ -100,13 +101,13 @@ func Host(raw string) string {
 	if err != nil {
 		return ""
 	}
-	if len(u.Host) > maxHost {
-		return u.Host[:maxHost]
+	if r := []rune(u.Host); len(r) > maxHost {
+		return string(r[:maxHost])
 	}
 	return u.Host
 }
 
-// maxHost is the longest host an event records (the column target_id holds 300 characters).
+// maxHost is the most characters of a host that an event records (the column target_id holds 300 characters).
 const maxHost = 300
 
 // Admit records p and returns nil when the org is within the limit; the caller then sends the probe. Over the limit
