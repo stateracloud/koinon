@@ -25,7 +25,7 @@ the tests now.
 
 No wrapper stays: no caller outside this repository used a path. The `DEPCHECK_FETCH_STUB` test hook (bash parity test only) is gone;
 the Go specs give the tool a fake fetcher. The signature cases of the snapshot test run `gpg` and `gpgv` for real in
-`hack/cmd/snapshotbump/gpgv_test.go`; the `go` job lists `gpg`, `gpgv`, `gpg-agent` and `xz` in `KOINON_REQUIRE`.
+`hack/cmd/snapshotbump/gpgv_test.go`; the `go` job lists `gpg`, `gpgv`, `gpgconf`, `gpg-agent` and `xz` in `KOINON_REQUIRE`.
 
 ## Go test suites
 

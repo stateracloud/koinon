@@ -149,7 +149,7 @@ var _ = Describe("hack/versions-env.sh (seam: a copy of the script next to a hos
 		Expect(os.MkdirAll(filepath.Join(dir, "hack"), 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "hack/versions-env.sh"), real, 0o755)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(dir, "hack/versions.env"), []byte("KO_VERSION=v1.0.0\nBASH_ENV=evil.sh\nPATH=/x\nFOO_VERSION=1.0\n"), 0o644)).To(Succeed())
-		out, err := exec.Command("bash", filepath.Join(dir, "hack/versions-env.sh")).Output() //nolint:gosec // the copy of the repository's own script
+		out, err := exec.Command("bash", filepath.Join(dir, "hack/versions-env.sh")).Output()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(Equal("KO_VERSION=v1.0.0\nFOO_VERSION=1.0\n"))
 	})

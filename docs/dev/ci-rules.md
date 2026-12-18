@@ -47,7 +47,7 @@ Each rule has these fields:
 - **Not when**: one line, only where it helps.
 
 Run `go tool cirules ci-rules-check` (#1691, #1692; its specs are in `hack/cmd/cirules`) to check the rules that a text scan can decide. It prints one line per rule:
-`rule=<ID> verdict=pass|fail|report`. A `report` never fails.
+`rule=<ID> verdict=pass|fail`.
 
 ## Rules
 

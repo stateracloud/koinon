@@ -35,7 +35,7 @@ fi
 api=${KOINON_FETCH_API:-https://api.github.com}
 repo= tag= name=
 case $url in
-  # [d]: not a literal release URL, which `go tool depcheck age` would try to date
+  # [d]: not a literal release URL, which hack/dep-age-check.sh would try to date
   https://github.com/*/*/releases/[d]ownload/*/*)
     rest=${url#https://github.com/}
     repo=${rest%%/releases/download/*}

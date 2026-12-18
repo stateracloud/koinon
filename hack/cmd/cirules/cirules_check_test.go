@@ -336,6 +336,12 @@ rule=T11 verdict=pass detail="no unscaled Eventually window outside the baseline
 		Expect(r.stdout).To(ContainSubstring("rule=T11 verdict=pass detail="))
 	})
 
+	It("a script outside hack/cmd/cirules/ that is named like the tool is scanned: the exclusion is the directory, not a file name", func() {
+		r := check(ws("hack/cirules.sh", "go tool ginkgo --flake-attempts=3 ./...\n"))
+		Expect(r.rc).To(Equal(1), r.all())
+		Expect(r.stdout).To(ContainSubstring("rule=T1 verdict=fail"))
+	})
+
 	DescribeTable("T11 Eventually windows",
 		func(rc int, line string, m func(string)) { table(rc, line, m) },
 		Entry("a planted unscaled window fails", 1, "rule=T11 verdict=fail", ws("internal/x/x_test.go", "Eventually(f).WithTimeout(10 * time.Second).Should(BeTrue())\n")),

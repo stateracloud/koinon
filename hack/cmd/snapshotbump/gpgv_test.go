@@ -24,7 +24,7 @@ var _ = Describe("the signature of the InRelease with a real key (gpg and gpgv)"
 
 	// gpg runs gpg in the test home; an error is returned, so that the key can be made inside a requirement.
 	gpg := func(stdin string, args ...string) (string, error) {
-		c := exec.Command("gpg", append([]string{"--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", ""}, args...)...) //nolint:gosec // fixed arguments, a test key
+		c := exec.Command("gpg", append([]string{"--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", ""}, args...)...)
 		c.Env = append(os.Environ(), "GNUPGHOME="+gnupg)
 		c.Stdin = strings.NewReader(stdin)
 		out, err := c.Output()
@@ -48,7 +48,7 @@ var _ = Describe("the signature of the InRelease with a real key (gpg and gpgv)"
 			return err
 		}
 		DeferCleanup(func() {
-			k := exec.Command("gpgconf", "--kill", "gpg-agent") //nolint:gosec // fixed arguments
+			k := exec.Command("gpgconf", "--kill", "gpg-agent")
 			k.Env = append(os.Environ(), "GNUPGHOME="+gnupg)
 			_ = k.Run()
 			_ = os.RemoveAll(gnupg)
@@ -77,7 +77,7 @@ var _ = Describe("the signature of the InRelease with a real key (gpg and gpgv)"
 	}
 
 	BeforeAll(func() {
-		testenv.Require(testenv.Binary("gpg"), testenv.Binary("gpgv"), testenv.Check("gpg-agent", makeKey))
+		testenv.Require(testenv.Binary("gpg"), testenv.Binary("gpgv"), testenv.Binary("gpgconf"), testenv.Check("gpg-agent", makeKey))
 		Expect(fpr).To(HaveLen(40))
 	})
 

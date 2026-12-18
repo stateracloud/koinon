@@ -19,7 +19,7 @@ import (
 )
 
 // ci-rules-check checks the CI rules that a text scan can decide (ADR 0111, docs/dev/ci-rules.md), one
-// `rule=<ID> verdict=pass|fail|report detail="..."` line each; exit 1 when a rule fails, 2 when the root has
+// `rule=<ID> verdict=pass|fail detail="..."` line each; exit 1 when a rule fails, 2 when the root has
 // no workflow. W1 W2 W5 Q1 Q6 T1 T2 T7 T11 are the rules, in this order, with text scans (ADR 0118: this was a
 // bash script until #1692; docs/dev/ci.md maps the old names). Usage: `cirules ci-rules-check [root]`;
 // CI_RULES_TODAY=YYYY-MM-DD overrides today's date.

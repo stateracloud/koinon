@@ -310,7 +310,7 @@ jobs:
       # must reach the step; a failed build exits 1, a failure too.
       - run: go tool gates go-test
         env:
-          KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl,uv,python3,gpg,gpgv,gpg-agent,xz # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above), kubectl (on the runner), agentd's real-uv specs uv (installed above) and python3 (on the runner), and the snapshotbump specs gpg, gpgv, a working gpg-agent and xz (on the runner)
+          KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl,uv,python3,gpg,gpgv,gpgconf,gpg-agent,xz # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above), kubectl (on the runner), agentd's real-uv specs uv (installed above) and python3 (on the runner), and the snapshotbump specs gpg, gpgv, gpgconf, a working gpg-agent and xz (on the runner)
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

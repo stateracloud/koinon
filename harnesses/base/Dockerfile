@@ -23,7 +23,7 @@ ARG UBUNTU_BASE=docker.io/library/ubuntu:noble-20260917@sha256:534baea6a22c03a63
 
 # Every apt package and the bootstrap CA .deb come from one Ubuntu snapshot (snapshot.ubuntu.com), so a
 # build on any day gets the same versions. Global, so the stages that need it redeclare it
-# (`ARG UBUNTU_SNAPSHOT`). `go tool snapshotbump` moves this line, the apt pins and the
+# (`ARG UBUNTU_SNAPSHOT`). hack/ubuntu-snapshot-bump.sh moves this line, the apt pins and the
 # ca-bootstrap checksum together. Bump it on purpose to take security updates. A bump needs a new
 # base image: hack/harness-apt-base.sh publish builds it and pin points the harness Dockerfile at it.
 ARG UBUNTU_SNAPSHOT=20261027T000000Z
@@ -31,8 +31,8 @@ ARG UBUNTU_SNAPSHOT=20261027T000000Z
 # Plain Ubuntu has no CA bundle, which the snapshot's HTTPS needs (#1577). No apt call reaches the
 # live archive: BuildKit's ADD fetches the pinned ca-certificates .deb (arch:all, one file for both
 # platforms) from the snapshot with the builder's own CAs and checks its sha256, and dpkg-deb
-# unpacks it. The sha256 comes from the Packages index that `go tool snapshotbump` verified
-# against the signed InRelease, and the tool moves it with the snapshot and the pin. The bundle is
+# unpacks it. The sha256 comes from the Packages index that hack/ubuntu-snapshot-bump.sh verified
+# against the signed InRelease, and the script moves it with the snapshot and the pin. The bundle is
 # the Mozilla roots the package ships, concatenated. Both targets use it to reach
 # the snapshot; the pinned ca-certificates then regenerates it.
 FROM ${UBUNTU_BASE} AS ca-bootstrap
