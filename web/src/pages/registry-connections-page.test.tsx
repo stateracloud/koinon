@@ -37,7 +37,7 @@ const artifactory = create(RegistryConnectionSchema, {
   agentIds: ['a-1'],
 })
 
-function setup(opts: { connections?: RegistryConnection[]; platformAdmin?: boolean; role?: OrgRole; failCreate?: string } = {}) {
+function setup(opts: { connections?: RegistryConnection[]; platformAdmin?: boolean; role?: OrgRole; failCreate?: string; failGrant?: string } = {}) {
   const calls = { creates: [] as CreateRegistryConnectionRequest[], updates: [] as UpdateRegistryConnectionRequest[], grants: [] as GrantRegistryConnectionRequest[], deletes: [] as string[] }
   let connections = opts.connections ?? [artifactory]
   const transport = createRouterTransport(({ service }) => {
@@ -75,6 +75,7 @@ function setup(opts: { connections?: RegistryConnection[]; platformAdmin?: boole
       },
       grantRegistryConnection: (req) => {
         calls.grants.push(req)
+        if (opts.failGrant) throw new ConnectError(opts.failGrant, Code.FailedPrecondition)
         connections = connections.map((c) => (c.id === req.id ? create(RegistryConnectionSchema, { ...c, agentIds: [...c.agentIds, req.agentId] }) : c))
         return {}
       },
@@ -211,6 +212,17 @@ describe('Package registries page (#2005)', () => {
     await waitFor(() => expect(calls.grants).toHaveLength(1))
     expect(calls.grants[0]).toMatchObject({ id: 'rc-1', agentId: 'a-2' })
     expect(await within(item).findByText('Reviewer')).toBeInTheDocument()
+  })
+
+  it('keeps the chosen agent when the grant fails', async () => {
+    const calls = setup({ failGrant: 'the agent is not in the org' })
+    const item = itemOf(await screen.findByText('artifactory.example.com'))
+    const select = within(item).getByLabelText('Agent to give the registry Artifactory')
+    await userEvent.selectOptions(select, 'a-2')
+    await userEvent.click(within(item).getByRole('button', { name: 'Give access' }))
+    await waitFor(() => expect(calls.grants).toHaveLength(1))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the agent is not in the org/)
+    expect(select).toHaveValue('a-2')
   })
 
   it('is for org admins only', async () => {

@@ -207,12 +207,15 @@ function Grants({
   const [pending, setPending] = useState(false)
   const candidates = agents.filter((a) => !connection.agentIds.includes(a.id))
   const selectId = `registry-grant-${connection.id}`
-  const run = async (p: Promise<unknown>) => {
+  // run reports a failure with onError and returns whether the action succeeded.
+  const run = async (p: Promise<unknown>): Promise<boolean> => {
     setPending(true)
     try {
       await p
+      return true
     } catch (e) {
       onError(describeError(e).message)
+      return false
     } finally {
       setPending(false)
     }
@@ -252,8 +255,8 @@ function Grants({
             size="sm"
             disabled={!pick || pending}
             onClick={() =>
-              void run(actions.grant(connection.id, pick)).then(() => {
-                setPick('')
+              void run(actions.grant(connection.id, pick)).then((ok) => {
+                if (ok) setPick('')
               })
             }
           >
