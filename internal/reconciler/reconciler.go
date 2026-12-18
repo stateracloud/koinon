@@ -777,6 +777,19 @@ func (r *Reconciler) reconcileAll(ctx context.Context, q *workQueue, b *jobs) er
 			agents[i].Limit, agents[i].LimitErr = limitFor(ctx, r.q, w.agent, now)
 		}
 	}
+	// The registry connections of the agents' grants (ADR 0139 decision 9). A read that fails leaves the
+	// connections of that org out of the State; nothing uses them for a request yet.
+	regGrants, regErr := r.registryGrants(ctx, items)
+	if regErr != nil {
+		r.m.PassErrors.WithLabelValues(errKindDatabase).Inc()
+		errs = append(errs, regErr)
+	}
+	for i, w := range items {
+		// A row this install may not run (sandboxBlocked) gets no registry connection, as it gets no forge binding.
+		if !w.blocked {
+			agents[i].Registry = regGrants[agentKey{w.org.ID, w.agent.ID}]
+		}
+	}
 	orgRefs := make([]gatewayplan.Org, len(orgs))
 	for i, o := range orgs {
 		orgRefs[i] = gatewayplan.Org{ID: o.ID, Slug: o.Slug}

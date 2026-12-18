@@ -1868,6 +1868,14 @@ type AgentMcpServer struct {
 	Tools    []string
 }
 
+type AgentRegistryConnection struct {
+	OrgID                pgtype.UUID
+	AgentID              pgtype.UUID
+	RegistryConnectionID pgtype.UUID
+	GrantedBy            pgtype.UUID
+	GrantedAt            pgtype.Timestamptz
+}
+
 type AgentRemoteAgent struct {
 	OrgID         pgtype.UUID
 	AgentID       pgtype.UUID
@@ -3128,6 +3136,27 @@ type RecoveryRequest struct {
 	Requester    string
 	SealedResult string
 	CreatedAt    pgtype.Timestamptz
+}
+
+type RegistryConnection struct {
+	OrgID         pgtype.UUID
+	ID            pgtype.UUID
+	Name          string
+	Host          string
+	Port          int32
+	PathPrefixes  []string
+	Formats       []string
+	DownloadHosts []string
+	GoHosts       []string
+	Placeholders  []string
+	LoginScheme   string
+	LoginUser     string
+	Login         []byte
+	LoginHash     string
+	LoginLostAt   pgtype.Timestamptz
+	CreatedBy     pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type RemoteAgent struct {

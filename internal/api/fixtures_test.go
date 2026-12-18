@@ -31,6 +31,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/platform/v1alpha1/platformv1alpha1connect"
 	providerv1alpha1connect "github.com/stateracloud/koinon/internal/gen/koinon/provider/v1alpha1/providerv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/question/v1alpha1/questionv1alpha1connect"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/remoteagent/v1alpha1/remoteagentv1alpha1connect"
 	runv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1/runv1alpha1connect"
@@ -59,6 +60,7 @@ type client struct {
 	tokens            tokenv1alpha1connect.TokenServiceClient
 	providers         providerv1alpha1connect.ProviderServiceClient
 	mcps              mcpserverv1alpha1connect.McpServerServiceClient
+	registries        registryv1alpha1connect.RegistryConnectionServiceClient
 	oauthClients      mcpserverv1alpha1connect.McpOAuthClientServiceClient
 	remoteAgents      remoteagentv1alpha1connect.RemoteAgentServiceClient
 	questions         questionv1alpha1connect.QuestionServiceClient
@@ -83,6 +85,7 @@ func newClient(b *browser) *client {
 		tokens:            tokenv1alpha1connect.NewTokenServiceClient(cc),
 		providers:         providerv1alpha1connect.NewProviderServiceClient(cc),
 		mcps:              mcpserverv1alpha1connect.NewMcpServerServiceClient(cc),
+		registries:        registryv1alpha1connect.NewRegistryConnectionServiceClient(cc),
 		oauthClients:      mcpserverv1alpha1connect.NewMcpOAuthClientServiceClient(cc),
 		remoteAgents:      remoteagentv1alpha1connect.NewRemoteAgentServiceClient(cc),
 		questions:         questionv1alpha1connect.NewQuestionServiceClient(cc),
@@ -289,6 +292,8 @@ type orgFixture struct {
 	provider, model, modelName string
 	// mcpServer is a remote MCP server of the org, with the tool "search"; mcpTool is its name.
 	mcpServer, mcpTool string
+	// registryConn is a registry connection of the org, granted to agent (#2005); set by newIsolationFixture.
+	registryConn string
 	// oauthClient is an OAuth client of the org for MCP sign-in, entered by its owner.
 	oauthClient string
 	// oauthClientID is the client ID of oauthClient, one for each fixture org.

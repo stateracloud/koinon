@@ -182,6 +182,10 @@ var gatewayGrants = []string{
 	`GRANT SELECT ON passport_signing_keys TO ` + GatewayRole,
 	`GRANT EXECUTE ON FUNCTION ` + PassportKeyStoreFunction + ` TO ` + GatewayRole,
 	`GRANT EXECUTE ON FUNCTION ` + PassportKeyRotateFunction + ` TO ` + GatewayRole,
+	// The registry connections and their grants (ADR 0139 decision 9, migration 00163): a gateway copy reads the
+	// sealed login that the State names, by org, ID and login_hash, and opens it with the gateway key. It writes
+	// nothing.
+	`GRANT SELECT ON registry_connections, agent_registry_connections TO ` + GatewayRole,
 }
 
 // PassportKeyStoreFunction is the store function of the passport signing keys (migration 00139), with its
@@ -229,6 +233,9 @@ var gatewayResealGrants = []string{
 	`GRANT UPDATE (access_token, refresh_token) ON mcp_sign_ins TO ` + GatewayResealRole,
 	`GRANT SELECT (org_id, id, client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
 	`GRANT UPDATE (client_secret, registration_access_token) ON mcp_oauth_clients TO ` + GatewayResealRole,
+	// The sealed login of a registry connection (ADR 0139 decision 9, migration 00163).
+	`GRANT SELECT (org_id, id, login) ON registry_connections TO ` + GatewayResealRole,
+	`GRANT UPDATE (login) ON registry_connections TO ` + GatewayResealRole,
 }
 
 // GrantGatewayKeyRoles gives GatewayKeyAdminRole and GatewayResealRole their privileges and returns the
@@ -260,6 +267,9 @@ func GrantGatewayKeyRoles(ctx context.Context, db Execer) ([]string, error) {
 			return granted, err
 		}
 		if err := grantAppPassportKeys(ctx, db); err != nil {
+			return granted, err
+		}
+		if err := grantAppRegistryConnections(ctx, db); err != nil {
 			return granted, err
 		}
 	}
@@ -388,6 +398,44 @@ func grantAppPassportKeys(ctx context.Context, db Execer) error {
 		`REVOKE EXECUTE ON FUNCTION ` + PassportKeyRotateFunction + ` FROM ` + AppRole,
 		`GRANT EXECUTE ON FUNCTION ` + PassportKeyNextDueFunction + ` TO ` + AppRole,
 	}, appPassportKeyGrants)
+}
+
+// AppRegistryConnectionColumns are the columns of registry_connections the shared application role may read:
+// every column but the sealed login (ADR 0139 decision 9, as ADR 0096 A1.4 for the sign-in tokens). login_hash
+// names the stored envelope for the gateway State.
+var AppRegistryConnectionColumns = []string{
+	"org_id", "id", "name", "host", "port", "path_prefixes", "formats", "download_hosts", "go_hosts", "placeholders",
+	"login_scheme", "login_user", "login_hash", "login_lost_at", "created_by", "created_at", "updated_at",
+}
+
+// AppRegistryConnectionUpdateColumns are the columns of registry_connections the shared application role may
+// UPDATE: what an admin changes, the sealed login among them. It writes the login and never reads it.
+var AppRegistryConnectionUpdateColumns = []string{
+	"name", "host", "port", "path_prefixes", "formats", "download_hosts", "go_hosts", "placeholders", "login_scheme",
+	"login_user", "login",
+}
+
+var appRegistryConnectionGrants = []appColumnGrant{
+	{table: "registry_connections", priv: "SELECT", cols: AppRegistryConnectionColumns},
+	{table: "registry_connections", priv: "INSERT", all: true},
+	{table: "registry_connections", priv: "UPDATE", cols: AppRegistryConnectionUpdateColumns},
+	{table: "registry_connections", priv: "DELETE", all: true},
+	{table: "agent_registry_connections", priv: "SELECT", all: true},
+	{table: "agent_registry_connections", priv: "INSERT", all: true},
+	{table: "agent_registry_connections", priv: "DELETE", all: true},
+}
+
+// grantAppRegistryConnections gives the shared application role its privileges on the registry connections
+// (migration 00163). It is the only place that sets them: default privileges give the role DML on each new
+// table, so this narrows it again on every migrate. koinon-api and the reconciler share the role, so neither can
+// read a sealed login.
+func grantAppRegistryConnections(ctx context.Context, db Execer) error {
+	return narrowApp(ctx, db, []string{
+		`REVOKE TRUNCATE, REFERENCES, TRIGGER ON registry_connections, agent_registry_connections FROM ` + AppRole,
+		`REVOKE UPDATE ON agent_registry_connections FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION registry_connections_login_hash() FROM ` + AppRole,
+		`REVOKE EXECUTE ON FUNCTION registry_connections_login_follows() FROM ` + AppRole,
+	}, appRegistryConnectionGrants)
 }
 
 // narrowApp runs the statements stmts, then sets each privilege of grants on the shared application role. A

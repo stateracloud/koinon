@@ -14,6 +14,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/outward/v1alpha1/outwardv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/platform/v1alpha1/platformv1alpha1connect"
 	refusalv1 "github.com/stateracloud/koinon/internal/gen/koinon/refusal/v1"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/token/v1alpha1/tokenv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/trace/v1alpha1/tracev1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/usage/v1alpha1/usagev1alpha1connect"
@@ -73,8 +74,10 @@ var platformAdminRPCs = map[string]string{
 	tokenv1alpha1connect.TokenServiceRebindTokenProcedure:                          "",
 	agentv1alpha1connect.AgentServiceArchiveAgentWithoutBackupProcedure:            "",
 
-	auditv1alpha1connect.AuditServiceListProcedure:                         "scope AUDIT_SCOPE_INSTALL, or an empty org_id (every org)",
-	outwardv1alpha1connect.OutwardServiceSetOutwardTargetDisabledProcedure: "a platform kind (an install-wide target)",
+	auditv1alpha1connect.AuditServiceListProcedure:                                     "scope AUDIT_SCOPE_INSTALL, or an empty org_id (every org)",
+	outwardv1alpha1connect.OutwardServiceSetOutwardTargetDisabledProcedure:             "a platform kind (an install-wide target)",
+	registryv1alpha1connect.RegistryConnectionServiceCreateRegistryConnectionProcedure: "a port other than 443",
+	registryv1alpha1connect.RegistryConnectionServiceUpdateRegistryConnectionProcedure: "a port other than 443",
 }
 
 // PlatformAdminRPCs returns a copy of the platform-scope RPC registry: procedure to the condition

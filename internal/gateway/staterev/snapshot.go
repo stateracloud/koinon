@@ -128,8 +128,16 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 	}
 	for _, c := range u.GetEgress().GetCredentials() {
 		s.EgressCredentials = append(s.EgressCredentials, route.Credential{
-			Name: c.GetName(), Org: c.GetOrg(), Agent: c.GetAgent(), Scheme: c.GetScheme(), User: c.GetUser(),
+			Name: c.GetName(), Kind: c.GetKind(), Org: c.GetOrg(), Agent: c.GetAgent(), Scheme: c.GetScheme(), User: c.GetUser(),
 			OrgID: c.GetOrgId(), ID: c.GetCredentialId(), Hash: c.GetHash(),
+		})
+	}
+	for _, r := range u.GetEgress().GetRegistryConnections() {
+		s.EgressRegistryConnections = append(s.EgressRegistryConnections, gateway.RegistryConnection{
+			ID: r.GetId(), Org: r.GetOrg(), OrgID: r.GetOrgId(), Agent: r.GetAgent(), Host: r.GetHost(), Port: int(r.GetPort()),
+			PathPrefixes: slices.Clone(r.GetPathPrefixes()), Formats: slices.Clone(r.GetFormats()),
+			DownloadHosts: slices.Clone(r.GetDownloadHosts()), GoHosts: slices.Clone(r.GetGoHosts()),
+			Placeholders: slices.Clone(r.GetPlaceholders()), Credential: r.GetCredential(),
 		})
 	}
 	for _, a := range u.GetEgress().GetActors() {
@@ -143,7 +151,7 @@ func Decode(u *gwv1.StateUpdate) (gateway.State, error) {
 // egressToProto returns the egress half, or nil when it has no route, no credential and no actor, so a
 // State without org routes gives the same message as before the half existed.
 func egressToProto(e gateway.EgressState) *gwv1.EgressState {
-	if len(e.EgressRoutes) == 0 && len(e.EgressCredentials) == 0 && len(e.EgressActors) == 0 {
+	if len(e.EgressRoutes) == 0 && len(e.EgressCredentials) == 0 && len(e.EgressActors) == 0 && len(e.EgressRegistryConnections) == 0 {
 		return nil
 	}
 	out := &gwv1.EgressState{}
@@ -169,9 +177,20 @@ func egressToProto(e gateway.EgressState) *gwv1.EgressState {
 	for _, c := range e.EgressCredentials {
 		out.Credentials = append(out.Credentials, &gwv1.EgressCredential{
 			Name: c.Name, Org: c.Org, Agent: c.Agent, Scheme: c.Scheme, User: c.User,
-			OrgId: c.OrgID, CredentialId: c.ID, Hash: c.Hash,
+			OrgId: c.OrgID, CredentialId: c.ID, Hash: c.Hash, Kind: c.Kind,
 		})
 	}
+	for _, r := range e.EgressRegistryConnections {
+		out.RegistryConnections = append(out.RegistryConnections, &gwv1.EgressRegistryConnection{
+			Id: r.ID, Org: r.Org, OrgId: r.OrgID, Agent: r.Agent, Host: r.Host,
+			Port:         int32(r.Port), //nolint:gosec // the column bounds it to 1..65535
+			PathPrefixes: sortedCopy(r.PathPrefixes), Formats: sortedCopy(r.Formats), DownloadHosts: sortedCopy(r.DownloadHosts),
+			GoHosts: sortedCopy(r.GoHosts), Placeholders: sortedCopy(r.Placeholders), Credential: r.Credential,
+		})
+	}
+	slices.SortFunc(out.RegistryConnections, func(a, b *gwv1.EgressRegistryConnection) int {
+		return cmp.Or(cmp.Compare(a.GetOrg(), b.GetOrg()), cmp.Compare(a.GetAgent(), b.GetAgent()), cmp.Compare(a.GetId(), b.GetId()))
+	})
 	slices.SortFunc(out.Credentials, func(a, b *gwv1.EgressCredential) int { return cmp.Compare(a.GetName(), b.GetName()) })
 	for _, a := range e.EgressActors {
 		out.Actors = append(out.Actors, &gwv1.EgressActor{

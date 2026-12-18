@@ -2746,7 +2746,7 @@ Tier is a scope's risk tier (ADR 0008).
 
 ## koinon.gateway.v1alpha1
 
-Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/passport.proto`, `koinon/gateway/v1alpha1/state.proto`
+Files: `koinon/gateway/v1alpha1/approval.proto`, `koinon/gateway/v1alpha1/credential.proto`, `koinon/gateway/v1alpha1/environment.proto`, `koinon/gateway/v1alpha1/passport.proto`, `koinon/gateway/v1alpha1/registry.proto`, `koinon/gateway/v1alpha1/state.proto`
 
 ### Service GatewayApprovalService
 
@@ -2921,6 +2921,31 @@ stays, because fields are only added.
 | credential_id | 7 | `string` | singular |  | credential_id and hash name the sealed credential (slices 1c and 1d of #1610): the ID of the sealed envelope and "sha256:&lt;hex&gt;" of its bytes. With org_id they are the SealedRef that the copy fetches (GatewayCredentialService.FetchCredentials) and the name of a fault in the acknowledgement. A credential without them is refused (credential_unavailable): no gateway reads a credential from a file any more. |
 | hash | 8 | `string` | singular |  |  |
 | org_id | 9 | `string` | singular |  | org_id is the org's UUID (the envelope is bound to it); org above is the slug. |
+| kind | 10 | `string` | singular |  | kind is what the credential is, and so how the gateway opens it: "forge" (also when empty: a revision from before the field) is the code-host token of an agent, "registry" the login of a registry connection (ADR 0139 decision 9). Code that looks for one kind never matches another. A gateway copy from before the field reads a registry login as forge: it asks koinon-api for it, gets NOT_FOUND and reports a fault until it is upgraded. The forge binding does not open a registry envelope, and the copy never gets one. |
+
+### Message EgressRegistryConnection
+
+EgressRegistryConnection is one grant of a registry connection to one agent (ADR 0139 decision 9, issue
+#2005): the private registry of the org and the name of its login in EgressState.credentials. The login is an
+EgressCredential of kind "registry": a reference (org ID, ID and hash) to the login that is sealed in the
+connection's own row. A gateway copy reads that envelope with its own database role, and only the gateway key
+opens it. The State holds neither the value nor the envelope. No route names it yet: a later slice of #1998 adds
+the login to requests.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  | id is the UUID of the connection. |
+| org | 2 | `string` | singular |  | org is the org slug and org_id its UUID; agent is the agent's name at the gateway. |
+| org_id | 3 | `string` | singular |  |  |
+| agent | 4 | `string` | singular |  |  |
+| host | 5 | `string` | singular |  | host and port are where the registry is. port 0 means 443. |
+| port | 6 | `int32` | singular |  |  |
+| path_prefixes | 7 | `string` | repeated |  |  |
+| formats | 8 | `string` | repeated |  | formats are the package formats in lower case, for example "maven" or "npm". |
+| download_hosts | 9 | `string` | repeated |  |  |
+| go_hosts | 10 | `string` | repeated |  |  |
+| placeholders | 11 | `string` | repeated |  |  |
+| credential | 12 | `string` | singular |  | credential is the name of the login in EgressState.credentials (kind "registry"). |
 
 ### Message EgressRoute
 
@@ -2957,6 +2982,7 @@ route file. A route that fails to load closes all org routes; it never opens one
 | credentials | 2 | `koinon.gateway.v1alpha1.EgressCredential` | repeated |  | credentials say where the gateway reads each credential that a route names, and how it sends it (#1086 part C). A route whose credential is not here is refused (503 credential_unavailable). |
 | actors | 3 | `koinon.gateway.v1alpha1.EgressActor` | repeated |  | actors are Koinon's record of the Agent Substrate actors (issue #1386, ADR 0120 amendment item 5): the gateway finds the org and the agent of an actor JWT here, never in the token. An actor that is not here, or a UID that is not equal, is refused. |
 | ca_bundles | 4 | `koinon.gateway.v1alpha1.EgressCABundle` | repeated |  | ca_bundles are the CA bundles that the routes name in ca_bundle_hash, each one time (issue #1786). A route whose bundle is not here, or whose bundle does not have its hash, closes the org routes. |
+| registry_connections | 5 | `koinon.gateway.v1alpha1.EgressRegistryConnection` | repeated |  | registry_connections are the grants of registry connections to agents (ADR 0139 decision 9). Each names its login in credentials. No route uses one yet. |
 
 ### Message EnvironmentItem
 
@@ -5234,6 +5260,179 @@ buf:lint:ignore ENUM_VALUE_PREFIX
 | PRICE_REFRESH_OFF | 13 | The price refresh is off on this install. |
 | CREDENTIAL_TOO_SHORT | 14 | The credential of an MCP server is too short. |
 | AUTHORIZATION_REQUIRED | 15 | The trigger is held until a sign-in to an MCP server, and that sign-in still cannot be used (ADR 0096 A3.6). The error carries a google.rpc.ResourceInfo with the server's ID (resource_name) and name. |
+
+## koinon.registry.v1alpha1
+
+Files: `koinon/registry/v1alpha1/registry.proto`
+
+### Service RegistryConnectionService
+
+RegistryConnectionService manages the registry connections of an org (ADR 0139 decision 9, issue #2005): a
+private package registry, such as Artifactory, at one host and port. An agent gets a connection only by a grant.
+Admins and owners only: a member gets PERMISSION_DENIED. A connection of another org is NOT_FOUND.
+
+The login is write-only. koinon-api seals it to the active gateway key in the request that saves it and stores
+only the sealed envelope; only koinon-gateway can open it. No call, log or audit record returns it: a connection
+shows only the scheme and the user name of a basic login. Use a login that only reads: a registry can return
+the login in an answer.
+
+What needs the platform admin: a port other than 443 (only a platform admin may save one), a private address (a
+host name that resolves to one is accepted, but the agent reaches it only inside a range that the platform admin
+names for the install; an IP address is refused), and a company CA (the CA file is one for the install).
+
+Nothing uses a connection for a request yet: a later slice of #1998 adds the login to requests.
+
+| Method | Request | Response | Streaming | Description |
+| --- | --- | --- | --- | --- |
+| CreateRegistryConnection | `koinon.registry.v1alpha1.CreateRegistryConnectionRequest` | `koinon.registry.v1alpha1.CreateRegistryConnectionResponse` | - | CreateRegistryConnection adds a connection. A second connection of the org at the same host and port fails with ALREADY_EXISTS. With no active gateway key it fails with UNAVAILABLE, and nothing is stored. Audited as registry_connection.create, with no login. |
+| DeleteRegistryConnection | `koinon.registry.v1alpha1.DeleteRegistryConnectionRequest` | `koinon.registry.v1alpha1.DeleteRegistryConnectionResponse` | - | DeleteRegistryConnection removes a connection and its grants. Audited as registry_connection.delete. |
+| GrantRegistryConnection | `koinon.registry.v1alpha1.GrantRegistryConnectionRequest` | `koinon.registry.v1alpha1.GrantRegistryConnectionResponse` | - | GrantRegistryConnection gives an agent of the org a connection. Audited as registry_connection.grant. |
+| ListRegistryConnections | `koinon.registry.v1alpha1.ListRegistryConnectionsRequest` | `koinon.registry.v1alpha1.ListRegistryConnectionsResponse` | - |  |
+| RevokeRegistryConnection | `koinon.registry.v1alpha1.RevokeRegistryConnectionRequest` | `koinon.registry.v1alpha1.RevokeRegistryConnectionResponse` | - | RevokeRegistryConnection takes the grant back. Audited as registry_connection.revoke. |
+| UpdateRegistryConnection | `koinon.registry.v1alpha1.UpdateRegistryConnectionRequest` | `koinon.registry.v1alpha1.UpdateRegistryConnectionResponse` | - | UpdateRegistryConnection replaces every field of a connection. An empty login_secret keeps the stored login, unless the host, the port, the scheme or the user name changes: then a new login is required (INVALID_ARGUMENT without one), so a login never goes to another registry. Audited as registry_connection.update. |
+
+### Message CreateRegistryConnectionRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| connection | 2 | `koinon.registry.v1alpha1.RegistryConnectionInput` | singular |  |  |
+
+### Message CreateRegistryConnectionResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| connection | 1 | `koinon.registry.v1alpha1.RegistryConnection` | singular |  |  |
+
+### Message DeleteRegistryConnectionRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  |  |
+
+### Message DeleteRegistryConnectionResponse
+
+No fields.
+
+### Message GrantRegistryConnectionRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  |  |
+| agent_id | 3 | `string` | singular |  |  |
+
+### Message GrantRegistryConnectionResponse
+
+No fields.
+
+### Message ListRegistryConnectionsRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+
+### Message ListRegistryConnectionsResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| connections | 1 | `koinon.registry.v1alpha1.RegistryConnection` | repeated |  |  |
+
+### Message RegistryConnection
+
+RegistryConnection is a private registry of the org. It never holds the login.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| id | 1 | `string` | singular |  |  |
+| name | 2 | `string` | singular |  |  |
+| host | 3 | `string` | singular |  | host is a DNS name in lower case, never an IP address. |
+| port | 4 | `int32` | singular |  | port is 443, or another port that a platform admin saved. |
+| path_prefixes | 5 | `string` | repeated |  | path_prefixes are the paths of the registry that the login is for. Each starts with "/". Empty: every path. |
+| formats | 6 | `koinon.registry.v1alpha1.RegistryFormat` | repeated |  |  |
+| download_hosts | 7 | `string` | repeated |  | download_hosts are the hosts that the registry redirects a download to. The agent reaches them with no login. |
+| go_hosts | 8 | `string` | repeated |  | go_hosts are the module path prefixes that Go treats as private (GOPRIVATE). |
+| placeholders | 9 | `string` | repeated |  | placeholders are the names of the variables that a project reads its registry token from. The sandbox gets a public placeholder under each name, never the login. |
+| login_scheme | 10 | `koinon.registry.v1alpha1.LoginScheme` | singular |  |  |
+| login_user | 11 | `string` | singular |  | login_user is the user name of a BASIC login. It is not secret. |
+| agent_ids | 12 | `string` | repeated |  | agent_ids are the agents of the org that have a grant of the connection. |
+| created_at | 13 | `google.protobuf.Timestamp` | singular |  |  |
+| updated_at | 14 | `google.protobuf.Timestamp` | singular |  |  |
+| login_lost_at | 15 | `google.protobuf.Timestamp` | singular |  | login_lost_at is set when the login was cleared because the gateway key that sealed it is lost (ADR 0097, amendment of 2026-12-17). An admin enters the login again; until then the gateway gets no login of the connection, and a change without a new login fails with INVALID_ARGUMENT. |
+
+### Message RegistryConnectionInput
+
+RegistryConnectionInput is what an admin enters.
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| name | 1 | `string` | singular |  |  |
+| host | 2 | `string` | singular |  |  |
+| port | 3 | `int32` | singular |  | port 0 is 443. |
+| path_prefixes | 4 | `string` | repeated |  |  |
+| formats | 5 | `koinon.registry.v1alpha1.RegistryFormat` | repeated |  |  |
+| download_hosts | 6 | `string` | repeated |  |  |
+| go_hosts | 7 | `string` | repeated |  |  |
+| placeholders | 8 | `string` | repeated |  |  |
+| login_scheme | 9 | `koinon.registry.v1alpha1.LoginScheme` | singular |  |  |
+| login_user | 10 | `string` | singular |  |  |
+| login_secret | 11 | `string` | singular |  | login_secret is the password or token. Required on create. |
+
+### Message RevokeRegistryConnectionRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  |  |
+| agent_id | 3 | `string` | singular |  |  |
+
+### Message RevokeRegistryConnectionResponse
+
+No fields.
+
+### Message UpdateRegistryConnectionRequest
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| org_id | 1 | `string` | singular |  |  |
+| id | 2 | `string` | singular |  |  |
+| connection | 3 | `koinon.registry.v1alpha1.RegistryConnectionInput` | singular |  |  |
+
+### Message UpdateRegistryConnectionResponse
+
+| Field | Number | Type | Label | Oneof | Description |
+| --- | --- | --- | --- | --- | --- |
+| connection | 1 | `koinon.registry.v1alpha1.RegistryConnection` | singular |  |  |
+
+### Enum LoginScheme
+
+LoginScheme is how the login goes to the registry in the Authorization header.
+
+| Value | Number | Description |
+| --- | --- | --- |
+| LOGIN_SCHEME_UNSPECIFIED | 0 |  |
+| LOGIN_SCHEME_BASIC | 1 | BASIC: a user name and a password or token. |
+| LOGIN_SCHEME_BEARER | 2 | BEARER: a token. |
+
+### Enum RegistryFormat
+
+RegistryFormat is a package format that a registry serves.
+
+| Value | Number | Description |
+| --- | --- | --- |
+| REGISTRY_FORMAT_UNSPECIFIED | 0 |  |
+| REGISTRY_FORMAT_MAVEN | 1 |  |
+| REGISTRY_FORMAT_NPM | 2 |  |
+| REGISTRY_FORMAT_PYPI | 3 |  |
+| REGISTRY_FORMAT_GO | 4 |  |
+| REGISTRY_FORMAT_CARGO | 5 |  |
+| REGISTRY_FORMAT_NUGET | 6 |  |
+| REGISTRY_FORMAT_RUBYGEMS | 7 |  |
+| REGISTRY_FORMAT_COMPOSER | 8 |  |
+| REGISTRY_FORMAT_OCI | 9 | OCI: container images and other OCI artifacts. |
+| REGISTRY_FORMAT_HELM | 10 |  |
+| REGISTRY_FORMAT_GENERIC | 11 | GENERIC: files at plain paths. |
 
 ## koinon.remoteagent.v1alpha1
 

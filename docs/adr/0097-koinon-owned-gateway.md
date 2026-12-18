@@ -2603,6 +2603,9 @@ amendment gives the same command for a gateway key.
    This changes item 5 of the #1804 amendment: after a forget, the store writes the admin client.
 7. **Passport signing keys.** Each passport key sealed to the key becomes `revoked`, as the emergency rotation
    does (ADR 0073 P1.9). koinon-gateway makes a new key at its next check, sealed to the active gateway key.
+   _(Changed by #2005: each registry login (`registry_connections.login`, ADR 0139 decision 9) under the key is
+   cleared and marked lost, as an admin-entered client secret is: login NULL, `login_lost_at` set. The page names
+   the cause, and an org admin enters the login again. The counts and the audit events name `registry_logins`.)_
 8. **State envelopes.** The rows of `gateway_sealed_envelopes` stay as they are: the table is append-only (ADR
    0132 decision 6, migration 00129). The mechanism that exists already makes the new revision:
    - koinon-reconciler reseals a credential whose cached seal names a key that is not the active key, or whose
@@ -2632,8 +2635,8 @@ amendment gives the same command for a gateway key.
     logs that the key is already forgotten. An ID that names no key is refused.
 11. **The counts before the change.** `koinon-gateway keys status` already prints the counts per key and kind
     (`gateway_recipient_key_usage`, #1804 item 6): MCP credentials, State envelopes, sign-ins, revoked sign-ins,
-    OAuth clients and passport keys. The recovery document names it as the first step. The Job logs the same
-    counts before the forget, and the audit event holds them.
+    OAuth clients, passport keys and (#2005) registry logins. The recovery document names it as the first step.
+    The Job logs the same counts before the forget, and the audit event holds them.
 12. **Recovery document.** `docs/dev/gateway-recipient-key.md`, section "A lost gateway key and MCP sign-ins":
     read `keys status`; back up and remove the entry; set the action `forget` and `forgetKeyId`; read `keys
     status` again; the admins enter the credentials and the client secrets again; people sign in again. Delete

@@ -63,6 +63,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/platform/v1alpha1/platformv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/provider/v1alpha1/providerv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/question/v1alpha1/questionv1alpha1connect"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/remoteagent/v1alpha1/remoteagentv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1/runv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1/taskv1alpha1connect"
@@ -78,6 +79,7 @@ import (
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/prices"
 	"github.com/stateracloud/koinon/internal/probelimit"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runwatch"
@@ -161,6 +163,9 @@ type Options struct {
 	// OAuthClients keeps the OAuth clients that org admins enter for MCP sign-in (#1827). Nil means
 	// McpOAuthClientService answers UNIMPLEMENTED.
 	OAuthClients *mcpsignin.Clients
+	// RegistryConnections keeps the private package registries of orgs (ADR 0139 decision 9, #2005). Nil means
+	// RegistryConnectionService answers UNIMPLEMENTED.
+	RegistryConnections *registryconn.Store
 	// SignInDiscovery reads the authorization server of a remote MCP server for DiscoverOAuthClient. Nil: that
 	// call answers UNIMPLEMENTED.
 	SignInDiscovery SignInDiscoverer
@@ -242,6 +247,7 @@ type Server struct {
 	remoteAgents *remoteagents.Service
 	// oauthClients, signInDiscovery and cimdClientID serve McpOAuthClientService (#1827).
 	oauthClients    *mcpsignin.Clients
+	registryConns   *registryconn.Store
 	signInDiscovery SignInDiscoverer
 	cimdClientID    string
 	clientJWKSURL   string
@@ -314,7 +320,8 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
 		environment: opts.Environment, knownHosts: opts.KnownHosts, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
-		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
+		registryConns: opts.RegistryConnections,
+		oauthClients:  opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
 		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys, probes: opts.ProbeLimit,
 	}
 	if s.resolveHost == nil {
@@ -344,6 +351,7 @@ func (s *Server) Register(server *connect.Server) {
 	providerv1alpha1connect.RegisterProviderServiceHandler(server, s)
 	mcpserverv1alpha1connect.RegisterMcpServerServiceHandler(server, s)
 	mcpserverv1alpha1connect.RegisterMcpOAuthClientServiceHandler(server, s)
+	registryv1alpha1connect.RegisterRegistryConnectionServiceHandler(server, registryAPI{s})
 	remoteagentv1alpha1connect.RegisterRemoteAgentServiceHandler(server, s)
 	leakguardv1alpha1connect.RegisterLeakGuardServiceHandler(server, s)
 	outwardv1alpha1connect.RegisterOutwardServiceHandler(server, s)
