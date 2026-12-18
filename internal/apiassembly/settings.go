@@ -60,6 +60,9 @@ type Settings struct {
 	MCPSignIn bool
 	// MCPSignInTLS is the TLS of the calls to authorization servers (mcpsignin.TLSConfig). Nil: the system roots.
 	MCPSignInTLS *tls.Config
+	// OutwardProbeLimit is the outward probes per minute that one org may cause: the add-time check of a remote MCP
+	// server and DiscoverOAuthClient share it (internal/probelimit; issue #1857). 0: probelimit.DefaultLimit.
+	OutwardProbeLimit int
 	// GitHubAPIURL is the base URL of the GitHub API.
 	GitHubAPIURL string
 	// WatchPoll is the backstop poll interval of WatchRun.

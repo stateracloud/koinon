@@ -105,6 +105,11 @@ var _ = Describe("koinon-api's startup", func() {
 			To(MatchError(ContainSubstring("--mcp-signin needs --gateway-signin-url")))
 		Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_MCP_SIGNIN_CA_FILE": "/signin-ca/ca.crt"})).
 			To(MatchError(ContainSubstring("--mcp-signin-ca-file needs --mcp-signin")))
+		By("the limit of outward checks per org is 1 to its maximum (issue #1857)")
+		for _, v := range []string{"0", "-1", "1001"} {
+			Expect(start(map[string]string{"KOINON_DATABASE_URL": db, "KOINON_OTLP_ADDR": "", "KOINON_OUTWARD_PROBE_LIMIT": v})).
+				To(MatchError(ContainSubstring("--outward-probe-limit")))
+		}
 	})
 
 	It("names the variable whose value does not parse", func() {

@@ -104,7 +104,7 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		RegistryConnections: registryconn.NewStore(out.Pool, set.MCPRecipient),
 		OAuthClients:        mcpsignin.NewClients(out.Pool, set.MCPRecipient).WithGateway(set.GatewaySignIn), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
 		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL), ClientJWKSURL: mcpsignin.ClientJWKSURL(set.PublicURL),
-		RSAKeys: passportkeys.Table{DB: out.Pool, Purpose: passportkeys.PurposeClientAssertion},
+		RSAKeys: passportkeys.Table{DB: out.Pool, Purpose: passportkeys.PurposeClientAssertion}, ProbeLimit: d.probes,
 	})
 	pool, kube := out.Pool, out.Kube
 	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithServerDeleter(svc).WithModelCheck(d.echo).
