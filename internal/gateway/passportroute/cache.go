@@ -20,7 +20,8 @@ type PassportMinter interface {
 // final refusal (Transient) removes the entry at once. A change of the signing key removes every entry, and a Mint call
 // that started before it serves only the callers that already wait for it. When koinon-api does not answer, or the
 // refusal is transient, it gives the cached passport until its exp, and no longer, and only while the signing key did
-// not change. It serves only a passport of the current signing key. Callers of one request share one
+// not change. It keeps and serves from its entries only a passport of the current signing key; a Mint call gives the
+// callers that wait for it the passport that it signed, with the key that was current when koinon-api answered. Callers of one request share one
 // Mint call. It is safe for concurrent use.
 type Cache struct {
 	mint PassportMinter

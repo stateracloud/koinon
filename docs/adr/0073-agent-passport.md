@@ -590,12 +590,14 @@ leak.
    again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
    which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
    koinon-api does not answer, the gateway uses the cached passport until its `exp`, and no longer.
-   _(Added 2026-12-18, #2021: the cache serves only a passport of the current signing key, on each path.)_
+   _(Added 2026-12-18, #2021: the cache keeps and serves from its entries only a passport of the current signing
+   key, also when koinon-api does not answer. A Mint call gives the callers that wait for it the passport that it
+   signed, with the key that was current when koinon-api answered.)_
    _(Changed 2026-12-14, #1747: the key is (org, subject, run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 6. **The mint row.** Each mint writes one row of `passport_mints`: `jti`, org, agent, run, audience, `iat` and
-   `exp`. _(Changed 2026-12-18, #2021: the row also has the `scope` and the `tool`, both clear claims; a passport
-   with no tool has none in its row.)_ No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
-   (0097 step 2, ADR 0100).
+   `exp`. _(Changed 2026-12-18, #2021: the row also has the `scope` and the `tool`, both clear claims; a
+   passport with no tool has none in its row.)_ No row, log line or span holds a payload or a passport. Rows are
+   kept as `mcp_call_log` rows are (0097 step 2, ADR 0100).
 
 **Why.** ADR 0097 refuses a koinon-api call for each message, and the cache makes it one call for each
 (run, audience, scope) and lifetime. The checks of decision 6 need the runs, the tasks, the budgets and the
