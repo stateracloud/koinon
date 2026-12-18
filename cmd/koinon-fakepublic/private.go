@@ -113,6 +113,6 @@ func registerRedirect(mux *http.ServeMux, to string) {
 	mux.HandleFunc("GET /download/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		// url.URL escapes the path, so the target keeps the path and the fixed host for each request path.
 		target := url.URL{Scheme: "https", Host: to, Path: "/" + r.PathValue("path")}
-		http.Redirect(w, r, target.String(), http.StatusFound) //nolint:gosec // the host is the fixed flag value
+		http.Redirect(w, r, target.String(), http.StatusFound)
 	})
 }
