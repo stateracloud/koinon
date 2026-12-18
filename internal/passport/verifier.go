@@ -96,6 +96,10 @@ var (
 	// ErrLifetime means exp or iat is absent or not a time, or exp - iat is not above zero and at most
 	// MaxLifetime.
 	ErrLifetime error = &refusal{"lifetime"}
+	// ErrSubject means sub is absent, not a string, or empty (RFC 8725 section 3.8).
+	ErrSubject error = &refusal{"subject"}
+	// ErrID means jti is not IDLen characters of the base64url alphabet (P5.2).
+	ErrID error = &refusal{"jti"}
 )
 
 // ErrUnavailable means the verifier has no fresh keys: the key source failed. It does not match
@@ -129,7 +133,7 @@ func Reasons() []string {
 // allRefusals lists every refusal above; a spec checks that it holds each one.
 var allRefusals = []error{
 	ErrTooLong, ErrMalformed, ErrAlgorithm, ErrType, ErrHeader, ErrUnknownKey, ErrSignature, ErrIssuer, ErrAudience,
-	ErrExpired, ErrNotYetValid, ErrLifetime,
+	ErrExpired, ErrNotYetValid, ErrLifetime, ErrSubject, ErrID,
 }
 
 // formatRefusals maps the errors of the passport profile of package jws to the refusals.
@@ -257,8 +261,13 @@ func (v *Verifier) check(payload []byte) (Claims, error) {
 	if !str(m["aud"], &c.Audience) || c.Audience != v.audience {
 		return Claims{}, ErrAudience
 	}
-	_ = str(m["sub"], &c.Subject)
-	_ = str(m["jti"], &c.ID)
+	// sub is required (RFC 8725 section 3.8, JWT-SVID), and jti is the key of the mint row (P2.6).
+	if !str(m["sub"], &c.Subject) || c.Subject == "" {
+		return Claims{}, ErrSubject
+	}
+	if !str(m["jti"], &c.ID) || !ValidID(c.ID) {
+		return Claims{}, ErrID
+	}
 	exp, okExp := numericDate(m["exp"])
 	iat, okIat := numericDate(m["iat"])
 	if !okExp || !okIat {
@@ -286,6 +295,24 @@ func (v *Verifier) check(payload []byte) (Claims, error) {
 	}
 	c.IssuedAt, c.Expiry = iat, exp
 	return c, nil
+}
+
+// IDLen is the length of a jti: 128 random bits in base64url with no padding (P5.2).
+const IDLen = 22
+
+// ValidID says whether jti is IDLen characters of the base64url alphabet, as the token service makes it.
+func ValidID(jti string) bool {
+	if len(jti) != IDLen {
+		return false
+	}
+	for _, r := range []byte(jti) {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // str sets *dst to raw as a JSON string. It returns false when raw is absent or not a string.

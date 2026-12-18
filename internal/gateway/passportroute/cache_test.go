@@ -232,6 +232,42 @@ var _ = Describe("the passport cache", func() {
 		Expect(mint.calls.Load()).To(BeEquivalentTo(2))
 	})
 
+	// The cache serves only a passport of the current signing key (P1.9), also when koinon-api does not answer.
+	It("does not give a passport of the old key to a caller whose Mint started before a key change and then fails", func(ctx SpecContext) {
+		mint.key.Store(1)
+		old, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(old.Token).To(ContainSubstring("-key1-"))
+		advance(250 * time.Second) // after 75 % of the lifetime, before exp
+
+		mint.gate, mint.gateOnly = make(chan struct{}), 2
+		type result struct {
+			p   passportroute.Passport
+			err error
+		}
+		done := make(chan result, 1)
+		go func() {
+			defer GinkgoRecover()
+			p, err := cache.Get(ctx, req)
+			done <- result{p, err}
+		}()
+		Eventually(mint.calls.Load).WithTimeout(racescale.D(5 * time.Second)).Should(BeEquivalentTo(2))
+		mint.key.Store(2)
+		keys.change()
+		mint.fail(errors.New("koinon-api does not answer"))
+		close(mint.gate)
+
+		var got result
+		Eventually(done).WithTimeout(racescale.D(5 * time.Second)).Should(Receive(&got))
+		Expect(got.p.Token).NotTo(Equal(old.Token), "the caller does not get the passport of the old key")
+		Expect(got.err).To(HaveOccurred(), "the caller gets the error of its Mint call")
+
+		mint.fail(nil)
+		next, err := cache.Get(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(next.Token).To(ContainSubstring("-key2-"), "the next caller gets a passport of the new key")
+	})
+
 	It("gives two orgs with one server URL each its own passport, for the probe and for the call (D4.4)", func(ctx SpecContext) {
 		const url = "https://mcp.example.com/mcp"
 		probe := func(org string) passportroute.Request {

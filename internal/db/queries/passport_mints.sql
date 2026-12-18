@@ -5,5 +5,5 @@
 -- Every query on an org-owned table takes @org_id (TestQueriesAreOrgScoped).
 
 -- name: InsertPassportMint :exec
-INSERT INTO passport_mints (jti, org_id, agent_id, run_id, audience, issued_at, expires_at)
-VALUES (@jti, @org_id, @agent_id, sqlc.narg(run_id), @audience, @issued_at, @expires_at);
+INSERT INTO passport_mints (jti, org_id, agent_id, run_id, audience, scope, tool, issued_at, expires_at)
+VALUES (@jti, @org_id, @agent_id, sqlc.narg(run_id), @audience, sqlc.narg(scope), sqlc.narg(tool), @issued_at, @expires_at);
