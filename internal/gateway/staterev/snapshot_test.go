@@ -347,6 +347,17 @@ var _ = Describe("secret material", func() {
 		"EgressCredentials[].ID", "EgressCredentials[].Hash",
 		// The org ID of the sealed credential (slice 1d of #1610), reviewed 2026-12-03: a UUID, never a value.
 		"EgressCredentials[].OrgID",
+		// The kind of the sealed credential and the registry connections (ADR 0139 decision 9, #2005), reviewed
+		// 2026-12-17. The kind is "forge" or "registry". A connection holds the host, port, paths, formats, hosts
+		// and placeholder names, and the name of its credential: never the login, which only the sealed envelope
+		// carries.
+		"EgressCredentials[].Kind",
+		"EgressRegistryConnections[].Agent", "EgressRegistryConnections[].Credential",
+		"EgressRegistryConnections[].DownloadHosts[]", "EgressRegistryConnections[].Formats[]",
+		"EgressRegistryConnections[].GoHosts[]", "EgressRegistryConnections[].Host", "EgressRegistryConnections[].ID",
+		"EgressRegistryConnections[].Org", "EgressRegistryConnections[].OrgID",
+		"EgressRegistryConnections[].PathPrefixes[]", "EgressRegistryConnections[].Placeholders[]",
+		"EgressRegistryConnections[].Port",
 		// The Substrate actors (issue #1386), reviewed 2026-11-26: the actor identity and the org, agent and
 		// run it works for. Names and UIDs only, no token.
 		"EgressActors[].Agent", "EgressActors[].Atespace", "EgressActors[].Name", "EgressActors[].Org",
