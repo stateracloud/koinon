@@ -17,6 +17,27 @@ has "egress callout runs koinon-gateway in its mode" '^            - egress-call
 has "egress callout runs two copies" '^  replicas: 2$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout rollout keeps every copy until the new one is ready" 'maxUnavailable: 0$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout copies spread over nodes" 'topologyKey: kubernetes.io/hostname$' "${eco_on[@]}" "${eco_only[@]}"
+# The spread is a hard rule (issue #2015): on two or more nodes the scheduler never puts both copies on one node. Only
+# the nodes that a copy may run on count (nodeTaintsPolicy Honor), so a tainted node or a lost node never leaves a
+# copy pending, and each revision spreads on its own (pod-template-hash), so a roll never waits for an old copy.
+eco_spread=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: Deployment
+' | sed -n '/topologySpreadConstraints:/,/containers:/p')
+[[ -n $eco_spread ]] || fail "egress callout renders no topologySpreadConstraints"
+grep -Eq '^ +whenUnsatisfiable: DoNotSchedule$' <<<"$eco_spread" || fail "egress callout copies do not spread with DoNotSchedule"
+grep -Eq '^ +nodeTaintsPolicy: Honor$' <<<"$eco_spread" || fail "egress callout spread counts nodes that a copy cannot run on"
+grep -Eq '^ +nodeAffinityPolicy: Honor$' <<<"$eco_spread" || fail "egress callout spread counts nodes outside its node selector"
+grep -Eq '^ +- pod-template-hash$' <<<"$eco_spread" || fail "egress callout spread does not keep each revision apart"
+if grep -Eq 'ScheduleAnyway' <<<"$eco_spread"; then fail "egress callout spread is soft"; fi
+# An optional priority class, so the scheduler can preempt other pods for a copy after a node loss.
+eco_deploy=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: Deployment\n')
+if grep -Eq 'priorityClassName' <<<"$eco_deploy"; then fail "egress callout sets a priority class by default"; fi
+render "${eco_on[@]}" "${eco_only[@]}" --set gateway.egressCallout.priorityClassName=koinon-critical | docof 'kind: Deployment\n' |
+	grep -Eq '^      priorityClassName: "koinon-critical"$' || fail "egress callout does not take a priority class"
+# A copy leaves a lost node after 30 s by default, so its replacement starts on another node; a list replaces it.
+grep -Eq 'key: node\.kubernetes\.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30' <<<"$eco_deploy" ||
+	fail "egress callout copies wait the default 300 s on a lost node"
+render "${eco_on[@]}" "${eco_only[@]}" --set-json 'gateway.egressCallout.tolerations=[{"key":"koinon-test","operator":"Exists"}]' |
+	docof 'kind: Deployment\n' | grep -q 'node.kubernetes.io/unreachable' && fail "egress callout tolerations do not replace the default"
 has "egress callout has a PodDisruptionBudget" '^kind: PodDisruptionBudget$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout Service is headless" '^  clusterIP: None$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout permits the model listener" '--gateway-listener=koinon-model-gateway\.koinon\.svc\.cluster\.local:8080$' "${eco_on[@]}" "${eco_only[@]}"

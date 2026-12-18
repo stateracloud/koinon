@@ -7,7 +7,8 @@ gateway listeners (the model, MCP and egress listeners) and refuses all else.
 gateway.egressCallout.mode is the step: off (the default: nothing here renders, and Substrate asks no one), callout
 (these objects; then run `koinon-api substrate install --egress-callout=callout`) and on (refused until slice 2).
 
-It is koinon-gateway in a mode and a Deployment of its own: two or more copies, spread over nodes, a
+It is koinon-gateway in a mode and a Deployment of its own: two or more copies, on separate nodes when there are two
+or more, an optional priority class, a
 PodDisruptionBudget, and a NetworkPolicy with no egress at all, so no route to the internet. It needs no State
 stream, no database and no Kubernetes API: its decision is its flags. It serves mTLS only: a podCertificate of
 Substrate's servicedns signer (the signer names the Services that select the pod, so the headless Service below
@@ -81,10 +82,23 @@ spec:
       {{- end }}
       securityContext:
         {{- include "koinon.podSecurityContext" . | nindent 8 }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      # A hard spread (issue #2015): with two or more nodes, the two copies never run on one node, so the loss of a node
+      # (which no PodDisruptionBudget covers) takes at most one copy. The other copy serves until the lost copy is
+      # replaced (the tolerations below: after 30 s). Only the nodes that a copy may run on count
+      # (nodeAffinityPolicy and nodeTaintsPolicy Honor): a tainted node, or a lost node that has its unreachable taint,
+      # never leaves a copy pending. Each revision spreads on its own (pod-template-hash), so a roll with maxSurge 1
+      # never waits for an old copy to go. On one node, the copies run on that node.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          nodeAffinityPolicy: Honor
+          nodeTaintsPolicy: Honor
+          matchLabelKeys:
+            - pod-template-hash
           labelSelector:
             matchLabels:
               {{- include "koinon.selectorLabels" (list . "gateway-callout") | nindent 14 }}
@@ -165,10 +179,15 @@ spec:
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with $c.tolerations }}
+      # A copy on a node that is lost or not ready leaves it after 30 s, not after the default 300 s, so its
+      # replacement starts on another node. gateway.egressCallout.tolerations replaces these.
       tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- if $c.tolerations }}
+        {{- toYaml $c.tolerations | nindent 8 }}
+        {{- else }}
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        {{- end }}
       {{- with $c.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
