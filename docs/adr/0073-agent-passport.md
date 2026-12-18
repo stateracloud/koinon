@@ -581,13 +581,20 @@ leak.
    passport exists only in koinon-gateway and at the receiver. koinon-api never sees it.
    _(Added 2026-12-14, #1848: it also refuses a payload whose `exp` is after the time until which its `current`
    key may sign (P1.5), with `key_expiring`. It never changes `exp`.)_
+   _(Added 2026-12-18, #2021: it also refuses a payload with no `sub` (`subject`), a `jti` that is not 22
+   characters of base64url (`jti`), or a `scope` or `tool` that is not exactly the one of its request (`scope`,
+   `tool`). The verifier refuses a passport with no `sub` or with such a `jti` too (RFC 8725 section 3.8,
+   JWT-SVID section 3.1). For each passport that it gives out, the gateway logs one line with the `jti` and the
+   `kid`, so the passports of one key can be listed after a rotation (P1.9). The line holds no passport.)_
 5. **The cache** (decision 5). koinon-gateway keeps a passport for each (run, audience, scope) in memory and asks
    again at 75 % of its lifetime. A refusal removes the entry at once. A change of the gateway's `current` key,
    which the gateway finds in its read of the key table every 10 seconds, removes every entry (P1.9). When
    koinon-api does not answer, the gateway uses the cached passport until its `exp`, and no longer.
+   _(Added 2026-12-18, #2021: the cache serves only a passport of the current signing key, on each path.)_
    _(Changed 2026-12-14, #1747: the key is (org, subject, run, audience, scope, tool, approval) – see the [amendment of 2026-12-14](#amendment-2026-12-14-the-passport-on-the-mcp-path-1747), D4.4.)_
 6. **The mint row.** Each mint writes one row of `passport_mints`: `jti`, org, agent, run, audience, `iat` and
-   `exp`. No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
+   `exp`. _(Changed 2026-12-18, #2021: the row also has the `scope` and the `tool`, both clear claims; a passport
+   with no tool has none in its row.)_ No row, log line or span holds a payload or a passport. Rows are kept as `mcp_call_log` rows are
    (0097 step 2, ADR 0100).
 
 **Why.** ADR 0097 refuses a koinon-api call for each message, and the cache makes it one call for each

@@ -2862,6 +2862,8 @@ type PassportMint struct {
 	Audience  string
 	IssuedAt  pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
+	Scope     pgtype.Text
+	Tool      pgtype.Text
 }
 
 type PassportPairwiseSecret struct {
