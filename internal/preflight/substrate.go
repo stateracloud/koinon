@@ -63,8 +63,9 @@ const (
 	substrateAPIServerContainer = "ate-api-server"
 	substrateInstallDoc         = "install the pinned Substrate with the Koinon installer step (koinon-api substrate install)"
 	// substrateMoveDoc is the fix of an install that runs another release than the pin: Koinon has no in-place
-	// upgrade, so the install moves with the steps of that section.
-	substrateMoveDoc = `follow "Move to Substrate ` + SubstratePinnedVersion + `" in docs/dev/substrate-install.md`
+	// upgrade, so the install moves with the steps of that section. The section and its heading are written for one
+	// release; a change of SubstratePinnedVersion changes the section, its heading and this text together.
+	substrateMoveDoc = `follow "Move to Substrate v1.1.0" in docs/dev/substrate-install.md`
 )
 
 // SubstrateRouterSPIFFEID is the identity the router flag must allow: the atenet client service account
@@ -396,37 +397,43 @@ func (c *Checker) checkSubstrate(ctx context.Context) Result {
 			Fix:     "check the pods and logs in namespace " + sub.Namespace,
 		}
 	}
-	tag := imageTag(apiServerImage(deploy))
 	if r, refused := refuseOtherRelease(check, *sub, deploy); refused {
 		return r
 	}
-	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("CRDs present; api server %s ready", tag)}
+	return Result{Check: check, Status: Pass, Message: fmt.Sprintf("CRDs present; api server %s ready", SubstratePinnedVersion)}
 }
 
 // apiServerImage is the image of the api server container, found by name and not by position.
-func apiServerImage(deploy *appsv1.Deployment) string {
-	var image string
+// found is false when the Deployment has no such container.
+func apiServerImage(deploy *appsv1.Deployment) (image string, found bool) {
 	for _, ctr := range deploy.Spec.Template.Spec.Containers {
 		if ctr.Name == substrateAPIServerContainer {
-			image = ctr.Image
+			image, found = ctr.Image, true
 		}
 	}
-	return image
+	return image, found
 }
 
 // refuseOtherRelease is the one refusal of an api server that does not run the pinned release, for the chart's
-// preflight (checkSubstrate) and the installer (SubstrateInstalledRelease). The allowed path is one release, the pin
+// preflight (checkSubstrate) and the installer (SubstrateInstalledRelease). Both accept only the pinned release
 // (ADR 0119 D4): Koinon has no in-place upgrade from any other release, older or newer, and an image with no tag has
 // no known version. Each other case moves the install with the steps of substrateMoveDoc.
 func refuseOtherRelease(check string, sub SubstrateConfig, deploy *appsv1.Deployment) (Result, bool) {
-	image := apiServerImage(deploy)
-	switch tag := imageTag(image); tag {
-	case SubstratePinnedVersion:
+	image, found := apiServerImage(deploy)
+	switch tag := imageTag(image); {
+	case tag == SubstratePinnedVersion:
 		return Result{}, false
-	case "":
+	case !found:
 		return Result{
 			Check: check, Status: Fail,
-			Message: fmt.Sprintf("container %s of %s/%s has image %q: no tag, so its version is unknown, and Koinon upgrades in place only the pinned release %s",
+			Message: fmt.Sprintf("Deployment %s/%s has no container %s, so its version is unknown, and Koinon has no in-place upgrade to the pinned release %s",
+				sub.Namespace, sub.APIServerDeployment, substrateAPIServerContainer, SubstratePinnedVersion),
+			Fix: substrateMoveDoc,
+		}, true
+	case tag == "":
+		return Result{
+			Check: check, Status: Fail,
+			Message: fmt.Sprintf("container %s of %s/%s has image %q: no tag, so its version is unknown, and Koinon has no in-place upgrade to the pinned release %s",
 				substrateAPIServerContainer, sub.Namespace, sub.APIServerDeployment, image, SubstratePinnedVersion),
 			Fix: substrateMoveDoc,
 		}, true

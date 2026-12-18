@@ -898,13 +898,14 @@ The worker's pprof port (6060) is off by default and has no rule in either polic
 
 ## Move to Substrate v1.1.0
 
-Koinon has no in-place upgrade of Substrate. The allowed path is one release: the pin. The installer and the chart's
-preflight refuse an api server that runs another release, older or newer, or an image with no tag, and their message
+Koinon has no in-place upgrade of Substrate. The installer and the chart's preflight accept only the pinned release.
+They refuse an api server that runs another release, older or newer, or an image with no tag, and their message
 names this section. The steps below are for v1.0.1, the release before the pin. For another release, keep the order
 of the steps and check each step against that release.
 
-The move installs Substrate again, so every sandbox is gone. With home checkpoints on, an agent keeps its home up to
-its newest complete home checkpoint (see "What stays"). On an install that runs v1.0.1, a Koinon release that pins
+The move installs Substrate again, so every sandbox is gone. With home checkpoints on, an agent that is not ephemeral
+keeps its home up to its newest complete home checkpoint when that checkpoint is of its current home generation (see
+"What stays"). On an install that runs v1.0.1, a Koinon release that pins
 v1.1.0 stops as follows:
 
 - `koinon-api substrate install` fails before it builds or applies anything, and its message names this section.
@@ -943,11 +944,11 @@ What is lost:
   `agent.sandbox_gone_restore_older` on the agent gives the time of the checkpoint and the time of the last write.
   After step 1, the newest checkpoint of each agent is complete and the idle stop took it after the last run, so
   these writes are in it.
-- The home of an agent with no complete checkpoint of its current home generation, of an ephemeral agent and of an
-  agent with checkpoints off. Its next run gets a new sandbox with an empty home and a new home generation, and no
-  restore: the agent starts a fresh session. When a harness wrote the old home, the audit event
-  `agent.sandbox_gone_home_empty` on the agent says so. To keep a copy, a platform admin copies the home out before
-  step 3 (below).
+- The home of an agent whose newest complete home checkpoint is not of its current home generation (or that has no
+  complete checkpoint), of an ephemeral agent and of an agent with checkpoints off. Its next run gets a new sandbox
+  with an empty home and a new home generation, and no restore: the agent starts a fresh session. When a harness
+  wrote the old home, the audit event `agent.sandbox_gone_home_empty` on the agent says so. To keep a copy, a platform
+  admin copies the home out before step 3 (below).
 - The process state of each stopped sandbox: its processes start again.
 - Substrate's database (`atepg`), with the actors and their snapshots, and the snapshot store in the
   Substrate namespace (`rustfs-data`, on the `generic` and `kind` platforms).
