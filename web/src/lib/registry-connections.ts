@@ -26,10 +26,10 @@ export function hostPort(c: Pick<RegistryConnection, 'host' | 'port'>): string {
   return c.port && c.port !== 443 ? `${c.host}:${c.port}` : c.host
 }
 
-/** splitList reads a list that an admin types: one entry for each line or comma, with no empty entries. */
+/** splitList reads a list that an admin types: one entry for each line, with no empty entries. A path can hold a comma. */
 export function splitList(s: string): string[] {
   return s
-    .split(/[\n,]/)
+    .split('\n')
     .map((x) => x.trim())
     .filter(Boolean)
 }

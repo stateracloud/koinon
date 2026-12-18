@@ -161,7 +161,7 @@ export function RegistryConnectionForm({ connection, platformAdmin, actions, onD
       {list('registry-paths', 'pathPrefixes', 'Path prefixes', 'The paths of the registry that the login is for, one on each line. Empty: every path.', '/artifactory/api/npm/npm-remote/')}
       {list('registry-downloads', 'downloadHosts', 'Download hosts', 'The hosts that the registry sends a download to, one on each line. The agent gets them with no login.', 'cdn.example.com')}
       {list('registry-go', 'goHosts', 'Private Go modules', 'The module path prefixes that Go treats as private (GOPRIVATE), one on each line.', 'example.com/team')}
-      {list('registry-placeholders', 'placeholders', 'Token variables', 'The names of the variables that projects read the registry token from, for example in .npmrc. The sandbox gets a placeholder under each name, never the login.', 'NPM_TOKEN')}
+      {list('registry-placeholders', 'placeholders', 'Token variables', 'The names of the variables that projects read the registry token from, for example in .npmrc, one on each line. The sandbox gets a placeholder under each name, never the login.', 'NPM_TOKEN')}
       <section aria-labelledby="registry-login-title" className="grid gap-4 rounded-md border p-3">
         <h3 id="registry-login-title" className="text-sm font-semibold">
           Login
