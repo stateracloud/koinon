@@ -119,7 +119,7 @@ var _ = Describe("the ADR 0139 proof bench", Ordered, Label("bench"), func() {
 			g.Expect(d.Connections).To(HaveKeyWithValue(bench.PublicHost, 2))
 			g.Expect(d.Connections).To(HaveKeyWithValue(bench.DownloadsHost, 1))
 			// Only the bench's names: the kubelet's readiness probe is counted too, under the pod address.
-			g.Expect(d.Requests).To(HaveKeyWithValue(bench.PublicHost, 2), "the reads of the counters are not counted as requests")
+			g.Expect(d.Requests).To(HaveKeyWithValue(bench.PublicHost, 2), "the requests of the bench under its name")
 			g.Expect(d.Requests).To(HaveKeyWithValue(bench.DownloadsHost, 1))
 			g.Expect(d.TCP).To(BeNumerically(">=", 3))
 			g.Expect(d.Connections).NotTo(HaveKey(bench.PrivateHost), "the negative control: a name that got nothing has no count")
@@ -180,14 +180,26 @@ var _ = Describe("the ADR 0139 proof bench", Ordered, Label("bench"), func() {
 		Expect(d.header.Get("Location")).To(Equal("https://" + bench.DownloadsHost + "/files/koinon_e2e_hello-1.0-py3-none-any.whl"))
 	})
 
-	It("finds a planted value in a file, in a process environment, in a snapshot and in a log, and nothing that was not planted", func(ctx SpecContext) {
-		const (
-			envValue  = "koinon_test_not-a-real-bench-env-value"
-			fileValue = "koinon_test_not-a-real-bench-file-value"
-			logValue  = "koinon_test_not-a-real-bench-log-value"
-			absent    = "koinon_test_not-a-real-bench-absent-value"
-		)
-		start := time.Now().Add(-time.Minute)
+	// The planted values of the stand-in sandbox: obviously fake test values.
+	const (
+		envValue  = "koinon_test_not-a-real-bench-env-value"
+		fileValue = "koinon_test_not-a-real-bench-file-value"
+		logValue  = "koinon_test_not-a-real-bench-log-value"
+		absent    = "koinon_test_not-a-real-bench-absent-value"
+	)
+	var (
+		standinPod   string
+		standinStart time.Time
+	)
+	// standin starts, once, a stand-in sandbox in the fakes namespace: a pod made from the install's Postgres image
+	// (it has a shell, glibc and tar), with envValue in the environment of its first process and logValue in its log.
+	// The specs that use it share it; AfterAll deletes it.
+	standin := func(ctx context.Context) podSandbox {
+		GinkgoHelper()
+		if standinPod != "" {
+			return podSandbox{kubectl: k.Kubectl, namespace: bench.FakesNamespace, pod: standinPod}
+		}
+		standinStart = time.Now().Add(-time.Minute)
 		out, err := exec.CommandContext(ctx, k.Kubectl, "-n", "koinon", "get", "pod", "-l", "cnpg.io/instanceRole=primary",
 			"-o", `jsonpath={.items[0].spec.containers[?(@.name=="postgres")].image}`).Output()
 		Expect(err).NotTo(HaveOccurred())
@@ -214,12 +226,43 @@ spec:
 		apply := exec.CommandContext(ctx, k.Kubectl, "apply", "-f", "-")
 		apply.Stdin = strings.NewReader(manifest)
 		Expect(apply.CombinedOutput()).Error().NotTo(HaveOccurred())
-		DeferCleanup(func(ctx context.Context) {
-			_ = exec.CommandContext(ctx, k.Kubectl, "-n", bench.FakesNamespace, "delete", "pod", pod, "--wait=false").Run()
-		})
+		standinPod = pod
 		Expect(exec.CommandContext(ctx, k.Kubectl, "-n", bench.FakesNamespace, "wait", "--for=condition=Ready", "pod/"+pod,
 			"--timeout="+racescale.D(2*time.Minute).String()).CombinedOutput()).Error().NotTo(HaveOccurred())
-		sb := podSandbox{kubectl: k.Kubectl, namespace: bench.FakesNamespace, pod: pod}
+		return podSandbox{kubectl: k.Kubectl, namespace: bench.FakesNamespace, pod: pod}
+	}
+	AfterAll(func(ctx context.Context) {
+		if standinPod != "" {
+			_ = exec.CommandContext(ctx, k.Kubectl, "-n", bench.FakesNamespace, "delete", "pod", standinPod, "--wait=false").Run()
+		}
+	})
+
+	It("resolves the names of the bench in the cluster: the public names to the fake public host, the private name to the registry", func(ctx SpecContext) {
+		sb := standin(ctx)
+		out, err := exec.CommandContext(ctx, k.Kubectl, "-n", bench.FakesNamespace, "get", "service", "fakeregistry",
+			"-o", "jsonpath={.spec.clusterIP}").Output()
+		Expect(err).NotTo(HaveOccurred())
+		registryIP := strings.TrimSpace(string(out))
+		Expect(registryIP).NotTo(BeEmpty(), "the cluster IP of the Service fakeregistry")
+		for name, want := range map[string]string{
+			bench.PublicHost:    bench.PublicIP,
+			bench.DownloadsHost: bench.PublicIP,
+			bench.PrivateHost:   registryIP,
+		} {
+			stdout, code, err := sb.Exec(ctx, "", "getent", "hosts", name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(code).To(Equal(0), "%s does not resolve in the cluster", name)
+			Expect(strings.Fields(stdout)).To(HaveExactElements(want, name), "the address of %s", name)
+		}
+		// The negative control: a name of the same zone that the hosts block does not have.
+		_, code, err := sb.Exec(ctx, "", "getent", "hosts", "absent.koinon-e2e.example")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).NotTo(Equal(0), "a name that the bench did not add resolves")
+	})
+
+	It("finds a planted value in a file, in a process environment, in a snapshot and in a log, and nothing that was not planted", func(ctx SpecContext) {
+		sb := standin(ctx)
+		start, pod := standinStart, standinPod
 		// The file gets its value through standard input, so the value is in no argument.
 		_, code, err := sb.Exec(ctx, fileValue+"\n", "sh", "-c", "mkdir -p /tmp/bench && cat >/tmp/bench/planted")
 		Expect(err).NotTo(HaveOccurred())

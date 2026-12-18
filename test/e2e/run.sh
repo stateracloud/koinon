@@ -325,9 +325,14 @@ if [[ $corefile == *"$FAKE_PUBLIC_HOST"* && $corefile != *"$FAKE_PRIVATE_HOST"* 
   echo "run.sh: CoreDNS has the hosts block of an older run.sh, without $FAKE_PRIVATE_HOST; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
   exit 1
 fi
+registry_ip=$("${K[@]}" -n "$FAKES" get service fakeregistry -o jsonpath='{.spec.clusterIP}')
+[[ -n $registry_ip ]] || { echo "run.sh: no cluster IP for the Service fakeregistry" >&2; exit 1; }
+# A KEEP run after the Service fakeregistry was made again: the block of the earlier run names an old address.
+if [[ $corefile == *"$FAKE_PRIVATE_HOST"* && $corefile != *"$registry_ip $FAKE_PRIVATE_HOST"* ]]; then
+  echo "run.sh: CoreDNS gives $FAKE_PRIVATE_HOST an address that is not the cluster IP $registry_ip of the Service fakeregistry; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
+  exit 1
+fi
 if [[ $corefile != *"$FAKE_PRIVATE_HOST"* ]]; then
-  registry_ip=$("${K[@]}" -n "$FAKES" get service fakeregistry -o jsonpath='{.spec.clusterIP}')
-  [[ -n $registry_ip ]] || { echo "run.sh: no cluster IP for the Service fakeregistry" >&2; exit 1; }
   # The block is a variable of its own: a "}" in the replacement text of ${corefile/…/…} would end the expansion.
   hosts_block=$(printf 'ready\n    hosts {\n       %s %s %s\n       %s %s\n       fallthrough\n    }' \
     "$FAKE_PUBLIC_IP" "$FAKE_PUBLIC_HOST" "$FAKE_DOWNLOADS_HOST" "$registry_ip" "$FAKE_PRIVATE_HOST")

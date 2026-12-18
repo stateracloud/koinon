@@ -103,7 +103,8 @@ exit 0
 `
 
 // SearchSandbox searches the files under roots (default /) and the environment of each process of a sandbox for
-// the needles. Pass the Forms of each planted value.
+// the needles. Pass the Forms of each planted value. It reads only what the user of its exec can read: a file or a
+// process environment of another user is not searched, so "not found" holds for that user's view of the sandbox.
 func SearchSandbox(ctx context.Context, sb Sandbox, needles []string, roots ...string) (Found, error) {
 	var f Found
 	if err := checkNeedles(needles); err != nil {
