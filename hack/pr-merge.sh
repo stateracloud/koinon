@@ -8,7 +8,7 @@
 # hand-written wait-then-merge loops: a draft's green rollup, a ready run that has not started yet and a
 # required context that never reported have each been merged over by hand before.
 #
-# Usage: hack/pr-merge.sh <PR> [--jump | --break-glass "<reason>"] [--e2e] [--approved-at <time>]
+# Usage: hack/pr-merge.sh <PR> [--jump | --break-glass "<reason>" --approved-at <time>] [--e2e]
 #   1. refuses a draft (exit 5) and a PR that is not open
 #   2. hack/pr-wait.sh <PR> --checks (the ruleset's required contexts are read by --checks itself). The e2e is not
 #      checked on the head: the merge queue's quickstart is the one e2e proof (ADR 0105).
@@ -45,7 +45,8 @@
 #   Unresolved review threads (#187): pr-wait.sh --checks exits 7 when every check is green but the PR is
 #   BLOCKED by them (it lists them, path:line and author), and this script passes the 7 through; it also
 #   looks again right before merging (mergeStateStatus BLOCKED). It never replies to or resolves a thread.
-#   --approved-at  when the human approved the merge; recorded in the comment (required by --break-glass)
+#   --approved-at  when the owner approved the merge; recorded in the comment and the issue. Only with --break-glass,
+#                  which requires it (exit 64 alone or with another route)
 # Exit: 0 merged (or auto-merge enabled, or queued), 1 a required context is not green, 2 the wait timed out or
 #       a tool failed (also: a file list that cannot
 #       be read, --jump without a queue, the base fetch, the base's files or the build of its hack/cmd/changes for --break-glass), 3 closed, 4 conflict, 5 draft, 6 stale head, 7 unresolved review threads,
@@ -78,7 +79,7 @@ required_txt=${PR_MERGE_REQUIRED:-}
 . "$here/lib/ci-required.sh"
 
 usage() {
-  echo "usage: hack/pr-merge.sh <PR> [--jump | --break-glass \"<reason>\"] [--e2e] [--approved-at <time>]" >&2
+  echo "usage: hack/pr-merge.sh <PR> [--jump | --break-glass \"<reason>\" --approved-at <time>] [--e2e]" >&2
   exit 64
 }
 
@@ -86,7 +87,7 @@ pr="" approved="" jump=0 glass=0 reason="" e2e=0
 while [ $# -gt 0 ]; do
   case $1 in
   --admin)
-    echo "pr-merge: --admin is gone (ADR 0135 decision 5): every pull request, .github/** included, merges through the queue: hack/pr-merge.sh <PR>; --jump for an urgent one; an emergency that the queue cannot merge uses --break-glass \"<reason>\" --approved-at <time> (the owner approves; it opens a break-glass issue)" >&2
+    echo "pr-merge: --admin is gone (ADR 0135 decision 5): every pull request, .github/** included, merges through the queue: hack/pr-merge.sh <PR>; --jump for an urgent one; an emergency that the queue cannot merge uses --break-glass \"<reason>\" --approved-at <time> (the owner approves; it opens a break-glass issue). Until ADR 0135 decision 4 is live (the App cannot push a workflow change), the maintainer's own workflow pull request also merges with --break-glass" >&2
     exit 64
     ;;
   --jump) jump=1 ;;
@@ -114,6 +115,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case $pr in '' | *[!0-9]*) usage ;; esac
+[ -z "$approved" ] || [ "$glass" = 1 ] || { echo "pr-merge: --approved-at is only for --break-glass (the owner approves it); the queue route needs no approval time" >&2; exit 64; }
 [ $((jump + glass)) -le 1 ] || { echo "pr-merge: --jump and --break-glass are exclusive" >&2; exit 64; }
 if [ "$glass" = 1 ]; then
   [ -n "${reason//[[:space:]]/}" ] || { echo "pr-merge: --break-glass needs a reason" >&2; exit 64; }
@@ -159,7 +161,7 @@ done
 # --break-glass of a pull request that changes `.github/**` keeps the PR-head guards below (ADR 0135 decision 5, until
 # decision 4 is live): judged on the PR's own file list, not on the local checkout. `gh pr view --json files` stops
 # at 100 files, so page through the API. Fail closed: an unreadable or empty list is a tool failure (exit 2).
-github_pr=0
+github_pr=0 files=""
 if [ "$glass" = 1 ]; then
   files=$(gh api "repos/{owner}/{repo}/pulls/$pr/files" --paginate --jq '.[].filename' 2>/dev/null) || files=""
   [ -n "$files" ] || { echo "pr-merge: cannot read the file list of PR $pr; not merging with --break-glass" >&2; exit 2; }

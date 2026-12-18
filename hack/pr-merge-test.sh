@@ -307,6 +307,8 @@ echo true >"$FAKE_DIR/rules"
 printf 'hack/x.sh\nAGENTS.md\n' >"$FAKE_DIR/files"
 NEEDS_RC=0 HARNESSES=true run 7 "${BG[@]}"
 check "--break-glass on a PR with no .github/ path: no PR-head guard, merges" 0 merge
+grep -q 'BREAK GLASS: merging PR 7 without the queue' <<<"$out" || { echo "FAIL: the non-.github PR took the break-glass route: $out" >&2; fail=1; }
+grep -q 'pulls/7/files' "$FAKE_DIR/calls" || { echo "FAIL: --break-glass reads the file list of every PR, also one with no .github/ path" >&2; fail=1; }
 grep -q 'skips the merge queue and so the queue e2e' <<<"$out" && { echo "FAIL: a non-.github break glass runs no .github guard: $out" >&2; fail=1; }
 setup false "$green"
 printf 'docs/.github/x.md\nhack/github/y\n' >"$FAKE_DIR/files"
@@ -316,10 +318,16 @@ setup false "$green"
 rm "$FAKE_DIR/files"
 run 7 "${BG[@]}"
 check "--break-glass with an unreadable file list is a tool failure (2)" 2 nomerge
+grep -q 'cannot read the file list of PR 7; not merging with --break-glass' <<<"$out" || { echo "FAIL: names the unreadable list: $out" >&2; fail=1; }
 setup false "$green"
 : >"$FAKE_DIR/files"
 run 7 "${BG[@]}"
 check "--break-glass with an empty file list is a tool failure (2)" 2 nomerge
+# The default route reads no file list (PR_MERGE_REQUIRED is set), so an unreadable list does not stop it.
+setup false "$green"
+rm "$FAKE_DIR/files"
+run 7
+check "the default route needs no file list" 0 merge
 # ADR 0135 decision 5 (#2023): --admin is gone. It is refused before any gh call, with a pointer to --break-glass.
 setup false "$green"
 run 7 --admin
@@ -327,10 +335,21 @@ check "--admin is refused (64)" 64 nomerge
 grep -q -- '--admin is gone' <<<"$out" || { echo "FAIL: --admin refusal says it is gone: $out" >&2; fail=1; }
 grep -q -- '--break-glass "<reason>" --approved-at <time>' <<<"$out" || { echo "FAIL: --admin refusal points to --break-glass: $out" >&2; fail=1; }
 grep -q 'hack/pr-merge.sh <PR>' <<<"$out" || { echo "FAIL: --admin refusal points to the queue: $out" >&2; fail=1; }
-grep -q '^gh \|^wait' "$FAKE_DIR/calls" 2>/dev/null && { echo "FAIL: the --admin refusal comes before any gh call or wait" >&2; fail=1; }
+grep -q 'ADR 0135 decision 4 is live' <<<"$out" && grep -q "maintainer's own workflow pull request" <<<"$out" || { echo "FAIL: --admin refusal names the interim route of the maintainer's workflow PR: $out" >&2; fail=1; }
+[ ! -s "$FAKE_DIR/calls" ] || { echo "FAIL: the --admin refusal comes before any gh call or wait: $(cat "$FAKE_DIR/calls")" >&2; fail=1; }
 setup false "$green"
-run 7 --admin --approved-at 2026-11-04T01:00:00Z
-check "--admin with --approved-at is refused too (64)" 64 nomerge
+run 7 --approved-at 2026-11-04T01:00:00Z --admin
+check "--approved-at before --admin: --admin is refused all the same (64)" 64 nomerge
+grep -q -- '--admin is gone' <<<"$out" || { echo "FAIL: --admin is refused in any argument order: $out" >&2; fail=1; }
+# --approved-at belongs to --break-glass (the owner approves it); alone it is a usage error, not silently ignored.
+setup false "$green"
+run 7 --approved-at 2026-11-04T01:00:00Z
+check "--approved-at without --break-glass is a usage error (64)" 64 nomerge
+grep -q -- '--approved-at is only for --break-glass' <<<"$out" || { echo "FAIL: names why: $out" >&2; fail=1; }
+setup false "$green"
+echo true >"$FAKE_DIR/rules"
+run 7 --jump --approved-at 2026-11-04T01:00:00Z
+check "--approved-at with --jump is a usage error (64)" 64 nomerge
 # --jump: the front of the queue through GraphQL, pinned to the head; needs the queue rule
 setup false "$green"
 echo true >"$FAKE_DIR/rules"
