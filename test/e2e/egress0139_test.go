@@ -126,8 +126,8 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 		It("D2.3 refuses a request when the call to the answering part fails", func(ctx SpecContext) {
 			control(ctx)
 			restore, err := k.Scale(ctx, koinonNamespace, answerDeployment, 0, racescale.D(2*time.Minute))
-			Expect(err).NotTo(HaveOccurred())
 			DeferCleanup(func(ctx context.Context) { Expect(restore(ctx)).To(Succeed()) })
+			Expect(err).NotTo(HaveOccurred())
 			before := counts(ctx, public)
 			p := curlIn(ctx, a.sb, publicURL+"/page")
 			expectRefused(p, counts(ctx, public).Sub(before), bench.PublicHost)
@@ -417,6 +417,7 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 				lines := decisionLog(ctx, g, k, since)
 				get := matchDecision(lines, a, http.MethodGet)
 				g.Expect(get).NotTo(BeEmpty(), "a decision line for the GET")
+				g.Expect(logTime(get[0])).NotTo(BeZero(), "the time= field of the decision line: %s", get[0])
 				g.Expect(logTime(get[0])).To(BeTemporally("<=", arrived), "the decision is logged before the request leaves")
 				g.Expect(matchDecision(lines, a, http.MethodPost)).NotTo(BeEmpty(), "a decision line for the refused POST")
 			}).WithContext(ctx).WithTimeout(racescale.D(30 * time.Second)).Should(Succeed())

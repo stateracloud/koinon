@@ -108,10 +108,14 @@ func (k Kube) One(ctx context.Context, namespace, deployment string) (Copy, erro
 // nodeScript is the shell that runs on the kind node, with CID set to the container ID. It finds the PID of the
 // container's first process with crictl. The freezer of cgroup v2 stops every process of the container at once, as
 // a stuck process looks from outside: the TCP port stays open and nothing answers. On cgroup v1 it falls back to
-// SIGSTOP and SIGCONT of the first process.
+// SIGSTOP and SIGCONT of the first process. A thaw of a container that is gone (a liveness probe or a kill ended it
+// while it was stopped) succeeds: nothing of it is stopped any more.
 const nodeScript = `set -eu
-pid=$(crictl inspect -o go-template --template '{{.info.pid}}' "$CID")
-[ -n "$pid" ] && [ "$pid" -gt 0 ] || { echo "no pid for $CID" >&2; exit 1; }
+pid=$(crictl inspect -o go-template --template '{{.info.pid}}' "$CID" 2>/dev/null) || pid=
+if [ -z "$pid" ] || [ "$pid" -le 0 ]; then
+	if [ "$1" = thaw ]; then echo "$CID is gone: nothing to thaw" >&2; exit 0; fi
+	echo "no pid for $CID" >&2; exit 1
+fi
 cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/"$pid"/cgroup)
 case "$1" in
 freeze) if [ -w "$cg/cgroup.freeze" ]; then echo 1 >"$cg/cgroup.freeze"; else kill -STOP "$pid"; fi ;;
@@ -213,21 +217,24 @@ func (k Kube) Scale(ctx context.Context, namespace, deployment string, n int, ti
 		_, err := k.kubectl(ctx, "-n", namespace, "rollout", "status", "deployment/"+deployment, "--timeout="+timeout.String())
 		return err
 	}
-	if err := set(ctx, fmt.Sprint(n)); err != nil {
-		return nil, err
-	}
 	done := false
-	return func(ctx context.Context) error {
+	restore = func(ctx context.Context) error {
 		if done {
 			return nil
 		}
+		if err := set(ctx, strings.TrimSpace(old)); err != nil {
+			return err
+		}
 		done = true
-		return set(ctx, strings.TrimSpace(old))
-	}, nil
+		return nil
+	}
+	// A failed scale or rollout wait still gives restore: the replicas can be changed already.
+	return restore, set(ctx, fmt.Sprint(n))
 }
 
 // StopAll stops each running copy of a Deployment (no answer at all, ADR 0139 decision 2). resume lets each go on
-// and returns the errors of all.
+// and returns the errors of all. A copy that the kubelet ended while it was stopped (a failed liveness probe) counts
+// as resumed: its new container was never stopped.
 func (k Kube) StopAll(ctx context.Context, namespace, deployment string) (resume func(context.Context) error, err error) {
 	cs, err := k.Copies(ctx, namespace, deployment)
 	if err != nil {

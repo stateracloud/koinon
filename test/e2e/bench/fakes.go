@@ -15,6 +15,9 @@ const (
 	FakesNamespace = "koinon-e2e-fakes"
 	// PublicHost is the main name of the fake public host. It resolves to PublicIP in the cluster.
 	PublicHost = "public.koinon-e2e.example"
+	// PublicIP is the address of the fake public host in the cluster (FAKE_PUBLIC_IP of test/e2e/run.sh): the
+	// external IP of its Service, outside every range that the gateway's URL policy refuses.
+	PublicIP = "192.0.0.9"
 	// DownloadsHost is a second name of the fake public host: the download host that the private registry
 	// redirects to (ADR 0139 decision 9). The counters keep the two names apart.
 	DownloadsHost = "downloads.koinon-e2e.example"
