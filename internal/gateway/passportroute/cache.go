@@ -19,7 +19,8 @@ type PassportMinter interface {
 // cached passport serves only a request that is equal in all of them. It asks again at 75 % of a passport's lifetime. A
 // final refusal (Transient) removes the entry at once. A change of the signing key removes every entry, and a Mint call
 // that started before it serves only the callers that already wait for it. When koinon-api does not answer, or the
-// refusal is transient, it gives the cached passport until its exp, and no longer. Callers of one request share one
+// refusal is transient, it gives the cached passport until its exp, and no longer, and only while the signing key did
+// not change. It serves only a passport of the current signing key. Callers of one request share one
 // Mint call. It is safe for concurrent use.
 type Cache struct {
 	mint PassportMinter
@@ -106,17 +107,21 @@ func (c *Cache) fill(ctx context.Context, r Request, e *cacheEntry, gen uint64) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.now()
+	// The cache serves only a passport of the current signing key (P1.9): look for a key change that no Get saw yet.
+	c.dropOnKeyChange()
+	current := gen == c.gen
 	switch {
 	case err == nil:
 		// A passport of a Mint that started before a key change goes to its callers, but is not kept (P1.9).
-		e.p, e.held, e.retryAt = p, gen == c.gen, time.Time{}
+		e.p, e.held, e.retryAt = p, current, time.Time{}
 		e.res, e.err = p, nil
 	case final(err):
 		// A final refusal: the cached passport is not used again.
 		e.held = false
 		e.res, e.err = Passport{}, err
-	case e.held && now.Before(e.p.Expiry):
-		// koinon-api did not answer, or the refusal is transient: the cached passport serves until its exp, and the cache waits before it asks again.
+	case current && e.held && now.Before(e.p.Expiry):
+		// koinon-api did not answer, or the refusal is transient: the cached passport serves until its exp, and the cache
+		// waits before it asks again. After a key change the cached passport does not serve: the caller gets the error.
 		e.retryAt = now.Add(retryWait)
 		e.res, e.err = e.p, nil
 	default:
