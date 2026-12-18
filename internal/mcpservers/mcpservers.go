@@ -923,10 +923,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		}
 		in.Class = &d
 	}
-	if err := s.policy.CheckResolvable(ctx, in.URL); err != nil {
-		return Server{}, err
-	}
-	found, err := s.runPreflight(ctx, org, actor, probelimit.CallCreateMCPServer, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify)
+	found, err := s.checkConnection(ctx, org, actor, probelimit.CallCreateMCPServer, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify)
 	if err != nil {
 		return Server{}, err
 	}
@@ -982,23 +979,99 @@ func prefixIf(prefix string, has bool) string {
 	return prefix
 }
 
-// runPreflight runs the add-time check. The check reaches outward, so it first passes the per-org limit of outward
-// probes, which audits it (issue #1857). The limiter writes in a transaction of its own: a check whose request went
-// out stays counted when the change of the caller rolls back.
-func (s *Service) runPreflight(ctx context.Context, org pgtype.UUID, actor audit.Actor, call, rawURL, transport, caBundle string, insecure bool) (PreflightResult, error) {
+// checkConnection checks a new connection before it is saved: the name of the host resolves to an address the policy
+// allows, then the add-time check runs. Both reach outward, so they first pass the per-org limit of outward probes,
+// which audits the check (issue #1857). A call over the limit makes no lookup and sends no request. The limiter writes
+// in a transaction of its own, so a check whose request went out stays counted when the change rolls back. Call it
+// outside a transaction: the limiter takes a connection of the pool.
+func (s *Service) checkConnection(ctx context.Context, org pgtype.UUID, actor audit.Actor, call, rawURL, transport, caBundle string, insecure bool) (PreflightResult, error) {
 	if err := s.hold.Err(); err != nil {
+		return PreflightResult{}, err
+	}
+	if s.inspect != nil {
+		if err := s.probes.Admit(ctx, probelimit.Probe{Org: org, Actor: actor, Call: call, URL: rawURL}); err != nil {
+			return PreflightResult{}, err
+		}
+	}
+	if err := s.policy.CheckResolvable(ctx, rawURL); err != nil {
 		return PreflightResult{}, err
 	}
 	if s.inspect == nil {
 		return PreflightResult{}, nil
 	}
-	if err := s.probes.Admit(ctx, probelimit.Probe{Org: org, Actor: actor, Call: call, URL: rawURL}); err != nil {
-		return PreflightResult{}, err
-	}
 	return s.inspect(ctx, PreflightRequest{URL: rawURL, Transport: transport, CABundle: caBundle, InsecureSkipVerify: insecure})
 }
 
-// Update changes a server entered by a person.
+// connection is what the add-time check of a server reads: its URL, transport and TLS trust.
+type connection struct {
+	url, transport, caBundle string
+	insecure                 bool
+}
+
+// updatePlan is what a patch makes of the current row of a server, before the credential is sealed.
+type updatePlan struct {
+	conn           connection
+	connChanged    bool
+	showUnreviewed bool
+	header, prefix string
+}
+
+// planUpdate applies patch to cur and validates the result. It reads nothing and sends nothing.
+func planUpdate(cur store.McpServer, patch Patch) (updatePlan, error) {
+	if cur.Source != store.ConfigSourceUi {
+		return updatePlan{}, readOnly(cur.ManagedBySecret.String)
+	}
+	p := updatePlan{
+		conn:           connection{url: cur.Url, transport: string(cur.Transport), caBundle: cur.CaBundle, insecure: cur.InsecureSkipVerify},
+		showUnreviewed: cur.ShowUnreviewedTools, header: cur.CredentialHeader.String, prefix: cur.CredentialPrefix,
+	}
+	if patch.URL != nil {
+		p.conn.url = *patch.URL
+	}
+	if patch.Transport != nil {
+		p.conn.transport = *patch.Transport
+	}
+	if patch.CABundle != nil {
+		p.conn.caBundle = *patch.CABundle
+	}
+	if patch.InsecureSkipVerify != nil {
+		p.conn.insecure = *patch.InsecureSkipVerify
+	}
+	if patch.ShowUnreviewedTools != nil {
+		p.showUnreviewed = *patch.ShowUnreviewedTools
+	}
+	switch {
+	case patch.RemoveCredential:
+		p.header, p.prefix = "", ""
+	case patch.Credential != nil:
+		p.header, p.prefix = patch.Credential.Header, patch.Credential.Prefix
+		if p.header == "" {
+			p.header = "Authorization"
+		}
+		if (patch.Credential.Value != nil && *patch.Credential.Value == "") || (patch.Credential.Value == nil && len(cur.Credential) == 0) {
+			return updatePlan{}, invalid("a credential needs a value")
+		}
+	}
+	if err := ValidateRemote(p.conn.url, p.conn.transport, p.header, p.prefix); err != nil {
+		return updatePlan{}, err
+	}
+	if err := ValidateTLSTrust(p.conn.url, p.conn.caBundle, p.conn.insecure); err != nil {
+		return updatePlan{}, err
+	}
+	p.connChanged = p.conn != connection{url: cur.Url, transport: string(cur.Transport), caBundle: cur.CaBundle, insecure: cur.InsecureSkipVerify}
+	return p, nil
+}
+
+// errConnectionMoved says that the connection of the server changed between the check and the write of an update.
+var errConnectionMoved = errors.New("mcpservers: the connection changed during the check")
+
+// updateAttempts is how many times Update reads the server again when another update changes its connection
+// during the check.
+const updateAttempts = 3
+
+// Update changes a server entered by a person. The add-time check of a new connection runs outside the transaction
+// of the write: it reaches outward for up to 8 s, and its limit of outward probes writes in a transaction of its own
+// (issue #1857). The write then reads the server again and starts over when its connection is not the one checked.
 func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string, patch Patch) (Server, error) {
 	sid, err := parseID(id)
 	if err != nil {
@@ -1012,89 +1085,80 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 			return Server{}, err
 		}
 	}
+	for range updateAttempts {
+		out, err := s.update(ctx, org, actor, id, sid, patch)
+		if errors.Is(err, errConnectionMoved) {
+			continue
+		}
+		return out, err
+	}
+	return Server{}, ErrServerChanged
+}
+
+// ErrServerChanged refuses an update when other updates keep changing the connection of the server during its check.
+var ErrServerChanged = errors.New("the server changed during the update; read it again and retry")
+
+// update is one attempt of Update.
+func (s *Service) update(ctx context.Context, org pgtype.UUID, actor audit.Actor, id string, sid pgtype.UUID, patch Patch) (Server, error) {
+	before, err := store.New(s.pool).GetMCPServer(ctx, store.GetMCPServerParams{OrgID: org, ID: sid})
+	if err != nil {
+		return Server{}, mapErr(err)
+	}
+	plan, err := planUpdate(before, patch)
+	if err != nil {
+		return Server{}, mapErr(err)
+	}
+	var found PreflightResult
+	if plan.connChanged {
+		c := plan.conn
+		if found, err = s.checkConnection(ctx, org, actor, probelimit.CallUpdateMCPServer, c.url, c.transport, c.caBundle, c.insecure); err != nil {
+			return Server{}, mapErr(err)
+		}
+	}
 	var out store.McpServer
 	err = s.tx(ctx, func(q *store.Queries, b audit.Batch) error {
 		cur, err := q.GetMCPServer(ctx, store.GetMCPServerParams{OrgID: org, ID: sid})
 		if err != nil {
 			return err
 		}
-		if cur.Source != store.ConfigSourceUi {
-			return readOnly(cur.ManagedBySecret.String)
+		p, err := planUpdate(cur, patch)
+		if err != nil {
+			return err
 		}
-		u, transport := cur.Url, string(cur.Transport)
-		if patch.URL != nil {
-			u = *patch.URL
+		// The check above is for plan.conn. A change of the connection in between needs a new check.
+		if p.connChanged != plan.connChanged || (p.connChanged && p.conn != plan.conn) {
+			return errConnectionMoved
 		}
-		if patch.Transport != nil {
-			transport = *patch.Transport
-		}
-		caBundle := cur.CaBundle
-		if patch.CABundle != nil {
-			caBundle = *patch.CABundle
-		}
-		insecure := cur.InsecureSkipVerify
-		if patch.InsecureSkipVerify != nil {
-			insecure = *patch.InsecureSkipVerify
-		}
-		showUnreviewed := cur.ShowUnreviewedTools
-		if patch.ShowUnreviewedTools != nil {
-			showUnreviewed = *patch.ShowUnreviewedTools
-		}
-		header, prefix, cred := cur.CredentialHeader.String, cur.CredentialPrefix, cur.Credential
-		value := ""
+		cred := cur.Credential
 		switch {
 		case patch.RemoveCredential:
-			header, prefix, cred = "", "", nil
-		case patch.Credential != nil:
-			header, prefix = patch.Credential.Header, patch.Credential.Prefix
-			if header == "" {
-				header = "Authorization"
-			}
-			if patch.Credential.Value != nil {
-				value = *patch.Credential.Value
-				if cred, err = s.seal(org, sid, value); err != nil {
-					return err
-				}
-			}
-			if len(cred) == 0 {
-				return invalid("a credential needs a value")
-			}
-		}
-		if err := ValidateRemote(u, transport, header, prefix); err != nil {
-			return err
-		}
-		if err := ValidateTLSTrust(u, caBundle, insecure); err != nil {
-			return err
-		}
-		if err := s.policy.CheckResolvable(ctx, u); err != nil {
-			return err
-		}
-		connChanged := u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify
-		var found PreflightResult
-		if connChanged {
-			if found, err = s.runPreflight(ctx, org, actor, probelimit.CallUpdateMCPServer, u, transport, caBundle, insecure); err != nil {
+			cred = nil
+		case patch.Credential != nil && patch.Credential.Value != nil:
+			if cred, err = s.seal(org, sid, *patch.Credential.Value); err != nil {
 				return err
 			}
 		}
-		// After the preflight (up to 8 s of network): the budget check takes the global advisory
-		// lock, which must be held only for the writes.
-		if caBundle != "" && caBundle != cur.CaBundle {
-			if err := checkCABudgets(ctx, q, org, sid, caBundle); err != nil {
+		if patch.Credential != nil && len(cred) == 0 {
+			return invalid("a credential needs a value")
+		}
+		// The budget check takes the global advisory lock, which must be held only for the writes.
+		if p.conn.caBundle != "" && p.conn.caBundle != cur.CaBundle {
+			if err := checkCABudgets(ctx, q, org, sid, p.conn.caBundle); err != nil {
 				return err
 			}
 		}
 		out, err = q.UpdateMCPServer(ctx, store.UpdateMCPServerParams{
-			OrgID: org, ID: sid, Url: u, Transport: store.McpTransport(transport), CaBundle: caBundle, InsecureSkipVerify: insecure,
-			ShowUnreviewedTools: showUnreviewed,
+			OrgID: org, ID: sid, Url: p.conn.url, Transport: store.McpTransport(p.conn.transport), CaBundle: p.conn.caBundle,
+			InsecureSkipVerify: p.conn.insecure, ShowUnreviewedTools: p.showUnreviewed,
 			// The mark of a server that asks for a sign-in follows the check of a new connection (issue #1805).
-			SetSignInRequired: connChanged, SignInRequired: found.SignInRequired,
+			SetSignInRequired: p.connChanged, SignInRequired: found.SignInRequired,
 			// New connection settings or a new credential are unproven: health starts over. A patch of
 			// the switch alone keeps the health the prober found (ADR 0125 decision 4).
-			ResetHealth:      connChanged || patch.Credential != nil || patch.RemoveCredential,
-			CredentialHeader: pgtype.Text{String: header, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(prefix, len(cred) > 0),
+			ResetHealth:      p.connChanged || patch.Credential != nil || patch.RemoveCredential,
+			CredentialHeader: pgtype.Text{String: p.header, Valid: len(cred) > 0}, CredentialPrefix: prefixIf(p.prefix, len(cred) > 0),
 			// The envelope is rewritten only when this patch replaces or removes it. cur was read
 			// without a lock, and a concurrent `keys rewrap` or `reencrypt` may have replaced the
-			// envelope since (the preflight above widens that window); writing cur's back would undo it.
+			// envelope since; writing cur's back would undo it.
 			SetCredentialMeta: patch.Credential != nil || patch.RemoveCredential,
 			SetCredential:     patch.RemoveCredential || (patch.Credential != nil && patch.Credential.Value != nil), Credential: cred,
 		})
@@ -1109,6 +1173,9 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		})
 		return resetOnURLChange(ctx, q, b, org, actor, cur, out)
 	})
+	if errors.Is(err, errConnectionMoved) {
+		return Server{}, err
+	}
 	if err != nil {
 		return Server{}, mapErr(err)
 	}

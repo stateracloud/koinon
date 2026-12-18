@@ -14,7 +14,7 @@ import (
 const countOrgOutwardProbes = `-- name: CountOrgOutwardProbes :one
 SELECT count(*)::bigint AS probes FROM audit_events
 WHERE org_id = $1::uuid
-  AND created_at > clock_timestamp() - make_interval(secs => $2::float8)
+  AND created_at > now() - make_interval(secs => $2::float8)
   AND action = 'outward.probe'
 `
 
@@ -24,7 +24,9 @@ type CountOrgOutwardProbesParams struct {
 }
 
 // The outward probes of the org in the last window_seconds, by the database's clock: its audit events of the
-// action outward.probe. The index audit_events_time limits the read to the window.
+// action outward.probe. The index audit_events_time limits the read to the window. created_at is now(), the start of
+// the writing transaction, so the window is measured from now() too: a transaction that waited for the lock counts
+// from its own start, which counts more events, never fewer.
 func (q *Queries) CountOrgOutwardProbes(ctx context.Context, arg CountOrgOutwardProbesParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countOrgOutwardProbes, arg.OrgID, arg.WindowSeconds)
 	var probes int64

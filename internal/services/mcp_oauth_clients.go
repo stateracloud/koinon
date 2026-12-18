@@ -5,7 +5,6 @@ package services
 import (
 	"context"
 	"errors"
-	"net/url"
 
 	connect "connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -278,12 +277,6 @@ var discoveryReasons = []error{
 	mcpsignin.ErrNoAuthServerMetadata, mcpsignin.ErrIssuerMismatch, mcpsignin.ErrNoPKCE, mcpsignin.ErrRedirect,
 }
 
-// httpsHost says the URL is an https URL with a host: the only URL that DiscoverServer sends a request to.
-func httpsHost(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Hostname() != ""
-}
-
 // DiscoverOAuthClient implements McpOAuthClientService. Admins and owners. It reaches outward, so a restore
 // hold refuses it, and it shares the per-org limit of outward probes (issue #1857).
 func (s *Server) DiscoverOAuthClient(ctx context.Context, req *mcpserverv1alpha1.DiscoverOAuthClientRequest) (*mcpserverv1alpha1.DiscoverOAuthClientResponse, error) {
@@ -297,8 +290,9 @@ func (s *Server) DiscoverOAuthClient(ctx context.Context, req *mcpserverv1alpha1
 	if err := s.refuseWhileHeld(); err != nil {
 		return nil, err
 	}
-	// A URL that is not https gets the fixed reason here, before the limit: no request goes out for it.
-	if !httpsHost(req.GetServerUrl()) {
+	// DiscoverServer sends nothing to a URL that is not an https URL with a host and no user information. It gets
+	// the fixed reason here, before the limit, so it does not count.
+	if !mcpsignin.HTTPSURL(req.GetServerUrl()) {
 		return &mcpserverv1alpha1.DiscoverOAuthClientResponse{
 			Identity: mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN, Reason: mcpsignin.ErrNotHTTPS.Error(),
 		}, nil
