@@ -211,11 +211,12 @@ gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/ou
 	(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
 		"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
 	# Exit 1 counts only with the reason the case is about: the summary of a red or missing check, or the text of
-	# WANT_ERR (an ERE) for a case that the gate ends at once with `release gate: <why>`. Another stderr text
+	# WANT_ERR (an ERE): the `release gate: <why>` of a case that the gate ends at once, or the FAIL reason of a case
+	# that fails closed on an unreadable answer (that case prints the summary too, so the summary alone proves nothing). Another stderr text
 	# (an unreadable answer, a failed build) returns "1 (stderr: ...)", so no case passes on an unrelated error.
 	if ((rc == 1)) && ! grep -Eq -- "${WANT_ERR:-release gate: required checks have not all succeeded}" "$tmp/err"; then
 		echo "1 (stderr: $(head -c 200 "$tmp/err" | tr '\n' ' '))"
-		return
+		return 1
 	fi
 	echo "$rc"
 }
@@ -562,7 +563,7 @@ mkdir -p "$tmp/nogo" "$tmp/gtmp"
 printf '#!/usr/bin/env bash\necho "go: build failed (fake)" >&2\nexit 1\n' >"$tmp/nogo/go"
 chmod +x "$tmp/nogo/go"
 go_test_case skipped
-check "go-test skipped, a docs change, the change tool cannot be built: fails" "$(CHANGES='' PATH=$tmp/nogo:$PATH TMPDIR=$tmp/gtmp gate_rc)" 1
+check "go-test skipped, a docs change, the change tool cannot be built: fails" "$(WANT_ERR='release-gate: cannot build hack/cmd/changes' CHANGES='' PATH=$tmp/nogo:$PATH TMPDIR=$tmp/gtmp gate_rc)" 1
 check "...and says the build failed" "$(grep -c 'release-gate: cannot build hack/cmd/changes' "$tmp/err")" 1
 check "...and removes its build directory" "$(find "$tmp/gtmp" -mindepth 1 | wc -l | tr -d ' ')" 0
 GIT_DIFF=
@@ -632,12 +633,14 @@ qs_case
 mg_run 77 mgsha tree1
 echo "{\"sha\":\"$sha\",\"tree\":{\"sha\":\"tree1\"}}" >"$FX/commit-$sha.json"
 rm "$FX/commit-mgsha.json"
-check "quickstart: a queue run head whose tree cannot be read fails" "$(gate_rc)" 1
+check "quickstart: a queue run head whose tree cannot be read fails" "$(WANT_ERR='kind e2e \(quickstart job\): .*merge queue runs could not be read' gate_rc)" 1
+check "...because the head commit could not be read" "$(grep -c 'HTTP 404 repos/o/r/git/commits/mgsha' "$tmp/err")" 1
 qs_case
 mg_run 77 mgsha tree1
 echo "{\"sha\":\"$sha\",\"tree\":{\"sha\":\"tree1\"}}" >"$FX/commit-$sha.json"
 rm "$FX/jobs-77.json"
-check "quickstart: a queue run whose jobs cannot be read fails" "$(gate_rc)" 1
+check "quickstart: a queue run whose jobs cannot be read fails" "$(WANT_ERR='kind e2e \(quickstart job\): .*merge queue runs could not be read' gate_rc)" 1
+check "...because the jobs could not be read" "$(grep -c 'HTTP 404 repos/o/r/actions/runs/77/jobs' "$tmp/err")" 1
 
 # the query parameters are honoured: a failed run and a run of another event are not queue evidence
 qs_case
@@ -840,7 +843,7 @@ check "a later green artifact for the commit is enough after a red one" "$(gate_
 
 new_case
 rm "$FX/artifact-501.zip"
-check "an artifact that cannot be downloaded fails closed" "$(gate_rc)" 1
+check "an artifact that cannot be downloaded fails closed" "$(WANT_ERR='restore drill on kind: .*artifact 501 could not be downloaded' gate_rc)" 1
 
 new_case
 rm "$FX/drill-artifacts.json"
