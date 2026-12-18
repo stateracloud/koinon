@@ -13,7 +13,7 @@ package e2e_test
 //
 // The probe is the agent's own shell in the actor of a real run (test/fakemodel/scripts/repo-helper.yaml,
 // "egress callout probe"): once a second it calls the model listener, the MCP listener and git through the
-// egress listener, for 240 s. It prints each window of failed calls with wall-clock times. The kind node and the
+// egress listener, for 270 s. It prints each window of failed calls with wall-clock times. The kind node and the
 // test share one clock (one host), so the windows compare with the times of the faults below.
 
 import (
@@ -59,14 +59,14 @@ const (
 	// call that was already sent to it waits for the limit of Substrate (2 s), and the probe's next tick passes. The
 	// hold lasts calloutHoldLength, so a copy that stays in the set of hosts recovers only when the hold ends.
 	calloutHeldBudget = 8 * time.Second
-	calloutHoldLength = 20 * time.Second
+	calloutHoldLength = 12 * time.Second
 	// calloutProbeLength is the probe's DURATION in repo-helper.yaml.
-	calloutProbeLength = 240 * time.Second
+	calloutProbeLength = 270 * time.Second
 )
 
 var calloutTargets = []string{"model", "mcp", "git"}
 
-// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 240 s, the
+// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 270 s, the
 // agent's own turns, and room to spare.
 const calloutProbeRequests = 1000
 
@@ -112,14 +112,14 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	whole := func(n int) {
 		GinkgoHelper()
 		k("rollout", "status", "deployment", calloutDeployment, "--timeout=3m")
-		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, racescale.D(3*time.Minute), time.Second).Should(Equal(n), "%d running copies", n)
+		Eventually(func() int { return len(calloutPods(ctx, kubectl)) }, racescale.D(3*time.Minute), time.Second).Should(Equal(n), "%d running and ready copies", n)
 	}
 	whole(2)
 
 	By("an agent with a Gitea connection, so its git goes through the egress listener")
 	agentID := calloutProbeAgent(ctx, c, org)
 
-	By("a task whose agent calls the model, MCP and git once a second for 240 s (repo-helper.yaml, \"egress callout probe\")")
+	By("a task whose agent calls the model, MCP and git once a second for 270 s (repo-helper.yaml, \"egress callout probe\")")
 	before := len(fakeGiteaGit(ctx, kubectl))
 	res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
 		OrgId: org, AgentId: agentID, Title: "Egress callout probe",
@@ -161,14 +161,21 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	})
 
 	var stuck calloutPod
+	var stuckRestarts int
 	phase("one copy stuck", func() {
 		stuck = calloutPods(ctx, kubectl)[0]
+		stuckRestarts = calloutRestarts(ctx, kubectl, stuck.name)
 		calloutSignal(ctx, docker, stuck, "STOP")
 		faultAt = time.Now()
 		time.Sleep(calloutStopRule)
 	}, func() {
-		// The liveness probe may already have restarted the container: then there is nothing to continue.
+		// The liveness probe fails after about 6 s and the kubelet stops the container: SIGTERM, then SIGKILL at the
+		// end of the grace period. A stopped process takes the SIGTERM only at SIGCONT; it then drains (not ready,
+		// NOT_SERVING). So the phase ends when the container was restarted and both copies are ready again, else the
+		// next phase could pick the draining copy.
 		calloutSignalBestEffort(ctx, docker, stuck, "CONT")
+		Eventually(func() int { return calloutRestarts(ctx, kubectl, stuck.name) }, racescale.D(2*time.Minute), time.Second).
+			Should(BeNumerically(">", stuckRestarts), "the liveness probe did not restart the stuck copy %s", stuck.name)
 		whole(2)
 	})
 
@@ -231,6 +238,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 		whole(2)
 	})
 	last := phases[len(phases)-1].to
+	GinkgoWriter.Printf("   the faults took %s of the probe's %s\n", last.Sub(probeStarted).Round(time.Second), calloutProbeLength)
 	Expect(last.Sub(probeStarted)).To(BeNumerically("<", calloutProbeLength-10*time.Second),
 		"the faults took longer than the probe runs: make the probe longer in repo-helper.yaml")
 
@@ -463,17 +471,17 @@ func calloutCovered(windows []calloutWindow, target string, from, to time.Time) 
 // calloutPod is a running copy of the callout: its pod, its node and its container.
 type calloutPod struct{ name, node, ip, container string }
 
-// calloutPods lists the running copies that are not being deleted.
+// calloutPods lists the running and ready copies that are not being deleted.
 func calloutPods(ctx context.Context, kubectl string) []calloutPod {
 	GinkgoHelper()
 	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", "-l", calloutSelector, "-o",
-		`jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName} {.status.phase} {.status.podIP} {.status.containerStatuses[0].containerID} {.metadata.deletionTimestamp}{"\n"}{end}`).CombinedOutput()
+		`jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName} {.status.phase} {.status.podIP} {.status.containerStatuses[0].containerID} {.status.containerStatuses[0].ready} {.metadata.deletionTimestamp}{"\n"}{end}`).CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "kubectl get pod -l %s: %s", calloutSelector, out)
 	var pods []calloutPod
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 5 || f[2] != "Running" {
-			continue // not running yet, or with a deletionTimestamp
+		if len(f) != 6 || f[2] != "Running" || f[5] != "true" {
+			continue // not running or not ready yet, or with a deletionTimestamp
 		}
 		_, id, ok := strings.Cut(f[4], "://")
 		if !ok {

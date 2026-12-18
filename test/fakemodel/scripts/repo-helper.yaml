@@ -193,7 +193,7 @@ turns:
       outputTokens: 40
   # The fault cases of the egress callout (ADR 0139 slice 1, issue #2002, test/e2e/egresscallout_test.go): the
   # agent's own shell, in the actor of a real run, calls the model listener, the MCP listener and git through the
-  # egress listener once a second for 240 s, while the e2e kills, stops, holds, rolls and removes copies of the callout.
+  # egress listener once a second for 270 s, while the e2e kills, stops, holds, rolls and removes copies of the callout.
   # A call passed only when its target answered it, so a refusal of koinon-gateway itself (401, 403) is a failed call
   # too: the model call must get the fake model's "pong" turn below, the MCP call must get a JSON-RPC result of the
   # MCP server (it is stateless, so a ping needs no session), and git ls-remote must exit 0. The probe prints one
@@ -255,7 +255,7 @@ turns:
           command: |
             python3 - <<'PY'
             import json, os, subprocess, threading, time, urllib.error, urllib.request
-            DURATION = 240
+            DURATION = 270
             model_url = os.environ["KOINON_MODEL_BASE_URL"].rstrip("/") + "/chat/completions"
             mcp_url = os.environ["KOINON_MCP_URL"]
             key = os.environ.get("OPENAI_API_KEY") or "koinon-actor-placeholder"
@@ -326,7 +326,7 @@ turns:
             print("\n".join(lines))
             print("egress-callout-probe-" + "done")
             PY
-          description: Call the model, MCP and git listeners for 240 s
+          description: Call the model, MCP and git listeners for 270 s
           timeout: 420000
     usage:
       inputTokens: 1300
