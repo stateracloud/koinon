@@ -112,7 +112,7 @@ func newPassportMinter(cfg config, copyID string, pool *pgxpool.Pool, keeper *pa
 	}
 	c, err := passportroute.NewClient(passportroute.ClientConfig{
 		URL: cfg.stateURL, Token: func() (string, error) { return readToken(cfg.stateTokenFile) }, CopyID: copyID,
-		Issuer: cfg.passportIssuer, Keys: keeper, Verifier: verifier,
+		Issuer: cfg.passportIssuer, Keys: keeper, Verifier: verifier, Log: log,
 	})
 	if err != nil {
 		return nil, err
