@@ -176,17 +176,24 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	// of each decision before it answers (ADR 0139 decision 12), so a held log holds each decision. The copy must
 	// report NOT_SERVING (its decision limit), so atenet-egress takes it out.
 	var held calloutPod
+	var heldSamples []calloutSample
+	var heldRestarts [2]int
 	phase("decisions of one copy held", func() {
 		held = calloutPods(ctx, kubectl)[0]
+		heldRestarts[0] = calloutRestarts(ctx, kubectl, held.name)
 		calloutHoldLog(ctx, docker, held)
 		faultAt = time.Now()
-		time.Sleep(calloutHoldLength)
+		// Once a second, the held copy's own view from its node: liveness, readiness and its late decisions.
+		for end := faultAt.Add(calloutHoldLength); time.Now().Before(end); time.Sleep(time.Second) {
+			heldSamples = append(heldSamples, calloutSampleOf(ctx, docker, held))
+		}
 	}, func() {
 		calloutReleaseLog(ctx, docker, held)
 		whole(2)
+		// After whole: a restart that the kubelet asked for while the shim was stopped takes effect only now.
+		heldRestarts[1] = calloutRestarts(ctx, kubectl, held.name)
 	})
-	Eventually(func() string { return k("logs", held.name, "--tail=-1") }, racescale.D(time.Minute), time.Second).
-		Should(ContainSubstring("runs longer than its limit"), "the held copy did not report a decision over its limit")
+	calloutCheckHeld(ctx, kubectl, held, heldSamples, heldRestarts)
 
 	phase("copies rolled", func() {
 		k("rollout", "restart", "deployment", calloutDeployment)
@@ -454,41 +461,106 @@ func calloutCovered(windows []calloutWindow, target string, from, to time.Time) 
 }
 
 // calloutPod is a running copy of the callout: its pod, its node and its container.
-type calloutPod struct{ name, node, container string }
+type calloutPod struct{ name, node, ip, container string }
 
 // calloutPods lists the running copies that are not being deleted.
 func calloutPods(ctx context.Context, kubectl string) []calloutPod {
 	GinkgoHelper()
 	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", "-l", calloutSelector, "-o",
-		`jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName} {.status.phase} {.status.containerStatuses[0].containerID} {.metadata.deletionTimestamp}{"\n"}{end}`).CombinedOutput()
+		`jsonpath={range .items[*]}{.metadata.name} {.spec.nodeName} {.status.phase} {.status.podIP} {.status.containerStatuses[0].containerID} {.metadata.deletionTimestamp}{"\n"}{end}`).CombinedOutput()
 	Expect(err).NotTo(HaveOccurred(), "kubectl get pod -l %s: %s", calloutSelector, out)
 	var pods []calloutPod
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 || f[2] != "Running" {
+		if len(f) != 5 || f[2] != "Running" {
 			continue // not running yet, or with a deletionTimestamp
 		}
-		_, id, ok := strings.Cut(f[3], "://")
+		_, id, ok := strings.Cut(f[4], "://")
 		if !ok {
 			continue
 		}
-		pods = append(pods, calloutPod{name: f[0], node: f[1], container: id})
+		pods = append(pods, calloutPod{name: f[0], node: f[1], ip: f[3], container: id})
 	}
 	return pods
+}
+
+// calloutRestarts is the restart count of the pod's container.
+func calloutRestarts(ctx context.Context, kubectl, pod string) int {
+	GinkgoHelper()
+	out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", pod, "-o",
+		"jsonpath={.status.containerStatuses[0].restartCount}").CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "kubectl get pod %s: %s", pod, out)
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	Expect(err).NotTo(HaveOccurred(), "restartCount of %s: %q", pod, out)
+	return n
+}
+
+// calloutSample is what the held copy reports at one moment: the HTTP status of /healthz and /readyz, and its
+// gauge koinon_egress_callout_late_decisions ("" when the metrics did not answer).
+type calloutSample struct {
+	at                    time.Time
+	healthz, readyz, late string
+}
+
+func (s calloutSample) String() string {
+	return fmt.Sprintf("%s healthz=%s readyz=%s late=%s", s.at.Format("15:04:05.000"), s.healthz, s.readyz, s.late)
+}
+
+// calloutSampleOf asks the copy from its node, as the kubelet does: one docker exec, three requests of at most 1 s.
+func calloutSampleOf(ctx context.Context, docker string, p calloutPod) calloutSample {
+	script := `code() { curl -s -o /dev/null -m 1 -w '%{http_code}' "$1" || true; }
+echo "$(code http://` + p.ip + `:15021/healthz) $(code http://` + p.ip + `:15021/readyz) $(curl -s -m 1 http://` + p.ip + `:15020/metrics | sed -n 's/^koinon_egress_callout_late_decisions //p')"`
+	s := calloutSample{at: time.Now()}
+	out, err := exec.CommandContext(ctx, docker, "exec", p.node, "sh", "-c", script).CombinedOutput()
+	if err != nil {
+		s.healthz = fmt.Sprintf("error(%v: %s)", err, strings.TrimSpace(string(out)))
+		return s
+	}
+	f := strings.Fields(string(out))
+	for i, v := range []*string{&s.healthz, &s.readyz, &s.late} {
+		if i < len(f) {
+			*v = f[i]
+		}
+	}
+	return s
+}
+
+// calloutCheckHeld checks the held phase from the copy's own side: a decision reached it and went over its limit
+// (else the phase tested nothing), it reported not ready, and it was not restarted. On a failure it gives the
+// samples, the pod's events and the end of its log.
+func calloutCheckHeld(ctx context.Context, kubectl string, p calloutPod, samples []calloutSample, restarts [2]int) {
+	GinkgoHelper()
+	var lines []string
+	late, notReady := false, false
+	for _, s := range samples {
+		lines = append(lines, s.String())
+		if n, err := strconv.ParseFloat(s.late, 64); err == nil && n >= 1 {
+			late = true
+		}
+		if s.readyz == "503" {
+			notReady = true
+		}
+	}
+	timeline := strings.Join(lines, "\n")
+	GinkgoWriter.Printf("   held copy %s, restarts %d before and %d after the hold:\n%s\n", p.name, restarts[0], restarts[1], timeline)
+	AddReportEntry("egress callout: held copy samples", timeline)
+	diag := func() string {
+		ev, _ := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "events", "--field-selector",
+			"involvedObject.name="+p.name, "-o", "custom-columns=TIME:.lastTimestamp,REASON:.reason,MESSAGE:.message").CombinedOutput()
+		logs, _ := exec.CommandContext(ctx, kubectl, "-n", "koinon", "logs", p.name, "--tail=20").CombinedOutput()
+		prev, _ := exec.CommandContext(ctx, kubectl, "-n", "koinon", "logs", p.name, "--previous", "--tail=20").CombinedOutput()
+		return fmt.Sprintf("samples:\n%s\nevents:\n%s\nlog (last 20 lines):\n%s\nprevious log (last 20 lines):\n%s", timeline, ev, logs, prev)
+	}
+	Expect(late).To(BeTrue(), "no decision of the held copy went over its limit, so the phase tested nothing\n%s", diag())
+	Expect(notReady).To(BeTrue(), "the held copy never reported not ready\n%s", diag())
+	Expect(restarts[1]).To(Equal(restarts[0]), "the held copy was restarted during the hold\n%s", diag())
 }
 
 // calloutKill sends SIGKILL to the copy and waits until its container was restarted, which shows that the kill
 // reached the serving process.
 func calloutKill(ctx context.Context, kubectl, docker string, p calloutPod) {
 	GinkgoHelper()
-	restarts := func() int {
-		out, err := exec.CommandContext(ctx, kubectl, "-n", "koinon", "get", "pod", p.name, "-o",
-			"jsonpath={.status.containerStatuses[0].restartCount}").CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "kubectl get pod %s: %s", p.name, out)
-		n, err := strconv.Atoi(strings.TrimSpace(string(out)))
-		Expect(err).NotTo(HaveOccurred(), "restartCount of %s: %q", p.name, out)
-		return n
-	}
+	restarts := func() int { return calloutRestarts(ctx, kubectl, p.name) }
 	before := restarts()
 	calloutSignal(ctx, docker, p, "KILL")
 	Eventually(restarts, racescale.D(30*time.Second), 200*time.Millisecond).Should(BeNumerically(">", before),
