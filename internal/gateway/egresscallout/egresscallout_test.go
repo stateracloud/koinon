@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"log/slog"
 	"net"
+	"strings"
 	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -225,6 +226,26 @@ var _ = Describe("the egress callout (ADR 0139 slice 1)", func() {
 		})
 	})
 
+	It("keeps the last good TLS files when a rotated file does not load, and counts and logs it", func() {
+		writeFile(h.serverDir, "client-ca.pem", []byte("koinon_test_not-a-pem-file\n"))
+		writeFile(h.serverDir, "credential-bundle.pem", []byte("koinon_test_not-a-pem-file\n"))
+		for range 2 {
+			resp, err := ask(h.atenet(), headers(actorID, "http", modelHost+":8080"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.GetRequestHeaders()).NotTo(BeNil())
+		}
+		for _, file := range []string{"client_ca", "server_certificate"} {
+			Expect(testutil.ToFloat64(metricOf(h.reg, "koinon_egress_callout_tls_reload_failures_total", file))).To(BeNumerically(">=", 1), file)
+			Expect(strings.Count(h.logs.String(), `"file":"`+file+`"`)).To(Equal(1), "one warning for %s until it loads again", file)
+		}
+
+		writeFile(h.serverDir, "client-ca.pem", h.clientCA.pem)
+		resp, err := ask(h.atenet(), headers(actorID, "http", modelHost+":8080"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.GetRequestHeaders()).NotTo(BeNil())
+		Expect(h.logs.String()).To(ContainSubstring("loaded the TLS file again"))
+	})
+
 	It("reports NOT_SERVING on the health service once it drains, and still answers", func() {
 		conn := h.atenet()
 		hc := healthpb.NewHealthClient(conn)
@@ -265,7 +286,7 @@ func refused(reg *prometheus.Registry, reason string) prometheus.Collector {
 	return metricOf(reg, "koinon_egress_callout_refused_clients_total", reason)
 }
 
-// metricOf finds the series of name with the label reason in reg.
+// metricOf finds the series of name with a label of that value in reg.
 func metricOf(reg *prometheus.Registry, name, reason string) prometheus.Collector {
 	mfs, err := reg.Gather()
 	Expect(err).NotTo(HaveOccurred())
@@ -275,7 +296,7 @@ func metricOf(reg *prometheus.Registry, name, reason string) prometheus.Collecto
 		}
 		for _, m := range mf.GetMetric() {
 			for _, l := range m.GetLabel() {
-				if l.GetName() == "reason" && l.GetValue() == reason {
+				if l.GetValue() == reason {
 					return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "x"}, func() float64 { return m.GetCounter().GetValue() })
 				}
 			}

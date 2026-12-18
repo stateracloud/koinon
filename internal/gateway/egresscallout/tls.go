@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"sync"
@@ -57,8 +58,8 @@ func (s *Server) ServerTLS(f TLSFiles) (*tls.Config, error) {
 	}
 	cert := &watchedFile{path: f.CredentialBundle}
 	ca := &watchedFile{path: f.ClientCA}
-	k := &keyPair{file: cert}
-	roots := &caPool{file: ca}
+	k := &keyPair{file: cert, reload: s.reloadWatch(fileServerCert)}
+	roots := &caPool{file: ca, reload: s.reloadWatch(fileClientCA)}
 	if _, err := k.get(); err != nil {
 		return nil, err
 	}
@@ -141,9 +142,10 @@ func (w *watchedFile) read() ([]byte, bool, error) {
 
 // keyPair is the server certificate of a credential bundle.
 type keyPair struct {
-	file *watchedFile
-	mu   sync.Mutex
-	cert *tls.Certificate
+	file   *watchedFile
+	reload *reloadWatch
+	mu     sync.Mutex
+	cert   *tls.Certificate
 }
 
 func (k *keyPair) get() (*tls.Certificate, error) {
@@ -151,30 +153,36 @@ func (k *keyPair) get() (*tls.Certificate, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err != nil {
+		err = fmt.Errorf("egresscallout: read the credential bundle: %w", err)
 		if k.cert != nil {
-			return k.cert, nil // a file that is replaced for a moment: keep the last good certificate
+			k.reload.failed(err) // a file that is replaced for a moment: keep the last good certificate
+			return k.cert, nil
 		}
-		return nil, fmt.Errorf("egresscallout: read the credential bundle: %w", err)
+		return nil, err
 	}
 	if !changed && k.cert != nil {
 		return k.cert, nil
 	}
 	c, err := tls.X509KeyPair(b, b)
 	if err != nil {
+		err = fmt.Errorf("egresscallout: the credential bundle holds no key pair: %w", err)
 		if k.cert != nil {
+			k.reload.failed(err)
 			return k.cert, nil
 		}
-		return nil, fmt.Errorf("egresscallout: the credential bundle holds no key pair: %w", err)
+		return nil, err
 	}
 	k.cert = &c
+	k.reload.loaded()
 	return k.cert, nil
 }
 
 // caPool is the client CA of a trust bundle.
 type caPool struct {
-	file *watchedFile
-	mu   sync.Mutex
-	pool *x509.CertPool
+	file   *watchedFile
+	reload *reloadWatch
+	mu     sync.Mutex
+	pool   *x509.CertPool
 }
 
 func (p *caPool) get() (*x509.CertPool, error) {
@@ -182,21 +190,70 @@ func (p *caPool) get() (*x509.CertPool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err != nil {
+		err = fmt.Errorf("egresscallout: read the client CA: %w", err)
 		if p.pool != nil {
+			p.reload.failed(err)
 			return p.pool, nil
 		}
-		return nil, fmt.Errorf("egresscallout: read the client CA: %w", err)
+		return nil, err
 	}
 	if !changed && p.pool != nil {
 		return p.pool, nil
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(b) {
+		err := errors.New("egresscallout: the client CA file holds no certificate")
 		if p.pool != nil {
+			p.reload.failed(err)
 			return p.pool, nil
 		}
-		return nil, errors.New("egresscallout: the client CA file holds no certificate")
+		return nil, err
 	}
 	p.pool = pool
+	p.reload.loaded()
 	return p.pool, nil
+}
+
+// The files of the listener, for the metric of failed reloads (a fixed set).
+const (
+	fileServerCert = "server_certificate"
+	fileClientCA   = "client_ca"
+)
+
+var tlsFiles = []string{fileServerCert, fileClientCA}
+
+// reloadWatch makes a failed reload of a TLS file visible. The listener keeps the last good certificate or CA, which
+// is right while the kubelet replaces a file, but a rotation that fails for good would otherwise go unseen until the
+// old certificate expires. Each failure counts; the log has one line when a file starts to fail and one when it loads
+// again.
+type reloadWatch struct {
+	file    string
+	log     *slog.Logger
+	count   func()
+	mu      sync.Mutex
+	failing bool
+}
+
+func (s *Server) reloadWatch(file string) *reloadWatch {
+	c := s.m.reloadFailures.WithLabelValues(file)
+	return &reloadWatch{file: file, log: s.log, count: c.Inc}
+}
+
+func (r *reloadWatch) failed(err error) {
+	r.count()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.failing {
+		r.failing = true
+		r.log.Warn("egress callout keeps the last good TLS file: the new one does not load", "file", r.file, "err", err)
+	}
+}
+
+func (r *reloadWatch) loaded() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failing {
+		r.failing = false
+		r.log.Info("egress callout loaded the TLS file again", "file", r.file)
+	}
 }

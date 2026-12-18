@@ -14,6 +14,9 @@ type metrics struct {
 	seconds    prometheus.Histogram
 	unexpected prometheus.Counter
 	refusedTLS *prometheus.CounterVec
+	// reloadFailures counts the reads of a changed TLS file that did not load, by file (server_certificate,
+	// client_ca). The listener then keeps the last good one.
+	reloadFailures *prometheus.CounterVec
 }
 
 func newMetrics(reg prometheus.Registerer) (*metrics, error) {
@@ -35,6 +38,13 @@ func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 			Name: "koinon_egress_callout_refused_clients_total",
 			Help: "TLS clients that the egress callout refused, by reason (no_certificate, untrusted, not_allowed, unavailable).",
 		}, []string{"reason"}),
+		reloadFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "koinon_egress_callout_tls_reload_failures_total",
+			Help: "Reads of a TLS file of the egress callout that did not load, by file (server_certificate, client_ca). The callout keeps the last good file.",
+		}, []string{"file"}),
+	}
+	for _, f := range tlsFiles {
+		m.reloadFailures.WithLabelValues(f)
 	}
 	for _, r := range route.CalloutReasons() {
 		m.decisions.WithLabelValues(string(r))
@@ -45,7 +55,7 @@ func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 	if reg == nil {
 		return m, nil
 	}
-	for _, c := range []prometheus.Collector{m.decisions, m.seconds, m.unexpected, m.refusedTLS} {
+	for _, c := range []prometheus.Collector{m.decisions, m.seconds, m.unexpected, m.refusedTLS, m.reloadFailures} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
