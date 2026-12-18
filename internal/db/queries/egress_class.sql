@@ -16,10 +16,13 @@ RETURNING *;
 
 -- name: StartEmptyHomeMark :one
 -- The reconciler makes a sandbox with no home to restore: the new home holds what the pass renders into it.
--- RecordAgentSandbox moves this to private_data_held when it records the new generation.
+-- RecordAgentSandbox moves this to private_data_held when it records the new generation. With a restore pending
+-- the new sandbox keeps the home and its mark (RecordAgentSandbox keeps the generation), so the row does not
+-- change, also when the caller read it before the restore was set: a mark never goes down inside one home.
+-- No row: a restore is pending.
 UPDATE agent_sandboxes
 SET private_data_next = @listed::bool
-WHERE org_id = @org_id AND agent_id = @agent_id
+WHERE org_id = @org_id AND agent_id = @agent_id AND restore_checkpoint_id IS NULL
 RETURNING *;
 
 -- name: SetAgentEgressClassStrict :one

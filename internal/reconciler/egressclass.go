@@ -4,8 +4,10 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/stateracloud/koinon/internal/db/store"
@@ -20,7 +22,7 @@ import (
 // route and no policy: nothing reads the class for them yet.
 
 // markHomes writes the home mark of each active agent that has a source of private data: the same sources that
-// the API counts (egressclass.SourcesOf of its active version and its links), and also an MCP server of the
+// the API counts (egressclass.SourceFacts of its active version and its links), and also an MCP server of the
 // allowlist that the pass renders.
 // allowances is what the gateway plan of the pass reads. A failed write returns an error: the caller stops the
 // pass before the gateway state is applied, so no new source reaches a sandbox unmarked.
@@ -29,27 +31,19 @@ func (r *Reconciler) markHomes(ctx context.Context, items []*work, allowances ma
 	if err != nil {
 		return fmt.Errorf("%w: read the linked sources of the agents: %w", errAbortPass, err)
 	}
-	links := map[pgtype.UUID]*egressclass.Links{}
-	unknown := map[pgtype.UUID]bool{}
+	links := map[pgtype.UUID][]egressclass.Link{}
 	for _, row := range rows {
-		l := links[row.AgentID]
-		if l == nil {
-			l = &egressclass.Links{}
-			links[row.AgentID] = l
-		}
-		if !l.Add(row.Kind, row.Name) {
-			unknown[row.AgentID] = true
-		}
+		links[row.AgentID] = append(links[row.AgentID], egressclass.Link{Kind: row.Kind, Name: row.Name})
 	}
 	for _, w := range items {
 		if w.agent.Status != store.AgentStatusActive {
 			continue
 		}
-		var l egressclass.Links
-		if p := links[w.agent.ID]; p != nil {
-			l = *p
-		}
-		listed := unknown[w.agent.ID] || len(egressclass.SourcesOf(w.cfg, egressclass.IsCodeHost, l)) > 0 || len(allowances[w.org.Slug][w.agent.ID]) > 0
+		// The same facts as the API (egressclass.SourceFacts). The config of an active agent is known here: a
+		// config that does not parse stops the pass before this (activeConfig). The MCP allowlist that the pass
+		// renders also counts, so a server that reaches the sandbox always marks the home.
+		sources, known := egressclass.SourceFacts(w.cfg, true, links[w.agent.ID])
+		listed := !known || len(sources) > 0 || len(allowances[w.org.Slug][w.agent.ID]) > 0
 		w.homeKnown, w.homeListed = true, listed
 		if !listed || (w.sb.PrivateDataHeld.Valid && w.sb.PrivateDataHeld.Bool && w.sb.PrivateDataNext.Valid && w.sb.PrivateDataNext.Bool) {
 			continue
@@ -72,6 +66,9 @@ func (r *Reconciler) startEmptyHome(ctx context.Context, w *work) error {
 	}
 	listed := !w.homeKnown || w.homeListed
 	sb, err := r.q.StartEmptyHomeMark(ctx, store.StartEmptyHomeMarkParams{OrgID: w.org.ID, AgentID: w.agent.ID, Listed: listed})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // a restore is pending in the row: the new sandbox keeps the home and its mark
+	}
 	if err != nil {
 		return fmt.Errorf("start the home mark of agent %s: %w", execution.UUIDString(w.agent.ID.Bytes), err)
 	}

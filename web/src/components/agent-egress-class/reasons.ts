@@ -38,3 +38,9 @@ export function reasonText(r: EgressClassReason): string {
 }
 
 export const kindLabels: Record<string, string> = { registry: 'Registry', toolchain: 'Toolchain', code_host: 'Code host', documentation: 'Documentation' }
+
+/** kindLabel names the kind of a known host. A host that the platform admin added has no kind. */
+export function kindLabel(kind: string): string {
+  if (kind === '') return 'Added by the platform admin'
+  return kindLabels[kind] ?? kind
+}

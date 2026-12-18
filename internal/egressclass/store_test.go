@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
@@ -74,9 +75,16 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		Expect(err).NotTo(HaveOccurred())
 		r.model = r.model.Rendered(true, r.generation)
 	}
+	// startEmpty is the reconciler making a sandbox with no home to restore. With a restore pending in the row
+	// the new sandbox keeps the home, so the write changes nothing, also when the reconciler read the row
+	// before the restore was set.
 	startEmpty := func(ctx SpecContext, r *row, listed bool) {
 		GinkgoHelper()
 		_, err := q.StartEmptyHomeMark(ctx, store.StartEmptyHomeMarkParams{OrgID: r.org, AgentID: r.agent, Listed: listed})
+		if r.restore {
+			Expect(err).To(MatchError(pgx.ErrNoRows), "a restore is pending: the home stays")
+			return
+		}
 		Expect(err).NotTo(HaveOccurred())
 		r.model = r.model.EmptyHomeStarts(listed)
 	}
@@ -116,6 +124,24 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		Expect(q.ClearSandboxRestore(ctx, store.ClearSandboxRestoreParams{OrgID: r.org, AgentID: r.agent})).To(Succeed())
 		r.restore = false
 	}
+	// restoreAgain is RestoreFromMark: a crash reverted the sandbox, and the next run restores the checkpoint
+	// that the last restore took, of generation, again.
+	restoreAgain := func(ctx SpecContext, r *row, generation string) {
+		GinkgoHelper()
+		var id pgtype.UUID
+		_, err := pool.Exec(ctx, `UPDATE home_checkpoints SET status = 'failed', error = 'test', finished_at = now()
+			WHERE org_id = $1 AND agent_id = $2 AND status IN ('requested', 'running')`, r.org, r.agent)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pool.QueryRow(ctx, `INSERT INTO home_checkpoints (org_id, agent_id, reason, status, generation)
+			VALUES ($1, $2, 'recreate', 'requested', $3) RETURNING id`, r.org, r.agent, generation).Scan(&id)).To(Succeed())
+		_, err = pool.Exec(ctx, `UPDATE agent_sandboxes SET restored_checkpoint_id = $3, restored_sandbox_id = sandbox_id, restored_at = now()
+			WHERE org_id = $1 AND agent_id = $2`, r.org, r.agent, id)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = q.RestoreFromMark(ctx, store.RestoreFromMarkParams{OrgID: r.org, AgentID: r.agent})
+		Expect(err).NotTo(HaveOccurred())
+		r.model = r.model.RestoreFrom(generation, r.generation)
+		r.restore, r.from = true, generation
+	}
 	nextTask := func(ctx SpecContext, r *row) {
 		GinkgoHelper()
 		_, err := q.SetAgentSandboxName(ctx, store.SetAgentSandboxNameParams{OrgID: r.org, AgentID: r.agent, SandboxName: pgtest.Uniq("task")})
@@ -150,6 +176,67 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		startEmpty(ctx, clean, false)
 		observe(ctx, clean, true)
 		Expect(stored(ctx, clean)).To(Equal(egressclass.HomeClean), "a new, empty home after the restore")
+	})
+
+	It("takes a clean home as unknown when a crash makes the next run restore a checkpoint of another home again", func(ctx SpecContext) {
+		r := newRow(ctx)
+		startEmpty(ctx, r, false)
+		observe(ctx, r, true)
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeClean))
+		restoreAgain(ctx, r, "an-older-home")
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeUnknown))
+	})
+
+	It("keeps a clean home clean when the checkpoint that is restored again is of this home", func(ctx SpecContext) {
+		r := newRow(ctx)
+		startEmpty(ctx, r, false)
+		observe(ctx, r, true)
+		restoreAgain(ctx, r, r.generation)
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeClean))
+	})
+
+	It("does not lower the mark of the next home while a restore is pending", func(ctx SpecContext) {
+		r := newRow(ctx)
+		startEmpty(ctx, r, false)
+		observe(ctx, r, true)
+		mark(ctx, r)
+		restoreFrom(ctx, r, r.generation)
+		startEmpty(ctx, r, false) // the reconciler read the row before the restore was set
+		observe(ctx, r, true)
+		restoreDone(ctx, r)
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeHeld))
+		sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: r.org, AgentID: r.agent})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(egressclass.MarkOfRow(sb).Next).To(Equal(egressclass.MarkYes), "the mark only goes down when a new, empty home starts")
+	})
+
+	It("marks a home before its first sandbox and after the next task of an ephemeral agent", func(ctx SpecContext) {
+		r := newRow(ctx)
+		mark(ctx, r) // no sandbox observed yet: the home generation is NULL
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeHeld))
+		observe(ctx, r, true)
+		nextTask(ctx, r)
+		mark(ctx, r)
+		sb, err := q.GetAgentSandbox(ctx, store.GetAgentSandboxParams{OrgID: r.org, AgentID: r.agent})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sb.HomeGeneration.Valid).To(BeFalse(), "an ephemeral task starts with no home generation")
+		Expect(sb.PrivateDataGeneration.Valid).To(BeFalse())
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeHeld))
+	})
+
+	It("keeps the home and its mark when a sandbox is made while a restore is pending", func(ctx SpecContext) {
+		r := newRow(ctx)
+		startEmpty(ctx, r, false)
+		observe(ctx, r, true)
+		mark(ctx, r)
+		generation := r.generation
+		restoreFrom(ctx, r, generation)
+		observe(ctx, r, true) // a new sandbox ID: it restores the checkpoint, so it is the same home
+		Expect(r.generation).To(Equal(generation))
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeHeld))
+		restoreDone(ctx, r)
+		observe(ctx, r, false)
+		Expect(stored(ctx, r)).To(Equal(egressclass.HomeHeld))
 	})
 
 	It("takes a row from before the mark as unknown", func(ctx SpecContext) {
@@ -188,13 +275,11 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 		propseed.ForEach(func(rng *rand.Rand) {
 			r := newRow(ctx)
 			for step := range 25 {
-				switch rng.Intn(8) {
+				switch rng.Intn(9) {
 				case 0, 1:
 					mark(ctx, r)
 				case 2:
-					if !r.restore {
-						startEmpty(ctx, r, rng.Intn(2) == 0)
-					}
+					startEmpty(ctx, r, rng.Intn(2) == 0)
 				case 3:
 					observe(ctx, r, rng.Intn(2) == 0)
 				case 4:
@@ -215,6 +300,14 @@ var _ = Describe("the home mark in the store", Ordered, func() {
 					}
 				case 7:
 					databaseRestored(ctx, r)
+				case 8:
+					if !r.restore && r.generation != "" && r.sandbox != "" {
+						from := r.generation
+						if rng.Intn(3) == 0 {
+							from = "another-home"
+						}
+						restoreAgain(ctx, r, from)
+					}
 				}
 				Expect(stored(ctx, r)).To(Equal(r.model.State(r.generation)), "step %d", step)
 			}

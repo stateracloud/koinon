@@ -420,9 +420,16 @@ WHERE org_id = @org_id AND agent_id = @agent_id AND restored_sandbox_id = @sandb
 -- at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 -- (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
 -- with no restore pending. It writes only for a sandbox with a mark and no restore pending. No row:
--- nothing to do.
+-- nothing to do. Each restore follows the rule of SetSandboxRestore on the home mark: a checkpoint of another
+-- home generation makes a clean mark unknown (internal/egressclass.HomeMark.RestoreFrom).
 UPDATE agent_sandboxes
-SET restore_checkpoint_id = restored_checkpoint_id, restore_claimed_at = NULL
+SET restore_checkpoint_id = restored_checkpoint_id, restore_claimed_at = NULL,
+    private_data_held = CASE
+        WHEN private_data_held = false AND (
+            SELECT c.generation FROM home_checkpoints c
+            WHERE c.org_id = @org_id AND c.agent_id = @agent_id AND c.id = agent_sandboxes.restored_checkpoint_id
+        ) IS DISTINCT FROM home_generation THEN NULL
+        ELSE private_data_held END
 WHERE org_id = @org_id AND agent_id = @agent_id
   AND restore_checkpoint_id IS NULL
   AND restored_checkpoint_id IS NOT NULL

@@ -167,7 +167,7 @@ var _ = Describe("the home mark of the egress class", func() {
 		},
 		Entry("a code-host grant", `{"instructions":"help","grants":[{"connector":"github","scopes":["contents:read"],"preset":"read"}]}`, nil),
 		Entry("the direct_message trigger", `{"instructions":"help","triggers":[{"id":"dm","type":"direct_message","instruction":"answer"}]}`, nil),
-		Entry("an org MCP server, also one that says it exposes no private data", "", func(ctx context.Context, a store.Agent) func(context.Context) {
+		Entry("an org MCP server, also one that says it exposes no private data and allows no tool", "", func(ctx context.Context, a store.Agent) func(context.Context) {
 			var server pgtype.UUID
 			Expect(pool.QueryRow(ctx, `INSERT INTO mcp_servers (org_id, id, name, url, exposes_private_data, created_by)
 				VALUES ($1, uuidv7(), 'crm', 'https://crm.example.test/mcp', false, $2) RETURNING id`, org, user).Scan(&server)).To(Succeed())

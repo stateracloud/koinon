@@ -11,7 +11,10 @@ import { AuthService, OrgRole } from '@/gen/koinon/auth/v1alpha1/auth_pb'
 import { ConnectionService } from '@/gen/koinon/connection/v1alpha1/connection_pb'
 import { orgId, renderApp, whoAmI } from '@/test-utils'
 
-const hosts = [create(KnownHostSchema, { host: 'pypi.org', kind: 'registry', source: 'pip 24.0, index.py' })]
+const hosts = [
+  create(KnownHostSchema, { host: 'pypi.org', kind: 'registry', source: 'pip 24.0, index.py' }),
+  create(KnownHostSchema, { host: 'packages.example.test', kind: '', source: 'platform admin' }),
+]
 
 function setup(role: OrgRole, initial: { cls: string; reasons: { code: string; sourceKind?: string; sourceName?: string }[] }) {
   const sets: SetAgentEgressClassStrictRequest[] = []
@@ -61,6 +64,9 @@ describe('AgentEgressClass', () => {
     expect(reasons).toHaveTextContent('It stays listed until it has a new, empty home.')
     expect(within(section).getByText('pypi.org')).toBeInTheDocument()
     expect(within(section).getByText('pip 24.0, index.py')).toBeInTheDocument()
+    const adminRow = within(section).getByText('packages.example.test').closest('tr')
+    expect(adminRow).not.toBeNull()
+    expect(within(adminRow as HTMLElement).getAllByRole('cell')[1]).toHaveTextContent('Added by the platform admin')
     expect(section).toHaveTextContent('Text and files that a person or a trigger gives the agent do not change the class.')
   })
 
