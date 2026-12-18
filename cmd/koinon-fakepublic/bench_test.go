@@ -163,6 +163,9 @@ var _ = Describe("the bench parts of the fake host", func() {
 			w := do(h, http.MethodGet, "/download/files/"+wheelName, basicAuth(userA, passA))
 			Expect(w.Code).To(Equal(http.StatusFound))
 			Expect(w.Header().Get("Location")).To(Equal("https://downloads.koinon-e2e.example/files/" + wheelName))
+			// An escaped query mark stays in the path of the target.
+			w = do(h, http.MethodGet, "/download/files/a%3Fb.whl", basicAuth(userA, passA))
+			Expect(w.Header().Get("Location")).To(Equal("https://downloads.koinon-e2e.example/files/a%3Fb.whl"))
 		})
 
 		It("returns the request's headers at /headers, with no login needed", func() {

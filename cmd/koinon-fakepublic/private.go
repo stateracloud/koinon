@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -110,6 +111,8 @@ func registerHeaders(mux *http.ServeMux) {
 // download to its cloud storage (ADR 0139 decision 9). It needs the login in the private role.
 func registerRedirect(mux *http.ServeMux, to string) {
 	mux.HandleFunc("GET /download/{path...}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "https://"+to+"/"+r.PathValue("path"), http.StatusFound) //nolint:gosec // the host is the fixed flag value
+		// url.URL escapes the path, so the target keeps the path and the fixed host for each request path.
+		target := url.URL{Scheme: "https", Host: to, Path: "/" + r.PathValue("path")}
+		http.Redirect(w, r, target.String(), http.StatusFound) //nolint:gosec // the host is the fixed flag value
 	})
 }
