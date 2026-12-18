@@ -943,6 +943,33 @@ func describeMode(name, valuesFile string) {
 			Expect(*ps.TerminationGracePeriodSeconds).To(BeNumerically(">=", 60))
 		}, SpecTimeout(3*time.Minute))
 
+		// koinon-gateway egress-callout (ADR 0139 slice 1). It reads no State stream, no database and no
+		// Kubernetes API: its decision is its flags. So it must start from the rendered args and the projected
+		// podCertificate and trust bundle files, answer its liveness probe and /metrics, and report ready.
+		It("starts koinon-gateway-callout, alive, ready and serving /metrics", func(ctx SpecContext) {
+			d := r.deployment("koinon-gateway-callout")
+			if d == nil {
+				Skip("gateway.egressCallout.mode is off in this values file")
+			}
+			Expect(d.Spec.Replicas).NotTo(BeNil())
+			Expect(*d.Spec.Replicas).To(BeNumerically(">=", 2), "the egress callout runs two copies at least")
+			ps := d.Spec.Template.Spec
+			Expect(ps.Containers).To(HaveLen(1))
+			c := ps.Containers[0]
+			w := rn.start(ctx, "koinon-gateway-callout", ps, c, 0)
+			ready["koinon-gateway-callout"] = []*workload{w}
+			accounted = append(accounted, "koinon-gateway-callout")
+			Expect(c.LivenessProbe).NotTo(BeNil())
+			Expect(w.ProbeHTTP(ctx, c.LivenessProbe, probeDeadline)).To(BeEmpty(), "liveness; logs:\n%s", w.Logs(ctx))
+			metrics := &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: "/metrics", Port: intstr.FromString("stats")}}}
+			Expect(w.ProbeHTTP(ctx, metrics, probeDeadline)).To(BeEmpty(), "/metrics; logs:\n%s", w.Logs(ctx))
+			Expect(c.ReadinessProbe).NotTo(BeNil())
+			status, why := w.ProbeStatus(ctx, c.ReadinessProbe, 10*time.Second)
+			Expect(why).To(BeEmpty(), "readiness endpoint did not answer; logs:\n%s", w.Logs(ctx))
+			Expect(status).To(Equal(http.StatusOK), "the callout needs no config, so it is ready once it serves; logs:\n%s", w.Logs(ctx))
+			expectRunning(ctx, w, "still running; logs:\n%s", w.Logs(ctx))
+		}, SpecTimeout(3*time.Minute))
+
 		It("keeps every Deployment running and permitted", func(ctx SpecContext) {
 			time.Sleep(settleTime)
 			for name, ws := range ready {
