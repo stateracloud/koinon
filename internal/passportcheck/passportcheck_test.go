@@ -78,7 +78,7 @@ var _ = Describe("the passport check of Koinon's own tool servers", func() {
 	claims := func() map[string]any {
 		return map[string]any{
 			"iss": issuer, "sub": "koinon:" + orgID + ":" + agentID, "aud": audience,
-			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "jti-test-0123456789abcdef",
+			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "koinon_test_jti_000000",
 			project.Domain: map[string]any{"org": orgID, "agent": agentID, "run": "run-1", "scope": "tools/call", "tool": "create_pull_request"},
 		}
 	}
