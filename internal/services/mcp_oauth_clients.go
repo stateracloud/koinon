@@ -5,6 +5,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net/url"
 
 	connect "connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -16,6 +17,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1/mcpserverv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/passportkeys"
+	"github.com/stateracloud/koinon/internal/probelimit"
 )
 
 // The McpOAuthClientService keeps the OAuth clients that an org admin enters for MCP sign-in (#1827; ADR 0096,
@@ -276,8 +278,14 @@ var discoveryReasons = []error{
 	mcpsignin.ErrNoAuthServerMetadata, mcpsignin.ErrIssuerMismatch, mcpsignin.ErrNoPKCE, mcpsignin.ErrRedirect,
 }
 
+// httpsHost says the URL is an https URL with a host: the only URL that DiscoverServer sends a request to.
+func httpsHost(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != ""
+}
+
 // DiscoverOAuthClient implements McpOAuthClientService. Admins and owners. It reaches outward, so a restore
-// hold refuses it.
+// hold refuses it, and it shares the per-org limit of outward probes (issue #1857).
 func (s *Server) DiscoverOAuthClient(ctx context.Context, req *mcpserverv1alpha1.DiscoverOAuthClientRequest) (*mcpserverv1alpha1.DiscoverOAuthClientResponse, error) {
 	c, err := s.oauthClientCaller(ctx, req.GetOrgId())
 	if err != nil {
@@ -288,6 +296,19 @@ func (s *Server) DiscoverOAuthClient(ctx context.Context, req *mcpserverv1alpha1
 	}
 	if err := s.refuseWhileHeld(); err != nil {
 		return nil, err
+	}
+	// A URL that is not https gets the fixed reason here, before the limit: no request goes out for it.
+	if !httpsHost(req.GetServerUrl()) {
+		return &mcpserverv1alpha1.DiscoverOAuthClientResponse{
+			Identity: mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN, Reason: mcpsignin.ErrNotHTTPS.Error(),
+		}, nil
+	}
+	// The discovery reaches outward: it shares the per-org limit of outward probes, and the limiter audits it
+	// (issue #1857).
+	if err := s.probes.Admit(ctx, probelimit.Probe{
+		Org: c.org, Actor: c.auditActor(), Call: probelimit.CallDiscoverOAuthClient, URL: req.GetServerUrl(),
+	}); err != nil {
+		return nil, s.dbError(err, "outward probe")
 	}
 	d, err := s.signInDiscovery.DiscoverServer(ctx, req.GetServerUrl())
 	if err != nil {

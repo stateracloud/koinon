@@ -102,6 +102,7 @@ import (
 	"github.com/stateracloud/koinon/internal/passportmint"
 	"github.com/stateracloud/koinon/internal/pricefetch"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/project"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runwatch"
@@ -249,7 +250,9 @@ type config struct {
 	gatewaySignInKeyFile string
 	// mcpSignIn turns MCP sign-in on (ADR 0096; issue #1805), and mcpSignInCAFile adds a PEM bundle to the system
 	// roots of the calls to authorization servers.
-	mcpSignIn          bool
+	mcpSignIn bool
+	// outwardProbeLimit is the outward probes per minute of one org (issue #1857).
+	outwardProbeLimit  int
 	mcpSignInCAFile    string
 	egressAllowedHosts string
 	// agentEnvAllowed, agentEnvBlocked and agentEnvUnrestricted are the platform ceiling of the agent
@@ -414,6 +417,8 @@ func (c *config) serveFlags(fs *pflag.FlagSet) {
 		"file with the sign-in key of koinon-gateway's sign-in listener; the gateway holds only its hash. Read at start and on each call")
 	fs.BoolVar(&c.mcpSignIn, "mcp-signin", false,
 		"turn MCP sign-in on (ADR 0096): an admin can add an MCP server that asks each user to sign in with OAuth, and sign in to it; needs --gateway-signin-url and a public URL; default off")
+	fs.IntVar(&c.outwardProbeLimit, "outward-probe-limit", probelimit.DefaultLimit,
+		fmt.Sprintf("the outward checks per minute that one org may cause: the add-time check of a remote MCP server and the discovery of its sign-in share it; 1 to %d", probelimit.MaxLimit))
 	fs.StringVar(&c.mcpSignInCAFile, "mcp-signin-ca-file", "",
 		"PEM bundle of extra CA roots, added to the system roots, for the calls to authorization servers of an MCP sign-in; needs --mcp-signin; empty: the system roots only")
 	fs.StringVar(&c.egressAllowedHosts, "egress-allowed-hosts", "",
@@ -867,6 +872,7 @@ func serve(ctx context.Context, cfg config) error {
 		GatewaySignIn:           gatewaySignIn,
 		MCPSignIn:               cfg.mcpSignIn,
 		MCPSignInTLS:            signInTLS,
+		OutwardProbeLimit:       cfg.outwardProbeLimit,
 	}, apiassembly.Prebuilt{
 		Auth: authSvc, Hub: hub, Metrics: apiMetrics, Notifier: notifier, DirectMessages: directMessages, RunNow: runNow,
 	})

@@ -4,15 +4,19 @@ package services
 
 import (
 	"context"
+	"errors"
 
+	connect "connectrpc.com/connect/v2"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/stateracloud/koinon/internal/audit"
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/db/store"
 	mcpserverv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/mcpserver/v1alpha1"
 	"github.com/stateracloud/koinon/internal/mcpsignin"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/testing/pgtest"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
@@ -51,7 +55,9 @@ var _ = Describe("McpOAuthClientService.DiscoverOAuthClient", func() {
 		testenv.Require(testenv.Docker)
 		pool := pgtest.StartTemplate(ctx).NewDB(ctx)
 		org, user, _ := pgtest.NewOrg(ctx, pool)
-		s = &Server{pool: pool, q: store.New(pool), oauthClients: mcpsignin.NewClients(pool, nil), cimdClientID: cimdID}
+		limiter, err := probelimit.New(pool, probelimit.DefaultLimit)
+		Expect(err).NotTo(HaveOccurred())
+		s = &Server{pool: pool, q: store.New(pool), oauthClients: mcpsignin.NewClients(pool, nil), cimdClientID: cimdID, probes: limiter}
 		who = &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: org, Role: store.OrgRoleAdmin}}}
 		orgID = org.String()
 		seen = nil
@@ -103,5 +109,54 @@ var _ = Describe("McpOAuthClientService.DiscoverOAuthClient", func() {
 		Expect(res.GetIdentity()).To(Equal(mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN))
 		Expect(res.GetReason()).To(Equal(mcpsignin.ErrNoResourceMetadata.Error()))
 		Expect(res.GetIssuer()).To(BeEmpty())
+	})
+
+	// The discovery reaches outward, so it shares the per-org limit of outward probes (issue #1857).
+	It("refuses a call over the per-org limit of outward probes, sends nothing for it, and audits each probe", func(ctx SpecContext) {
+		limiter, err := probelimit.New(s.pool, 2)
+		Expect(err).NotTo(HaveOccurred())
+		s.probes = limiter
+		s.signInDiscovery = fakeDiscovery{as: oauthex.AuthServerMeta{Issuer: issuer}, seen: &seen}
+		call := func() error {
+			_, err := s.DiscoverOAuthClient(rctx(ctx), &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: orgID, ServerUrl: server})
+			return err
+		}
+		Expect(call()).To(Succeed())
+		Expect(call()).To(Succeed())
+		for range 2 {
+			err := call()
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeResourceExhausted))
+			var ce *connect.Error
+			Expect(errors.As(err, &ce)).To(BeTrue())
+			Expect(ce.Message()).To(Equal(probelimit.ErrLimited.Error()))
+		}
+		Expect(seen).To(HaveLen(2))
+
+		got, _, err := audit.List(ctx, s.q, audit.Filter{Org: who.Memberships[0].OrgID, ActionPrefix: probelimit.ActionProbe})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(HaveLen(2))
+		Expect(got[0].ActorID).To(Equal(who.UserID.String()))
+		Expect(got[0].TargetID).To(Equal("mcp.example.com"))
+		Expect(string(got[0].Summary)).To(ContainSubstring(probelimit.CallDiscoverOAuthClient))
+
+		// Another org has its own limit.
+		other, user, _ := pgtest.NewOrg(ctx, s.pool)
+		who2 := &auth.Principal{UserID: user, Memberships: []auth.Membership{{OrgID: other, Role: store.OrgRoleAdmin}}}
+		_, err = s.DiscoverOAuthClient(auth.WithPrincipal(context.Context(ctx), who2),
+			&mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: other.String(), ServerUrl: server})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(seen).To(HaveLen(3))
+	})
+
+	It("sends and counts nothing for a URL that is not https", func(ctx SpecContext) {
+		s.signInDiscovery = fakeDiscovery{as: oauthex.AuthServerMeta{Issuer: issuer}, seen: &seen}
+		res, err := s.DiscoverOAuthClient(rctx(ctx), &mcpserverv1alpha1.DiscoverOAuthClientRequest{OrgId: orgID, ServerUrl: "http://mcp.example.com/mcp"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.GetIdentity()).To(Equal(mcpserverv1alpha1.SignInClientIdentity_SIGN_IN_CLIENT_IDENTITY_UNKNOWN))
+		Expect(res.GetReason()).To(Equal(mcpsignin.ErrNotHTTPS.Error()))
+		Expect(seen).To(BeEmpty())
+		got, _, err := audit.List(ctx, s.q, audit.Filter{Org: who.Memberships[0].OrgID, ActionPrefix: probelimit.ActionProbe})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeEmpty())
 	})
 })
