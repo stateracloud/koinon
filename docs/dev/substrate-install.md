@@ -184,10 +184,11 @@ get pinned in `substratepin.go`. The images live at `ghcr.io/agent-substrate/sub
 named by component (`ateapi` for the container `ate-api-server`), not by Deployment. The preflight reads the
 tag of the image of that container and never the image name.
 
-Order of the step. Before step 1, the installer checks the Substrate that the cluster runs. It refuses an install
-of Substrate v1.0.1 with the same result as the chart's preflight, and the message names
-[Move to Substrate v1.1.0](#move-to-substrate-v110). A cluster without Substrate and an install of the pinned
-release pass. When the check fails, nothing was built or created.
+Order of the step. Before step 1, the installer checks the Substrate that the cluster runs. Only two cases pass: a
+cluster without the api server Deployment, and an api server that runs the pinned release (the installer runs again
+on the same install). It refuses every other case (another release, older or newer, or an image with no tag) with
+the same result as the chart's preflight, and the message names
+[Move to Substrate v1.1.0](#move-to-substrate-v110). When the check fails, nothing was built or created.
 
 1. Build and check `ate-setup` (above).
 2. Run the prerequisite checks that need no namespace: the Kubernetes version and whether the service-account
@@ -298,8 +299,8 @@ With `execution.driver: substrate`, the chart's pre-install and pre-upgrade hook
 - the cluster runs Kubernetes below 1.37,
 - the Substrate CRDs are missing,
 - `ate-api-server` in `execution.substrate.namespace` is missing, not ready or not the pinned release (on
-  Substrate v1.0.1 the message names [Move to Substrate v1.1.0](#move-to-substrate-v110); with the chart's
-  WorkerPool, Helm stops before the hook on v1.0.1, see that section),
+  another release or an image with no tag, the message names [Move to Substrate v1.1.0](#move-to-substrate-v110);
+  with the chart's WorkerPool, Helm stops before the hook on v1.0.1, see that section),
 - `atenet-router` does not allow the atenet client.
 
 It also runs the NetworkPolicy probe in the release namespace when `preflight.networkPolicyProbe.enabled` is
@@ -897,9 +898,15 @@ The worker's pprof port (6060) is off by default and has no rule in either polic
 
 ## Move to Substrate v1.1.0
 
-The move loses the home of each agent (its files, sessions and memory), also when the agent has home checkpoints,
-unless its sandbox has a restore: an archived sandbox, or a sandbox that waits for a restore. Koinon has no in-place
-upgrade from Substrate v1.0.1. On an install that runs v1.0.1, a Koinon release that pins v1.1.0 stops as follows:
+Koinon has no in-place upgrade of Substrate. The installer and the chart's preflight accept only the pinned release.
+They refuse an api server that runs another release, older or newer, or an image with no tag, and their message
+names this section. The steps below are for v1.0.1, the release before the pin. For another release, keep the order
+of the steps and check each step against that release.
+
+The move installs Substrate again, so every sandbox is gone. With home checkpoints on, an agent that is not ephemeral
+keeps its home up to its newest complete home checkpoint when that checkpoint is of its current home generation (see
+"What stays"). On an install that runs v1.0.1, a Koinon release that pins
+v1.1.0 stops as follows:
 
 - `koinon-api substrate install` fails before it builds or applies anything, and its message names this section.
 - `helm upgrade` stops before the chart's preflight hook when the chart makes the WorkerPool
@@ -922,14 +929,25 @@ What stays:
 - The home checkpoints (`checkpoints.enabled`): they are in Koinon's checkpoint bucket, not in Substrate.
 - The home of an agent whose sandbox has a restore (`restore_checkpoint_id` of its row in `agent_sandboxes`). The
   archive tier sets the restore when it archives a sandbox (phase `Archived`, `archiveAfter`), and a recreation sets
-  it before it deletes a sandbox. The row is in Koinon's database, so the restore stays when Substrate goes. The next
-  run of the agent gets a new sandbox that keeps the home generation, and it restores the newest complete home
-  checkpoint before the harness starts. The agent keeps its session.
+  it before it deletes a sandbox. The row is in Koinon's database, so the restore stays when Substrate goes.
+- The home of an agent whose newest complete home checkpoint is of its current home generation. The reconciler
+  finds the sandbox gone and sets the restore to that checkpoint before it creates the new sandbox
+  ([the rules](#substrate-database-not-in-the-koinon-backup), `internal/reconciler/gone.go`). The restore-only mode
+  (`checkpoints.readOnly`) also restores.
+
+In both cases the next run of the agent gets a new sandbox that keeps the home generation, and it restores the
+checkpoint before the harness starts. The agent keeps its session.
 
 What is lost:
 
-- The home of every other agent. Its next run gets a new sandbox with an empty home and a new home generation, and
-  no restore: the agent starts a fresh session. Its home checkpoints stay in the bucket. To keep a copy, a platform
+- The writes to a home after its checkpoint started. When the home was written after that time, the audit event
+  `agent.sandbox_gone_restore_older` on the agent gives the time of the checkpoint and the time of the last write.
+  After step 1, the newest checkpoint of each agent is complete and the idle stop took it after the last run, so
+  these writes are in it.
+- The home of an agent whose newest complete home checkpoint is not of its current home generation (or that has no
+  complete checkpoint), of an ephemeral agent and of an agent with checkpoints off. Its next run gets a new sandbox
+  with an empty home and a new home generation, and no restore: the agent starts a fresh session. When a harness
+  wrote the old home, the audit event `agent.sandbox_gone_home_empty` on the agent says so. To keep a copy, a platform
   admin copies the home out before step 3 (below).
 - The process state of each stopped sandbox: its processes start again.
 - Substrate's database (`atepg`), with the actors and their snapshots, and the snapshot store in the
@@ -975,7 +993,7 @@ H=(helm --kubeconfig "$KUBECONFIG_FILE" --kube-context "$CONTEXT" --namespace "$
 
    ```sh
    sql() { "${K[@]}" -n "$NS" exec "$("${K[@]}" -n "$NS" get pod -l "cnpg.io/cluster=$FULL-pg,cnpg.io/instanceRole=primary" -o name)" -c postgres -- psql --dbname=koinon -v ON_ERROR_STOP=1 -Atq -c "$1"; }
-   # 0: no run is queued, starting, running or parked. A parked run comes back after the move, with a new home.
+   # 0: no run is queued, starting, running or parked. A parked run comes back after the move, in a new sandbox.
    sql "SELECT count(*) FROM runs WHERE state IN ('queued', 'starting', 'running', 'parked')"
    # One line per agent with a sandbox: agent, sandbox state, restore (t/f), status of the newest home checkpoint.
    sql "SELECT s.agent_id, s.state, s.restore_checkpoint_id IS NOT NULL, coalesce(c.status::text, 'none') FROM agent_sandboxes s LEFT JOIN LATERAL (SELECT h.status FROM home_checkpoints h WHERE h.org_id = s.org_id AND h.agent_id = s.agent_id ORDER BY h.requested_at DESC LIMIT 1) c ON true ORDER BY s.agent_id"
