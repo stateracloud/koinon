@@ -326,9 +326,23 @@ var _ = Describe("Registry connections", Ordered, func() {
 		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege($1, 'gateway_recipient_key_usage(text)', 'EXECUTE')`,
 			migrations.GatewayKeyAdminRole).Scan(&keyAdmin)).To(Succeed())
 		Expect(keyAdmin).To(BeTrue())
+		// The forget of a lost gateway key comes back as migration 00161 made it: 8 result columns, with the grant
+		// of the key-admin role.
+		forgetCols := func() int {
+			GinkgoHelper()
+			var n int
+			Expect(pool.QueryRow(ctx, `SELECT count(*) FROM pg_proc p, unnest(p.proargmodes) m
+				WHERE p.oid = to_regprocedure($1) AND m = 't'`, "gateway_recipient_key_forget(text,text)").Scan(&n)).To(Succeed())
+			return n
+		}
+		Expect(forgetCols()).To(Equal(8))
+		Expect(pool.QueryRow(ctx, `SELECT has_function_privilege($1, 'gateway_recipient_key_forget(text,text)', 'EXECUTE')`,
+			migrations.GatewayKeyAdminRole).Scan(&keyAdmin)).To(Succeed())
+		Expect(keyAdmin).To(BeTrue())
 
 		_, err = provider.Up(ctx)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(forgetCols()).To(Equal(9))
 		var logins int64
 		Expect(pool.QueryRow(ctx, `SELECT registry_logins FROM gateway_recipient_key_usage($1)`, liveKey).Scan(&logins)).To(Succeed())
 		Expect(logins).To(BeZero())
