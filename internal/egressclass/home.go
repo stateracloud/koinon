@@ -77,6 +77,16 @@ func (m HomeMark) EmptyHomeStarts(listed bool) HomeMark {
 	return m
 }
 
+// MakesSandbox is the reconciler making a sandbox (StartEmptyHomeMark). With a restore pending the new sandbox
+// keeps the home, so the mark does not change: a mark never goes down inside one home. Otherwise the sandbox has
+// a new, empty home (EmptyHomeStarts).
+func (m HomeMark) MakesSandbox(listed, restorePending bool) HomeMark {
+	if restorePending {
+		return m
+	}
+	return m.EmptyHomeStarts(listed)
+}
+
 // Recorded is the observation of the sandbox: from generation old to generation now. A new generation is a
 // new, empty home, which holds what was rendered into it since it started.
 func (m HomeMark) Recorded(old, now string) HomeMark {

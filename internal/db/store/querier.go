@@ -1648,6 +1648,11 @@ type Querier interface {
 	// so the sweeper never deletes those blobs. Only while no checkpoint was written to it (one that
 	// was opened it with this password).
 	MarkHomeRepositoryPrefixTaken(ctx context.Context, arg MarkHomeRepositoryPrefixTakenParams) (int64, error)
+	// koinon-agentd restores a checkpoint of home generation @generation into the agent's home. It restores the newest
+	// checkpoint that restores, of any home generation, so it writes this before the first byte of each one reaches
+	// the sandbox. A checkpoint of another home can hold what that home held: a clean mark becomes unknown
+	// (internal/egressclass.HomeMark.RestoreFrom), as in SetSandboxRestore and RestoreFromMark.
+	MarkHomeRestoringFrom(ctx context.Context, arg MarkHomeRestoringFromParams) error
 	MarkLeakGuardEvicted(ctx context.Context, arg MarkLeakGuardEvictedParams) error
 	// The declaring Secret was deleted: keep the row, stop serving it.
 	MarkMCPServerRemoved(ctx context.Context, arg MarkMCPServerRemovedParams) error
