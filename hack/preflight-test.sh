@@ -209,6 +209,7 @@ commit_all
 pf "$tmp/l3b" --list >/dev/null
 check "a change of the cirules tool selects runnerlint" has '^runnerlint:' "$tmp/l3b"
 check "a change of the cirules tool does not select actionlint" hasnt '^actionlint:' "$tmp/l3b"
+check "a change of the cirules tool selects dockerfile (the tool runs its lint)" has '^dockerfile:' "$tmp/l3b"
 
 # a Dockerfile change selects the dockerfile gate and nothing about it selects runnerlint (#175)
 reset_state

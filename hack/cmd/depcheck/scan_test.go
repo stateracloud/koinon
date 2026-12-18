@@ -262,6 +262,16 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.out).To(ContainSubstring("FAIL    ubuntu snapshot 20261213T000000Z"))
 			Expect(f.calls).To(BeEmpty())
 		})
+		DescribeTable("selects a Dockerfile named like web.Dockerfile, in a directory or at the top (the pathspecs of dockerfileSpecs)",
+			func(file string) {
+				r := change(nil, func(r *gitRepo) { r.write(file, "ARG UBUNTU_SNAPSHOT=20261213T000000Z\n") })
+				s := scan(r, f, nil)
+				Expect(s.rc).To(Equal(1))
+				Expect(s.out).To(ContainSubstring("FAIL    ubuntu snapshot 20261213T000000Z"))
+			},
+			Entry("hack/e2e-toolchain/web.Dockerfile", "hack/e2e-toolchain/web.Dockerfile"),
+			Entry("x.Dockerfile at the top", "x.Dockerfile"),
+		)
 		It("fails a snapshot from the future", func() {
 			r := change(nil, func(r *gitRepo) { r.write("hack/y/Dockerfile", "ARG UBUNTU_SNAPSHOT=20991231T000000Z\n") })
 			s := scan(r, f, nil)

@@ -80,6 +80,8 @@ except go ^hack/chart-check\.d/
 # The scripts the Go jobs run or the Go tests execute: the lint wrapper, the compat fixture recorder
 # (internal/compat) and harness-tag.sh (test/harnesses).
 keep go ^hack/(golangci-lint|record-compat-fixtures|harness-tag)\.sh$
+# versions-env.sh is run by the specs of hack/cmd/depcheck (the loader of versions.env, #1698).
+keep go ^hack/versions-env\.sh$
 keep go \.go$
 # The flavor licence notices: test/harnesses compares the notice file with the Dockerfile pins, and
 # the generator script is its documented source (#63).
