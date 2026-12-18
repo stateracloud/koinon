@@ -5,6 +5,7 @@ package koinongateway
 import (
 	"bytes"
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +17,7 @@ var _ = Describe("the egress-callout mode (ADR 0139 slice 1)", func() {
 			listenAddr: ":9443", listeners: []string{"koinon-model-gateway.koinon.svc.cluster.local:8080"},
 			credentialBundle: "/etc/koinon/callout/tls/credential-bundle.pem", clientCA: "/etc/koinon/callout/tls/client-ca.pem",
 			clientIDs: []string{"spiffe://cluster.local/ns/ate-system/sa/atenet-egress"}, drainTimeout: 1,
+			decisionLimit: time.Second,
 		}
 	}
 
@@ -38,6 +40,8 @@ var _ = Describe("the egress-callout mode (ADR 0139 slice 1)", func() {
 		Entry("no client CA", func(c *calloutConfig) { c.clientCA = "" }, "mTLS only"),
 		Entry("no client ID", func(c *calloutConfig) { c.clientIDs = nil }, "--client-id is required"),
 		Entry("a client ID that is not a SPIFFE ID", func(c *calloutConfig) { c.clientIDs = []string{"atenet-egress"} }, "SPIFFE ID"),
+		Entry("no decision limit", func(c *calloutConfig) { c.decisionLimit = 0 }, "--decision-limit"),
+		Entry("a decision limit as long as Substrate's", func(c *calloutConfig) { c.decisionLimit = 2 * time.Second }, "--decision-limit"),
 	)
 
 	It("is a subcommand of koinon-gateway that needs no State stream", func() {

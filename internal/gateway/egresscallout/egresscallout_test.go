@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	corev3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -46,22 +47,27 @@ const (
 // A callout copy behind a real mTLS gRPC listener, as atenet-egress reaches it.
 type harness struct {
 	addr      string
-	logs      *bytes.Buffer
+	logs      *logSink
 	reg       *prometheus.Registry
 	listener  *egresscallout.Listener
+	srv       *egresscallout.Server
 	serverCA  *testCA
 	clientCA  *testCA
 	serverDir string
 }
 
-func startHarness() *harness {
-	h := &harness{logs: &bytes.Buffer{}, reg: prometheus.NewRegistry(), serverCA: newCA("servicedns"), clientCA: newCA("podidentity"), serverDir: GinkgoT().TempDir()}
+// startHarness starts a copy; each change edits its configuration first.
+func startHarness(changes ...func(*egresscallout.Config)) *harness {
+	h := &harness{logs: &logSink{}, reg: prometheus.NewRegistry(), serverCA: newCA("servicedns"), clientCA: newCA("podidentity"), serverDir: GinkgoT().TempDir()}
 	callout, err := route.NewCallout([]route.Listener{{Host: modelHost, Port: 8080}})
 	Expect(err).NotTo(HaveOccurred())
-	srv, err := egresscallout.New(egresscallout.Config{
-		Callout: callout, Log: slog.New(slog.NewJSONHandler(h.logs, nil)), Registerer: h.reg,
-	})
+	cfg := egresscallout.Config{Callout: callout, Log: slog.New(slog.NewJSONHandler(h.logs, nil)), Registerer: h.reg}
+	for _, change := range changes {
+		change(&cfg)
+	}
+	srv, err := egresscallout.New(cfg)
 	Expect(err).NotTo(HaveOccurred())
+	h.srv = srv
 	tc, err := srv.ServerTLS(egresscallout.TLSFiles{
 		CredentialBundle: writeFile(h.serverDir, "credential-bundle.pem", h.serverCA.leaf([]string{serverName}, "", x509.ExtKeyUsageServerAuth)),
 		ClientCA:         writeFile(h.serverDir, "client-ca.pem", h.clientCA.pem),
@@ -75,6 +81,63 @@ func startHarness() *harness {
 	go func() { _ = h.listener.GRPC.Serve(lis) }()
 	DeferCleanup(h.listener.GRPC.Stop)
 	return h
+}
+
+// logSink is the log of a harness. After hold, the log line of a decision waits until the release: the decision
+// then does not end while the process runs on.
+type logSink struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	gate chan struct{}
+}
+
+func (l *logSink) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	gate := l.gate
+	l.mu.Unlock()
+	if gate != nil && bytes.Contains(p, []byte("egress callout decision")) {
+		<-gate
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *logSink) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+// hold makes the log line of each decision wait until the returned release is called.
+func (l *logSink) hold() (release func()) {
+	gate := make(chan struct{})
+	l.mu.Lock()
+	l.gate = gate
+	l.mu.Unlock()
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			l.mu.Lock()
+			l.gate = nil
+			l.mu.Unlock()
+			close(gate)
+		})
+	}
+	DeferCleanup(release)
+	return release
+}
+
+// healthOf returns a function that asks the health service about the ext_proc service, as atenet-egress does.
+func healthOf(conn *grpc.ClientConn) func() healthpb.HealthCheckResponse_ServingStatus {
+	hc := healthpb.NewHealthClient(conn)
+	return func() healthpb.HealthCheckResponse_ServingStatus {
+		ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+		defer cancel()
+		r, err := hc.Check(ctx, &healthpb.HealthCheckRequest{Service: extprocv3.ExternalProcessor_ServiceDesc.ServiceName})
+		Expect(err).NotTo(HaveOccurred())
+		return r.GetStatus()
+	}
 }
 
 // dial connects as a client with the certificate bundle (nil: no client certificate).
@@ -277,6 +340,117 @@ var _ = Describe("the egress callout (ADR 0139 slice 1)", func() {
 		Expect(resp.GetRequestHeaders()).NotTo(BeNil())
 	})
 })
+
+var _ = Describe("the health of the decision path (ADR 0139 decision 5, issue #2015)", func() {
+	var h *harness
+
+	BeforeEach(func() { h = startHarness() })
+
+	It("reports NOT_SERVING while a decision runs longer than its limit, and SERVING again once it ends", func() {
+		conn := h.atenet()
+		check := healthOf(conn)
+		Expect(check()).To(Equal(healthpb.HealthCheckResponse_SERVING))
+		release := h.logs.hold()
+		answered := make(chan error, 1)
+		go func() {
+			_, err := ask(conn, headers(actorID, "http", modelHost+":8080"))
+			answered <- err
+		}()
+		// The default limit is 1 s.
+		Eventually(check, 3*time.Second, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
+		Consistently(answered, 300*time.Millisecond).ShouldNot(Receive(), "the decision still waits")
+		Expect(h.srv.Serving()).To(BeFalse(), "the copy is not ready either")
+		Expect(lateDecisions(h.reg)).To(Equal(1.0))
+		release()
+		Eventually(answered, testTimeout).Should(Receive(BeNil()))
+		Eventually(check, testTimeout, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_SERVING))
+		Expect(h.srv.Serving()).To(BeTrue())
+		Expect(lateDecisions(h.reg)).To(BeZero())
+		// The log line comes after the status: here the log itself held the decision.
+		Expect(h.logs.String()).To(ContainSubstring("runs longer than its limit"))
+	})
+
+	It("reports SERVING while each decision ends within its limit", func() {
+		conn := h.atenet()
+		check := healthOf(conn)
+		for range 20 {
+			_, err := ask(conn, headers(actorID, "http", modelHost+":8080"))
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Consistently(check, 1500*time.Millisecond, 100*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_SERVING))
+		Expect(h.srv.Serving()).To(BeTrue())
+	})
+
+	It("stays NOT_SERVING after a late decision ends when the copy drains", func() {
+		conn := h.atenet()
+		check := healthOf(conn)
+		release := h.logs.hold()
+		answered := make(chan error, 1)
+		go func() {
+			_, err := ask(conn, headers(actorID, "http", modelHost+":8080"))
+			answered <- err
+		}()
+		Eventually(check, 3*time.Second, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
+		h.listener.Drain()
+		release()
+		Eventually(answered, testTimeout).Should(Receive(BeNil()))
+		Consistently(check, 500*time.Millisecond, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
+		Expect(h.srv.Serving()).To(BeFalse())
+	})
+
+	It("reports that it does not live when decisions stay over their limit for the late limit", func() {
+		h = startHarness(func(c *egresscallout.Config) {
+			c.DecisionLimit, c.LateLimit = 100*time.Millisecond, 500*time.Millisecond
+		})
+		srv := h.srv
+		Expect(srv.Live()).To(BeTrue())
+		release := h.logs.hold()
+		conn := h.atenet()
+		go func() { _, _ = ask(conn, headers(actorID, "http", modelHost+":8080")) }()
+		Eventually(srv.Serving, 2*time.Second, 20*time.Millisecond).Should(BeFalse())
+		Expect(srv.Live()).To(BeTrue(), "a short stall restarts nothing")
+		Eventually(srv.Live, 2*time.Second, 20*time.Millisecond).Should(BeFalse())
+		release()
+		Eventually(srv.Live, testTimeout, 20*time.Millisecond).Should(BeTrue())
+		Expect(srv.Serving()).To(BeTrue())
+	})
+
+	It("decides on the headers that atenet-egress forwards alone", func() {
+		hv := []*corev3.HeaderValue{}
+		for _, k := range egresscallout.DecisionHeaders {
+			v := map[string]string{":scheme": "http", ":authority": modelHost + ":8080"}[k]
+			Expect(v).NotTo(BeEmpty(), "a decision header that this spec does not know: %s", k)
+			hv = append(hv, &corev3.HeaderValue{Key: k, RawValue: []byte(v)})
+		}
+		req := headers(actorID, "http", modelHost+":8080")
+		req.GetRequestHeaders().Headers.Headers = hv
+		resp, err := ask(h.atenet(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.GetRequestHeaders().GetResponse().GetStatus()).To(Equal(extprocv3.CommonResponse_CONTINUE))
+	})
+
+	It("refuses a negative decision limit", func() {
+		callout, err := route.NewCallout([]route.Listener{{Host: modelHost, Port: 8080}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = egresscallout.New(egresscallout.Config{Callout: callout, DecisionLimit: -time.Second})
+		Expect(err).To(MatchError(ContainSubstring("negative")))
+		_, err = egresscallout.New(egresscallout.Config{Callout: callout, LateLimit: -time.Second})
+		Expect(err).To(MatchError(ContainSubstring("negative")))
+	})
+})
+
+// lateDecisions is the value of the gauge koinon_egress_callout_late_decisions.
+func lateDecisions(reg *prometheus.Registry) float64 {
+	mfs, err := reg.Gather()
+	Expect(err).NotTo(HaveOccurred())
+	for _, mf := range mfs {
+		if mf.GetName() == "koinon_egress_callout_late_decisions" {
+			return mf.GetMetric()[0].GetGauge().GetValue()
+		}
+	}
+	Fail("no gauge koinon_egress_callout_late_decisions")
+	return -1
+}
 
 var _ = DescribeTable("ParseActor",
 	func(id, want string) { Expect(egresscallout.ParseActor(id)).To(Equal(want)) },
