@@ -335,7 +335,10 @@ check "--admin is refused (64)" 64 nomerge
 grep -q -- '--admin is gone' <<<"$out" || { echo "FAIL: --admin refusal says it is gone: $out" >&2; fail=1; }
 grep -q -- '--break-glass "<reason>" --approved-at <time>' <<<"$out" || { echo "FAIL: --admin refusal points to --break-glass: $out" >&2; fail=1; }
 grep -q 'hack/pr-merge.sh <PR>' <<<"$out" || { echo "FAIL: --admin refusal points to the queue: $out" >&2; fail=1; }
-grep -q 'ADR 0135 decision 4 is live' <<<"$out" && grep -q "maintainer's own workflow pull request" <<<"$out" || { echo "FAIL: --admin refusal names the interim route of the maintainer's workflow PR: $out" >&2; fail=1; }
+if ! { grep -q 'ADR 0135 decision 4 is live' <<<"$out" && grep -q "maintainer's own workflow pull request" <<<"$out"; }; then
+  echo "FAIL: --admin refusal names the interim route of the maintainer's workflow PR: $out" >&2
+  fail=1
+fi
 [ ! -s "$FAKE_DIR/calls" ] || { echo "FAIL: the --admin refusal comes before any gh call or wait: $(cat "$FAKE_DIR/calls")" >&2; fail=1; }
 setup false "$green"
 run 7 --approved-at 2026-11-04T01:00:00Z --admin
