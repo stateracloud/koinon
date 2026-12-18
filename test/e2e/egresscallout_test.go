@@ -2,17 +2,18 @@
 
 package e2e_test
 
-// The fault cases of the egress callout (ADR 0139 decisions 2, 5 and 15, slice 1, issue #2002). With
+// The fault cases of the egress callout (ADR 0139 decisions 2, 5 and 15, slice 1, issues #2002 and #2015). With
 // gateway.egressCallout.mode callout, atenet-egress asks koinon-gateway-callout about each request of an actor
 // before it connects, also about the calls to Koinon's own listeners: the model, MCP and git. So a fault of the
 // callout is a fault of every agent. These cases prove that model, MCP and git calls go on while one copy is
-// killed, while one copy is stuck and while the copies roll, and that each call is refused when no copy is left.
+// killed, while one copy is stuck, while the decisions of one copy are held and while the copies roll, and that each
+// call is refused when no copy is left.
 // The negative controls kill and stop the only copy. The kill must restart the container, which shows that the
 // signal reached the serving process; the stop must show failures, else the probe could not see a fault at all. A roll has no such control: with maxUnavailable 0 a roll of one copy keeps a ready copy too.
 //
 // The probe is the agent's own shell in the actor of a real run (test/fakemodel/scripts/repo-helper.yaml,
 // "egress callout probe"): once a second it calls the model listener, the MCP listener and git through the
-// egress listener, for 210 s. It prints each window of failed calls with wall-clock times. The kind node and the
+// egress listener, for 240 s. It prints each window of failed calls with wall-clock times. The kind node and the
 // test share one clock (one host), so the windows compare with the times of the faults below.
 
 import (
@@ -48,15 +49,24 @@ const (
 	// design.
 	calloutStopRule = 30 * time.Second
 	// calloutFaultBudget is the most time a target may fail in a phase in which one copy of two is killed or the
-	// copies roll. A stuck copy is judged by the stop rule only: the test reports how long each target failed. A harness retries a failed model call, so a short window does not fail a run.
+	// copies roll, and the longest recovery after one copy of two gets stuck: atenet-egress's health check of each
+	// copy (1 s interval, 2 failures) takes a stuck copy out in about 2 s. Without that health check the recovery
+	// waits for the readiness probe, the DNS answer and the liveness restart, and is longer. A harness retries a
+	// failed model call, so a short window does not fail a run.
 	calloutFaultBudget = 5 * time.Second
+	// calloutHeldBudget is the longest recovery after the decisions of one copy of two are held while its process
+	// runs: the decision limit (1 s) makes the copy report NOT_SERVING, the next health check (1 s) takes it out, a
+	// call that was already sent to it waits for the limit of Substrate (2 s), and the probe's next tick passes. The
+	// hold lasts calloutHoldLength, so a copy that stays in the set of hosts recovers only when the hold ends.
+	calloutHeldBudget = 8 * time.Second
+	calloutHoldLength = 20 * time.Second
 	// calloutProbeLength is the probe's DURATION in repo-helper.yaml.
-	calloutProbeLength = 210 * time.Second
+	calloutProbeLength = 240 * time.Second
 )
 
 var calloutTargets = []string{"model", "mcp", "git"}
 
-// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 210 s, the
+// calloutProbeRequests is the probe agent's request limit: one model call a second for the probe's 240 s, the
 // agent's own turns, and room to spare.
 const calloutProbeRequests = 1000
 
@@ -109,7 +119,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	By("an agent with a Gitea connection, so its git goes through the egress listener")
 	agentID := calloutProbeAgent(ctx, c, org)
 
-	By("a task whose agent calls the model, MCP and git once a second for 210 s (repo-helper.yaml, \"egress callout probe\")")
+	By("a task whose agent calls the model, MCP and git once a second for 240 s (repo-helper.yaml, \"egress callout probe\")")
 	before := len(fakeGiteaGit(ctx, kubectl))
 	res, err := c.Tasks.CreateTask(ctx, &taskv1alpha1.CreateTaskRequest{
 		OrgId: org, AgentId: agentID, Title: "Egress callout probe",
@@ -124,11 +134,18 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	time.Sleep(10 * time.Second)
 
 	var phases []calloutPhase
+	// faultAt, when a fault sets it, is the moment the fault took effect: the recovery of that phase counts from it,
+	// not from the kubectl and docker calls that came before.
+	var faultAt time.Time
 	phase := func(name string, fault func(), heal func()) {
 		GinkgoHelper()
 		By("fault: " + name)
 		p := calloutPhase{name: name, from: time.Now()}
+		faultAt = time.Time{}
 		fault()
+		if !faultAt.IsZero() {
+			p.from = faultAt
+		}
 		heal()
 		p.to = time.Now()
 		phases = append(phases, p)
@@ -147,12 +164,29 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	phase("one copy stuck", func() {
 		stuck = calloutPods(ctx, kubectl)[0]
 		calloutSignal(ctx, docker, stuck, "STOP")
+		faultAt = time.Now()
 		time.Sleep(calloutStopRule)
 	}, func() {
 		// The liveness probe may already have restarted the container: then there is nothing to continue.
 		calloutSignalBestEffort(ctx, docker, stuck, "CONT")
 		whole(2)
 	})
+
+	// The decisions of one copy do not end while its process runs: its log is held. The callout writes the log line
+	// of each decision before it answers (ADR 0139 decision 12), so a held log holds each decision. The copy must
+	// report NOT_SERVING (its decision limit), so atenet-egress takes it out.
+	var held calloutPod
+	phase("decisions of one copy held", func() {
+		held = calloutPods(ctx, kubectl)[0]
+		calloutHoldLog(ctx, docker, held)
+		faultAt = time.Now()
+		time.Sleep(calloutHoldLength)
+	}, func() {
+		calloutReleaseLog(ctx, docker, held)
+		whole(2)
+	})
+	Eventually(func() string { return k("logs", held.name, "--tail=-1") }, racescale.D(time.Minute), time.Second).
+		Should(ContainSubstring("runs longer than its limit"), "the held copy did not report a decision over its limit")
 
 	phase("copies rolled", func() {
 		k("rollout", "restart", "deployment", calloutDeployment)
@@ -210,6 +244,8 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 		Expect(win.from).To(BeNumerically(">=", phases[0].from.UnixMilli()-1000), "%s failed before any fault: %+v", win.target, win)
 	}
 
+	// Each phase is reported first, then the spec fails on every phase that broke its rule, so one run shows all.
+	var broken []string
 	for _, p := range phases {
 		for _, target := range calloutTargets {
 			failed := calloutFailedIn(windows, target, p)
@@ -219,22 +255,35 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 			GinkgoWriter.Printf("   %s, %s: failed for %s, recovered %s after the fault\n", p.name, target, failed, recovery)
 			switch p.name {
 			case "one copy stuck":
-				Expect(recovery).To(BeNumerically("<", calloutStopRule),
-					"%s still failed %s after one copy got stuck: this is a stop rule of ADR 0139 (decision 15)", target, recovery)
+				if recovery >= calloutStopRule {
+					broken = append(broken, fmt.Sprintf("%s still failed %s after one copy got stuck: this is a stop rule of ADR 0139 (decision 15)", target, recovery))
+				} else if recovery >= calloutFaultBudget {
+					broken = append(broken, fmt.Sprintf("%s recovered %s after one copy got stuck, more than %s: the health check of atenet-egress did not take the copy out", target, recovery, calloutFaultBudget))
+				}
+			case "decisions of one copy held":
+				if recovery >= calloutHeldBudget {
+					broken = append(broken, fmt.Sprintf("%s recovered %s after the decisions of one copy were held, more than %s: the copy did not report NOT_SERVING", target, recovery, calloutHeldBudget))
+				}
 			case "negative control: the only copy killed":
 				// Reported only: see the phase.
 			case "negative control: the only copy stuck":
-				Expect(failed).To(BeNumerically(">", 0), "%s did not fail while its only callout copy was stuck: the probe cannot see a fault", target)
+				if failed == 0 {
+					broken = append(broken, fmt.Sprintf("%s did not fail while its only callout copy was stuck: the probe cannot see a fault", target))
+				}
 			case "both copies gone":
 				// Each call is refused while no copy is left. A call that started in the 2 s after the last copy
 				// went can still be on a connection that is being closed.
-				Expect(calloutCovered(windows, target, goneFrom.Add(2*time.Second), goneTo)).To(BeTrue(),
-					"a %s call passed while no copy of the callout was left", target)
+				if !calloutCovered(windows, target, goneFrom.Add(2*time.Second), goneTo) {
+					broken = append(broken, fmt.Sprintf("a %s call passed while no copy of the callout was left", target))
+				}
 			default:
-				Expect(failed).To(BeNumerically("<=", calloutFaultBudget), "%s failed for %s in the phase %q", target, failed, p.name)
+				if failed > calloutFaultBudget {
+					broken = append(broken, fmt.Sprintf("%s failed for %s in the phase %q", target, failed, p.name))
+				}
 			}
 		}
 	}
+	Expect(broken).To(BeEmpty(), "phases that broke their rule")
 
 	By("every window of failed calls reached the test")
 	// A cut line can hide a failed window from the phases above, so it fails the spec after they were reported.
@@ -460,13 +509,68 @@ func calloutSignalBestEffort(ctx context.Context, docker string, p calloutPod, s
 }
 
 func calloutSignalErr(ctx context.Context, docker string, p calloutPod, sig string) error {
-	pid, err := exec.CommandContext(ctx, docker, "exec", p.node, "crictl", "inspect", "--output", "go-template",
-		"--template", "{{.info.pid}}", p.container).CombinedOutput()
+	pid, err := calloutPID(ctx, docker, p)
 	if err != nil {
-		return fmt.Errorf("crictl inspect %s: %w: %s", p.container, err, pid)
+		return err
 	}
-	if out, err := exec.CommandContext(ctx, docker, "exec", p.node, "kill", "-"+sig, strings.TrimSpace(string(pid))).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, docker, "exec", p.node, "kill", "-"+sig, pid).CombinedOutput(); err != nil {
 		return fmt.Errorf("kill: %w: %s", err, out)
 	}
 	return nil
+}
+
+// calloutPID is the process ID of the pod's container in the node's PID namespace.
+func calloutPID(ctx context.Context, docker string, p calloutPod) (string, error) {
+	pid, err := exec.CommandContext(ctx, docker, "exec", p.node, "crictl", "inspect", "--output", "go-template",
+		"--template", "{{.info.pid}}", p.container).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("crictl inspect %s: %w: %s", p.container, err, pid)
+	}
+	return strings.TrimSpace(string(pid)), nil
+}
+
+// calloutHoldLog holds the log of the copy while its process runs: it stops the container's shim, which reads the
+// pipe of the process's standard error and standard output, and fills both pipes. The next log line of the process
+// then waits. The fill writes in blocks of 4096 bytes without blocking (each such write to a pipe is whole or not at
+// all), so dd ends with EAGAIN when a pipe is full; a pipe that takes 1 MiB has a reader that still reads, and the
+// hold fails.
+func calloutHoldLog(ctx context.Context, docker string, p calloutPod) {
+	GinkgoHelper()
+	pid, err := calloutPID(ctx, docker, p)
+	Expect(err).NotTo(HaveOccurred())
+	stat, err := exec.CommandContext(ctx, docker, "exec", p.node, "cat", "/proc/"+pid+"/stat").CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "stat of %s: %s", pid, stat)
+	// The fields after the command name, which ends with ") ": state, then the parent's process ID.
+	_, rest, ok := strings.Cut(string(stat), ") ")
+	f := strings.Fields(rest)
+	Expect(ok && len(f) > 1).To(BeTrue(), "stat of %s: %s", pid, stat)
+	shim := f[1]
+	comm, err := exec.CommandContext(ctx, docker, "exec", p.node, "cat", "/proc/"+shim+"/comm").CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "comm of %s: %s", shim, comm)
+	Expect(string(comm)).To(HavePrefix("containerd-shim"), "the parent of the callout process is not its shim")
+	DeferCleanup(func(ctx SpecContext) {
+		_ = exec.CommandContext(ctx, docker, "exec", p.node, "kill", "-CONT", shim).Run()
+	})
+	out, err := exec.CommandContext(ctx, docker, "exec", p.node, "kill", "-STOP", shim).CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "kill -STOP %s: %s", shim, out)
+	for _, fd := range []string{"1", "2"} {
+		out, err := exec.CommandContext(ctx, docker, "exec", p.node, "sh", "-c",
+			`head -c 1048576 /dev/zero | tr '\0' '\n' | dd of=/proc/`+pid+`/fd/`+fd+` bs=4096 oflag=nonblock iflag=fullblock 2>&1`).CombinedOutput()
+		Expect(err).To(HaveOccurred(), "fd %s of %s took 1 MiB: its reader still reads, so the log is not held: %s", fd, p.name, out)
+		Expect(string(out)).To(ContainSubstring("Resource temporarily unavailable"), "fd %s of %s: %s", fd, p.name, out)
+	}
+	calloutShim[p.name] = shim
+}
+
+// calloutShim is the stopped shim of each held copy, by pod.
+var calloutShim = map[string]string{}
+
+// calloutReleaseLog continues the shim of a held copy; it reads the pipes again, and the held decisions end.
+func calloutReleaseLog(ctx context.Context, docker string, p calloutPod) {
+	GinkgoHelper()
+	shim, ok := calloutShim[p.name]
+	Expect(ok).To(BeTrue(), "no held log for %s", p.name)
+	out, err := exec.CommandContext(ctx, docker, "exec", p.node, "kill", "-CONT", shim).CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "kill -CONT %s: %s", shim, out)
+	delete(calloutShim, p.name)
 }

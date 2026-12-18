@@ -158,6 +158,20 @@ koinon-gateway, a stand-in private registry) gave:
 | 10 | Docker Hub needs a token for an anonymous pull | That this is worth it: an agent can also use a key that it found |
 | 14, 15 | - | The numbers |
 
+### The proof of decision 5 in slice 1
+
+Added on 2026-12-18 (#2015). Each rule of the answering part has a check, and a negative control: the check must fail
+when the rule is taken out. A control that needs a kind run is named in the pull request that changes the rule.
+
+| Rule | Check | Negative control |
+| --- | --- | --- |
+| atenet-egress checks the gRPC health of each copy | e2e "one copy stuck": each call recovers less than 5 s after one copy of two gets stuck | A kind run without the health check in the cluster of atenet-egress fails the check |
+| A copy reports NOT_SERVING and not ready while a decision runs longer than its limit (1 s) | Specs of package egresscallout; e2e "decisions of one copy held": the log of one copy is held while its process runs, and each call recovers in less than 8 s | The specs fail without the limit. A kind run without the limit fails the e2e check: the copy stays in the set of hosts until the hold ends (20 s) |
+| A copy whose decisions stay over the limit for 30 s without a pause reports that it does not live, so the kubelet restarts it | Spec of package egresscallout | The spec fails without the rule |
+| The copies run on separate nodes when there are two or more, and leave a lost node after 30 s | `hack/chart-check.d/57-egress-callout.sh` | The check fails on the soft spread of slice 1 and on the default tolerations |
+| The callout gets only the request headers that it reads | Test of package substrateinstall: `forward_rules.allowed_headers` holds `:scheme` and `:authority` only | The test fails without the forward rules |
+| The drain: on SIGTERM a copy reports NOT_SERVING and still answers for `drainDelaySeconds` | e2e "copies rolled": no call fails for more than 5 s | A kind run with `gateway.egressCallout.drainDelaySeconds: 0` fails the check. Until such a run fails, the drain is not proved, and the drain delay can go |
+
 ### Changes to earlier ADRs
 
 Each line gives the whole rule after this ADR.
