@@ -198,7 +198,7 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 	var kinds []string
 	done := w.until(ctx, c, org, runID, 10*time.Minute, &seq, &kinds, func(r *runv1alpha1.Run) bool { return terminal(r.GetState()) })
 	Expect(done.GetState()).To(Equal(runv1alpha1.RunState_RUN_STATE_SUCCEEDED), "events: %v", kinds)
-	windows, start, end := calloutProbeResult(ctx, c, org, runID)
+	windows, start, end, cut := calloutProbeResult(ctx, c, org, runID)
 	Expect(start).To(BeNumerically("<=", phases[0].from.UnixMilli()), "the probe ran before the first fault")
 	Expect(end).To(BeNumerically(">=", last.UnixMilli()), "the probe ran after the last fault")
 	for _, win := range windows {
@@ -235,6 +235,10 @@ func egressCalloutE2E(ctx context.Context, c *e2eclient.Client, org string) {
 			}
 		}
 	}
+
+	By("every window of failed calls reached the test")
+	// A cut line can hide a failed window from the phases above, so it fails the spec after they were reported.
+	Expect(cut).To(BeEmpty(), "windows of failed calls that did not fit in the probe's quoted line, by target")
 }
 
 // calloutProbeAgent makes an agent from repo-helper-gitea, bound to the fake Gitea, with a Gitea connection of its
@@ -284,8 +288,9 @@ func calloutProbeAgent(ctx context.Context, c *e2eclient.Client, org string) str
 }
 
 // calloutProbeResult reads the probe's windows and its start and end (Unix ms) from the run's stored events. Run
-// events keep no tool output, so the agent's replies carry the probe's result lines.
-func calloutProbeResult(ctx context.Context, c *e2eclient.Client, org, runID string) ([]calloutWindow, int64, int64) {
+// events keep no tool output, so the agent's replies carry the probe's result lines. cut is, per target, the number
+// of windows that did not fit in its 200-byte line: the phases are still reported, then the spec fails on it.
+func calloutProbeResult(ctx context.Context, c *e2eclient.Client, org, runID string) ([]calloutWindow, int64, int64, map[string]int) {
 	GinkgoHelper()
 	var text strings.Builder
 	w := watchRun(ctx, c, org, runID, 0)
@@ -305,6 +310,7 @@ drain:
 		}
 	}
 	found := map[string]bool{}
+	cut := map[string]int{}
 	var out []calloutWindow
 	var start, end int64
 	for _, m := range calloutResultLine.FindAllStringSubmatch(text.String(), -1) {
@@ -328,12 +334,14 @@ drain:
 			out = append(out, calloutWindow{target: target, from: t0 + f*100, to: t0 + (f+l)*100})
 			got++
 		}
-		Expect(got).To(Equal(want), "%s failed in %d windows, but only %d fit in the quoted line", target, want, got)
+		if got < want {
+			cut[target] = want - got
+		}
 	}
 	for _, target := range calloutTargets {
 		Expect(found).To(HaveKey(target), "no reply of the agent quotes the probe's %s line: %s", target, text.String())
 	}
-	return out, start, end
+	return out, start, end, cut
 }
 
 // calloutTexts appends every string under a "text" key of v, in order: the text of an agent message chunk.

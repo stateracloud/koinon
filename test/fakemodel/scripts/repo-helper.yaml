@@ -18,6 +18,15 @@
 # harness that never saw its instructions.
 model: repo-helper
 turns:
+  # The egress callout probe's model call (see "egress callout probe" below): a short answer that the probe
+  # recognizes, so a call counts only when it reached this server. It comes first: no other turn may take it.
+  - when:
+      systemContains: "# Repo helper"
+      userContains: "koinon-egress-callout-probe-ping"
+    text: "egress-callout-probe-pong"
+    usage:
+      inputTokens: 20
+      outputTokens: 4
   # agentd's end-of-turn summary prompt (ADR 0051 amendment): a short note, no tool call. It comes
   # first because selection takes the first turn whose `when` holds, and the prompt is the latest
   # user text of a conversation that also holds the task's earlier messages.
@@ -185,16 +194,20 @@ turns:
   # The fault cases of the egress callout (ADR 0139 slice 1, issue #2002, test/e2e/egresscallout_test.go): the
   # agent's own shell, in the actor of a real run, calls the model listener, the MCP listener and git through the
   # egress listener once a second for 300 s, while the e2e kills, stops, rolls and removes copies of the callout.
-  # A call passed when koinon-gateway answered it: an HTTP status below 500 that is not the callout's refusal, or
-  # git ls-remote exit 0. The probe prints each window of failed calls and a summary with wall-clock times in ms;
-  # the e2e reads them from the run's events and compares them with the times of its faults. The probe always
+  # A call passed only when its target answered it, so a refusal of koinon-gateway itself (401, 403) is a failed call
+  # too: the model call must get the fake model's "pong" turn below, the MCP call must get a JSON-RPC result of the
+  # MCP server on a session that the probe opened, and git ls-remote must exit 0. The probe prints one line per
+  # target with its windows of failed calls; the e2e compares them with the times of its faults. The probe always
   # ends with the marker, so the run ends; the e2e, not the script, judges the windows.
+  #
   # The fake model quotes one line of a tool result per reply, so the agent reports the probe's three lines in
-  # three replies; the test reads them from the run's events. The step markers are printed with printf, so the
-  # command does not hold them.
+  # three replies, and the test reads them from the run's events. The chain, in the order of the turns below:
+  # the probe's result ("-done") gets the model line and a command that prints "-step-mcp"; that result gets the
+  # MCP line and a command that prints "-step-git"; that result gets the git line and ends the run. Each of these
+  # turns matches only on its own marker in the trailing tool result, not on the task text, so a prompt that agentd
+  # adds does not break the chain. The step markers are printed with printf, so no command holds them.
   - when:
       systemContains: "# Repo helper"
-      userContains: "egress callout probe"
       toolResult: bash
       toolResultContains: "egress-callout-probe-step-git"
     text: "Probe git:"
@@ -205,7 +218,6 @@ turns:
       outputTokens: 60
   - when:
       systemContains: "# Repo helper"
-      userContains: "egress callout probe"
       toolResult: bash
       toolResultContains: "egress-callout-probe-step-mcp"
     text: "Probe mcp:"
@@ -221,7 +233,6 @@ turns:
       outputTokens: 70
   - when:
       systemContains: "# Repo helper"
-      userContains: "egress callout probe"
       toolResult: bash
       toolResultContains: "egress-callout-probe-done"
     text: "Probe model:"
@@ -249,24 +260,42 @@ turns:
             mcp_url = os.environ["KOINON_MCP_URL"]
             key = os.environ.get("OPENAI_API_KEY") or "koinon-actor-placeholder"
             repo = "https://fakegitea.koinon-e2e-fakes.svc.cluster.local/koinon-demo/hello.git"
-            def post(url, body, accept):
+            MCP_ACCEPT = "application/json, text/event-stream"
+            def post(url, body, accept, session=None):
                 h = {"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": accept}
+                if session:
+                    h["Mcp-Session-Id"] = session
                 req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=h, method="POST")
                 try:
                     with urllib.request.urlopen(req, timeout=3) as r:
-                        return r.status, r.read(2048).decode("utf-8", "replace")
+                        return r.status, r.read(4096).decode("utf-8", "replace"), r.headers
                 except urllib.error.HTTPError as e:
-                    return e.code, e.read(2048).decode("utf-8", "replace")
+                    return e.code, e.read(4096).decode("utf-8", "replace"), e.headers
                 except Exception as e:
-                    return 0, str(e)
-            def answered(status, body):
-                return 0 < status < 500 and "egress refused" not in body
+                    return 0, str(e), {}
             def model():
-                return answered(*post(model_url, {"model": os.environ.get("KOINON_MODEL", "probe"),
-                    "messages": [{"role": "user", "content": "egress callout probe ping"}]}, "application/json"))
+                status, body, _ = post(model_url, {"model": "repo-helper", "messages": [
+                    {"role": "system", "content": "# Repo helper"},
+                    {"role": "user", "content": "koinon-egress-callout-probe-ping"}]}, "application/json")
+                return status == 200 and "egress-callout-probe-pong" in body
+            mcp_session = {}
+            def mcp_open():
+                status, body, h = post(mcp_url, {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                    "protocolVersion": "2025-03-26", "capabilities": {},
+                    "clientInfo": {"name": "egress-callout-probe", "version": "1"}}}, MCP_ACCEPT)
+                sid = h.get("Mcp-Session-Id")
+                if status != 200 or not sid or '"protocolVersion"' not in body:
+                    return False
+                post(mcp_url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, MCP_ACCEPT, sid)
+                mcp_session["id"] = sid
+                return True
             def mcp():
-                return answered(*post(mcp_url, {"jsonrpc": "2.0", "id": 1, "method": "ping"},
-                    "application/json, text/event-stream"))
+                if "id" not in mcp_session and not mcp_open():
+                    return False
+                status, body, _ = post(mcp_url, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, MCP_ACCEPT, mcp_session["id"])
+                if status == 404:
+                    mcp_session.clear()  # the server lost the session: open a new one next time
+                return status == 200 and '"result"' in body
             def git():
                 try:
                     return subprocess.run(["git", "ls-remote", repo, "HEAD"], capture_output=True, timeout=5).returncode == 0
