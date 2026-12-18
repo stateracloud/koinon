@@ -20,8 +20,7 @@ has "egress callout copies spread over nodes" 'topologyKey: kubernetes.io/hostna
 # The spread is a hard rule (issue #2015): on two or more nodes the scheduler never puts both copies on one node. Only
 # the nodes that a copy may run on count (nodeTaintsPolicy Honor), so a tainted node or a lost node never leaves a
 # copy pending, and each revision spreads on its own (pod-template-hash), so a roll never waits for an old copy.
-eco_spread=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: Deployment
-' | sed -n '/topologySpreadConstraints:/,/containers:/p')
+eco_spread=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: Deployment\n' | sed -n '/topologySpreadConstraints:/,/containers:/p')
 [[ -n $eco_spread ]] || fail "egress callout renders no topologySpreadConstraints"
 grep -Eq '^ +whenUnsatisfiable: DoNotSchedule$' <<<"$eco_spread" || fail "egress callout copies do not spread with DoNotSchedule"
 grep -Eq '^ +nodeTaintsPolicy: Honor$' <<<"$eco_spread" || fail "egress callout spread counts nodes that a copy cannot run on"
