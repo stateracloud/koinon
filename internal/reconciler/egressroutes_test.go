@@ -99,10 +99,10 @@ var _ = Describe("The org egress routes of an agent (#1086 part B)", func() {
 		}
 		t := table(routes)
 		Expect(decide(t, actor, "GET", "registry.npmjs.org", "/@scope/pkg").Allowed).To(BeTrue())
-		// The route model refuses an encoded slash in any path (part A, fail closed), also the
-		// npm CLI's spelling of a scoped package; that needs its own change before npm goes
-		// through the gateway.
-		Expect(decide(t, actor, "GET", "registry.npmjs.org", "/@scope%2fpkg").Reason).To(Equal(route.ReasonBadRequest))
+		// The escaped spelling of a scoped package, as the npm CLI sends it, is allowed on this registry (issue
+		// #1996). Every other encoded slash is refused.
+		Expect(decide(t, actor, "GET", "registry.npmjs.org", "/@scope%2fpkg").Allowed).To(BeTrue())
+		Expect(decide(t, actor, "GET", "registry.npmjs.org", "/left-pad%2f1.3.0").Reason).To(Equal(route.ReasonBadRequest))
 		Expect(decide(t, actor, "HEAD", "registry.npmjs.org", "/left-pad/-/left-pad-1.3.0.tgz").Allowed).To(BeTrue())
 		Expect(decide(t, actor, "PUT", "registry.npmjs.org", "/left-pad").Allowed).To(BeFalse())
 	})

@@ -522,7 +522,16 @@
       "properties": {
         "allowedHosts": {"type": "array", "items": {"type": "string", "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}},
         "blockedHosts": {"type": "array", "items": {"type": "string", "pattern": "^(\\*\\.)?([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}},
-        "unrestrictedEnabled": {"type": "boolean"}
+        "unrestrictedEnabled": {"type": "boolean"},
+        "knownHosts": {
+          "description": "The known-host list of ADR 0139 decision 7 (issue #2004): exact names only. koinon-api also refuses a public suffix and a shared cloud domain at start.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "add": {"type": "array", "items": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}},
+            "replace": {"type": "array", "items": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)+[a-z]([-a-z0-9]*[a-z0-9])?$"}}
+          }
+        }
       }
     },
     "egress": {

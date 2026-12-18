@@ -228,7 +228,7 @@ UPDATE agent_sandboxes
 SET restore_claimed_at = now()
 WHERE org_id = $1 AND agent_id = $2 AND restore_checkpoint_id IS NOT NULL
   AND (restore_claimed_at IS NULL OR restore_claimed_at < now() - make_interval(secs => $3::int))
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type ClaimSandboxRestoreParams struct {
@@ -281,6 +281,9 @@ func (q *Queries) ClaimSandboxRestore(ctx context.Context, arg ClaimSandboxResto
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -301,7 +304,10 @@ type ClearSandboxRestoreParams struct {
 
 // The restore is done. The restored-home mark says no snapshot of the sandbox holds the home yet
 // (issue #1481); the reconciler clears it after the stop that takes the snapshot. The checkpoint ID
-// is a flag with a usable ID: a restore takes the newest complete checkpoint of the home.
+// is a flag with a usable ID: agentd restores the newest complete checkpoint, of any home generation, and
+// falls back to older ones, so the restored ID can name another checkpoint than the one agentd restored.
+// agentd marks the home from the checkpoint it restores (MarkHomeRestoringFrom); RestoreFromMark alone is
+// not enough for the home mark.
 func (q *Queries) ClearSandboxRestore(ctx context.Context, arg ClearSandboxRestoreParams) error {
 	_, err := q.db.Exec(ctx, clearSandboxRestore, arg.OrgID, arg.AgentID)
 	return err
@@ -2490,12 +2496,18 @@ func (q *Queries) RequestHourlyHomeCheckpoints(ctx context.Context, arg RequestH
 
 const restoreFromMark = `-- name: RestoreFromMark :one
 UPDATE agent_sandboxes
-SET restore_checkpoint_id = restored_checkpoint_id, restore_claimed_at = NULL
+SET restore_checkpoint_id = restored_checkpoint_id, restore_claimed_at = NULL,
+    private_data_held = CASE
+        WHEN private_data_held = false AND (
+            SELECT c.generation FROM home_checkpoints c
+            WHERE c.org_id = $1 AND c.agent_id = $2 AND c.id = agent_sandboxes.restored_checkpoint_id
+        ) IS DISTINCT FROM home_generation THEN NULL
+        ELSE private_data_held END
 WHERE org_id = $1 AND agent_id = $2
   AND restore_checkpoint_id IS NULL
   AND restored_checkpoint_id IS NOT NULL
   AND restored_sandbox_id = sandbox_id
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type RestoreFromMarkParams struct {
@@ -2507,7 +2519,8 @@ type RestoreFromMarkParams struct {
 // at the restore again. It is written BEFORE the revert, in one statement that reads the row itself
 // (not a cached copy): a leader change or a failed write after the revert then cannot leave a mark
 // with no restore pending. It writes only for a sandbox with a mark and no restore pending. No row:
-// nothing to do.
+// nothing to do. Each restore follows the rule of SetSandboxRestore on the home mark: a checkpoint of another
+// home generation makes a clean mark unknown (internal/egressclass.HomeMark.RestoreFrom).
 func (q *Queries) RestoreFromMark(ctx context.Context, arg RestoreFromMarkParams) (AgentSandbox, error) {
 	row := q.db.QueryRow(ctx, restoreFromMark, arg.OrgID, arg.AgentID)
 	var i AgentSandbox
@@ -2550,6 +2563,9 @@ func (q *Queries) RestoreFromMark(ctx context.Context, arg RestoreFromMarkParams
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }
@@ -2603,9 +2619,15 @@ func (q *Queries) RetireHomeRepositoryEpoch(ctx context.Context, arg RetireHomeR
 
 const setSandboxRestore = `-- name: SetSandboxRestore :one
 UPDATE agent_sandboxes
-SET restore_checkpoint_id = $1, restore_claimed_at = NULL
+SET restore_checkpoint_id = $1, restore_claimed_at = NULL,
+    private_data_held = CASE
+        WHEN private_data_held = false AND (
+            SELECT c.generation FROM home_checkpoints c
+            WHERE c.org_id = $2 AND c.agent_id = $3 AND c.id = $1
+        ) IS DISTINCT FROM home_generation THEN NULL
+        ELSE private_data_held END
 WHERE org_id = $2 AND agent_id = $3
-RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at
+RETURNING org_id, agent_id, workspace, sandbox_name, provider_name, key_secret_name, gateway_key_id, gateway_key_hash, state, phase, message, spec_hash, started_at, stopped_at, observed_at, created_at, updated_at, home_generation, unhealthy_at, unhealthy_reason, unhealthy_generation, woken_at, sandbox_id, restore_checkpoint_id, restore_claimed_at, archived_at, reason, home_dirtied_at, enforcement, actor_name, actor_uid, restored_sandbox_id, restored_checkpoint_id, restored_at, last_snapshot_at, revert_count, reverted_at, revert_snapshot_at, private_data_held, private_data_generation, private_data_next
 `
 
 type SetSandboxRestoreParams struct {
@@ -2616,6 +2638,8 @@ type SetSandboxRestoreParams struct {
 
 // The sandbox is being deleted for a recreation whose home is in this checkpoint: the next
 // sandbox keeps the home generation and the first run restores it (RecordAgentSandbox).
+// A checkpoint of another home generation can hold what that home held: a clean home mark becomes unknown
+// (ADR 0139 decision 6, internal/egressclass.HomeMark.RestoreFrom).
 func (q *Queries) SetSandboxRestore(ctx context.Context, arg SetSandboxRestoreParams) (AgentSandbox, error) {
 	row := q.db.QueryRow(ctx, setSandboxRestore, arg.CheckpointID, arg.OrgID, arg.AgentID)
 	var i AgentSandbox
@@ -2658,6 +2682,9 @@ func (q *Queries) SetSandboxRestore(ctx context.Context, arg SetSandboxRestorePa
 		&i.RevertCount,
 		&i.RevertedAt,
 		&i.RevertSnapshotAt,
+		&i.PrivateDataHeld,
+		&i.PrivateDataGeneration,
+		&i.PrivateDataNext,
 	)
 	return i, err
 }

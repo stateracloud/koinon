@@ -9,6 +9,7 @@ import { AgentActivity } from '@/components/agent-activity'
 import { ConfirmAction } from '@/components/confirm-action'
 import { AgentApprovalScopes } from '@/components/agent-approval-scopes'
 import { AgentEnvironment } from '@/components/agent-environment/agent-environment'
+import { AgentEgressClass } from '@/components/agent-egress-class/agent-egress-class'
 import { AgentDraftEdit } from '@/components/agent-draft-edit'
 import { AgentSaveAsTemplate } from '@/components/save-as-template'
 import { AgentKeepWarm } from '@/components/agent-keep-warm'
@@ -290,6 +291,8 @@ export function AgentPage() {
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && <AgentContinuationLimits agent={a} />}
           {/* Network access, environment variables and the setup script (ADR 0129). */}
           {isApprover(org.role) && <AgentEnvironment agent={a} />}
+          {/* The listed or open class and the known-host list (ADR 0139 decisions 6 and 7). */}
+          {isApprover(org.role) && <AgentEgressClass agent={a} />}
           <AgentTriggers agent={a} canEdit={isApprover(org.role)} />
           {isApprover(org.role) && a.status !== AgentStatus.ARCHIVED && (
             <section aria-label="Danger zone" className="border-destructive/50 grid gap-2 rounded-lg border p-4 text-sm">

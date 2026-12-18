@@ -567,6 +567,11 @@ func (r *runner) restoreFromCheckpoints(ctx context.Context, sb store.AgentSandb
 			}
 			repos[cp.RepositoryEpoch] = repo
 		}
+		// The home mark follows the checkpoint that is restored (ADR 0139 decision 6): one of another home makes a
+		// clean mark unknown. Written first, so no byte of it reaches the sandbox under a clean mark.
+		if err := r.q.MarkHomeRestoringFrom(ctx, store.MarkHomeRestoringFromParams{OrgID: org, AgentID: agent, Generation: cp.Generation}); err != nil {
+			return &failure{reason: "restoring the home: mark the home: " + err.Error(), class: classTransient}
+		}
 		reason := skipRestore
 		for try := 1; try <= c.RestoreTries; try++ {
 			err := r.restoreOne(ctx, sb, repo, cp)

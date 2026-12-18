@@ -380,6 +380,10 @@ func canonical(p string) bool {
 	return !strings.ContainsRune(p, 0)
 }
 
+// NPMRegistryHost is the host of the npm registry. A request to it on port 443 may name a scoped package
+// with one escaped slash (see npmScopedPath).
+const NPMRegistryHost = "registry.npmjs.org"
+
 // Table is a validated, immutable set of routes.
 type Table struct {
 	routes []Route
@@ -580,6 +584,9 @@ func (t *Table) decide(actor actortoken.Actor, r Request) Decision {
 	}
 	p, ok := cleanPath(r.Path)
 	if !ok {
+		p, ok = npmScopedPath(host, port, r.Path)
+	}
+	if !ok {
 		return Decision{Reason: ReasonBadRequest}
 	}
 	q, err := url.ParseQuery(r.RawQuery)
@@ -744,7 +751,8 @@ func patternMatches(pat, segs []string, fold bool) bool {
 }
 
 // decodedSegments splits a canonical escaped path into its decoded segments. cleanPath has already
-// refused an encoded slash, backslash, dot or NUL, so decoding cannot change the segment structure.
+// refused an encoded slash, backslash, dot or NUL, and npmScopedPath gives the name with a literal slash,
+// so decoding cannot change the segment structure.
 func decodedSegments(p string) ([]string, bool) {
 	raw := strings.Split(p[1:], "/")
 	out := make([]string, len(raw))
@@ -875,6 +883,45 @@ func cleanPath(raw string) (string, bool) {
 		return "", false
 	}
 	return raw, true
+}
+
+// npmScopedPath accepts the one path with an escaped slash that the npm registry needs: the metadata of a
+// scoped package, "/@<scope>%2f<name>" ("%2F" too) on NPMRegistryHost at port 443. npm, pnpm and yarn
+// send this form; the registry reads it as the package "@<scope>/<name>". Scope and name are lower case
+// letters, digits, "-", "." and "_", and do not start with "." or "_", so no segment is "." or "..". The
+// gate matches the routes on the name with a literal slash, "/@<scope>/<name>", the path of the package's
+// tarballs, so a path or a deny route of a scope covers both. The upstream gets the path as the client
+// sent it. Every other escaped slash, and every escaped slash on another host or port, stays refused.
+func npmScopedPath(host string, port int, raw string) (string, bool) {
+	if host != NPMRegistryHost || port != 443 {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(raw, "/@")
+	if !ok {
+		return "", false
+	}
+	scope, name, ok := strings.Cut(rest, "%2f")
+	if !ok {
+		scope, name, ok = strings.Cut(rest, "%2F")
+	}
+	if !ok || !npmNamePart(scope) || !npmNamePart(name) {
+		return "", false
+	}
+	return "/@" + scope + "/" + name, true
+}
+
+// npmNamePart reports whether s is a scope or a name of a scoped npm package as the gate accepts it.
+func npmNamePart(s string) bool {
+	if s == "" || s[0] == '.' || s[0] == '_' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func pathAllowed(prefixes []string, p string) bool {

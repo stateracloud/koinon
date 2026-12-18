@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/stateracloud/koinon/internal/agentenv"
+	"github.com/stateracloud/koinon/internal/egressclass"
 
 	connect "connectrpc.com/connect/v2"
 	"github.com/jackc/pgx/v5"
@@ -202,6 +203,8 @@ type Options struct {
 	RestoreHold *restorehold.Guard
 	// Environment serves the agent environment RPCs (ADR 0129). Nil: they answer Unimplemented.
 	Environment *agentenv.Service
+	// KnownHosts is the known-host list in effect (ADR 0139 decision 7). Nil: the list of Koinon.
+	KnownHosts []egressclass.KnownHost
 	// GatewayProbe tests a connection's code host through koinon-gateway, as agents reach it (issue
 	// #1787). Nil: the connection test gives a warning that it could not test that path.
 	GatewayProbe GatewayProber
@@ -264,6 +267,8 @@ type Server struct {
 	outward *outward.Service
 	// environment holds the agent environment spec and policy (ADR 0129); nil when not configured.
 	environment *agentenv.Service
+	// knownHosts is the known-host list in effect (ADR 0139 decision 7).
+	knownHosts []egressclass.KnownHost
 	// gatewayProbe tests a code host through koinon-gateway (issue #1787); nil when not configured.
 	gatewayProbe GatewayProber
 	// signIns runs the browser part of an MCP sign-in; nil when not configured.
@@ -303,7 +308,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		keys: opts.Keys, scopeSync: opts.ScopeSync, tokens: opts.Tokens, hosts: opts.Hosts, approvals: opts.Approvals, githubLinks: opts.GitHubLinks, catalog: opts.Catalog, mcp: opts.MCP, remoteAgents: opts.RemoteAgents,
 		budgets: budget.New(pool), prices: prices.New(pool, opts.Logger, opts.Prices),
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
-		environment: opts.Environment, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
+		environment: opts.Environment, knownHosts: opts.KnownHosts, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
 		registryConns: opts.RegistryConnections,
 		oauthClients:  opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,

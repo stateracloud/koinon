@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package koinon.agent.v1alpha1;
+
+option go_package = "github.com/stateracloud/koinon/internal/gen/koinon/agent/v1alpha1;agentv1alpha1";
+
+// The class of an agent (ADR 0139 decision 6, issue #2004) and the known-host list (decision 7). The
+// platform computes the class; the agent cannot change it. No route and no policy uses it yet.
+
+// AgentEgressClass is the class of an agent, why, and the known-host list in effect.
+message AgentEgressClass {
+  // class is "listed" or "open".
+  string class = 1;
+  repeated EgressClassReason reasons = 2;
+  // admin_opened marks an agent with private data that an org admin opened at the unrestricted level.
+  bool admin_opened = 3;
+  // strict is the choice of an org admin to make the agent listed.
+  bool strict = 4;
+  // known_hosts is the known-host list in effect for the install. A listed agent reaches these hosts.
+  repeated KnownHost known_hosts = 5;
+  // unrestricted_enabled says that the platform admin enabled the unrestricted level, the only way to
+  // open an agent with private data.
+  bool unrestricted_enabled = 6;
+}
+
+// EgressClassReason is one reason of a class.
+message EgressClassReason {
+  // code is "source", "sources_unknown", "home_held", "home_unknown", "admin_stricter", "admin_opened" or
+  // "no_private_data".
+  string code = 1;
+  // source_kind and source_name are set for the code "source". source_kind is "code_host",
+  // "registry_connection", "mcp_server", "connector", "shared_memory", "remote_agent", "listed_agent" or
+  // "unidentified_sender".
+  string source_kind = 2;
+  string source_name = 3;
+}
+
+// KnownHost is one entry of the known-host list.
+message KnownHost {
+  string host = 1;
+  // kind is "registry", "toolchain", "code_host" or "documentation"; empty for a host of the platform admin.
+  string kind = 2;
+  // source says where the host was read, or "platform admin".
+  string source = 3;
+}
+
+message GetAgentEgressClassRequest {
+  string org_id = 1;
+  string agent_id = 2;
+}
+
+message GetAgentEgressClassResponse {
+  AgentEgressClass egress_class = 1;
+}
+
+message SetAgentEgressClassStrictRequest {
+  string org_id = 1;
+  string agent_id = 2;
+  bool strict = 3;
+}
+
+message SetAgentEgressClassStrictResponse {
+  AgentEgressClass egress_class = 1;
+}

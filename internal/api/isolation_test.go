@@ -280,6 +280,16 @@ var isolationCases = map[string]isolationCase{
 			return c.agents.RevokeAgentEnvironmentEntry(ctx, &agentv1alpha1.RevokeAgentEnvironmentEntryRequest{OrgId: org, AgentId: f.agent.GetId(), EntryId: "019a0000-0000-7000-8000-00000000ffff"})
 		},
 	},
+	agentv1alpha1connect.AgentServiceGetAgentEgressClassProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.GetAgentEgressClass(ctx, &agentv1alpha1.GetAgentEgressClassRequest{OrgId: org, AgentId: f.agent.GetId()})
+		},
+	},
+	agentv1alpha1connect.AgentServiceSetAgentEgressClassStrictProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.agents.SetAgentEgressClassStrict(ctx, &agentv1alpha1.SetAgentEgressClassStrictRequest{OrgId: org, AgentId: f.agent.GetId(), Strict: true})
+		},
+	},
 	agentv1alpha1connect.AgentServiceGetAgentSandboxResourcesProcedure: {
 		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
 			return c.agents.GetAgentSandboxResources(ctx, &agentv1alpha1.GetAgentSandboxResourcesRequest{OrgId: org, AgentId: f.agent.GetId()})

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stateracloud/koinon/connectors"
 	"github.com/stateracloud/koinon/internal/gateway/actortoken"
+	"github.com/stateracloud/koinon/internal/gateway/route"
 )
 
 // What a connection's host adds to the git setup of a sandbox (ADR 0062). The harness images
@@ -94,7 +95,8 @@ func writeEgressRewrite(b *strings.Builder, base string, loc connectors.Location
 }
 
 // NPMRegistryHost is the registry that plugin installs read from, and the host of the gateway's registry route.
-const NPMRegistryHost = "registry.npmjs.org"
+// The gate accepts the scoped package names of this host only (route.NPMRegistryHost).
+const NPMRegistryHost = route.NPMRegistryHost
 
 // SandboxNPMConfig is npm's user configuration in the sandbox's home (HOME=/sandbox, the default userconfig).
 const SandboxNPMConfig = "/sandbox/.npmrc"
