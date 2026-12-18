@@ -24,11 +24,10 @@ cosign identity or a Go module path and never choose a repository: `ko-config.sh
 | `pr-threads.sh` | nothing: it only reads |
 | `ci-fail.sh` | nothing: it only reads |
 | `ci-timing.sh` | nothing: it only reads |
-| `e2e-bisect.sh` | the upstream CI's token (the e2e-kind workflow runs its Go form, `go tool releasegate bisect`; `e2e-bisect-test.sh` compares the two) |
 | `e2e-dispatch.sh` | write access to dispatch `e2e-kind.yml` |
 | `drill-issue.sh` | the upstream CI's token |
 | `ci-rules-check.sh`, `runner-lint.sh`, `dockerfile-lint.sh` | nothing: they only read (CI and preflight run their Go form, `go tool cirules <name>`; the three `-test.sh` scripts compare the two) |
-| `release-gate.sh` | nothing: it only reads (the release workflow runs its Go form, `go tool releasegate gate`; `release-gate-test.sh` compares the two) |
+| `go tool releasegate` (`gate`, `route-guard`, `bisect`, `stories-issue`) | `gate` needs nothing, it only reads; the others need the upstream CI's token (they open issues). The release, route-guard and e2e-kind workflows run them; `release-gate-test.sh`, `route-guard-test.sh` and `e2e-bisect-test.sh` test them against a stub `gh` (the old script names: `docs/dev/ci.md`, "Old script names") |
 | `ko-config.sh`, `ko-base-lib.sh` | nothing: they write ko's config from `hack/base-images/Dockerfile`, the one source of the Go base images (#1579); every script that runs `ko build` sources the lib |
 | `harness-apt-base.sh`, `harness-apt-base-test.sh` | nothing: the hermetic apt base of the harness image (#1578): `check [--strict]`, `publish`, `pin`, `verify` (cosign); the first publish needs the registry and OIDC of CI |
 | `release-base-mirror.sh` | the release registry (the release workflow runs it before GoReleaser) |

@@ -394,7 +394,7 @@ jobs:
     name: go
     needs: [changes, go-tidy, go-vuln, go-lint, go-test, go-race-serial, go-race-parallel]
     # Not on a push to main whose heavy jobs were switched off (old issue 595): the check then reports skipped
-    # and hack/release-gate.sh reads the merged pull request's head instead.
+    # and `go tool releasegate gate` reads the merged pull request's head instead.
     if: ${{ !cancelled() && !(github.event_name == 'push' && needs.changes.outputs.skip == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -719,7 +719,7 @@ jobs:
     name: web
     needs: [changes, web-lint, web-test, web-e2e]
     # Not on a push to main whose heavy jobs were switched off (old issue 595): the check then reports skipped
-    # and hack/release-gate.sh reads the merged pull request's head instead.
+    # and `go tool releasegate gate` reads the merged pull request's head instead.
     if: ${{ !cancelled() && !(github.event_name == 'push' && needs.changes.outputs.skip == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -2,7 +2,7 @@
 
 package main
 
-// The route guard (ADR 0105), the Go form of hack/route-guard.sh (#1694): did the commit that reached main
+// The route guard (ADR 0105; #1694): did the commit that reached main
 // come out of a merge queue build? route-guard.yml runs `go tool releasegate route-guard` on every push to
 // main, as a fast in-repo signal. The real alarm is the overnight report that reads the rule-suites API.
 //
@@ -567,7 +567,7 @@ func (r *routeGuard) headOf(pr string) string {
 	return raw(h)
 }
 
-// checks are the check runs of the GitHub Actions app (15368, as hack/release-gate.sh) on head, as
+// checks are the check runs of the GitHub Actions app (15368) on head, as
 // `id<TAB>name<TAB>status<TAB>conclusion` rows sorted as `sort -t$'\t' -k1,1n` (C locale) sorts them; none
 // when head is empty or a read fails.
 func (r *routeGuard) checks(head string) []string {

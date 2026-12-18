@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/release-gate.sh with a stubbed gh and git (fixture JSON files, filtered by the real
-# jq, as gh --jq would): the required list is read from the ruleset, a missing or red required
+# Tests `go tool releasegate gate` (hack/cmd/releasegate) with a stubbed gh and git (fixture JSON files, filtered
+# by the real jq, as gh --jq would): the required list is read from the ruleset, a missing or red required
 # check fails, the pull-request-only contexts are read from the merged pull request's head (for a
 # merge commit, also the 2nd..Nth commit of a merge queue group: the PR whose head is the second parent), a
 # push-triggered context is not excused by a PR run, and an unreadable ruleset fails closed. The
 # quickstart rule (#444) is tested the same way: skipped runs are ignored, and a green merge queue
 # run on the same tree stands in for a missing run.
 #
-# Parity (ADR 0118, group port; #1693): the cases run against the bash form (hack/release-gate.sh) and the
-# Go form (`releasegate gate`, hack/cmd/releasegate), one run of this script for each, side by side. Each
-# gate call logs its exit code, stdout and stderr; the two logs must agree. RELEASE_GATE_FORMS="bash" or
-# "go" runs one form only (no parity check then). Both forms run with LC_ALL=C: the Go form sorts the
-# required list by bytes, the bash form with sort(1) in the locale.
+# The tool is built once and runs with LC_ALL=C (it sorts the required list by bytes). The cases were first
+# written against the bash form of the gate and kept after its deletion (#1695, ADR 0118 group port, step
+# Delete).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -22,43 +20,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 
-# The parent run: builds the tools once, runs this script once per form, then compares the logs.
-if [[ -z ${RELEASE_GATE_FORM:-} ]]; then
-	read -ra forms <<<"${RELEASE_GATE_FORMS:-bash go}"
-	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$ptmp"' EXIT
-	# touches_go of the gate runs `changes ci` (hack/cmd/changes): built once here, before the stub git of
-	# the runs is on the PATH.
-	go build -C "$here/.." -o "$ptmp/changes" ./hack/cmd/changes
-	go build -C "$here/.." -o "$ptmp/releasegate" ./hack/cmd/releasegate
-	declare -A pid
-	for f in "${forms[@]}"; do
-		RELEASE_GATE_FORM=$f RELEASE_GATE_BIN=$ptmp RELEASE_GATE_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
-		pid[$f]=$!
-	done
-	rc=0
-	for f in "${forms[@]}"; do
-		frc=0
-		wait "${pid[$f]}" || frc=$?
-		sed "s/^/[$f] /" "$ptmp/log.$f"
-		((frc == 0)) || rc=1
-	done
-	if ((${#forms[@]} == 2)); then
-		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
-			echo "release-gate-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") gate calls agree (exit code, stdout, stderr)"
-		else
-			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
-			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
-			rc=1
-		fi
-	fi
-	exit "$rc"
-fi
-
-: "${RELEASE_GATE_BIN:?run without RELEASE_GATE_FORM}"
-gate=$here/release-gate.sh
+# touches_go of the gate runs `changes ci` (hack/cmd/changes): built once here, before the stub git of the
+# runs is on the PATH.
+bindir=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-bin.XXXXXX") || exit 1
+go build -C "$here/.." -o "$bindir/changes" ./hack/cmd/changes
+go build -C "$here/.." -o "$bindir/releasegate" ./hack/cmd/releasegate
+RELEASE_GATE_BIN=$bindir
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-test.XXXXXX") || exit 1
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$bindir"' EXIT
 mkdir -p "$tmp/bin"
 export CHANGES=$RELEASE_GATE_BIN/changes
 
@@ -236,29 +205,11 @@ kind_artifact() { # <artifact id> <head sha> <result commit> <profile> <verdict>
 	mv "$f.new" "$f"
 }
 n=0
-gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/out; logged for the parity check
+gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/out
 	local rc=0
-	case $RELEASE_GATE_FORM in
-	bash)
-		PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
-			bash "$gate" >"$tmp/out" 2>"$tmp/err" || rc=$?
-		;;
-	go)
-		# from the module root, as the release workflow runs it (the change tool is built from that module)
-		(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
-			"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
-		;;
-	*)
-		echo "RELEASE_GATE_FORM '$RELEASE_GATE_FORM' is not bash or go" >&2
-		exit 2
-		;;
-	esac
-	{
-		echo "== rc=$rc"
-		cat "$tmp/out"
-		echo "-- stderr"
-		cat "$tmp/err"
-	} >>"$RELEASE_GATE_PARITY"
+	# from the module root, as the release workflow runs it (the change tool is built from that module)
+	(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
+		"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
 	echo "$rc"
 }
 

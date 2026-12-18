@@ -2,7 +2,7 @@
 
 package main
 
-// The bisect, the Go form of hack/e2e-bisect.sh (#1694). The kind e2e failed on main: find which merge broke
+// The bisect (#1694). The kind e2e failed on main: find which merge broke
 // it and record it in one issue. The bisect job of e2e-kind.yml runs `go tool releasegate bisect`.
 //
 //	releasegate bisect [--dry-run] [--green SHA] [--head SHA] [--results SHA=pass|fail|unknown,...]

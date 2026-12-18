@@ -77,9 +77,8 @@ the images, the chart's `version` and `appVersion` all come from the tag, withou
    A queue run older than the newest `QUEUE_RUN_LIMIT` (90 days of API retention at most) is not found and
    the gate fails closed.
    The gate also requires the `quickstart` job of the kind e2e to have succeeded on the commit. It
-   reruns no tests. The release workflow runs the gate as `go tool releasegate gate` (`hack/cmd/releasegate`, the Go
-   form of `hack/release-gate.sh`, #1693). `hack/release-gate-test.sh` tests both forms against a stubbed `gh`
-   and fails when they differ.
+   reruns no tests. The release workflow runs the gate as `go tool releasegate gate` (`hack/cmd/releasegate`, #1693).
+   `hack/release-gate-test.sh` tests it against a stubbed `gh`.
    It also asks for the restore drill (ADR 0109 decision 2, #1039): every tag, rc or final, needs its own green
    drill on kind in project CI. The push of the tag starts the `drill` job of `e2e-kind.yml`; it uploads the
    `drill-logs` artifact, and the gate reads the `drill-result.json` in it. That result must say the tagged commit,
@@ -139,10 +138,10 @@ tracked in #313 ("release: v0.1.0 tag-time gate checklist"), separate from the d
 added it. Tick it on the tag commit, not before:
 
 - [ ] The restore drill passed in project CI for the tag, with no known gap (ADR 0085 decision 15, ADR 0109), RTO
-      and RPO recorded in the release's `drill-result.json` (#275); `hack/release-gate.sh` checks it.
+      and RPO recorded in the release's `drill-result.json` (#275); `go tool releasegate gate` checks it.
 - [ ] The ADR 0085 implementation issues still in the v0.1.0 gate (decisions 2-4 and 13-16, ADR 0099
       decision 2) are closed.
-- [ ] `hack/release-gate.sh` is green for the commit.
+- [ ] `go tool releasegate gate` is green for the commit.
 - [ ] The `quickstart` job of the kind e2e succeeded on the tagged commit.
 - [ ] The release notes carry the pre-v0.3 notice (upgrade may need a reinstall or manual steps;
       backups and the restore runbook are supported), from the template below.
@@ -297,7 +296,7 @@ steps wait for the project lead. Adding one is the fix and is tracked in #853. T
 | `RELEASE_SIGNING` variable | repository admin | Repository admin only; steps above |
 | Docs deploy | write access to `stateracloud/koinon-docs` | Any maintainer: the docs repository's README says how its CI deploys; the page checks run against the release tag you name |
 | Mirror dispatch (release) | none beyond registry login | Any maintainer: "Mirror a release to a registry" (`hack/mirror-release.sh`); run it from your own machine |
-| Red `main` | repository write | Fix forward within 2 hours or revert the merge (`go tool releasegate bisect` opens the issue); a maintainer other than the author may revert. Do not cut a tag from a red commit (`hack/release-gate.sh`) |
+| Red `main` | repository write | Fix forward within 2 hours or revert the merge (`go tool releasegate bisect` opens the issue); a maintainer other than the author may revert. Do not cut a tag from a red commit (`go tool releasegate gate`) |
 | Conduct and security reports | none | Security: GitHub private vulnerability reporting (`SECURITY.md`). Conduct: `CODE_OF_CONDUCT.md`, a private report to the maintainers, not to one login. A report about a maintainer must not use the advisory (every admin sees it): send a private GitHub message to another maintainer |
 
 ## What protects release tags
@@ -387,4 +386,4 @@ manifests under it stay equal. Apt content beyond the snapshot pin is out of sco
 
 - Signatures and attestations (the `sign` job) exist only for releases cut after `RELEASE_SIGNING` is switched on.
 - Binary archives and checksums; the release ships images and the chart.
-- A "local checks recorded" gate in place of the CI status gate (`hack/release-gate.sh`).
+- A "local checks recorded" gate in place of the CI status gate (`go tool releasegate gate`).

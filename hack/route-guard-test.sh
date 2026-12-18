@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Offline tests of hack/route-guard.sh (ADR 0105): `gh` is a stub that answers from fixture files (jq applies the
-# script's --jq expression, as gh does, or `.` when there is none) and records every call. The script must always
-# exit 0.
+# Offline tests of `go tool releasegate route-guard` (hack/cmd/releasegate, ADR 0105): `gh` is a stub that answers
+# from fixture files (jq applies the tool's --jq expression, as gh does, or `.` when there is none) and records
+# every call. The tool must always exit 0.
 #
-# Parity (ADR 0118, group port; #1694): the cases run against the bash form (hack/route-guard.sh) and the Go form
-# (`releasegate route-guard`, hack/cmd/releasegate), one run of this script for each, side by side. Each call
-# logs its exit code, its output and the issue calls it made (every argument); the two logs must agree.
-# ROUTE_GUARD_FORMS="bash" or "go" runs one form only (no parity check then).
+# The cases were first written against the bash form of the guard and kept after its deletion (#1695, ADR 0118
+# group port, step Delete).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -18,39 +16,11 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null || { echo "SKIPPED: jq is missing"; exit 0; }
 
-# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
-if [[ -z ${ROUTE_GUARD_FORM:-} ]]; then
-	read -ra forms <<<"${ROUTE_GUARD_FORMS:-bash go}"
-	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/route-guard-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$ptmp"' EXIT
-	go build -C "$here/.." -o "$ptmp/releasegate" ./hack/cmd/releasegate
-	declare -A pid
-	for f in "${forms[@]}"; do
-		ROUTE_GUARD_FORM=$f ROUTE_GUARD_BIN=$ptmp ROUTE_GUARD_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
-		pid[$f]=$!
-	done
-	rc=0
-	for f in "${forms[@]}"; do
-		frc=0
-		wait "${pid[$f]}" || frc=$?
-		sed "s/^/[$f] /" "$ptmp/log.$f"
-		((frc == 0)) || rc=1
-	done
-	if ((${#forms[@]} == 2)); then
-		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
-			echo "route-guard-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") route guard calls agree (exit code, output, issue calls)"
-		else
-			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
-			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
-			rc=1
-		fi
-	fi
-	exit "$rc"
-fi
-
-: "${ROUTE_GUARD_BIN:?run without ROUTE_GUARD_FORM}"
+# The tool is built once, here.
+bindir=$(mktemp -d "${TMPDIR:-/tmp}/route-guard-bin.XXXXXX") || exit 1
+go build -C "$here/.." -o "$bindir/releasegate" ./hack/cmd/releasegate
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/route-guard-test.XXXXXX") || exit 1
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$bindir"' EXIT
 
 mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF2'
@@ -123,24 +93,9 @@ reset() {
 mq_run_on() { # <tree> [status]: a merge_group ci run on that tree
 	jq -n --arg t "$1" --arg s "${2:-completed}" '{workflow_runs:[{id:9, status:$s, head_sha:"bbbb", head_commit:{tree_id:$t}}]}' >"$tmp/mq-runs.json"
 }
-n=0
-run() { # sets rc; the output is in $tmp/out; logged for the parity check
+run() { # sets rc; the output is in $tmp/out
 	rc=0
-	case $ROUTE_GUARD_FORM in
-	bash) bash "$here/route-guard.sh" >"$tmp/out" 2>&1 || rc=$? ;;
-	go) "$ROUTE_GUARD_BIN/releasegate" route-guard >"$tmp/out" 2>&1 || rc=$? ;;
-	*)
-		echo "ROUTE_GUARD_FORM '$ROUTE_GUARD_FORM' is not bash or go" >&2
-		exit 2
-		;;
-	esac
-	n=$((n + 1))
-	{
-		echo "== rc=$rc call=$n"
-		cat "$tmp/out"
-		echo "-- issue calls"
-		cat "$tmp/issues" 2>/dev/null || true
-	} >>"$ROUTE_GUARD_PARITY"
+	"$bindir/releasegate" route-guard >"$tmp/out" 2>&1 || rc=$?
 }
 issue_has() { if grep -q -- "$2" "$tmp/issues"; then ok "$1"; else bad "$1 (no /$2/ in the issue calls)"; fi; }
 ok() { echo "ok: $1"; }

@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/e2e-bisect.sh --dry-run on a fixture history, and a run against a stub gh.
+# Tests `go tool releasegate bisect --dry-run` (hack/cmd/releasegate) on a fixture history, and a run against a
+# stub gh.
 #
-# Parity (ADR 0118, group port; #1694): the cases run against the bash form (hack/e2e-bisect.sh) and the Go form
-# (`releasegate bisect`, hack/cmd/releasegate), one run of this script for each, side by side. Each call logs its
-# exit code, its output and the issue and dispatch calls it made (every argument); the two logs must agree.
-# E2E_BISECT_FORMS="bash" or "go" runs one form only (no parity check then).
+# The cases were first written against the bash form of the bisect and kept after its deletion (#1695, ADR 0118
+# group port, step Delete).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -14,42 +13,14 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# The parent run: builds the Go form once, runs this script once per form, then compares the logs.
-if [[ -z ${E2E_BISECT_FORM:-} ]]; then
-  read -ra forms <<<"${E2E_BISECT_FORMS:-bash go}"
-  ptmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-parity.XXXXXX") || exit 1
-  trap 'rm -rf "$ptmp"' EXIT
-  go build -C "$repo" -o "$ptmp/releasegate" ./hack/cmd/releasegate
-  declare -A pid
-  for f in "${forms[@]}"; do
-    E2E_BISECT_FORM=$f E2E_BISECT_BIN=$ptmp E2E_BISECT_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
-    pid[$f]=$!
-  done
-  rc=0
-  for f in "${forms[@]}"; do
-    frc=0
-    wait "${pid[$f]}" || frc=$?
-    sed "s/^/[$f] /" "$ptmp/log.$f"
-    ((frc == 0)) || rc=1
-  done
-  if ((${#forms[@]} == 2)); then
-    if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
-      echo "e2e-bisect-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") bisect calls agree (exit code, output, issue and dispatch calls)"
-    else
-      echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
-      diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
-      rc=1
-    fi
-  fi
-  exit "$rc"
-fi
-
-: "${E2E_BISECT_BIN:?run without E2E_BISECT_FORM}"
+# The tool is built once, here, and runs from the fixture's top directory.
+bindir=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-bin.XXXXXX") || exit 1
+go build -C "$repo" -o "$bindir/releasegate" ./hack/cmd/releasegate
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/e2e-bisect-test.XXXXXX")
-trap 'rm -rf "$tmp" "$tmp-changes"' EXIT
+trap 'rm -rf "$tmp" "$tmp-changes" "$bindir"' EXIT
 cd "$tmp"
 git init -q -b main .
-# Fixed dates, so both forms of the parity run build the same commits.
+# Fixed dates, so every run builds the same commits.
 g() { GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -c user.name=t -c user.email=t@example.invalid "$@"; }
 printf 'module example.invalid/m\n\ngo 1.21\n' >go.mod
 for b in koinon-api koinon-reconciler koinon-agentd koinon-gateway koinon-fakemodel koinon-fakegithub koinon-fakegitea koinon-fakepublic koinon-fakemcp koinon-faketls; do
@@ -58,7 +29,7 @@ for b in koinon-api koinon-reconciler koinon-agentd koinon-gateway koinon-fakemo
 done
 mkdir -p test/e2e charts docs web
 printf 'package e2e\n' >test/e2e/e2e.go
-mkdir -p hack && cp "$repo/hack/paths.rules" "$repo/hack/e2e-bisect.sh" hack/
+mkdir -p hack && cp "$repo/hack/paths.rules" hack/
 # The e2e rule is hack/cmd/changes of the real checkout (the fixture module has no such package); it reads the
 # fixture's rules and build graph, as it runs in the fixture's top directory.
 go build -C "$repo" -o "$tmp-changes" ./hack/cmd/changes
@@ -79,25 +50,11 @@ check() { if grep -q -- "$2" <<<"$1"; then echo "ok: $3"; else echo "FAIL: $3 (m
 nocheck() { if grep -q -- "$2" <<<"$1"; then echo "FAIL: $3 (found '$2')" >&2; fail=1; else echo "ok: $3"; fi; }
 # The dispatch tool runs from the real checkout (go tool needs its module).
 export E2E_DISPATCH="$repo/hack/e2e-dispatch.sh"
-# bis: one run of the form under test (exit code and output logged for the parity check, with the issue and
-# dispatch calls of a stub gh); its output is the run's stdout and stderr.
+# bis: one run of the tool (a stub gh makes the issue and dispatch calls); its output is the run's stdout and
+# stderr.
 bis() {
   local rc=0 out
-  case $E2E_BISECT_FORM in
-  bash) out=$(hack/e2e-bisect.sh "$@" 2>&1) || rc=$? ;;
-  go) out=$("$E2E_BISECT_BIN/releasegate" bisect "$@" 2>&1) || rc=$? ;;
-  *)
-    echo "E2E_BISECT_FORM '$E2E_BISECT_FORM' is not bash or go" >&2
-    exit 2
-    ;;
-  esac
-  {
-    echo "== rc=$rc $*"
-    out_log=${out//"$(pwd -P)"/<fixture>}
-    echo "${out_log//"$tmp"/<fixture>}"
-    echo "-- gh calls"
-    if [[ -n ${FX:-} && -f $FX/gh-calls ]]; then cat "$FX/gh-calls"; : >"$FX/gh-calls"; fi
-  } >>"$E2E_BISECT_PARITY"
+  out=$("$bindir/releasegate" bisect "$@" 2>&1) || rc=$?
   echo "$out"
   return "$rc"
 }
@@ -183,7 +140,7 @@ export GITHUB_RUN_ID=999 POLL_SECONDS=1 CANDIDATE_TIMEOUT=2 DISPATCH_TIMEOUT=1s
 head=$(git rev-parse HEAD)
 fx="$tmp-gh"
 mkdir -p "$fx"
-trap 'rm -rf "$tmp" "$tmp-changes" "$fx"' EXIT
+trap 'rm -rf "$tmp" "$tmp-changes" "$fx" "$bindir"' EXIT
 cat >"$fx/runs.json" <<JSON
 [{"databaseId":50,"headSha":"$green","event":"push","conclusion":"success"}]
 JSON
@@ -203,8 +160,6 @@ echo '{"status":"completed","conclusion":"failure"}' >"$fx/view-222.json"
 cat >"$fx/gh" <<'SH'
 #!/usr/bin/env bash
 echo "gh $*" >>"$FX/calls"
-# the calls that act (not the reads, which the two forms filter differently), every argument
-[[ $1 == api || $1 == run || "$1 $2" == "issue list" ]] || printf -- '-- %s\n' "$@" >>"$FX/gh-calls"
 jqexpr="" ; args=("$@")
 for i in "${!args[@]}"; do [[ ${args[$i]} == --jq ]] && jqexpr=${args[$((i + 1))]}; done
 case "$1 $2" in

@@ -330,7 +330,7 @@ Scope: general pattern. In force: from v0.3.
 ### Release (V)
 
 **V1. MUST** cut an rc or release tag only from a commit whose `quickstart` job succeeded.
-Check: `hack/release-gate.sh` (`hack/release-gate-test.sh`). Source: Koinon decision, ADR 0105. Scope: Koinon only. In force: now.
+Check: `go tool releasegate gate` (`hack/release-gate-test.sh`). Source: Koinon decision, ADR 0105. Scope: Koinon only. In force: now.
 
 **V2. MUST** pull, verify (cosign keyless, `gh attestation verify`) and install what a release published.
 Check: planned, #580. Source: Koinon design; no published example was found. Scope: Koinon only. In force: from v0.3.

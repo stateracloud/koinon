@@ -15,7 +15,7 @@ type e2eResult struct {
 
 // e2eRule is the kind e2e rule: does the change need the kind e2e (test/e2e/run.sh)? The one source
 // of truth for the decide job of e2e-kind.yml (e2e-decide), `gates preflight`, hack/pr-merge.sh and
-// hack/e2e-bisect.sh.
+// `releasegate bisect`.
 //
 //	changes e2e [base]      base defaults to origin/main; the changed files are
 //	                        `git diff --name-only --no-renames $(git merge-base base HEAD) HEAD`

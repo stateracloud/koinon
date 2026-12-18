@@ -2,7 +2,7 @@
 
 package main
 
-// The release gate (plan item REL1), the Go form of hack/release-gate.sh (#1693). It refuses a release
+// The release gate (plan item REL1; #1693). It refuses a release
 // unless the tag is a SemVer release tag, the tagged commit is on main, and the required CI checks
 // concluded success on that commit. It runs no tests. The release workflow runs it as its own job
 // (`gate`).
@@ -784,7 +784,7 @@ func (g *gate) touchesGo(base, head string) int {
 //   - A `skipped` quickstart check run is no evidence either way: a queue merge fast-forwards main to the
 //     queue commit, whose merge_group run passed, and the push run then adds a skipped quickstart. The
 //     newest run that is not skipped decides; a failure or a cancellation there fails the gate.
-//   - A dispatch with `inputs.commit` (hack/e2e-bisect.sh) tests another commit than the one its check run
+//   - A dispatch with `inputs.commit` (`releasegate bisect`) tests another commit than the one its check run
 //     attaches to; e2e-kind.yml names that job `quickstart (commit)`, so it never matches (#453). Older
 //     bisect dispatches still carry the name `quickstart`: their workflow run is titled
 //     `e2e-kind (<commit>) bisect <id>` and their check runs are dropped.

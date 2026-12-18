@@ -298,7 +298,7 @@ same install: user stories through the generated Connect clients with the fake m
 an MCP tool in tier `ask`, a question to the task's creator, `CancelRun` mid-turn and the resume, trace settings, org
 settings), each server rule a step that fails when the rule goes. A pull request and the merge queue never run it
 (the quickstart pass filters the label out). It is advisory on the schedule event: a red pass prints a warning and
-writes the marker `stories-red`, but leaves the job result, and so `e2e result` and `hack/release-gate.sh`, as the other steps made it.
+writes the marker `stories-red`, but leaves the job result, and so `e2e result` and `go tool releasegate gate`, as the other steps made it.
 The `stories issue` job (#1926, `go tool releasegate stories-issue`) runs after the quickstart on every nightly run of
 main. A red pass opens one issue with the label `stories-red`, or comments on the open one. The issue names the run,
 the head commit, the failed specs (from `stories-junit.xml`) and the count of red nights in its title. The first green
@@ -328,7 +328,7 @@ kind: `test/drill/run.sh` (`KEEP=1` leaves the cluster; `test/drill/sweep.sh <ru
 reads; it sits in that file because GitHub starts a dispatch or a schedule only from a workflow on the default
 branch): nightly, on every release tag (rc and final) and on `hack/e2e-dispatch.sh --ref <tag> --suite drill`, which runs only the
 drill job (`decide`, `quickstart` and `result` skip on a tag push and on that dispatch); never a pull request or
-merge queue check: it is not a merge check, it is a release check (`hack/release-gate.sh` demands it for every tag; listed in `hack/ci-required.txt` in that sense). A check the product cannot pass yet
+merge queue check: it is not a merge check, it is a release check (`go tool releasegate gate` demands it for every tag; listed in `hack/ci-required.txt` in that sense). A check the product cannot pass yet
 fails with `known gap: #N` and the label `known-gap`; those stay red in the report and do not turn the job red,
 any other red check does. The job uploads `drill-logs` (`junit.xml`, `report.json`, `drill-result.json` with
 commit, chart, topology, RTO, RPO, a verdict per check and the known gaps). A red drill opens one issue
@@ -356,7 +356,7 @@ own object store, so the drill copies the objects of the source's bucket to the 
 (`mirrorCheckpointBucket`), with the same keys and bytes. On exit the sweep runs on both contexts, and `down.sh` deletes both
 clusters. The drill job needs the room of two kind clusters.
 
-`hack/release-gate.sh` needs a green `drill-result.json` for the commit of every tag.
+`go tool releasegate gate` needs a green `drill-result.json` for the commit of every tag.
 
 Phase 3 (#518, reshaped by #1039) is the profile and the release gate. A topology file has a `profile` (`kind` for
 project CI, or `cluster` for a real cluster of your own), and `drill-result.json` carries a summary of the topology:
@@ -375,7 +375,7 @@ Without them nothing changes. The drill keeps trace, video and JSON report off a
 credentials reach no artifact; a malformed value fails without printing it
 (`web/src/lib/playwright-proxy.ts`). The spec exists only when the topology says `browserSignin: true`, because a drill spec never
 skips. Every tag, rc and final, starts its own drill on kind (`e2e-kind.yml` runs the `drill` job on the tag patterns of
-`release.yml`). `hack/release-gate.sh` reads only the `drill-logs` artifact of that tag's run: profile `kind`, verdict
+`release.yml`). `releasegate gate` reads only the `drill-logs` artifact of that tag's run: profile `kind`, verdict
 `pass`, and the checks `signin`, `provider-key`, `schedule`, `workflow-dead-executor`, `archive` and `browser-signin`
 each passing once; a final tag allows no known gap. [releasing](releasing.md). The job's limits follow the measured run
 (about 26 to 28 minutes): 45 minutes for the suite, 55 for its step, 60 for the job, a 75-minute wait in the release
@@ -638,7 +638,7 @@ success, so every required check still reports.
 
 One source, `hack/paths.rules`. Which paths turn on which job or gate is data, in one file, `hack/paths.rules`, read through
 `hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
-`--admin` guards of `hack/pr-merge.sh`, the go-test check of `hack/release-gate.sh`), and through
+`--admin` guards of `hack/pr-merge.sh`, the go-test check of `releasegate gate`), and through
 by `hack/cmd/gates` (`gates preflight`: which gates run, and the `scripts` gate; `gates lane`: the `lane` lines, which local gate stands for a CI job). The file's header defines the kinds of line;
 the comment above each rule says why it exists. `changes ci` adds the `go list` build
 graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' build graph. Change a rule in
@@ -736,14 +736,14 @@ that file and nowhere else.
   subcommands `ci`, `e2e`, `skip-heavy` and `e2e-decide`) decide what runs: the `changes`
   job of `ci.yml` builds the tool and runs `skip-heavy decide`, `ci` and `skip-heavy apply`; the `decide`
   job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --admin` runs `e2e` and `ci`;
-  `hack/e2e-bisect.sh` and the `e2e` gate of `gates preflight` run `e2e`; `hack/release-gate.sh` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
+  `releasegate bisect` and the `e2e` gate of `gates preflight` run `e2e`; `releasegate gate` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
   branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
   that directory), so a pull request cannot change the rule that decides whether it is tested; the
   changed files and the `go list` build graph come from the checkout. No bash form is left (#1690). The cases of the Go table test
   (`hack/cmd/changes/testdata/`) are the bash scripts' answers, recorded before the scripts were deleted.
 
 Old script names. ADRs 0025, 0046, 0105 and 0111 and older notes name the bash scripts. Each one is now a command
-of `hack/cmd/changes` or `hack/cmd/gates` (same input, output and exit codes):
+of `hack/cmd/changes`, `hack/cmd/gates` or `hack/cmd/releasegate` (same input, output and exit codes):
 
 | Old script | Command now | What it decides |
 | --- | --- | --- |
@@ -757,6 +757,13 @@ of `hack/cmd/changes` or `hack/cmd/gates` (same input, output and exit codes):
 | `hack/gate-reuse-lib.sh` | `gates gate-reuse` (code in `hack/cmd/gates/reuse.go`) | Verdict reuse: log directory and fingerprint of a gate. |
 | `hack/lane-gates.sh` | `go tool gates lane` | The blocking local gate command (`--start`, `--wait`). |
 | `hack/gate-state-lib.sh` | `hack/cmd/gates/state.go` (used by `gates lane`) | Where the gate tools write their state under the sandbox. |
+| `hack/release-gate.sh` | `go tool releasegate gate` | The release gate: the tagged commit is on main and its required checks and restore drill are green (`release.yml` job `gate`). |
+| `hack/route-guard.sh` | `go tool releasegate route-guard` | The route guard: an issue for a main commit that no queue build made (`route-guard.yml`). |
+| `hack/e2e-bisect.sh` | `go tool releasegate bisect` | The bisect of a red main e2e to one merge (`e2e-kind.yml` job `bisect`; `--dry-run` prints the plan). |
+
+The three `releasegate` scripts went in #1695 with no wrapper (ADR 0118, group port, step Delete). Their old tests
+(`hack/release-gate-test.sh`, `hack/route-guard-test.sh`, `hack/e2e-bisect-test.sh`) run against the Go tool only,
+with the same cases and a stub `gh`.
 
 A script that reads the exit code builds the tool (`go build -o <dir>/changes ./hack/cmd/changes`) and runs the
 binary. `go run` reports every non-zero exit as 1, so "cannot say" (2) would read as "not needed".
@@ -769,7 +776,7 @@ derive "affected" from the build graph instead of lists; we take both: one data 
 
 `go-test` runs on the hosted runner for every Go change. No commit status can replace it. Issue #682
 removed the `go-test-lab` status of old issue 610: `changes` no longer reads commit statuses, and
-`hack/release-gate.sh` counts a skipped `go-test` on main only through the queue build or a change with no
+`go tool releasegate gate` counts a skipped `go-test` on main only through the queue build or a change with no
 Go. `hack/ci-go-gate-test.sh` and `hack/release-gate-test.sh` check this.
 
 ### Draft pull request (old issue 593)
@@ -823,7 +830,7 @@ it builds from changed. On such a push `go`, `web`, `scripts` and `lint-shell` r
 A pull request head's green never counts (a draft run is green by skipping). Any doubt (an admin or direct push,
 which has no queue run; an API error; no matching run) runs everything. `harness-publish` and the kind e2e
 (batched on main, nightly) are unaffected. So what no single commit explains is caught by the nightly and
-batched e2e, not by `ci` on main. `hack/release-gate.sh` reads a check that main skipped from that same queue
+batched e2e, not by `ci` on main. `releasegate gate` reads a check that main skipped from that same queue
 build (the `merge_group` `ci` run on the tagged commit's tree), never from the PR head.
 
 ## Cache ownership (#147)
@@ -924,12 +931,12 @@ skipped by #595 still writes the entry). A pull request never writes it.
 
 ## Main's e2e regressions and release tags
 
-When main's kind e2e goes from green to red, `go tool releasegate bisect` (the Go form of `hack/e2e-bisect.sh`,
-#1694; `hack/e2e-bisect-test.sh` fails when the two differ) opens one `e2e-regression` issue naming the merge (or
+When main's kind e2e goes from green to red, `go tool releasegate bisect` (#1694; `hack/e2e-bisect-test.sh`
+tests it) opens one `e2e-regression` issue naming the merge (or
 the suspects); it dispatches every candidate with `backup_restore=true`, so a
 nightly that went red in the backup-restore step reproduces: fix forward within 2 hours, otherwise revert it. RC and
 release tags are cut only from a commit whose `quickstart` job concluded success
-(`hack/release-gate.sh` checks it; dispatch e2e-kind on the commit if the batched run skipped it). The other
+(`releasegate gate` checks it; dispatch e2e-kind on the commit if the batched run skipped it). The other
 required contexts are read from the tagged commit, then the queue build on the same tree, and only for
 `e2e result` and the pull-request-only half of `quick checks` (dependency age, commit subjects, identities and sign-off) from the merged PR's head (an admin
 merge has no queue build). The gate ignores
@@ -1125,7 +1132,7 @@ today's ruleset (#971):
 |---|---|
 | `hack/pr-merge.sh` | `hack/ci-required.txt` on the base branch on the remote; on the PR head when the PR changes that file |
 | `hack/pr-wait.sh --checks` | the ruleset's contexts, but a context missing on the head that `hack/ci-required.txt` of the PR's merge ref (`refs/pull/N/merge`, the commit its workflows run from; the head's own list when the merge ref cannot be read) does not list exits 1 with `UNDEFINED <name>` at once instead of waiting |
-| `hack/release-gate.sh` | `hack/ci-required.txt` of the tagged commit (the ruleset only when that tree has none), so an earlier rc is still judged by the checks its own tree had |
+| `go tool releasegate gate` | `hack/ci-required.txt` of the tagged commit (the ruleset only when that tree has none), so an earlier rc is still judged by the checks its own tree had |
 
 The procedure, in this order (the ruleset is changed by the maintainer, `docs/maintainers/agent-workflow.md`):
 
@@ -1136,7 +1143,7 @@ The procedure, in this order (the ruleset is changed by the maintainer, `docs/ma
 3. **Ruleset: remove the old context**, then merge the PR that drops the old job and the old line. Remove the
    old context first: the queue commit of that PR has no run of the old name, so a ruleset that still requires it
    blocks the entry. Until the PR merges, `main` is guarded by the new name.
-4. Tags cut before the rename stay releasable: `release-gate.sh` judges each by the list in its own tree.
+4. Tags cut before the rename stay releasable: `releasegate gate` judges each by the list in its own tree.
 
 A one-PR rename (change the job name, the list line and the ruleset together) is possible but costs more: every
 other open PR waits for the new check from the moment the ruleset changes until its next run (its workflows run from the merge with main, so they have the new job; only a PR whose merge ref lacks it reports `UNDEFINED`), and the rename PR
@@ -1320,8 +1327,8 @@ What a `merge_group` build runs (event `checks_requested`, no pull request in th
 - Owner step: the ruleset change in ADR 0105 (code-owner review for `.github/**` only; required checks on `merge_group`). PR B merges only with or after it.
 - Route guard and bypass alarm: `route-guard.yml` (push to main) opens an issue when the pushed tree has no
   successful `merge_group` `ci` run; label `break-glass` (`docs/agents/triage-labels.md`); a queue merge is recognised by the required jobs passing on the tree's `merge_group` run (not the run's conclusion), and an `--admin` merge of a `.github/**` PR with green required checks opens none.
-  It runs `go tool releasegate route-guard`, the Go form of `hack/route-guard.sh` (#1694; `hack/route-guard-test.sh`
-  fails when the two differ). The merge commit of a merged pull request counts as reached through that pull request,
+  It runs `go tool releasegate route-guard` (#1694; `hack/route-guard-test.sh`
+  tests it). The merge commit of a merged pull request counts as reached through that pull request,
   also when GitHub does not list the pull request for the commit yet.
   The overnight report reads GitHub's rule-suites API, which records every bypass whatever tool made it.
   The last job of `ci.yml`, `ci-red` (advisory; runs only on a push to main when a job it needs failed; `issues: write` only; no checkout), opens or comments on one issue titled `ci red on main: <sha12>` when the `ci` push run on main ends red (#662).

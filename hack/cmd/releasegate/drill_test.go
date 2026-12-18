@@ -17,10 +17,10 @@ const six = `{"name":"signin","verdict":"pass"},{"name":"provider-key","verdict"
 
 const topo = `"topology":{"profile":"kind","browserSignin":true}`
 
-// The expected texts are those of the jq program of hack/release-gate.sh (drill_verdict) for the same
-// file; each was checked against it.
+// The expected texts were recorded from the jq program (drill_verdict) of the bash release gate, deleted in
+// #1695, for the same file; each was checked against it.
 var _ = Describe("drillVerdict", func() {
-	DescribeTable("judges a drill-result.json like the jq program of the bash form",
+	DescribeTable("judges a drill-result.json like the jq program of the deleted bash form",
 		func(file string, final bool, want string, green bool) {
 			msg, ok := drillVerdict([]byte(file), "c1", final)
 			Expect(msg).To(Equal(want))
