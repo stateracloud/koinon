@@ -77,7 +77,7 @@ func (s *Server) catalogError(err error) error {
 		return ce
 	case errors.Is(err, catalog.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, "not found")
-	case errors.Is(err, mcpservers.ErrToolChanged):
+	case errors.Is(err, mcpservers.ErrToolChanged), errors.Is(err, mcpservers.ErrServerChanged):
 		return connect.NewError(connect.CodeAborted, err.Error())
 	case errors.Is(err, catalog.ErrReadOnly):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())

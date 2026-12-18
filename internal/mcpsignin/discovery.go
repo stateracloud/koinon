@@ -327,6 +327,10 @@ func joinReason(err, last error) error {
 	return err
 }
 
+// HTTPSURL says s is an absolute https URL with a host and no user information: the only server URL that
+// DiscoverServer sends a request to. A caller that counts the requests of a discovery asks it first (issue #1857).
+func HTTPSURL(s string) bool { return httpsURL(s) }
+
 // httpsURL says s is an absolute https URL with a host and no user information.
 func httpsURL(s string) bool {
 	u, err := url.Parse(s)

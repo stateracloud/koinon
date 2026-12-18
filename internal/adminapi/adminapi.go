@@ -51,6 +51,7 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/tokens"
 	"github.com/stateracloud/koinon/internal/triggers"
@@ -424,6 +425,11 @@ func (s *Server) problem(err error) (int, Error) {
 		return set(http.StatusNotFound, NotFound, "not found")
 	case errors.Is(err, outward.ErrDeclared), errors.Is(err, outward.ErrDisabled):
 		return set(http.StatusConflict, Conflict, err.Error())
+	case errors.Is(err, probelimit.ErrLimited):
+		// The per-org limit of outward probes (issue #1857): the same text for each refusal.
+		return set(http.StatusTooManyRequests, ResourceExhausted, probelimit.ErrLimited.Error())
+	case errors.Is(err, probelimit.ErrNoLimiter):
+		return set(http.StatusServiceUnavailable, Unavailable, probelimit.ErrNoLimiter.Error())
 	case errors.Is(err, restorehold.ErrHeld):
 		st, out := set(http.StatusConflict, Conflict, err.Error())
 		held := INSTALLHELD
@@ -443,7 +449,7 @@ func (s *Server) problem(err error) (int, Error) {
 		return set(http.StatusNotFound, NotFound, "not found")
 	case errors.Is(err, catalog.ErrNotFound), errors.Is(err, tokens.ErrNotFound):
 		return set(http.StatusNotFound, NotFound, "not found")
-	case errors.Is(err, mcpservers.ErrToolChanged):
+	case errors.Is(err, mcpservers.ErrToolChanged), errors.Is(err, mcpservers.ErrServerChanged):
 		return set(http.StatusConflict, Conflict, err.Error())
 	case errors.Is(err, catalog.ErrReadOnly):
 		return set(http.StatusConflict, Conflict, err.Error())
