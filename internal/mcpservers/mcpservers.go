@@ -39,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/restorehold"
 
 	"github.com/google/uuid"
@@ -373,6 +374,8 @@ type Service struct {
 	policy  catalog.URLPolicy
 	inspect Inspect
 	hold    *restorehold.Guard
+	// probes limits the add-time checks per org (issue #1857); New sets a limiter of probelimit.DefaultLimit.
+	probes *probelimit.Limiter
 	// recipient is the public key MCP credentials are sealed to (see WithRecipient). Without it no credential
 	// can be stored.
 	recipient RecipientSource
@@ -384,6 +387,13 @@ type Service struct {
 // restorehold.ErrHeld while g holds (issue #462, ADR 0107).
 func (s *Service) WithRestoreHold(g *restorehold.Guard) *Service {
 	s.hold = g
+	return s
+}
+
+// WithProbeLimit sets the per-org limit of the add-time checks, which reach outward. koinon-api passes the limiter
+// that DiscoverOAuthClient uses too, so both share one limit (issue #1857).
+func (s *Service) WithProbeLimit(l *probelimit.Limiter) *Service {
+	s.probes = l
 	return s
 }
 
@@ -418,7 +428,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, log: log}
+	// The default is valid, so New cannot fail.
+	probes, _ := probelimit.New(pool, probelimit.DefaultLimit)
+	return &Service{pool: pool, log: log, probes: probes}
 }
 
 // WithURLPolicy sets which hosts servers may name. The zero policy still denies loopback,
@@ -914,7 +926,7 @@ func (s *Service) Create(ctx context.Context, org pgtype.UUID, actor audit.Actor
 	if err := s.policy.CheckResolvable(ctx, in.URL); err != nil {
 		return Server{}, err
 	}
-	found, err := s.runPreflight(ctx, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify)
+	found, err := s.runPreflight(ctx, org, actor, probelimit.CallCreateMCPServer, in.URL, in.Transport, in.CABundle, in.InsecureSkipVerify)
 	if err != nil {
 		return Server{}, err
 	}
@@ -970,12 +982,18 @@ func prefixIf(prefix string, has bool) string {
 	return prefix
 }
 
-func (s *Service) runPreflight(ctx context.Context, rawURL, transport, caBundle string, insecure bool) (PreflightResult, error) {
+// runPreflight runs the add-time check. The check reaches outward, so it first passes the per-org limit of outward
+// probes, which audits it (issue #1857). The limiter writes in a transaction of its own: a check whose request went
+// out stays counted when the change of the caller rolls back.
+func (s *Service) runPreflight(ctx context.Context, org pgtype.UUID, actor audit.Actor, call, rawURL, transport, caBundle string, insecure bool) (PreflightResult, error) {
 	if err := s.hold.Err(); err != nil {
 		return PreflightResult{}, err
 	}
 	if s.inspect == nil {
 		return PreflightResult{}, nil
+	}
+	if err := s.probes.Admit(ctx, probelimit.Probe{Org: org, Actor: actor, Call: call, URL: rawURL}); err != nil {
+		return PreflightResult{}, err
 	}
 	return s.inspect(ctx, PreflightRequest{URL: rawURL, Transport: transport, CABundle: caBundle, InsecureSkipVerify: insecure})
 }
@@ -1054,7 +1072,7 @@ func (s *Service) Update(ctx context.Context, org pgtype.UUID, actor audit.Actor
 		connChanged := u != cur.Url || transport != string(cur.Transport) || caBundle != cur.CaBundle || insecure != cur.InsecureSkipVerify
 		var found PreflightResult
 		if connChanged {
-			if found, err = s.runPreflight(ctx, u, transport, caBundle, insecure); err != nil {
+			if found, err = s.runPreflight(ctx, org, actor, probelimit.CallUpdateMCPServer, u, transport, caBundle, insecure); err != nil {
 				return err
 			}
 		}

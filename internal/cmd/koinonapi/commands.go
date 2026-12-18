@@ -15,6 +15,7 @@ import (
 	"github.com/stateracloud/koinon/internal/auth"
 	"github.com/stateracloud/koinon/internal/cli"
 	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/sandboxres"
 )
@@ -89,6 +90,9 @@ func newServeCommand(v *viper.Viper) *cobra.Command {
 			}
 			if c.mcpSignIn && c.gatewaySignInURL == "" {
 				return errors.New("--mcp-signin needs --gateway-signin-url: koinon-gateway redeems the code of a sign-in and holds its tokens")
+			}
+			if err := probelimit.Validate(c.outwardProbeLimit); err != nil {
+				return fmt.Errorf("--outward-probe-limit: %w", err)
 			}
 			if c.mcpSignInCAFile != "" && !c.mcpSignIn {
 				return errors.New("--mcp-signin-ca-file needs --mcp-signin: only the calls of an MCP sign-in use it")

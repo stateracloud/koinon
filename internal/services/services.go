@@ -77,6 +77,7 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runwatch"
@@ -169,6 +170,9 @@ type Options struct {
 	// ClientJWKSURL is the jwks_uri of the install's private_key_jwt clients (mcpsignin.ClientJWKSURL), or "" when
 	// the install has no https public URL.
 	ClientJWKSURL string
+	// ProbeLimit is the per-org limit of the outward probes that DiscoverOAuthClient sends (issue #1857). Pass the
+	// limiter of the MCP server service, so both share one limit. Nil: a limiter of probelimit.DefaultLimit.
+	ProbeLimit *probelimit.Limiter
 	// RSAKeys gives the published RSA client-assertion keys that an admin uploads (#1931). Nil: ListOAuthClients
 	// lists none.
 	RSAKeys RSAKeySource
@@ -242,10 +246,12 @@ type Server struct {
 	cimdClientID    string
 	clientJWKSURL   string
 	rsaKeys         RSAKeySource
-	typing          typingGate
-	notifier        *durable.Notifier
-	dm              *DirectMessageQueue
-	urlPolicy       catalog.URLPolicy
+	// probes limits the outward probes of DiscoverOAuthClient per org (issue #1857).
+	probes    *probelimit.Limiter
+	typing    typingGate
+	notifier  *durable.Notifier
+	dm        *DirectMessageQueue
+	urlPolicy catalog.URLPolicy
 	// agentModels changes agents' model settings; modelCheck runs the provider echo check.
 	agentModels *agentmodel.Service
 	// agentResources changes agents' sandbox resource overrides (ADR 0083).
@@ -291,6 +297,10 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 	if opts.Tokens == nil {
 		opts.Tokens = tokens.New(pool, nil)
 	}
+	if opts.ProbeLimit == nil {
+		// The default is valid, so New cannot fail.
+		opts.ProbeLimit, _ = probelimit.New(pool, probelimit.DefaultLimit)
+	}
 	if opts.Notifier == nil {
 		opts.Notifier = durable.NewNotifier(nil, opts.Logger)
 		RegisterNotifications(opts.Notifier, pool)
@@ -305,7 +315,7 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		environment: opts.Environment, knownHosts: opts.KnownHosts, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
 		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
-		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys,
+		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys, probes: opts.ProbeLimit,
 	}
 	if s.resolveHost == nil {
 		s.resolveHost = opts.URLPolicy.Resolver
@@ -414,6 +424,11 @@ func (s *Server) dbError(err error, what string) error {
 		return err
 	case errors.Is(err, restorehold.ErrHeld), errors.Is(err, outward.ErrDisabled):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	case errors.Is(err, probelimit.ErrLimited):
+		// The per-org limit of outward probes (issue #1857): the same text for each refusal.
+		return connect.NewError(connect.CodeResourceExhausted, probelimit.ErrLimited.Error())
+	case errors.Is(err, probelimit.ErrNoLimiter):
+		return connect.NewError(connect.CodeUnimplemented, probelimit.ErrNoLimiter.Error())
 	case errors.Is(err, pgx.ErrNoRows):
 		return connect.NewError(connect.CodeNotFound, what+" not found")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

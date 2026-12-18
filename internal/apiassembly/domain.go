@@ -28,6 +28,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpservers"
 	"github.com/stateracloud/koinon/internal/modelcheck"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/probelimit"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/services"
@@ -45,6 +46,8 @@ type domain struct {
 	urlPolicy catalog.URLPolicy
 	hosts     *codehost.Registry
 	hold      *restorehold.Guard
+	// probes is the per-org limit of outward probes (issue #1857), shared by d.mcp and the services.
+	probes *probelimit.Limiter
 
 	guardMetrics   *mcpguard.Metrics
 	guard          *mcpguard.Guard
@@ -126,7 +129,18 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 	d.tokens = tokens.New(pool, nil).WithBinding(out.Binding)
 	d.catalog = catalog.New(pool, d.catKeys, out.Logger).WithURLPolicy(d.urlPolicy)
 	// A server that asks each user to sign in is refused when it is added while MCP sign-in is off (set.MCPSignIn).
-	d.mcp = mcpservers.New(pool, out.Logger).WithURLPolicy(d.urlPolicy).WithInspect(mcpservers.OAuthInspect(d.urlPolicy, set.MCPSignIn)).WithRestoreHold(d.hold)
+	// One limiter of outward probes for the add-time check and DiscoverOAuthClient: they share the limit of an org.
+	probeLimit := set.OutwardProbeLimit
+	if probeLimit == 0 {
+		probeLimit = probelimit.DefaultLimit
+	}
+	probes, err := probelimit.New(pool, probeLimit)
+	if err != nil {
+		return nil, err
+	}
+	d.probes = probes
+	d.mcp = mcpservers.New(pool, out.Logger).WithURLPolicy(d.urlPolicy).WithInspect(mcpservers.OAuthInspect(d.urlPolicy, set.MCPSignIn)).
+		WithRestoreHold(d.hold).WithProbeLimit(d.probes)
 	if set.MCPRecipient != nil {
 		d.mcp.WithRecipient(set.MCPRecipient)
 	}
@@ -145,7 +159,6 @@ func buildDomain(out Outside, set Settings) (*domain, error) {
 		d.echo = modelcheck.New(pool, nil, prices.NewResolver(pricing.Embedded()))
 	}
 	// Run-trace destinations (ADR 0074). The client dials only what the egress policy allows.
-	var err error
 	if d.traces, err = tracedest.New(pool, d.catKeys, d.urlPolicy, out.Logger); err != nil {
 		return nil, err
 	}

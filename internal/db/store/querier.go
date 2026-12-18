@@ -271,6 +271,9 @@ type Querier interface {
 	CountLeakGuardOpenCalls(ctx context.Context, arg CountLeakGuardOpenCallsParams) (int64, error)
 	// Questions of the run that still wait for a person (asked or open).
 	CountOpenQuestionsForRun(ctx context.Context, arg CountOpenQuestionsForRunParams) (int64, error)
+	// The outward probes of the org in the last window_seconds, by the database's clock: its audit events of the
+	// action outward.probe. The index audit_events_time limits the read to the window.
+	CountOrgOutwardProbes(ctx context.Context, arg CountOrgOutwardProbesParams) (int64, error)
 	// Creations of the org in the last minute.
 	CountOrgSandboxCreations(ctx context.Context, orgID pgtype.UUID) (int32, error)
 	CountPriceProposalsByClassState(ctx context.Context) ([]CountPriceProposalsByClassStateRow, error)
@@ -1594,6 +1597,10 @@ type Querier interface {
 	// Serialises the changes of the extra MCP hosts of the connections of one org (#240), so that one host
 	// cannot be added to two connections at once. Held until the transaction ends.
 	LockOrgMCPHosts(ctx context.Context, orgID pgtype.UUID) error
+	// SPDX-License-Identifier: Apache-2.0
+	// The domain lock of the outward probe limit of one org (internal/probelimit), taken before the org's audit chain
+	// head: two calls of one org count and record their probe one after the other, across API replicas.
+	LockOrgOutwardProbes(ctx context.Context, orgID pgtype.UUID) error
 	// Serializes the reconciler workers that reserve a creation for one org, for the transaction.
 	LockOrgSandboxCreations(ctx context.Context, orgID pgtype.UUID) error
 	// Serializes the writers of one org's fetch-trusted list: the cap is checked under this lock.

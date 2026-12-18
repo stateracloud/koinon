@@ -94,6 +94,7 @@ var recordedSettings = []platformSetting{
 	setting("gateway-signin-key-file", kindRef),
 	setting("mcp-signin", kindValue),
 	setting("mcp-signin-ca-file", kindRef),
+	setting("outward-probe-limit", kindValue),
 	setting("github-api-url", kindURL),
 	// The passport's own audiences (ADR 0073 P2.3): the path names the server, so it is kept.
 	setting("github-tools-url", kindURLWithPath),
