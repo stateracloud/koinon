@@ -126,7 +126,7 @@ jobs:
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/outputs.txt"
       # The script steps of the `scripts` job (#1701): on a pull request, only those whose `inputs=` in hack/paths.rules a
       # changed file hits. All of them after a change of the CI plumbing, and after a change of any file under .github/:
-      # such a pull request may merge with --admin and skip the merge queue, so nothing else would run the steps it skips.
+      # until ADR 0135 decision 4 is live such a pull request may merge with --break-glass and skip the merge queue, so nothing else would run the steps it skips.
       # A merge group and a push to main pass no base, so the list holds every step. When this step fails, the output is
       # empty and the scripts job runs every step.
       - id: scriptsteps
@@ -135,8 +135,8 @@ jobs:
         run: |
           "$RUNNER_TEMP/changes" scripts "$BASE" >"$RUNNER_TEMP/scripts.txt"
           tee -a "$GITHUB_OUTPUT" <"$RUNNER_TEMP/scripts.txt"
-      # Does this pull request change `.github/**`? Such a pull request may merge with --admin (ADR 0105 decision 6,
-      # until ADR 0135 is accepted) and never reaches the queue, so its heavy proofs run on its head. Fails closed:
+      # Does this pull request change `.github/**`? Until ADR 0135 decision 4 is live, such a pull request may merge with --break-glass
+      # (ADR 0135 decision 5) and then never reaches the queue, so its heavy proofs run on its head. Fails closed:
       # when the diff fails, the output is true. Always false outside a pull request.
       - id: route
         env:
@@ -812,8 +812,8 @@ jobs:
   # a run skipped because no chart file changed reports success.
   # It runs in the merge queue and on main, not on a pull request (the queue build is the proof; 31 pull requests
   # measured 608 pull-request minutes and 327 queue minutes with no failure). One case keeps the pull request run:
-  # a pull request that changes `.github/**` (the `github_pr` output), which can merge with --admin and skip the
-  # queue (ADR 0105 decision 6, ADR 0135). A job-level skip reports success, as for `harnesses`.
+  # a pull request that changes `.github/**` (the `github_pr` output), which can merge with --break-glass and skip the
+  # queue until ADR 0135 decision 4 is live (decision 5). A job-level skip reports success, as for `harnesses`.
   # The install modes run as three parallel shards (#1303): each has its own 15 minute budget. The required check
   # `chart smoke` is the `chart-smoke` job below, which reads the shards' results.
   chart-smoke-shard:

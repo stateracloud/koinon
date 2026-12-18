@@ -253,8 +253,8 @@ harnesses_if=$(awk '/^  harnesses:/ { j = 1; next } j && /^  [a-z]/ { j = 0 } j 
 check "ci.yml: harnesses is skipped on pull_request and gated on its path output otherwise" test "$harnesses_if" = "github.event_name != 'pull_request' && needs.changes.outputs.harnesses == 'true'"
 check "hack/ci-required.txt: harnesses is required, not advisory" bash -c 'grep -qx "harnesses" "$1" && ! grep -q "^advisory harnesses" "$1"' _ "$repo/hack/ci-required.txt"
 # `chart smoke` is required; its shards run in the queue and on main, and on a pull request only when the pull request
-# changes `.github/**` (the `github_pr` output: such a pull request may merge with --admin and skip the queue, ADR 0105
-# decision 6). A job-level skip reports success on a pull request; the queue (merge_group) runs the shards when the chart inputs changed.
+# changes `.github/**` (the `github_pr` output: such a pull request may merge with --break-glass and skip the queue, ADR 0135
+# decision 5). A job-level skip reports success on a pull request; the queue (merge_group) runs the shards when the chart inputs changed.
 shard_runs() { # shard_runs <event> <github_pr> -> True|False: does the shard job's if: run (chart inputs changed)?
 	MG_IF_JOB=chart-smoke-shard MG_EVENT=$1 MG_GITHUB_PR=$2 mg_eval "$wfdir" x 2>&1
 }
