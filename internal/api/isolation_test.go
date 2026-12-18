@@ -61,6 +61,8 @@ import (
 	questionv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/question/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/question/v1alpha1/questionv1alpha1connect"
 	_ "github.com/stateracloud/koinon/internal/gen/koinon/refusal/v1" // linked so the registry spec finds the file; it has no RPCs
+	registryv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	remoteagentv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/remoteagent/v1alpha1"
 	"github.com/stateracloud/koinon/internal/gen/koinon/remoteagent/v1alpha1/remoteagentv1alpha1connect"
 	runv1alpha1 "github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1"
@@ -121,7 +123,55 @@ func serveIsolationAgent() *httptest.Server {
 	return srv
 }
 
+// isolationRegistryInput is a registry connection at the one host that every fixture org uses.
+func isolationRegistryInput(name, secret string) *registryv1alpha1.RegistryConnectionInput {
+	return &registryv1alpha1.RegistryConnectionInput{
+		Name: name, Host: "artifactory.example.com", Formats: []registryv1alpha1.RegistryFormat{registryv1alpha1.RegistryFormat_REGISTRY_FORMAT_NPM},
+		LoginScheme: registryv1alpha1.LoginScheme_LOGIN_SCHEME_BEARER, LoginSecret: secret,
+	}
+}
+
 var isolationCases = map[string]isolationCase{
+	registryv1alpha1connect.RegistryConnectionServiceListRegistryConnectionsProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			return c.registries.ListRegistryConnections(ctx, &registryv1alpha1.ListRegistryConnectionsRequest{OrgId: org})
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceCreateRegistryConnectionProcedure: {
+		ownOrgOK: true,
+		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
+			in := isolationRegistryInput("intruder", "koinon_test_not-a-real-registry-login-intruder")
+			in.Host = fmt.Sprintf("intruder-%d.example.com", dbSeq.Add(1))
+			return c.registries.CreateRegistryConnection(ctx, &registryv1alpha1.CreateRegistryConnectionRequest{OrgId: org, Connection: in})
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceUpdateRegistryConnectionProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.registries.UpdateRegistryConnection(ctx, &registryv1alpha1.UpdateRegistryConnectionRequest{
+				OrgId: org, Id: f.registryConn, Connection: isolationRegistryInput("intruder", "koinon_test_not-a-real-registry-login-intruder"),
+			})
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceDeleteRegistryConnectionProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.registries.DeleteRegistryConnection(ctx, &registryv1alpha1.DeleteRegistryConnectionRequest{OrgId: org, Id: f.registryConn})
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceGrantRegistryConnectionProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.registries.GrantRegistryConnection(ctx, &registryv1alpha1.GrantRegistryConnectionRequest{
+				OrgId: org, Id: f.registryConn, AgentId: f.agent.GetId(),
+			})
+		},
+	},
+	registryv1alpha1connect.RegistryConnectionServiceRevokeRegistryConnectionProcedure: {
+		call: func(ctx context.Context, c *client, org string, f orgFixture) (proto.Message, error) {
+			return c.registries.RevokeRegistryConnection(ctx, &registryv1alpha1.RevokeRegistryConnectionRequest{
+				OrgId: org, Id: f.registryConn, AgentId: f.agent.GetId(),
+			})
+		},
+	},
 	// The platform templates are shared by every org; the org's own are not (templates_org_test.go).
 	templatev1alpha1connect.TemplateServiceListTemplatesProcedure: {
 		call: func(ctx context.Context, c *client, org string, _ orgFixture) (proto.Message, error) {
@@ -1390,6 +1440,16 @@ func (e *env) newIsolationFixture(ctx context.Context, appKey []byte) orgFixture
 	})
 	Expect(err).NotTo(HaveOccurred())
 	f.mcpServer, f.mcpTool = srv.GetServer().GetId(), "search"
+	// A registry connection of the org, granted to its agent (#2005). Every org uses the same host.
+	rc, err := f.owner.registries.CreateRegistryConnection(ctx, &registryv1alpha1.CreateRegistryConnectionRequest{
+		OrgId: f.org, Connection: isolationRegistryInput("isolated", "koinon_test_not-a-real-registry-login"),
+	})
+	Expect(err).NotTo(HaveOccurred())
+	f.registryConn = rc.GetConnection().GetId()
+	_, err = f.owner.registries.GrantRegistryConnection(ctx, &registryv1alpha1.GrantRegistryConnectionRequest{
+		OrgId: f.org, Id: f.registryConn, AgentId: f.agent.GetId(),
+	})
+	Expect(err).NotTo(HaveOccurred())
 	var sid pgtype.UUID
 	Expect(sid.Scan(f.mcpServer)).To(Succeed())
 	var orgID pgtype.UUID

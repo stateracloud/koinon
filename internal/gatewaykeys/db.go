@@ -129,7 +129,8 @@ type Beginner interface {
 }
 
 // InUse counts the stored envelopes sealed to the key: the MCP credentials, the State envelopes, the sign-in
-// tokens, the OAuth client secrets and registration access tokens, and the published passport signing keys. The key-admin role cannot read the sealed
+// tokens, the OAuth client secrets and registration access tokens, the published passport signing keys and the
+// logins of the registry connections. The key-admin role cannot read the sealed
 // column: the count comes from a function that runs with the owner's right.
 func InUse(ctx context.Context, db store.DBTX, keyID string) (int64, error) {
 	var n int64
@@ -139,7 +140,7 @@ func InUse(ctx context.Context, db store.DBTX, keyID string) (int64, error) {
 	return n, nil
 }
 
-// KeyUsage is what names one gateway key, by kind: counts only (migrations 00136 and 00139).
+// KeyUsage is what names one gateway key, by kind: counts only (migrations 00136, 00139 and 00163).
 type KeyUsage struct {
 	MCPCredentials int64 // mcp_servers.credential
 	StateEnvelopes int64 // gateway_sealed_envelopes, named by a State revision
@@ -147,15 +148,16 @@ type KeyUsage struct {
 	RevokedSignIns int64 // of SignIns, those in status revoked: the re-seal skips them, koinon-api deletes them
 	OAuthClients   int64 // OAuth clients with a client secret or registration access token under the key
 	PassportKeys   int64 // published passport signing keys sealed to the key (ADR 0073 P1.7)
+	RegistryLogins int64 // logins of registry connections sealed to the key (ADR 0139 decision 9, migration 00163)
 }
 
 // UsageOf counts what names keyID. The key-admin role cannot read the sealed columns or the sign-in tables: the
 // counts come from a function that runs with the owner's right.
 func UsageOf(ctx context.Context, db store.DBTX, keyID string) (KeyUsage, error) {
 	var u KeyUsage
-	if err := db.QueryRow(ctx, `SELECT mcp_credentials, state_envelopes, sign_ins, revoked_sign_ins, oauth_clients, passport_keys
-		FROM gateway_recipient_key_usage($1)`, keyID).Scan(&u.MCPCredentials, &u.StateEnvelopes, &u.SignIns, &u.RevokedSignIns, &u.OAuthClients,
-		&u.PassportKeys); err != nil {
+	if err := db.QueryRow(ctx, `SELECT mcp_credentials, state_envelopes, sign_ins, revoked_sign_ins, oauth_clients, passport_keys,
+		registry_logins FROM gateway_recipient_key_usage($1)`, keyID).Scan(&u.MCPCredentials, &u.StateEnvelopes, &u.SignIns, &u.RevokedSignIns,
+		&u.OAuthClients, &u.PassportKeys, &u.RegistryLogins); err != nil {
 		return KeyUsage{}, fmt.Errorf("gatewaykeys: count what names %s: %w", keyID, err)
 	}
 	return u, nil

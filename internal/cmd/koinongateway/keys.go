@@ -319,8 +319,8 @@ func (o *keysOptions) addAndActivate(ctx context.Context, a gatewaykeys.Admin, r
 // admins and the people do next, and waits like init for the gateways to load a new key when it made one.
 func (o *keysOptions) forget(ctx context.Context, a gatewaykeys.Admin, out io.Writer) error {
 	if u, err := gatewaykeys.UsageOf(ctx, a.DB, o.forgetKey); err == nil {
-		_, _ = fmt.Fprintf(out, "gateway key %s seals: mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
-			o.forgetKey, u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
+		_, _ = fmt.Fprintf(out, "gateway key %s seals: mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d registry-logins=%d\n",
+			o.forgetKey, u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys, u.RegistryLogins)
 	}
 	res, err := a.Forget(ctx, o.forgetKey)
 	if res.StateBefore != "" {
@@ -373,6 +373,7 @@ func printForget(out io.Writer, res gatewaykeys.ForgetResult) {
 	_, _ = fmt.Fprintf(out, "  OAuth clients cleared: %d. A DCR client is deleted and the next sign-in registers again; "+
 		"an org admin enters the client secret of an admin-entered client again.\n", u.OAuthClients)
 	_, _ = fmt.Fprintf(out, "  Passport signing keys revoked: %d. The gateway makes a new one.\n", u.PassportKeys)
+	_, _ = fmt.Fprintf(out, "  Registry logins lost: %d. An org admin enters each again on the package registries page.\n", u.RegistryLogins)
 	_, _ = fmt.Fprintf(out, "  State envelopes: %d. koinon-reconciler seals the credentials to the active key; retention deletes the old rows.\n", u.StateEnvelopes)
 	_, _ = fmt.Fprintln(out, "  The audit log of each org lists its counts (gateway_key.forget).")
 }
@@ -416,8 +417,9 @@ func status(ctx context.Context, pool *pgxpool.Pool, out io.Writer) error {
 		if r.LostAt != nil {
 			state += " (lost)"
 		}
-		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d\n",
-			r.KeyID, r.Recipient, state, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys)
+		_, _ = fmt.Fprintf(out, "%s %s %s loaded-by=%d mcp-credentials=%d state-envelopes=%d sign-ins=%d revoked-sign-ins=%d oauth-clients=%d passport-keys=%d registry-logins=%d\n",
+			r.KeyID, r.Recipient, state, len(by), u.MCPCredentials, u.StateEnvelopes, u.SignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys,
+			u.RegistryLogins)
 	}
 	return nil
 }

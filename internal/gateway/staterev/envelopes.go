@@ -16,6 +16,7 @@ import (
 	"github.com/stateracloud/koinon/internal/forgecredfile"
 	"github.com/stateracloud/koinon/internal/gateway"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -36,7 +37,9 @@ var ErrEnvelopeMissing = errors.New("staterev: the state names a sealed credenti
 // the State gives it. The value of the credential is never here, only ciphertext.
 type Envelope struct {
 	Ref gateway.SealedRef
-	// Kind is gateway.KindForge.
+	// Kind is gateway.KindForge, the only kind whose envelope the State stores. A registry login (kind registry)
+	// stays in registry_connections, where a gateway copy reads it with its own role (migration 00163): no envelope
+	// of it is stored here, and an ID of a registry login (registryconn.ID) is refused.
 	Kind string
 	// RecipientKeyID is the gateway key that the envelope is sealed to.
 	RecipientKeyID string
@@ -50,7 +53,9 @@ type Envelope struct {
 func (e Envelope) Validate() error {
 	switch {
 	case e.Kind != gateway.KindForge:
-		return fmt.Errorf("staterev: unknown credential kind %q", e.Kind)
+		return fmt.Errorf("staterev: the State stores no sealed envelope of kind %q", e.Kind)
+	case isRegistryID(e.Ref.ID):
+		return errors.New("staterev: a sealed envelope of kind forge has the ID of a registry login")
 	case len(e.Bytes) == 0 || len(e.Bytes) > MaxEnvelopeBytes:
 		return errors.New("staterev: a sealed envelope has 1 to 65536 bytes")
 	case forgecredfile.Hash(e.Bytes) != e.Ref.Hash:
@@ -67,6 +72,12 @@ func (e Envelope) Validate() error {
 	}
 	_, err := parseUUID(e.Ref.OrgID)
 	return err
+}
+
+// isRegistryID reports whether id names a registry login (registryconn.ID).
+func isRegistryID(id string) bool {
+	_, ok := registryconn.ParseID(id)
+	return ok
 }
 
 func parseUUID(s string) (pgtype.UUID, error) {
@@ -112,6 +123,10 @@ func storeEnvelopes(ctx context.Context, q *store.Queries, creds []route.Credent
 	for _, c := range creds {
 		if err := ValidRef(c.Ref()); err != nil {
 			return nil, fmt.Errorf("credential %q: %w", c.Name, err)
+		}
+		// A registry login has no stored envelope: a gateway copy reads it from registry_connections.
+		if !c.IsKind(route.KindForge) {
+			continue
 		}
 		k := RefKey(c.Ref())
 		if e, ok := byRef[k]; ok {

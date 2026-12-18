@@ -80,16 +80,17 @@ func (a Admin) Forget(ctx context.Context, keyID string) (ForgetResult, error) {
 		var before string
 		var u KeyUsage
 		if err := a.DB.QueryRow(ctx, `SELECT state_before, already, mcp_credentials, state_envelopes, sign_ins,
-				revoked_sign_ins, oauth_clients, passport_keys FROM gateway_recipient_key_forget($1, $2)`, keyID, a.Version).
+				revoked_sign_ins, oauth_clients, passport_keys, registry_logins FROM gateway_recipient_key_forget($1, $2)`, keyID, a.Version).
 			Scan(&before, &res.Already, &u.MCPCredentials, &u.StateEnvelopes, &u.SignIns, &u.RevokedSignIns,
-				&u.OAuthClients, &u.PassportKeys); err != nil {
+				&u.OAuthClients, &u.PassportKeys, &u.RegistryLogins); err != nil {
 			return res, forgetError(keyID, err)
 		}
 		res.StateBefore, res.Usage = State(before), u
 		if !res.Already {
 			a.logf("gateway key %s (%s) is forgotten: %d MCP credentials and %d sign-ins lost (%d revoked sign-ins kept), "+
-				"%d OAuth clients cleared, %d passport keys revoked, %d State envelopes left to retention",
-				keyID, before, u.MCPCredentials, u.SignIns-u.RevokedSignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys, u.StateEnvelopes)
+				"%d OAuth clients cleared, %d passport keys revoked, %d registry logins lost, %d State envelopes left to retention",
+				keyID, before, u.MCPCredentials, u.SignIns-u.RevokedSignIns, u.RevokedSignIns, u.OAuthClients, u.PassportKeys,
+				u.RegistryLogins, u.StateEnvelopes)
 		}
 	}
 	return a.ensureActive(ctx, res)
