@@ -14,7 +14,7 @@
 #      (a live re-run attempt) outranks finished ones; otherwise the newest by start time (completion time
 #      for a row that never started, which the GraphQL rollup reports with a null startedAt), then job id.
 #      The newest finished row decides even when it is cancelled or skipped (a re-run that was then
-#      cancelled must not read as green to `pr-merge --admin`, #399).
+#      cancelled must not read as green to `pr-merge --break-glass`, #399).
 #   3. Commit statuses and check runs without a workflow run (external apps) have no run to
 #      choose: the newest row of that name decides. Statuses are never dropped by the run filter, even
 #      when their target_url happens to contain `/runs/<id>` (#399).

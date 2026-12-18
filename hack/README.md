@@ -19,7 +19,7 @@ cosign identity or a Go module path and never choose a repository: `ko-config.sh
 | Script | Needs maintainer rights for |
 | --- | --- |
 | `claim.sh` | claim refs and assignees on the repository it acts on; `next` needs a board |
-| `pr-merge.sh` | the merge queue, `--admin`, `--break-glass` |
+| `pr-merge.sh` | the merge queue, `--break-glass` (the only `gh pr merge --admin`) |
 | `pr-wait.sh` | nothing: it only reads |
 | `pr-threads.sh` | nothing: it only reads |
 | `ci-fail.sh` | nothing: it only reads |

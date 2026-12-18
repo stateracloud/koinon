@@ -125,7 +125,7 @@ var _ = Describe("the rules of this repository", func() {
 			Entry("the change detection", "hack/cmd/changes/scripts.go"),
 			Entry("the rules reader", "hack/internal/pathrules/pathrules.go"),
 			Entry("the workflow", ".github/workflows/ci.yml"),
-			Entry("another workflow: the pull request may merge with --admin and skip the queue", ".github/workflows/e2e-kind.yml"),
+			Entry("another workflow: the pull request may merge with --break-glass and skip the queue", ".github/workflows/e2e-kind.yml"),
 		)
 	})
 })

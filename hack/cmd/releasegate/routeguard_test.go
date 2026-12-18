@@ -89,7 +89,6 @@ const (
 	rgJobs    = "gh api --paginate repos/o/r/actions/runs/9/jobs?per_page=100"
 	rgPulls   = "gh api repos/o/r/commits/" + rgSHA + "/pulls"
 	rgIssues  = `gh issue list --state open --search "route-guard: aaaaaaaaaaaa" in:title --json number`
-	rgChecks  = "gh api --paginate repos/o/r/commits/headsha/check-runs?per_page=100"
 	rgReq     = "# c\naggregator go\nquick checks\nexternal dco\nadvisory harnesses\n"
 	greenJobs = `{"jobs":[{"name":"go","status":"completed","conclusion":"success"},{"name":"quick checks","status":"completed","conclusion":"success"},{"name":"harnesses","status":"completed","conclusion":"failure"}]}`
 	queueRun  = `{"workflow_runs":[{"id":9,"head_commit":{"tree_id":"tree1"}}]}`
@@ -110,17 +109,14 @@ func newRouteGuard(s *ghScript, env map[string]string) (*routeGuard, *bytes.Buff
 
 var rgEnv = map[string]string{"SHA": rgSHA, "REPO": "o/r", "POLL_MAX": "0", "POLL_SLEEP": "0"}
 
-// rgAnswers is a push with no queue run, merged by pull request 42 that changes no .github/ file.
+// rgAnswers is a push with no queue run, merged by pull request 42.
 func rgAnswers() map[string]string {
 	return map[string]string{
-		rgCommit:                    `{"tree":{"sha":"tree1"},"message":"fix: a thing"}`,
-		rgRuns:                      `{"workflow_runs":[]}`,
-		rgJobs:                      greenJobs,
-		rgPulls:                     `[{"number":42}]`,
-		"gh api repos/o/r/pulls/42": `{"head":{"sha":"headsha"}}`,
-		"gh api --paginate repos/o/r/pulls/42/files": `[{"filename":"hack/x.sh"}]`,
+		rgCommit: `{"tree":{"sha":"tree1"},"message":"fix: a thing"}`,
+		rgRuns:   `{"workflow_runs":[]}`,
+		rgJobs:   greenJobs,
+		rgPulls:  `[{"number":42}]`,
 		rgIssues: `[]`,
-		rgChecks: `{"check_runs":[]}`,
 	}
 }
 
@@ -181,7 +177,6 @@ var _ = Describe("route-guard", func() {
 		a[rgPulls] = `[]`
 		a[rgCommit] = `{"tree":{"sha":"tree1"},"message":"Merge pull request #1640 from o/fix/1639-x\n\nfix: the title"}`
 		a["gh api repos/o/r/pulls/1640"] = `{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"` + rgSHA + `","head":{"sha":"headsha"}}`
-		a["gh api --paginate repos/o/r/pulls/1640/files"] = `[{"filename":"hack/x.sh"}]`
 		s := newGhScript(a)
 		r, out, _, _ := newRouteGuard(s, rgEnv)
 		Expect(r.main()).To(Equal(0))
@@ -216,7 +211,6 @@ var _ = Describe("route-guard", func() {
 		a[rgPulls] = `[]`
 		a[rgCommit] = `{"tree":{"sha":"tree1"},"message":"fix: x\n\nMerge pull request #7 from o/b"}`
 		a["gh api repos/o/r/pulls/7"] = `{"merged_at":"2026-12-02T18:32:58Z","merge_commit_sha":"` + rgSHA + `","head":{"sha":"headsha"}}`
-		a["gh api --paginate repos/o/r/pulls/7/files"] = `[{"filename":"hack/x.sh"}]`
 		s := newGhScript(a)
 		r, _, _, _ := newRouteGuard(s, rgEnv)
 		Expect(r.main()).To(Equal(0))
@@ -228,8 +222,6 @@ var _ = Describe("route-guard", func() {
 	It("names the pull request once in the issue", func() {
 		a := rgAnswers()
 		a[rgPulls] = `[{"number":1675}]`
-		a["gh api repos/o/r/pulls/1675"] = `{"head":{"sha":"headsha"}}`
-		a["gh api --paginate repos/o/r/pulls/1675/files"] = `[{"filename":"internal/x.go"}]`
 		s := newGhScript(a)
 		r, _, _, _ := newRouteGuard(s, rgEnv)
 		Expect(r.main()).To(Equal(0))
@@ -251,13 +243,9 @@ var _ = Describe("route-guard", func() {
 	// Fail closed (#1693 review): where jq failed on any item of an answer (and so the gh call), the Go
 	// form fails too, also after an item that already decided.
 	DescribeTable("malformed answers make the verdict 'could not verify'",
-		func(key, answer string, github bool, wantUnknown bool) {
+		func(key, answer string, wantUnknown bool) {
 			a := rgAnswers()
 			a[rgRuns] = `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}}]}`
-			if github {
-				a["gh api --paginate repos/o/r/pulls/42/files"] = `[{"filename":".github/workflows/ci.yml"}]`
-				a[rgChecks] = `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}}]}`
-			}
 			a[key] = answer
 			s := newGhScript(a)
 			r, out, _, _ := newRouteGuard(s, rgEnv)
@@ -270,16 +258,12 @@ var _ = Describe("route-guard", func() {
 				Expect(title + out.String()).NotTo(BeEmpty())
 			}
 		},
-		Entry("control: runs", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},{"id":10,"head_commit":null}]}`, false, false),
-		Entry("a later run that is a string", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},"x"]}`, false, true),
-		Entry("a later run whose head_commit is a number", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},{"id":10,"head_commit":5}]}`, false, true),
-		Entry("a matching run whose id is an object (its jobs cannot be read)", rgRuns, `{"workflow_runs":[{"id":{"a":1},"head_commit":{"tree_id":"tree1"}}]}`, false, true),
-		Entry("control: a queue run", rgRuns, queueRun, false, false),
-		Entry("pulls that is an object", rgPulls, `{"number":42}`, false, true),
-		Entry("a file after the first that is a number", "gh api --paginate repos/o/r/pulls/42/files", `[{"filename":"hack/x.sh"},5]`, false, true),
-		Entry("control: checks of a .github pull request", rgChecks, `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}},{"id":4,"name":{"a":1},"status":"completed","app":{"id":99}}]}`, true, false),
-		Entry("a later Actions check whose name is an object", rgChecks, `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}},{"id":4,"name":{"a":1},"status":"completed","app":{"id":15368}}]}`, true, true),
-		Entry("a later check whose app is a string", rgChecks, `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}},{"id":4,"name":"x","app":"y"}]}`, true, true),
+		Entry("control: runs", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},{"id":10,"head_commit":null}]}`, false),
+		Entry("a later run that is a string", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},"x"]}`, true),
+		Entry("a later run whose head_commit is a number", rgRuns, `{"workflow_runs":[{"id":8,"head_commit":{"tree_id":"other"}},{"id":10,"head_commit":5}]}`, true),
+		Entry("a matching run whose id is an object (its jobs cannot be read)", rgRuns, `{"workflow_runs":[{"id":{"a":1},"head_commit":{"tree_id":"tree1"}}]}`, true),
+		Entry("control: a queue run", rgRuns, queueRun, false),
+		Entry("pulls that is an object", rgPulls, `{"number":42}`, true),
 	)
 
 	It("reads a job that breaks the schema after the green ones as 'could not verify'", func() {
@@ -293,23 +277,25 @@ var _ = Describe("route-guard", func() {
 		Expect(title).To(Equal("route-guard: aaaaaaaaaaaa could not verify the route to main"))
 	})
 
-	It("takes the newest check run (highest id) of a name, and only from the Actions app", func() {
+	// ADR 0135 decision 5 (#2023): no --admin route is expected any more. A merge of a .github/ pull request
+	// with every required check green on its head, and no queue run, opens the issue like any other.
+	It("reports an admin merge of a .github pull request whose checks were green", func() {
 		a := rgAnswers()
 		a["gh api --paginate repos/o/r/pulls/42/files"] = `[{"filename":".github/workflows/ci.yml"}]`
-		a[rgChecks] = `{"check_runs":[{"id":7,"name":"go","status":"completed","conclusion":"failure","app":{"id":15368}},{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}},{"id":9,"name":"go","status":"completed","conclusion":"success","app":{"id":99}}]}`
+		a["gh api --paginate repos/o/r/commits/headsha/check-runs?per_page=100"] = `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"success","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}}]}`
+		a["gh api repos/o/r/pulls/42"] = `{"head":{"sha":"headsha"}}`
 		s := newGhScript(a)
-		r, _, _, _ := newRouteGuard(s, rgEnv)
+		r, out, _, _ := newRouteGuard(s, rgEnv)
 		Expect(r.main()).To(Equal(0))
 		title, body := issueOf(s)
 		Expect(title).To(Equal("route-guard: aaaaaaaaaaaa reached main without a merge queue build"))
-		Expect(body).To(ContainSubstring("check 'go' was not green on the head of PR #42 (failure)"))
-
-		a[rgChecks] = `{"check_runs":[{"id":1,"name":"go","status":"completed","conclusion":"failure","app":{"id":15368}},{"id":7,"name":"go","status":"completed","conclusion":"success","app":{"id":15368}},{"id":2,"name":"quick checks","status":"completed","conclusion":"skipped","app":{"id":15368}},{"id":3,"name":"dco","status":"completed","conclusion":"success","app":{"id":15368}}]}`
-		s = newGhScript(a)
-		r, out, _, _ := newRouteGuard(s, rgEnv)
-		Expect(r.main()).To(Equal(0))
-		Expect(s.issueCalls()).To(BeEmpty())
-		Expect(out.String()).To(Equal("route-guard: " + rgSHA + " is the --admin merge of .github PR #42 with every required check green on its head; expected route, nothing to report\n"))
+		Expect(body).To(ContainSubstring("\n- Pull request: #42\n"))
+		Expect(body).NotTo(ContainSubstring("expected"))
+		Expect(out.String()).To(Equal("route-guard: route-guard: aaaaaaaaaaaa reached main without a merge queue build (break-glass)\n"))
+		for _, c := range s.calls {
+			Expect(strings.Join(c.args, " ")).NotTo(ContainSubstring("/files"), "the files of the pull request are not read any more")
+			Expect(strings.Join(c.args, " ")).NotTo(ContainSubstring("check-runs"), "the checks of its head are not read any more")
+		}
 	})
 
 	It("reads the required jobs from hack/ci-required.txt under the module root by default", func() {

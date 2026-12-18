@@ -427,7 +427,7 @@ var _ = Describe("the rules file of this repository", func() {
 			Expect(guarded).To(BeNumerically(">=", 70))
 		})
 
-		It("selects every script step when the rules change (a change of the selection is tested by all of them) and when .github/ changes (such a pull request may merge with --admin and skip the merge queue)", func() {
+		It("selects every script step when the rules change (a change of the selection is tested by all of them) and when .github/ changes (such a pull request may merge with --break-glass and skip the merge queue)", func() {
 			full := r.ScriptSteps(nil, ScriptStepOptions{})
 			for _, changed := range []string{"hack/paths.rules", "hack/cmd/changes/scripts.go", "hack/internal/pathrules/pathrules.go", ".github/workflows/ci.yml", ".github/workflows/e2e-kind.yml", ".github/CODEOWNERS"} {
 				Expect(r.ScriptSteps([]string{"hack/board.sh", changed}, ScriptStepOptions{})).To(Equal(full), "a change to %s", changed)

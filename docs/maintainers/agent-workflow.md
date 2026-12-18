@@ -66,7 +66,7 @@ Other rules:
 
 - A branch is merged with `origin/main` only when GitHub reports a conflict (`hack/pr-wait.sh` exit 4,
   or the merge queue drops the entry, exit 8). There is no updater bot and no `needs-update` label.
-  For an `--admin` merge, merge `origin/main` and wait for green first (it skips the queue, which
+  For a `--break-glass` merge, merge `origin/main` and wait for green first (it skips the queue, which
   would have tested on main's tip).
 - Releases: either human's agents may push `-rc` tags on a green main; final `vX.Y.Z` tags stay
   procoduck's. Tags are immutable by ruleset: fix a bad tag with the next rc
@@ -125,9 +125,10 @@ it. A PR by an outside author (every author except `procoduck`, `procoduck-agent
 0137](../adr/0137-outside-contributions.md) decision 1). The script refuses a draft, runs `hack/pr-wait.sh --checks`, reads every required context on the head,
 then enqueues and comments on the PR. It takes and releases no claim (the push to main releases it: `claims.yml`,
 `release-merged`); it warns when an issue the PR closes is claimed by another lane or login (#961). Do not hand-write the wait or the merge. `--jump` enqueues at
-the front. `--admin` is for a PR that changes at least one `.github/**` path (owner decision, ADR
-0105); an e2e-relevant one also needs a green `quickstart` on its head. `--break-glass "<reason>"
---approved-at <time>` is for an emergency the owner approved; it opens a `break-glass` issue.
+the front. A `.github/**` PR goes through the queue too (ADR 0135 decision 1); the `--admin` option is gone.
+`--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved, and, until ADR 0135
+decision 4 is live, for the maintainer's own workflow PR (an e2e-relevant one needs a green `quickstart` on
+its head, and the #572 split rule holds); it opens a `break-glass` issue.
 Details: `docs/dev/ci.md#merging`.
 
 The issue tracker and the triage labels the claims work from: `docs/agents/issue-tracker.md` and

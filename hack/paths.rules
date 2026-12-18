@@ -30,7 +30,7 @@
 #                        the line is a guard (`changes scripts` computes the list). A change to
 #                        the CI plumbing (`everything ci`: this file, hack/cmd/changes/,
 #                        hack/internal/pathrules/, ci.yml) and a change under .github/ (such a pull
-#                        request may merge with --admin and skip the merge queue) run every step on the
+#                        request may merge with --break-glass and skip the merge queue) run every step on the
 #                        pull request. The merge queue and a push to main run every step.
 #   script-skip -  inputs=<a>,<b>/ <cmd>   a script step of those jobs that preflight does not run (slow,
 #                        covered by another gate, or not runnable on a Mac); its inputs select it in the
@@ -51,9 +51,11 @@
 # --- Changes that run everything: CI itself, the Makefile, the Go module, and these rules ---------
 # `everything ci` is CI plumbing: the workflow and the code that decides what it runs (the Go tool hack/cmd/changes
 # with its rules reader hack/internal/pathrules, which ci.yml runs). `everything -` is the
-# build inputs. Both turn everything on; hack/pr-merge.sh --admin asks `changes ci` to ignore the plumbing
-# rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a plumbing change by itself
-# cannot get a branch `harnesses` run and `--admin` is the only route of a `.github/**` pull request.
+# build inputs. Both turn everything on. A `.github/**` pull request merges through the merge queue, which runs every
+# job (ADR 0135 decision 1); `--admin` runs only behind `hack/pr-merge.sh --break-glass` (emergencies). Until ADR 0135
+# decision 4 is live, the maintainer's own workflow pull request also merges with `--break-glass`: it asks `changes ci`
+# to ignore the plumbing rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a
+# plumbing change by itself cannot get a branch `harnesses` run. That flag and the split rule go when decision 4 is live.
 everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/paths\.rules|hack/cmd/changes/.*|hack/internal/pathrules/.*)$
 everything - ^(Makefile|go\.mod|go\.sum)$
 
