@@ -173,9 +173,13 @@ func (k Kube) SearchLogs(ctx context.Context, since time.Time, needles []string,
 					}
 					return f, err
 				}
-				// The run before a restart; kubectl fails when there is none, which is not a find.
-				if prev, err := k.kubectl(ctx, "-n", ns, "logs", pod, "-c", c, "--previous", "--since-time="+since.UTC().Format(time.RFC3339)); err == nil {
+				// The run before a restart; kubectl fails when there is none, which is not a find. Any other error is.
+				prev, err := k.kubectl(ctx, "-n", ns, "logs", pod, "-c", c, "--previous", "--since-time="+since.UTC().Format(time.RFC3339))
+				switch {
+				case err == nil:
 					logs += prev
+				case !noPreviousRun(err):
+					return f, err
 				}
 				for _, n := range needles {
 					if strings.Contains(logs, n) {
@@ -187,6 +191,12 @@ func (k Kube) SearchLogs(ctx context.Context, since time.Time, needles []string,
 		}
 	}
 	return f, nil
+}
+
+// noPreviousRun is true for the error of kubectl logs --previous on a container that did not restart.
+func noPreviousRun(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "previous terminated container") && strings.Contains(msg, "not found")
 }
 
 // notStarted is true for the error of kubectl logs on a container that has no log yet.

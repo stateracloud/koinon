@@ -257,6 +257,42 @@ var _ = Describe("copies of a Deployment", func() {
 	})
 })
 
+var _ = Describe("search of the logs", func() {
+	// kubectlWith writes a kubectl that lists one pod with one container, prints a log with the planted value
+	// only for --previous when previous is "found", and else fails the --previous read with previous.
+	kubectlWith := func(previous string) bench.Kube {
+		GinkgoHelper()
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "kubectl")
+		script := "#!/bin/sh\ncase \"$*\" in\n" +
+			"  *get\\ pods*) printf 'p1\\tc1 \\n' ;;\n" +
+			"  *--previous*) if [ " + strconv.Quote(previous) + " = found ]; then echo " + planted + "; else echo " +
+			strconv.Quote(previous) + " >&2; exit 1; fi ;;\n" +
+			"  *logs*) echo nothing here ;;\n" +
+			"esac\n"
+		Expect(os.WriteFile(path, []byte(script), 0o755)).To(Succeed())
+		return bench.Kube{Kubectl: path}
+	}
+
+	It("finds a planted value in the run before a restart", func(ctx SpecContext) {
+		f, err := kubectlWith("found").SearchLogs(ctx, time.Now(), []string{planted}, "ns")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Logs).To(Equal([]string{"ns/p1/c1"}))
+	})
+
+	It("reads no run before when the container did not restart", func(ctx SpecContext) {
+		k := kubectlWith(`Error from server (BadRequest): previous terminated container "c1" in pod "p1" not found`)
+		f, err := k.SearchLogs(ctx, time.Now(), []string{planted}, "ns")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.Logs).To(BeEmpty())
+	})
+
+	It("returns any other error of the read of the run before, so it never says \"not found\"", func(ctx SpecContext) {
+		_, err := kubectlWith("error: You must be logged in to the server (Unauthorized)").SearchLogs(ctx, time.Now(), []string{planted}, "ns")
+		Expect(err).To(MatchError(ContainSubstring("Unauthorized")))
+	})
+})
+
 var _ = Describe("the node script", func() {
 	It("is valid sh", func() {
 		Expect(exec.Command("sh", "-n", "-c", bench.NodeScript).Run()).To(Succeed())
