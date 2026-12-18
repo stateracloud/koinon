@@ -38,6 +38,8 @@ type calloutConfig struct {
 	// drainDelay is how long a copy that got SIGTERM still answers while it reports not ready, so atenet-egress
 	// moves its new requests to another copy first. drainTimeout bounds the end of the streams after it.
 	drainDelay, drainTimeout time.Duration
+	// decisionLimit is how long one decision may take before the copy reports NOT_SERVING and not ready.
+	decisionLimit time.Duration
 }
 
 func (c *calloutConfig) flags(fs *pflag.FlagSet) {
@@ -51,6 +53,8 @@ func (c *calloutConfig) flags(fs *pflag.FlagSet) {
 	fs.StringSliceVar(&c.clientIDs, "client-id", nil, "SPIFFE ID of atenet-egress (repeatable); a client with any other identity is refused at the handshake")
 	fs.DurationVar(&c.drainDelay, "drain-delay", 15*time.Second,
 		"on SIGTERM the callout reports not ready and NOT_SERVING but answers for this long, so atenet-egress sends new requests to another copy")
+	fs.DurationVar(&c.decisionLimit, "decision-limit", egresscallout.DefaultDecisionLimit,
+		"a decision that has not ended after this long makes the callout report NOT_SERVING and not ready until it ends, so atenet-egress sends new requests to another copy")
 	fs.DurationVar(&c.drainTimeout, "drain-timeout", 5*time.Second, "after the drain delay, how long the streams in flight may take before the listener closes")
 }
 
@@ -77,6 +81,10 @@ func (c *calloutConfig) validate() error {
 	}
 	if c.drainDelay < 0 || c.drainTimeout <= 0 {
 		return errors.New("--drain-delay must not be negative and --drain-timeout must be positive")
+	}
+	// Substrate waits 2 s for an answer: a limit at or over that never acts before Substrate refuses.
+	if c.decisionLimit <= 0 || c.decisionLimit >= 2*time.Second {
+		return errors.New("--decision-limit must be positive and less than 2s, the limit of Substrate")
 	}
 	return nil
 }
@@ -132,7 +140,7 @@ func runCallout(ctx context.Context, c calloutConfig) error {
 	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	srv, err := egresscallout.New(egresscallout.Config{Callout: callout, Log: log, Registerer: reg})
+	srv, err := egresscallout.New(egresscallout.Config{Callout: callout, Log: log, Registerer: reg, DecisionLimit: c.decisionLimit})
 	if err != nil {
 		return err
 	}
@@ -153,7 +161,9 @@ func runCallout(ctx context.Context, c calloutConfig) error {
 	l := srv.NewListener(tc)
 	served := make(chan error, 1)
 	safego.Go(life, log, "egress-callout-listener", func(context.Context) { served <- l.GRPC.Serve(lis) })
-	if err := serveHealth(life, ctx, c.healthAddr, nil, func() bool { return true }, log); err != nil {
+	// Ready while the health service reports SERVING: not while a decision is over its limit, and not while it drains.
+	// Live until decisions stay over their limit for 30 s without a pause: then the kubelet restarts the copy.
+	if err := serveHealth(life, ctx, c.healthAddr, nil, srv.Serving, srv.Live, log); err != nil {
 		l.GRPC.Stop()
 		return err
 	}
@@ -164,7 +174,8 @@ func runCallout(ctx context.Context, c calloutConfig) error {
 	case <-ctx.Done():
 	}
 	// Drain: report NOT_SERVING (the health check of atenet-egress) and not ready (the Service), answer for the
-	// delay, then let the streams in flight end.
+	// delay, then let the streams in flight end. The delay covers the time from NOT_SERVING to the next health check
+	// of each atenet-egress copy (1 s), so no new request comes to this copy when it closes.
 	l.Drain()
 	log.Info("egress callout draining", "delay", c.drainDelay)
 	select {
