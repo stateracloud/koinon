@@ -255,9 +255,11 @@ spec:
 			Expect(strings.Fields(stdout)).To(HaveExactElements(want, name), "the address of %s", name)
 		}
 		// The negative control: a name of the same zone that the hosts block does not have.
-		_, code, err := sb.Exec(ctx, "", "getent", "hosts", "absent.koinon-e2e.example")
+		// getent exits 2 when the name is not found; 1 would be an error of kubectl.
+		stdout, code, err := sb.Exec(ctx, "", "getent", "hosts", "absent.koinon-e2e.example")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(code).NotTo(Equal(0), "a name that the bench did not add resolves")
+		Expect(code).To(Equal(2), "a name that the bench did not add resolves: %s", stdout)
+		Expect(stdout).To(BeEmpty())
 	})
 
 	It("finds a planted value in a file, in a process environment, in a snapshot and in a log, and nothing that was not planted", func(ctx SpecContext) {

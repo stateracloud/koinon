@@ -342,7 +342,7 @@ fi
 registry_ip=$("${K[@]}" -n "$FAKES" get service fakeregistry -o jsonpath='{.spec.clusterIP}')
 [[ -n $registry_ip ]] || { echo "run.sh: no cluster IP for the Service fakeregistry" >&2; exit 1; }
 # A KEEP run after the Service fakeregistry was made again: the block of the earlier run names an old address.
-if [[ $corefile == *"$FAKE_PRIVATE_HOST"* && $corefile != *"$registry_ip $FAKE_PRIVATE_HOST"* ]]; then
+if [[ $corefile == *"$FAKE_PRIVATE_HOST"* && $corefile != *" $registry_ip $FAKE_PRIVATE_HOST"* ]]; then
   echo "run.sh: CoreDNS gives $FAKE_PRIVATE_HOST an address that is not the cluster IP $registry_ip of the Service fakeregistry; delete the cluster (kind delete cluster --name $CLUSTER) and run again" >&2
   exit 1
 fi
