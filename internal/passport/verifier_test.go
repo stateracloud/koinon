@@ -87,7 +87,7 @@ var _ = Describe("Verifier", func() {
 	claims := func() map[string]any {
 		now := clk.Now().Unix()
 		return map[string]any{
-			"iss": issuer, "sub": "Zb4c", "aud": audience, "iat": now, "exp": now + 300, "jti": "qH3w",
+			"iss": issuer, "sub": "Zb4c", "aud": audience, "iat": now, "exp": now + 300, "jti": "qH3wqH3wqH3wqH3wqH3w-_",
 			"koinon.dev": map[string]any{"org": "u7Kd", "agent_version": 7},
 		}
 	}
@@ -123,7 +123,7 @@ var _ = Describe("Verifier", func() {
 		Expect(got.Issuer).To(Equal(issuer))
 		Expect(got.Subject).To(Equal("Zb4c"))
 		Expect(got.Audience).To(Equal(audience))
-		Expect(got.ID).To(Equal("qH3w"))
+		Expect(got.ID).To(Equal("qH3wqH3wqH3wqH3wqH3w-_"))
 		Expect(got.IssuedAt).To(Equal(clk.Now()))
 		Expect(got.Expiry).To(Equal(clk.Now().Add(300 * time.Second)))
 		Expect(got.KeyID).To(Equal(sig.KeyID()))
@@ -403,6 +403,32 @@ var _ = Describe("Verifier", func() {
 			}
 		})
 
+		// RFC 8725 section 3.8 and JWT-SVID: sub is required. jti is the key of the mint row (P2.6, P5.2).
+		It("refuses a passport with no sub, or a sub that is not a string or is empty", func() {
+			c := claims()
+			delete(c, "sub")
+			Expect(verify(mint(c))).To(MatchError(passport.ErrSubject))
+			for _, bad := range []any{"", 7, true, nil, []string{"Zb4c"}, map[string]any{}} {
+				c := claims()
+				c["sub"] = bad
+				Expect(verify(mint(c))).To(MatchError(passport.ErrSubject), "%v", bad)
+			}
+		})
+
+		It("refuses a passport whose jti is not 22 characters of base64url", func() {
+			c := claims()
+			delete(c, "jti")
+			Expect(verify(mint(c))).To(MatchError(passport.ErrID))
+			for _, bad := range []any{
+				"", "qH3w", "qH3wqH3wqH3wqH3wqH3w-", "qH3wqH3wqH3wqH3wqH3w-_A", "qH3wqH3wqH3wqH3wqH3w+/",
+				"qH3wqH3wqH3wqH3wqH3w=_", "qH3wqH3wqH3wqH3wqH3w é", 7, nil, true,
+			} {
+				c := claims()
+				c["jti"] = bad
+				Expect(verify(mint(c))).To(MatchError(passport.ErrID), "%v", bad)
+			}
+		})
+
 		It("refuses a payload with a member name twice", func() {
 			raw := `{"iss":"` + issuer + `","aud":"https://evil.example.com","aud":"` + audience + `",` +
 				`"iat":` + itoa(clk.Now().Unix()) + `,"exp":` + itoa(clk.Now().Unix()+300) + `}`
@@ -432,6 +458,7 @@ var _ = Describe("Verifier", func() {
 			passport.ErrType: "typ", passport.ErrHeader: "header", passport.ErrUnknownKey: "unknown_key",
 			passport.ErrSignature: "signature", passport.ErrIssuer: "issuer", passport.ErrAudience: "audience",
 			passport.ErrExpired: "expired", passport.ErrNotYetValid: "not_yet_valid", passport.ErrLifetime: "lifetime",
+			passport.ErrSubject: "subject", passport.ErrID: "jti",
 		} {
 			Expect(errors.Is(err, passport.ErrInvalid)).To(BeTrue(), reason)
 			Expect(passport.Reason(err)).To(Equal(reason))

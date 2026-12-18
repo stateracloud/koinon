@@ -158,7 +158,7 @@ var _ = Describe("passport signing keys", func() {
 		now := time.Now()
 		payload, err := json.Marshal(map[string]any{
 			"iss": "https://koinon.example.com", "sub": "koinon:org:agent", "aud": "https://tools.example.com/mcp",
-			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "koinon_test_jti",
+			"iat": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "jti": "koinon_test_jti_000000",
 		})
 		Expect(err).NotTo(HaveOccurred())
 		token, err := s.Sign(payload)
