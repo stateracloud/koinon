@@ -236,7 +236,8 @@ func (k Kube) Scale(ctx context.Context, namespace, deployment string, n int, ti
 
 // StopAll stops each running copy of a Deployment (no answer at all, ADR 0139 decision 2). resume lets each go on
 // and returns the errors of all. A copy that the kubelet ended while it was stopped (a failed liveness probe) counts
-// as resumed: its new container was never stopped.
+// as resumed: its new container was never stopped. When a stop fails after others, StopAll resumes the stopped
+// copies and also gives resume with the error; call it in every case where it is not nil.
 func (k Kube) StopAll(ctx context.Context, namespace, deployment string) (resume func(context.Context) error, err error) {
 	cs, err := k.Copies(ctx, namespace, deployment)
 	if err != nil {
@@ -256,7 +257,8 @@ func (k Kube) StopAll(ctx context.Context, namespace, deployment string) (resume
 	for _, c := range cs {
 		r, err := k.Stop(ctx, c)
 		if err != nil {
-			return nil, errors.Join(err, all(ctx))
+			// The copies stopped before stay in resume, so the caller can try again when this resume fails.
+			return all, errors.Join(err, all(ctx))
 		}
 		resumes = append(resumes, r)
 	}

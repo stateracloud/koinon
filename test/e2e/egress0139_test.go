@@ -92,8 +92,10 @@ var _ = Describe("ADR 0139 package access at normal addresses", Label("egress-01
 		It("D2.1 refuses a request when no copy of the answering part answers", func(ctx SpecContext) {
 			control(ctx)
 			resume, err := k.StopAll(ctx, koinonNamespace, answerDeployment)
+			if resume != nil {
+				DeferCleanup(func(ctx context.Context) { Expect(resume(ctx)).To(Succeed()) })
+			}
 			Expect(err).NotTo(HaveOccurred())
-			DeferCleanup(func(ctx context.Context) { Expect(resume(ctx)).To(Succeed()) })
 			before := counts(ctx, public)
 			p := curlIn(ctx, a.sb, publicURL+"/page")
 			expectRefused(p, counts(ctx, public).Sub(before), bench.PublicHost)

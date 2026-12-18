@@ -236,6 +236,25 @@ var _ = Describe("copies of a Deployment", func() {
 		Expect(strings.Count(string(raw), " freeze\n")).To(Equal(2))
 		Expect(strings.Count(string(raw), " thaw\n")).To(Equal(2))
 	})
+
+	It("gives resume for the copies stopped before a stop that fails", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		log := filepath.Join(dir, "docker.log")
+		docker := filepath.Join(dir, "docker-fails-bbb")
+		script := "#!/bin/sh\neval last=\\${$#}\nprintf '%s %s\\n' \"$3\" \"$last\" >>" + log +
+			"\ncase \"$3 $last\" in 'CID=bbb freeze') exit 1 ;; esac\n"
+		Expect(os.WriteFile(docker, []byte(script), 0o755)).To(Succeed())
+		k.Docker = docker
+		resume, err := k.StopAll(ctx, bench.FakesNamespace, "fakepublic")
+		Expect(err).To(HaveOccurred())
+		Expect(resume).NotTo(BeNil())
+		Expect(resume(ctx)).To(Succeed())
+		raw, err := os.ReadFile(log)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Split(strings.TrimSpace(string(raw)), "\n")).To(Equal([]string{
+			"CID=aaa freeze", "CID=bbb freeze", "CID=aaa thaw", "CID=aaa thaw",
+		}))
+	})
 })
 
 var _ = Describe("the node script", func() {
