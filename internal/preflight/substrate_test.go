@@ -222,22 +222,7 @@ var _ = Describe("Substrate checks", func() {
 		c = healthySubstrate()
 		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 0)
 		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("no ready replica"))
-		c = healthySubstrate()
-		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.0", nil, 1)
-		Expect(find(c.run(ctx), "Agent Substrate").Message).To(ContainSubstring("v1.0.0 is not the pinned release v1.1.0"))
-		// Koinon has no in-place upgrade from Substrate v1.0.1: the check names the section that moves an install.
-		c = healthySubstrate()
-		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
-		moved := find(c.run(ctx), "Agent Substrate")
-		Expect(moved.Status).To(Equal(preflight.Fail))
-		Expect(moved.Message).To(ContainSubstring("v1.0.1 is not the pinned release v1.1.0"))
-		Expect(moved.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
-		Expect(moved.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
-		c = healthySubstrate()
-		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server", nil, 1)
-		untagged := find(c.run(ctx), "Agent Substrate")
-		Expect(untagged.Status).To(Equal(preflight.Fail))
-		Expect(untagged.Message).To(ContainSubstring("no tag"))
+		// Another release, or no tag: the table below.
 		// The api server is found by container name, not by position: a sidecar first does not hide it.
 		c = healthySubstrate()
 		d := deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 1)
@@ -246,24 +231,53 @@ var _ = Describe("Substrate checks", func() {
 		Expect(find(c.run(ctx), "Agent Substrate").Status).To(Equal(preflight.Pass))
 	})
 
-	// The installer runs the same refusal before it applies anything: it refuses only Substrate v1.0.1, and it runs
-	// again on an install of the pin and on a cluster without Substrate.
-	It("refuses an installed Substrate v1.0.1 with the same result as the chart's preflight", func(ctx SpecContext) {
-		installed := func(kube ...runtime.Object) preflight.Result {
-			checker := &preflight.Checker{Kube: fake.NewClientset(kube...), Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}}}
-			return checker.SubstrateInstalledRelease(ctx)
-		}
-		old := installed(deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1))
-		Expect(old.Status).To(Equal(preflight.Fail))
-		Expect(old.Message).To(ContainSubstring("no in-place upgrade from v1.0.1"))
-		Expect(old.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
-		c := healthySubstrate()
-		c.kube[0] = deployment("ate-api-server", "example.com/ate/api-server:v1.0.1", nil, 1)
-		chart := find(c.run(ctx), "Agent Substrate")
-		Expect([]string{chart.Message, chart.Fix}).To(Equal([]string{old.Message, old.Fix}), "one refusal for the installer and the chart's preflight")
+	// The installer checks the installed release before it applies anything. The allowed path is one release: the
+	// pin. Every other tag, and an image with no tag, is refused with the section that moves an install, and the
+	// chart's preflight gives the same result.
+	DescribeTable("the installer passes only the pinned release, with the same result as the chart's preflight",
+		func(ctx SpecContext, image string, pass bool, message string) {
+			checker := &preflight.Checker{
+				Kube:   fake.NewClientset(deployment("ate-api-server", image, nil, 1)),
+				Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}},
+			}
+			installed := checker.SubstrateInstalledRelease(ctx)
+			c := healthySubstrate()
+			c.kube[0] = deployment("ate-api-server", image, nil, 1)
+			chart := find(c.run(ctx), "Agent Substrate")
+			if pass {
+				Expect(installed.Status).To(Equal(preflight.Pass), "an install of the pin runs again")
+				Expect(chart.Status).To(Equal(preflight.Pass))
+				return
+			}
+			Expect(installed.Status).To(Equal(preflight.Fail))
+			Expect(installed.Message).To(ContainSubstring(message))
+			// A literal: a change of the pin must change the move section and its heading too.
+			Expect(installed.Fix).To(ContainSubstring(`"Move to Substrate v1.1.0" in docs/dev/substrate-install.md`))
+			Expect([]string{chart.Message, chart.Fix}).To(Equal([]string{installed.Message, installed.Fix}), "one refusal for the installer and the chart's preflight")
+		},
+		Entry("no tag", "example.com/ate/api-server", false, "no tag, so its version is unknown"),
+		Entry("v1.0.0", "example.com/ate/api-server:v1.0.0", false, "no in-place upgrade from v1.0.0"),
+		Entry("v1.0.1", "example.com/ate/api-server:v1.0.1", false, "no in-place upgrade from v1.0.1"),
+		Entry("the pin", "example.com/ate/api-server:"+preflight.SubstratePinnedVersion, true, ""),
+		Entry("a newer tag", "example.com/ate/api-server:v9.0.0", false, "no in-place upgrade from v9.0.0"),
+	)
 
-		Expect(installed(deployment("ate-api-server", "example.com/ate/api-server:v1.1.0", nil, 1)).Status).To(Equal(preflight.Pass), "an install of the pin runs again")
-		empty := installed()
+	It("refuses an api server Deployment without the api server container in the installer and the chart's preflight", func(ctx SpecContext) {
+		d := deployment("ate-api-server", "example.com/ate/api-server:"+preflight.SubstratePinnedVersion, nil, 1)
+		d.Spec.Template.Spec.Containers[0].Name = "other"
+		checker := &preflight.Checker{Kube: fake.NewClientset(d.DeepCopy()), Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}}}
+		installed := checker.SubstrateInstalledRelease(ctx)
+		Expect(installed.Status).To(Equal(preflight.Fail))
+		Expect(installed.Message).To(ContainSubstring("has no container ate-api-server"))
+		c := healthySubstrate()
+		c.kube[0] = d
+		chart := find(c.run(ctx), "Agent Substrate")
+		Expect([]string{chart.Message, chart.Fix}).To(Equal([]string{installed.Message, installed.Fix}))
+	})
+
+	It("passes the installer on a cluster without Substrate", func(ctx SpecContext) {
+		checker := &preflight.Checker{Kube: fake.NewClientset(), Config: preflight.Config{Substrate: &preflight.SubstrateConfig{}}}
+		empty := checker.SubstrateInstalledRelease(ctx)
 		Expect(empty.Status).To(Equal(preflight.Pass), "a cluster without Substrate")
 		Expect(empty.Message).To(ContainSubstring("not found"))
 	})

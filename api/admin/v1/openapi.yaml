@@ -1369,7 +1369,9 @@ components:
       description: |
         An error. 400 invalid request, 401 missing, wrong, expired or revoked token, 403 the
         token's role is too low, 404 not found, 409 the entry is declared by a Secret or
-        the name is taken, 503 the service is temporarily unavailable (Retry-After may be set).
+        the name is taken, 429 resource_exhausted: the org made too many outward checks (the add-time
+        check of a remote MCP server) in the last minute, 503 the service is temporarily unavailable
+        (Retry-After may be set).
       content:
         application/json:
           schema:
@@ -1433,7 +1435,7 @@ components:
       enum: [INVALID, NOT_FOUND, INSTALL_HELD, ROLE_TOO_LOW, ADMIN_REQUIRED, PLATFORM_ADMIN_REQUIRED, CHANGED, OWNER_ONLY, OWNER_AT_FULL, NOT_MEMBER, ABOVE_CEILING, TEST_FAILED, PRICE_REFRESH_OFF, CREDENTIAL_TOO_SHORT, AUTHORIZATION_REQUIRED]
     ErrorCode:
       type: string
-      enum: [invalid_request, unauthenticated, permission_denied, not_found, conflict, unavailable, internal]
+      enum: [invalid_request, unauthenticated, permission_denied, not_found, conflict, resource_exhausted, unavailable, internal]
     Source:
       type: string
       enum: [ui, secret]

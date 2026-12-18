@@ -8,8 +8,8 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
 ---
 # 0096. MCP sign-in: OAuth-authorized remote MCP servers
 
-- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14, 2026-12-15, 2026-12-16 and 2026-12-17
-  (below)
+- Status: Accepted (2026-11-06); amended 2026-12-09, 2026-12-10, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-17
+  and 2026-12-18 (below)
 - Date: 2026-11-06
 - Area: connectors-tools
 - Tags: mcp, auth, credentials, encryption
@@ -36,7 +36,7 @@ relates: ["0005", "0023", "0056", "0065", "0073", "0084", "0085", "0091", "0136"
   OAuth request)
 - Issue: #237; amendment 2026-12-09: #1774; amendments 2026-12-10: #1798, #1796, #1797, #1804, #1827; amendments
   2026-12-14: #1800, #1803, #1806, #1801; amendment 2026-12-15: #1931; amendment 2026-12-16: #1856; amendment
-  2026-12-17: #1964
+  2026-12-17: #1964; amendment 2026-12-18: #1857
 - Verification: Pending: the checks for Koinon's MCP path (below) and the stage A e2e, in the slices of
   the amendment of 2026-12-09
 
@@ -1227,6 +1227,9 @@ it is added, until slice 9.
    `UNKNOWN` with the fixed reason of a failed discovery. It changes nothing, and a restore hold refuses it. When
    the Servers page refuses a server that asks each user to sign in, it calls it, says when an admin must enter
    a client, and links to the form with the issuer filled in.
+   _(Changed 2026-12-18, #1857: the call shares the per-org limit of outward probes with the add-time check of a
+   server, and each call that sends a request is audited; see the
+   [amendment of 2026-12-18 for #1857](#amendment-2026-12-18-a-per-org-limit-on-outward-probes-1857).)_
 
 **Prior art.** Read on 2026-12-10 at the commits named in "Upstream verification".
 
@@ -1871,6 +1874,56 @@ client has at most two credentials, each with its own key ID.
 
 What Koinon does differently: the servers expect the owner of the key to rotate it by hand. Koinon rotates the key
 itself, so it tells the admin which key to upload and by when.
+
+## Amendment 2026-12-18: a per-org limit on outward probes (#1857)
+
+Two calls of an org admin make koinon-api send requests to hosts outside Koinon: the add-time check of a remote MCP
+server (`internal/mcpservers/diagnose.go`, one request, on a create and on an update that changes the connection) and
+`DiscoverOAuthClient` (item 5 of the [amendment for #1827](#amendment-2026-12-10-the-oauth-client-api-1827), up to six
+requests). Both go only to hosts that the URL policy allows. This amendment puts a bound on how many such calls one org
+can make. The URL policy and the dialer do not change.
+
+1. **One limit per org.** The add-time check and `DiscoverOAuthClient` share one limit: at most N calls of one org in
+   the last minute. N is the koinon-api setting `--outward-probe-limit` (`KOINON_OUTWARD_PROBE_LIMIT`), 1 to 1000,
+   default 20, recorded with the other platform settings (ADR 0100 decision 3). The limit covers every way in to the
+   check: the Connect API, the admin API and the UI. A declared server (a Secret) runs no check and does not count.
+2. **The count is the audit log.** Before a call sends a request, koinon-api writes an org audit event
+   `outward.probe`: the actor, the target kind `host`, the host of the URL that the admin entered (with its port when
+   the URL names one), and the call (`CreateMcpServer`, `UpdateMcpServer` or `DiscoverOAuthClient`) in the summary. A
+   discovery can then also read the resource metadata and the authorization server that the server names; the event
+   does not name those hosts. The limit counts these events of the
+   org in the last minute, by the database clock. The count and the write happen in one transaction under an advisory
+   lock of the org, so the limit holds across replicas and for calls at the same time. The event commits in its own
+   transaction, so a check that refuses the server, or a change that fails after the check, still counts: its request
+   went out.
+3. **The refusal.** A call over the limit sends no request, makes no name lookup of the host, and writes no event.
+   The lookup of the host is part of the check, so a host whose name does not resolve counts too. The Connect API answers
+   `RESOURCE_EXHAUSTED`, and the admin API answers HTTP 429 with the code `resource_exhausted`. The text is the same
+   for each refusal. A restore hold refuses first, and a hold refusal does not count.
+4. **What does not count.** A `DiscoverOAuthClient` call whose URL is not an https URL with a host and no user
+   information (`mcpsignin.HTTPSURL`, the test of discovery itself) gets the fixed reason of `mcpsignin.ErrNotHTTPS`
+   at once and sends nothing. An update that does not change the connection runs no check.
+5. **The check of an update runs outside the write.** An update reads the server, runs the limit and the check of the
+   new connection, and then writes in its own transaction. The limiter writes in a transaction of its own, so a check
+   inside the write would hold one connection of the pool and wait for a second one. The write reads the server
+   again: when another update changed the connection in between, it starts over, and after three tries it refuses
+   with a conflict (`ABORTED`, HTTP 409).
+
+**Prior art.** Read on 2026-12-18 on the default branch of each project.
+
+- GitLab (`app/controllers/projects/hooks_controller.rb`, `app/controllers/concerns/check_rate_limit.rb`,
+  `doc/administration/settings/rate_limits_on_webhooks.md`): the test of a webhook sends a real request, and
+  `check_rate_limit!(:web_hook_test, scope: [project, user])` refuses it before the request: 5 a minute, HTTP 429,
+  set by an instance admin.
+- Sentry (`src/sentry/ratelimits/`, `src/sentry/middleware/ratelimit.py`): an endpoint sets a limit per category
+  (IP, user, organization) in fixed windows in Redis, and answers HTTP 429.
+- Discourse (`lib/oneboxer.rb`, `lib/inline_oneboxer.rb`): one link preview at a time per user, a Redis key with a
+  one-minute expiry, HTTP 429 for a second one.
+
+Koinon takes from GitLab the check before the request, the 429, and a setting with a safe default. It differs in
+three points: the limit is per org, because the org is the unit whose admins choose the hosts; the count is the audit
+log in Postgres, which Koinon has and which records each probe anyway, so the record and the count cannot differ and no
+other store is needed; and every probe is audited, not only a refusal.
 
 ## Upstream verification
 
