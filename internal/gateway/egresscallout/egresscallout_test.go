@@ -31,6 +31,7 @@ import (
 
 	"github.com/stateracloud/koinon/internal/gateway/egresscallout"
 	"github.com/stateracloud/koinon/internal/gateway/route"
+	"github.com/stateracloud/koinon/internal/testing/racescale"
 )
 
 const (
@@ -357,13 +358,13 @@ var _ = Describe("the health of the decision path (ADR 0139 decision 5, issue #2
 			answered <- err
 		}()
 		// The default limit is 1 s.
-		Eventually(check, 3*time.Second, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
+		Eventually(check, racescale.D(3*time.Second), 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
 		Consistently(answered, 300*time.Millisecond).ShouldNot(Receive(), "the decision still waits")
 		Expect(h.srv.Serving()).To(BeFalse(), "the copy is not ready either")
 		Expect(lateDecisions(h.reg)).To(Equal(1.0))
 		release()
-		Eventually(answered, testTimeout).Should(Receive(BeNil()))
-		Eventually(check, testTimeout, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_SERVING))
+		Eventually(answered, racescale.D(testTimeout)).Should(Receive(BeNil()))
+		Eventually(check, racescale.D(testTimeout), 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_SERVING))
 		Expect(h.srv.Serving()).To(BeTrue())
 		Expect(lateDecisions(h.reg)).To(BeZero())
 		// The log line comes after the status: here the log itself held the decision.
@@ -390,10 +391,10 @@ var _ = Describe("the health of the decision path (ADR 0139 decision 5, issue #2
 			_, err := ask(conn, headers(actorID, "http", modelHost+":8080"))
 			answered <- err
 		}()
-		Eventually(check, 3*time.Second, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
+		Eventually(check, racescale.D(3*time.Second), 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
 		h.listener.Drain()
 		release()
-		Eventually(answered, testTimeout).Should(Receive(BeNil()))
+		Eventually(answered, racescale.D(testTimeout)).Should(Receive(BeNil()))
 		Consistently(check, 500*time.Millisecond, 50*time.Millisecond).Should(Equal(healthpb.HealthCheckResponse_NOT_SERVING))
 		Expect(h.srv.Serving()).To(BeFalse())
 	})
@@ -407,11 +408,11 @@ var _ = Describe("the health of the decision path (ADR 0139 decision 5, issue #2
 		release := h.logs.hold()
 		conn := h.atenet()
 		go func() { _, _ = ask(conn, headers(actorID, "http", modelHost+":8080")) }()
-		Eventually(srv.Serving, 2*time.Second, 20*time.Millisecond).Should(BeFalse())
+		Eventually(srv.Serving, racescale.D(2*time.Second), 20*time.Millisecond).Should(BeFalse())
 		Expect(srv.Live()).To(BeTrue(), "a short stall restarts nothing")
-		Eventually(srv.Live, 2*time.Second, 20*time.Millisecond).Should(BeFalse())
+		Eventually(srv.Live, racescale.D(2*time.Second), 20*time.Millisecond).Should(BeFalse())
 		release()
-		Eventually(srv.Live, testTimeout, 20*time.Millisecond).Should(BeTrue())
+		Eventually(srv.Live, racescale.D(testTimeout), 20*time.Millisecond).Should(BeTrue())
 		Expect(srv.Serving()).To(BeTrue())
 	})
 

@@ -31,12 +31,12 @@ if grep -Eq 'ScheduleAnyway' <<<"$eco_spread"; then fail "egress callout spread 
 eco_deploy=$(render "${eco_on[@]}" "${eco_only[@]}" | docof 'kind: Deployment\n')
 if grep -Eq 'priorityClassName' <<<"$eco_deploy"; then fail "egress callout sets a priority class by default"; fi
 render "${eco_on[@]}" "${eco_only[@]}" --set gateway.egressCallout.priorityClassName=koinon-critical | docof 'kind: Deployment\n' |
-	grep -Eq '^      priorityClassName: "koinon-critical"$' || fail "egress callout does not take a priority class"
+	hit -E '^      priorityClassName: "koinon-critical"$' || fail "egress callout does not take a priority class"
 # A copy leaves a lost node after 30 s by default, so its replacement starts on another node; a list replaces it.
 grep -Eq 'key: node\.kubernetes\.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30' <<<"$eco_deploy" ||
 	fail "egress callout copies wait the default 300 s on a lost node"
 render "${eco_on[@]}" "${eco_only[@]}" --set-json 'gateway.egressCallout.tolerations=[{"key":"koinon-test","operator":"Exists"}]' |
-	docof 'kind: Deployment\n' | grep -q 'node.kubernetes.io/unreachable' && fail "egress callout tolerations do not replace the default"
+	docof 'kind: Deployment\n' | hit 'node.kubernetes.io/unreachable' && fail "egress callout tolerations do not replace the default"
 has "egress callout has a PodDisruptionBudget" '^kind: PodDisruptionBudget$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout Service is headless" '^  clusterIP: None$' "${eco_on[@]}" "${eco_only[@]}"
 has "egress callout permits the model listener" '--gateway-listener=koinon-model-gateway\.koinon\.svc\.cluster\.local:8080$' "${eco_on[@]}" "${eco_only[@]}"
