@@ -203,6 +203,7 @@ func (s *Service) Mint(ctx context.Context, r MintRequest) (Minted, error) {
 	}
 	row := store.InsertPassportMintParams{
 		Jti: m.ID, OrgID: org, AgentID: agentID, Audience: r.Audience,
+		Scope: optText(claims.Scope), Tool: optText(claims.Tool),
 		IssuedAt:  pgtype.Timestamptz{Time: m.IssuedAt, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: m.Expiry, Valid: true},
 	}
@@ -360,7 +361,7 @@ func (s *Service) discovery(ctx context.Context, q *store.Queries, r MintRequest
 		return Minted{}, refuse(AudienceRefused)
 	}
 	if err := q.InsertPassportMint(ctx, store.InsertPassportMintParams{
-		Jti: m.ID, OrgID: org, Audience: r.Audience,
+		Jti: m.ID, OrgID: org, Audience: r.Audience, Scope: optText(r.Scope),
 		IssuedAt:  pgtype.Timestamptz{Time: m.IssuedAt, Valid: true},
 		ExpiresAt: pgtype.Timestamptz{Time: m.Expiry, Valid: true},
 	}); err != nil {
@@ -368,3 +369,6 @@ func (s *Service) discovery(ctx context.Context, q *store.Queries, r MintRequest
 	}
 	return m, nil
 }
+
+// optText is v as a column that may be NULL: NULL when v is empty, as the claim is then absent (P5.3).
+func optText(v string) pgtype.Text { return pgtype.Text{String: v, Valid: v != ""} }

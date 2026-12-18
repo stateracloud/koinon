@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -158,6 +159,25 @@ var _ = Describe("the token service mint", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(json.Unmarshal(m.Payload, &top)).To(Succeed())
 		Expect(top[project.Domain]).NotTo(HaveKey("tool"))
+	})
+
+	// The mint row names the scope and the tool of the passport, so the passports of one tool can be listed (P2.6).
+	It("writes the scope and the tool in the mint row, and no tool when the passport has none", func(ctx SpecContext) {
+		r := request(ghTools)
+		r.Scope, r.Tool = "tools/call", "create_issue"
+		called, err := svc.Mint(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+		r.Scope, r.Tool = "tools/list", ""
+		listed, err := svc.Mint(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+
+		var scope, tool pgtype.Text
+		Expect(pool.QueryRow(ctx, `SELECT scope, tool FROM passport_mints WHERE jti = $1`, called.ID).Scan(&scope, &tool)).To(Succeed())
+		Expect(scope).To(Equal(pgtype.Text{String: "tools/call", Valid: true}))
+		Expect(tool).To(Equal(pgtype.Text{String: "create_issue", Valid: true}))
+		Expect(pool.QueryRow(ctx, `SELECT scope, tool FROM passport_mints WHERE jti = $1`, listed.ID).Scan(&scope, &tool)).To(Succeed())
+		Expect(scope).To(Equal(pgtype.Text{String: "tools/list", Valid: true}))
+		Expect(tool.Valid).To(BeFalse(), "a passport with no tool has no tool in its row")
 	})
 
 	It("mints with no run for an actor that has none, with the agent's active version", func(ctx SpecContext) {
@@ -436,6 +456,9 @@ var _ = Describe("the token service mint", func() {
 			var agentNull bool
 			Expect(pool.QueryRow(ctx, `SELECT agent_id IS NULL AND run_id IS NULL FROM passport_mints WHERE jti = $1`, m.ID).Scan(&agentNull)).To(Succeed())
 			Expect(agentNull).To(BeTrue())
+			var rowScope string
+			Expect(pool.QueryRow(ctx, `SELECT scope FROM passport_mints WHERE jti = $1 AND tool IS NULL`, m.ID).Scan(&rowScope)).To(Succeed())
+			Expect(rowScope).To(Equal("tools/list"), "the row of a discovery passport names its scope and no tool")
 
 			// The same subject for the same server, another for another server.
 			m2, err := svc.Mint(ctx, disc(serverURL))
