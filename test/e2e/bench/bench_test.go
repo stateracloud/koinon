@@ -63,6 +63,10 @@ var _ = Describe("search for a planted value", func() {
 			if _, err := exec.LookPath("grep"); err != nil {
 				Skip("no grep on this machine")
 			}
+			// The search reads process environments from /proc, as in a sandbox, which is always Linux.
+			if _, err := os.Stat("/proc/self/environ"); err != nil {
+				Skip("no /proc on this machine")
+			}
 		})
 
 		It("finds a planted value in a file, in base64 in another file, and in the environment of a process", func(ctx SpecContext) {
