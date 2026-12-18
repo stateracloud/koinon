@@ -555,8 +555,14 @@ gateway:
     resources:
       requests: {cpu: 50m, memory: 32Mi}
       limits: {memory: 128Mi}
+    # A PriorityClass for the copies (empty: none). With one, the scheduler can preempt pods of a lower priority to
+    # place a copy again after a node loss, which the PodDisruptionBudget does not cover. Every request of every
+    # agent waits on these copies.
+    priorityClassName: ""
     podAnnotations: {}
     nodeSelector: {}
+    # Empty: the copies leave a lost or not ready node after 30 s (NoExecute tolerations of
+    # node.kubernetes.io/unreachable and not-ready). A list here replaces these.
     tolerations: []
     affinity: {}
 
