@@ -20,6 +20,6 @@ FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0
 # ko's static base has no git. koinon-fakegitea runs git, so it builds on Chainguard's git image (ko overrides the
 # entrypoint). It serves smart HTTP with git upload-pack and git receive-pack, which are built into core git; it
 # needs no git-http-backend. Its bare repositories live under TMPDIR, so the pod must mount a writable emptyDir there.
-FROM cgr.dev/chainguard/git:latest@sha256:afd883932dfd9fe1c105b854a5bb53e60469137b90a481249fb6633375a1ff1b AS ko-git
+FROM cgr.dev/chainguard/git:latest@sha256:763bc7d87fb38f246d92441284e5d68d295dc39e04540a1b0be1b75bc8f22aab AS ko-git
 # goreleaser kos base (KOINON_KOS_BASE_IMAGE)
 FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS goreleaser-kos
