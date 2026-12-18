@@ -195,7 +195,7 @@ change to this file alone is a complete base image update.
 for every `ko build`. goreleaser reads `KOINON_KOS_BASE_IMAGE` (`hack/ko-config.sh --kos-base`; the release
 workflow uses the `ghcr.io` mirror, `hack/release-base-mirror.sh`). There is no `.ko.yaml` in the repository.
 `hack/ko-config-test.sh` checks the form of each line and that no other file carries one of these digests.
-`hack/versions-check.sh` checks that every `ko build` (scripts and the Tiltfile) runs on the generated config and
+`go tool depcheck versions` checks that every `ko build` (scripts and the Tiltfile) runs on the generated config and
 that `.goreleaser.yaml` has no base image of its own.
 
 ## 4. A licences stage

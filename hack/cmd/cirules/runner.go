@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// runner-lint is the Go form of hack/runner-lint.sh (#58, #463, #572, #662, ADR 0047): a line scan of
+// runner-lint (#58, #463, #572, #662, ADR 0047; a bash script until #1692) is a line scan of
 // the workflow files, the same one the awk programs of the bash form made. A scan, not a YAML parse, on
 // purpose: the bash form bans the bare words `self-hosted` and `blacksmith` on any non-comment line, and
 // a parse would not see a word in a comment-free string, a step name or an env value the same way.

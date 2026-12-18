@@ -15,9 +15,9 @@ import (
 	"time"
 )
 
-// The age check (ADR 0079), the Go form of hack/dep-age-check.sh (#1696). Every version that a pull request
-// adds or changes must have been published at least MIN_AGE_DAYS (3) days ago. The comment of
-// hack/dep-age-check.sh holds the list of sources; scan.go reads the diff, this file dates one version.
+// The age check (ADR 0079; #1696, a bash script until #1698). Every version that a pull request
+// adds or changes must have been published at least MIN_AGE_DAYS (3) days ago. The comments of scan.go
+// hold the list of sources; scan.go reads the diff, this file dates one version.
 //
 // Timestamps are a guard against accidents (a bot or a person picking up yesterday's release), not proof.
 // Only public endpoints are used. GITHUB_TOKEN, if set, only raises the GitHub API rate limit, and goes to

@@ -135,16 +135,17 @@ func execDecompress(ctx context.Context, ext string, data []byte) ([]byte, error
 // the seam of the keyring: a test gives a fake.
 type verifyFunc func(ctx context.Context, keyring string, inRelease []byte) (release, status, output []byte, err error)
 
-// gpgvVerify is `gpgv --keyring KEYRING --status-fd 3 --output RELEASE INRELEASE`. Only the signed text
-// gpgv writes out is read afterwards: lines outside the clearsigned block do not change gpgv's verdict, so
-// the raw file could carry an unsigned SHA256 list.
+// gpgvVerify is `gpgv --keyring KEYRING --status-fd 3 --output - INRELEASE`. Only the signed text gpgv writes
+// out is read afterwards: lines outside the clearsigned block do not change gpgv's verdict, so the raw file
+// could carry an unsigned SHA256 list. The text goes to standard output, not to a file: gpgv 2.5 leaves a
+// `.part` file behind when it is given one.
 func gpgvVerify(ctx context.Context, keyring string, inRelease []byte) (release, status, output []byte, err error) {
 	dir, err := os.MkdirTemp("", "ubuntu-snapshot-bump.")
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	in, rel, st := filepath.Join(dir, "InRelease"), filepath.Join(dir, "Release"), filepath.Join(dir, "gpgv.status")
+	in, st := filepath.Join(dir, "InRelease"), filepath.Join(dir, "gpgv.status")
 	if err := os.WriteFile(in, inRelease, 0o600); err != nil {
 		return nil, nil, nil, err
 	}
@@ -153,20 +154,19 @@ func gpgvVerify(ctx context.Context, keyring string, inRelease []byte) (release,
 		return nil, nil, nil, err
 	}
 	defer func() { _ = sf.Close() }()
-	c := exec.CommandContext(ctx, "gpgv", "--keyring", keyring, "--status-fd", "3", "--output", rel, in) //nolint:gosec // the keyring is the --keyring option of the maintainer's own run
-	var out bytes.Buffer
-	c.Stdout, c.Stderr = &out, &out
+	c := exec.CommandContext(ctx, "gpgv", "--keyring", keyring, "--status-fd", "3", "--output", "-", in) //nolint:gosec // the keyring is the --keyring option of the maintainer's own run
+	var text, out bytes.Buffer
+	c.Stdout, c.Stderr = &text, &out
 	c.ExtraFiles = []*os.File{sf}
 	runErr := c.Run()
 	status, _ = os.ReadFile(st) //nolint:gosec // see above
 	if runErr != nil {
 		return nil, status, out.Bytes(), runErr
 	}
-	release, err = os.ReadFile(rel) //nolint:gosec // see above
-	if err != nil {
+	if text.Len() == 0 {
 		return nil, status, out.Bytes(), errors.New("gpgv wrote no output")
 	}
-	return release, status, out.Bytes(), nil
+	return text.Bytes(), status, out.Bytes(), nil
 }
 
 // signedByPinned is true when a VALIDSIG line of gpgv's status output names a pinned primary key.

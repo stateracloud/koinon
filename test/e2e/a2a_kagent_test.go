@@ -25,7 +25,7 @@ import (
 //     kagent v1.0.1 does NOT start alone: its controller needs Substrate in the cluster (it dials ate-api at
 //     api.ate-system.svc:443) and a Postgres with the kagent_owner and kagent_readwrite roles and schemas.
 //     Pin the release in the test when the run moves to a cluster with Substrate (ADR 0079: at least 3 days
-//     old; hack/dep-age-check.sh origin/main). It is not pinned here;
+//     old; `go tool depcheck age origin/main`). It is not pinned here;
 //   - a kagent agent whose model is the fake model server, so no paid model is called;
 //   - a Koinon agent with a direct_message trigger, a remote_agents entry for the kagent agent, and an org
 //     API token (fake in tests: koinon_test_not-a-real-token);

@@ -323,7 +323,7 @@ var _ = Describe("the rules file of this repository", func() {
 				}
 			}
 			Expect(in).NotTo(BeEmpty())
-			// The same pathspec as hack/dockerfile-lint.sh and `cirules dockerfile-lint`.
+			// The same pathspec as `cirules dockerfile-lint`.
 			out, err := gitenv.Command(ctx, GinkgoT().TempDir(), ".", "ls-files", "--", "*Dockerfile", "*Dockerfile.*", "*.Dockerfile", ":!:hack/testdata/*").Output()
 			Expect(err).NotTo(HaveOccurred())
 			files := strings.Fields(string(out))

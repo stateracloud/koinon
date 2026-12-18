@@ -38,7 +38,7 @@ FROM ${BASE} AS fetch-arm64
 ADD --checksum=sha256:22352e200630ec61a48a65b9f5c2b627328ae5002658d81c067f67c5fb689898 \
     https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.2.6.tgz /tmp/opencode.tgz
 
-# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which hack/dockerfile-lint.sh accepts
+# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which `go tool cirules dockerfile-lint` accepts
 # hadolint ignore=DL3006
 FROM fetch-${TARGETARCH} AS fetch
 # a failing /opencode prints nothing, so the grep on its output fails and so does the step
@@ -120,7 +120,7 @@ ADD --checksum=sha256:075c33400ffcb0c586dd106a029d3e733e9da3693f8fcb9cebfc651c8a
 ADD --checksum=sha256:625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b https://raw.githubusercontent.com/anomalyco/opencode/v2.2.6/LICENSE /opencode
 ADD --checksum=sha256:362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd https://raw.githubusercontent.com/oven-sh/bun/bun-v1.4.4/LICENSE.md /bun
 
-# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which hack/dockerfile-lint.sh accepts
+# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which `go tool cirules dockerfile-lint` accepts
 # hadolint ignore=DL3006
 FROM fetch-tools-${TARGETARCH} AS tools
 # every pipe ends in the command whose status decides: head/grep read the version a failing tool never printed, so a missing tool still fails the step

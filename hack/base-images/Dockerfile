@@ -8,11 +8,11 @@
 #   - goreleaser reads the kos base through KOINON_KOS_BASE_IMAGE (hack/ko-config.sh --kos-base; the
 #     release workflow puts the ghcr.io mirror of it there, hack/release-base-mirror.sh).
 # hack/ko-config-test.sh checks the form of each line (a registry, a digest) and that no other file
-# carries a digest of these images. hack/versions-check.sh checks that no config or script builds on another base.
+# carries a digest of these images. `go tool depcheck versions` checks that no config or script builds on another base.
 #
 # Re-pin by hand: crane digest cgr.dev/chainguard/static:latest ; crane digest cgr.dev/chainguard/git:latest ;
 # crane digest gcr.io/distroless/static:nonroot
-# The digest must be at least 3 days old, or carry the security exception (ADR 0079, hack/dep-age-check.sh).
+# The digest must be at least 3 days old, or carry the security exception (ADR 0079, `go tool depcheck age`).
 # The ko-default pin is the index (amd64, arm64) that cgr.dev built on 2026-12-03T13:06:31Z.
 
 # ko default base (every image without an entry below)

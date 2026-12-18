@@ -32,7 +32,7 @@ image=$("$reader" "$pin" 2>/dev/null || true)
 
 check "the pin file sets PLAYWRIGHT_IMAGE to the Playwright image" test -n "$image"
 # The reader fails closed (nothing sources the pin file): negative cases.
-# Built at run time: a full image@sha256:<64 hex> literal in a file would be read as a new pin by hack/dep-age-check.sh.
+# Built at run time: a full image@sha256:<64 hex> literal in a file would be read as a new pin by the dependency age check (ADR 0079).
 zero_digest=$(printf '%064d' 0)
 good_line="PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.2.3-noble@sha256:$zero_digest"
 pinfx=$(mktemp -d "${TMPDIR:-/tmp}/ci-playwright-pin.XXXXXX") || exit 1

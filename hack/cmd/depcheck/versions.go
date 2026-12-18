@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// The versions check, the Go form of hack/versions-check.sh (#1696). It fails on drift between
+// The versions check (#1696; a bash script until #1698). It fails on drift between
 // hack/versions.env (the one place tool versions live, old issue 544) and the copies that cannot read it:
 //   - hack/e2e-toolchain/Dockerfile: ARG <TOOL>_VERSION and <TOOL>_SHA256_<arch> for kind, ko, helm, kubectl
 //   - every `version:` input of azure/setup-helm (HELM_VERSION) and golangci-lint-action
@@ -60,7 +60,7 @@ var (
 	reKoBuild    = regexp.MustCompile(`^[^#]*(^|[^[:alnum:]_.-])(ko|"\$\{KO:-ko\}") build[[:space:]]+(-|\./)`)
 	reTiltKo     = regexp.MustCompile(`ko build[[:space:]]+--`)
 	reKoSetup    = regexp.MustCompile(`ko_base_setup|ko-config\.sh`)
-	reKoExcluded = regexp.MustCompile(`(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh|versions-check\.sh)$`)
+	reKoExcluded = regexp.MustCompile(`(-test\.sh|_test\.sh|ko-base-lib\.sh|ko-config\.sh)$`)
 	reKoDefault  = regexp.MustCompile(`^cgr\.dev/chainguard/static@sha256:[0-9a-f]{64}$`)
 	reKoGit      = regexp.MustCompile(`^cgr\.dev/chainguard/git@sha256:[0-9a-f]{64}$`)
 	reKoKos      = regexp.MustCompile(`^gcr\.io/distroless/static@sha256:[0-9a-f]{64}$`)
@@ -294,15 +294,11 @@ func (v *versionsCheck) versionInputs() {
 	}
 }
 
-// secondLiterals: no second literal where the consumer should read the file (4, 4a and 4b of the bash form).
+// secondLiterals: no second literal where the consumer should read the file.
 func (v *versionsCheck) secondLiterals(names []string) {
 	for _, n := range names {
 		hits := v.grep(v.workflowFiles, regexp.MustCompile(`^[[:space:]]*`+regexp.QuoteMeta(n)+`:`))
-		for _, h := range v.grep(v.scriptFiles, regexp.MustCompile(`^[[:space:]]*`+regexp.QuoteMeta(n)+`=`)) {
-			if !strings.HasPrefix(h, "hack/versions-check-test.sh:") {
-				hits = append(hits, h)
-			}
-		}
+		hits = append(hits, v.grep(v.scriptFiles, regexp.MustCompile(`^[[:space:]]*`+regexp.QuoteMeta(n)+`=`))...)
 		if len(hits) > 0 {
 			v.fail("%s is set outside %s (read the file instead): %s", n, envFile, hits[0])
 		}
@@ -312,7 +308,7 @@ func (v *versionsCheck) secondLiterals(names []string) {
 	all := append(append([]string{}, v.workflowFiles...), v.scriptFiles...)
 	var hits []string
 	for _, h := range v.grep(all, reGoToolLit) {
-		if !strings.HasPrefix(h, "hack/versions-check") && !strings.HasPrefix(h, "hack/preflight-test.sh:") {
+		if !strings.HasPrefix(h, "hack/preflight-test.sh:") {
 			hits = append(hits, h)
 		}
 	}
@@ -323,7 +319,7 @@ func (v *versionsCheck) secondLiterals(names []string) {
 	// space or none as a malformed line, and only the CI run would show it.
 	hits = nil
 	for _, h := range v.grep(all, regexp.MustCompile(`sha256sum -c`)) {
-		if reSha256Line.MatchString(h) && !reSpaced.MatchString(h) && !strings.HasPrefix(h, "hack/versions-check") {
+		if reSha256Line.MatchString(h) && !reSpaced.MatchString(h) {
 			hits = append(hits, h)
 		}
 	}
@@ -515,7 +511,7 @@ func (v *versionsCheck) baseImages() {
 	for _, stage := range []string{"ko-default", "ko-git", "goreleaser-kos"} {
 		out, err := v.runKoconf(v.ctx, "--stage", stage)
 		if err != nil {
-			v.fail("%s: %s (re-pin: crane digest <image>; the digest must be 3 days old, ADR 0079, hack/dep-age-check.sh)", mirror, strings.TrimPrefix(out, "ko-config: "))
+			v.fail("%s: %s (re-pin: crane digest <image>; the digest must be 3 days old, ADR 0079, `go tool depcheck age`)", mirror, strings.TrimPrefix(out, "ko-config: "))
 			continue
 		}
 		switch stage {
@@ -634,7 +630,7 @@ func (v *versionsCheck) uvWheels() {
 
 // dockerInstructions joins a Dockerfile's lines into its instructions, as Docker reads them: a line whose first
 // non-blank character is '#' is a comment, also inside a continuation, and a line that ends with '\' continues on
-// the next line. hack/versions-check.sh step 8 has the same rule in awk.
+// the next line.
 func dockerInstructions(lines []string) []string {
 	var out []string
 	cur := ""

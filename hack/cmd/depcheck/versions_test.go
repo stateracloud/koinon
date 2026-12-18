@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -138,6 +139,22 @@ func (t *vtree) fails(msg string) {
 	ExpectWithOffset(1, v.err).To(ContainSubstring(msg))
 }
 
+// The loader of every workflow (`hack/versions-env.sh >> "$GITHUB_ENV"`) drops a name that is no <TOOL>_VERSION or
+// <TOOL>_SHA256_*, the same name rule as the check above, so a line of hack/versions.env cannot set BASH_ENV or PATH.
+var _ = Describe("hack/versions-env.sh (seam: a copy of the script next to a hostile versions.env)", func() {
+	It("keeps FOO_VERSION and drops BASH_ENV and PATH", func() {
+		dir := GinkgoT().TempDir()
+		real, err := os.ReadFile(filepath.Join(repoRoot(), "hack/versions-env.sh"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.MkdirAll(filepath.Join(dir, "hack"), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "hack/versions-env.sh"), real, 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "hack/versions.env"), []byte("KO_VERSION=v1.0.0\nBASH_ENV=evil.sh\nPATH=/x\nFOO_VERSION=1.0\n"), 0o644)).To(Succeed())
+		out, err := exec.Command("bash", filepath.Join(dir, "hack/versions-env.sh")).Output() //nolint:gosec // the copy of the repository's own script
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).To(Equal("KO_VERSION=v1.0.0\nFOO_VERSION=1.0\n"))
+	})
+})
+
 var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-config.sh)", func() {
 	var t *vtree
 	BeforeEach(func() { t = newVTree() })
@@ -255,9 +272,10 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 				t.fails("KO_VERSION is set outside hack/versions.env (read the file instead): " + rel + ":1:KO_VERSION=0.1.0")
 			}
 		})
-		It("does not read the test of the check itself", func() {
-			t.write("hack/versions-check-test.sh", "KO_VERSION=0.1.0\n")
-			Expect(t.check().rc).To(Equal(0))
+		It("fails on an assignment of GOFUMPT_VERSION in a script", func() {
+			t.append("hack/versions.env", "GOFUMPT_VERSION=v0.12.0\n")
+			t.write("hack/x.sh", "GOFUMPT_VERSION=v0.1.0\n")
+			t.fails("GOFUMPT_VERSION is set outside hack/versions.env (read the file instead): hack/x.sh:1:GOFUMPT_VERSION=v0.1.0")
 		})
 	})
 
@@ -269,8 +287,11 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 			t.append(".github/workflows/release.yml", "      - run: go run github.com/google/go-containerregistry/cmd/crane@v0.22.1\n")
 			t.fails("a literal govulncheck/gofumpt/crane version")
 		})
-		It("does not read the scripts of the check, nor hack/preflight-test.sh, and accepts a variable", func() {
-			t.write("hack/versions-check.sh", "gofumpt@v0.1.0\n")
+		It("fails for govulncheck in a script", func() {
+			t.write("hack/govulncheck.sh", "go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...\n")
+			t.fails("a literal govulncheck/gofumpt/crane version (read GOVULNCHECK_VERSION/GOFUMPT_VERSION/CRANE_VERSION from hack/versions.env): hack/govulncheck.sh:1:")
+		})
+		It("does not read hack/preflight-test.sh, and accepts a variable", func() {
 			t.write("hack/preflight-test.sh", "gofumpt@v0.1.0\n")
 			t.write("hack/g.sh", "go run \"mvdan.cc/gofumpt@${GOFUMPT_VERSION}\"\n")
 			Expect(t.check().rc).To(Equal(0))
@@ -362,6 +383,12 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 			Entry("a task", "[tasks.lint]\n  run = \"make lint\"\n", "is not allowed: '[tasks.lint]'"),
 			Entry("experimental at the top", "experimental = true\n", "is not allowed: 'experimental = true'"),
 			Entry("an env table", "env = { FOO = \"bar\" }\n", "is not allowed: 'env = "),
+			Entry("an indented key under [env] with its header removed", "  FOO = \"bar\"\n", "is not allowed: '  FOO"),
+			Entry("an empty [env]", "[env]\n", "is not allowed: '[env]'"),
+			Entry("a tab-indented hook line", "\tenter = \"echo hi\"\n", "is not allowed"),
+			Entry("an indented task run line", "  run = \"make lint\"\n", "is not allowed: '  run"),
+			Entry("[settings] with experimental", "[settings]\nexperimental = true\n", "is not allowed: '[settings]'"),
+			Entry("an indented env table", "  env = { FOO = \"bar\" }\n", "is not allowed"),
 		)
 		It("reads a last line without a newline", func() {
 			t.append("mise.toml", "[env]")
@@ -378,7 +405,14 @@ var _ = Describe("depcheck versions (seam: a temporary tree; the real hack/ko-co
 			t.sub("hack/base-images/Dockerfile", "@sha256:"+hex64("1"), "")
 			t.fails("hack/base-images/Dockerfile: stage ko-default of ")
 			t.fails("not pinned by digest")
-			t.fails("(re-pin: crane digest <image>; the digest must be 3 days old, ADR 0079, hack/dep-age-check.sh)")
+			t.fails("(re-pin: crane digest <image>; the digest must be 3 days old, ADR 0079, `go tool depcheck age`)")
+		})
+		It("fails for the stages ko-git and goreleaser-kos that are a tag", func() {
+			t.sub("hack/base-images/Dockerfile", "@sha256:"+hex64("2"), "")
+			t.fails("stage ko-git of ")
+			t = newVTree()
+			t.sub("hack/base-images/Dockerfile", "@sha256:"+hex64("3"), "")
+			t.fails("stage goreleaser-kos of ")
 		})
 		It("fails for a stage that is missing", func() {
 			t.sub("hack/base-images/Dockerfile", " AS ko-git", " AS other")

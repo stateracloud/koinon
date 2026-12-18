@@ -3,15 +3,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"time"
 )
 
@@ -108,37 +105,4 @@ func (f *httpFetcher) head(ctx context.Context, url string, h http.Header) (http
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return resp.Header, nil
-}
-
-// stubFetcher is the test hook DEPCHECK_FETCH_STUB: the named executable answers every request, as a stub
-// curl on the PATH does for the bash form. It runs `<stub> <url>` (a GET) or `<stub> -I <url>` (a HEAD) and
-// its standard output is the body; a non-zero exit is a failed fetch. A HEAD answer is parsed for headers.
-type stubFetcher struct{ path string }
-
-func (s stubFetcher) run(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, s.path, args...) //nolint:gosec // the test hook names its own stub
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	return out.Bytes(), err
-}
-
-func (s stubFetcher) get(ctx context.Context, url string, _ http.Header) ([]byte, error) {
-	return s.run(ctx, url)
-}
-
-func (s stubFetcher) head(ctx context.Context, url string, _ http.Header) (http.Header, error) {
-	out, err := s.run(ctx, "-I", url)
-	h := http.Header{}
-	if err != nil {
-		return h, nil
-	}
-	for _, line := range bytes.Split(out, []byte("\n")) {
-		k, v, ok := bytes.Cut(bytes.TrimRight(line, "\r"), []byte(":"))
-		if ok {
-			h.Add(string(k), string(bytes.TrimSpace(v)))
-		}
-	}
-	return h, nil
 }

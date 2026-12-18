@@ -222,7 +222,7 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			r := change(nil, func(r *gitRepo) { r.write("hack/versions.env", "NEWTOOL_VERSION=1.0.0\n") })
 			s := scan(r, f, nil)
 			Expect(s.rc).To(Equal(1))
-			Expect(s.out).To(ContainSubstring("FAIL    NEWTOOL 1.0.0 (no entry in tool_repo of hack/dep-age-check.sh)"))
+			Expect(s.out).To(ContainSubstring("FAIL    NEWTOOL 1.0.0 (no entry in toolRepo of hack/cmd/depcheck/scan.go)"))
 			Expect(s.out).To(ContainSubstring("age=unknown   hack/versions.env\n"))
 		})
 	})
@@ -262,6 +262,12 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.out).To(ContainSubstring("FAIL    ubuntu snapshot 20261213T000000Z"))
 			Expect(f.calls).To(BeEmpty())
 		})
+		It("fails a snapshot from the future", func() {
+			r := change(nil, func(r *gitRepo) { r.write("hack/y/Dockerfile", "ARG UBUNTU_SNAPSHOT=20991231T000000Z\n") })
+			s := scan(r, f, nil)
+			Expect(s.rc).To(Equal(1))
+			Expect(s.out).To(ContainSubstring("FAIL    ubuntu snapshot 20991231T000000Z"))
+		})
 	})
 
 	Describe("section 5: platform pins and markers", func() {
@@ -288,7 +294,7 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.rc).To(Equal(0))
 			Expect(s.out).To(ContainSubstring("github kubernetes-sigs/kube-network-policies v0.7.0"))
 			Expect(s.out).To(ContainSubstring("github cloudnative-pg/cloudnative-pg v1.30.0"))
-			Expect(s.out).To(ContainSubstring("WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry in pin_repo (hack/dep-age-check.sh); its age is not checked\n"))
+			Expect(s.out).To(ContainSubstring("WARN    test/e2e/kind/up.sh: OTHER_VERSION has no entry in upPins (hack/cmd/depcheck/scan.go); its age is not checked\n"))
 		})
 		It("dates a pin by its marker, with and without a tag prefix, and warns when the line has no version", func() {
 			r := change(nil, func(r *gitRepo) {
@@ -369,6 +375,21 @@ var _ = Describe("depcheck age: the run (seams: git in a temporary repository, t
 			Expect(s.out).To(ContainSubstring("WAIVED  go example.com/y v1.0.0"))
 			Expect(s.out).To(ContainSubstring("::warning::dependency age waived for go example.com/y v1.0.0 (age 1d, minimum 3d) by someone"))
 			Expect(s.lines()[len(s.lines())-1]).To(Equal("1 versions checked; young versions are WAIVED by someone (label dependency-age-waiver)."))
+		})
+		It("turns the tool with no entry into WAIVED when the waiver is set", func() {
+			r := change(nil, func(r *gitRepo) { r.write("hack/versions.env", "NEWTOOL_VERSION=1.0.0\n") })
+			s := scan(r, f, map[string]string{"DEP_AGE_WAIVER": "someone"})
+			Expect(s.rc).To(Equal(0))
+			Expect(s.out).To(ContainSubstring("WAIVED  NEWTOOL 1.0.0"))
+		})
+		It("exempts a young version of a nested lockfile when the waiver is set", func() {
+			r := change(map[string]string{"plugins/sub/pnpm-lock.yaml": "packages:\n"}, func(r *gitRepo) {
+				r.write("plugins/sub/pnpm-lock.yaml", "packages:\n\n  young@1.0.0:\n")
+			})
+			f.gets["https:/"+"/registry.npmjs.org/young"] = `{"time":{"1.0.0":"` + daysAgo(1) + `"}}`
+			s := scan(r, f, map[string]string{"DEP_AGE_WAIVER": "someone"})
+			Expect(s.rc).To(Equal(0))
+			Expect(s.out).To(ContainSubstring("WAIVED  npm young 1.0.0"))
 		})
 		It("refuses a MIN_AGE_DAYS that is no number, as a usage error", func() {
 			for _, bad := range []string{"soon", "NaN", "Inf"} {

@@ -12,7 +12,7 @@ import (
 )
 
 // The seam is runnerLint(root, stdout, stderr): a fixture tree in, the exit code and the two streams out.
-// The cases are those of hack/runner-lint-test.sh, which also runs them against the bash form.
+// The cases are those of the bash test of the script this tool replaced (#1692); docs/dev/ci.md maps the old names.
 var _ = Describe("runner-lint", func() {
 	const wf = ".github/workflows/x.yml"
 	lintFile := func(rel, content string) result {
