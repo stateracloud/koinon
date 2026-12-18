@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command snapshotbump is the Ubuntu snapshot bump (issue 33), the Go form of hack/ubuntu-snapshot-bump.sh
-// (ADR 0118, #1697). It moves UBUNTU_SNAPSHOT and the exact apt pins of the harness apt base image
-// (harnesses/base/Dockerfile, #1578) to the newest versions of a snapshot.ubuntu.com snapshot. The
-// arguments, the output, the file edits and the exit codes are those of the script; harness-base.yml and
-// ubuntu-snapshot.yml run `go tool snapshotbump`. The script stays until #1698 deletes it, and
-// hack/ubuntu-snapshot-bump_test.sh runs every case against both forms.
+// Command snapshotbump is the Ubuntu snapshot bump (issue 33; ADR 0118, #1697). It was a bash script until
+// #1698 deleted it (docs/dev/ci.md maps the old name). It moves UBUNTU_SNAPSHOT and the exact apt pins of the
+// harness apt base image (harnesses/base/Dockerfile, #1578) to the newest versions of a snapshot.ubuntu.com
+// snapshot. harness-base.yml and ubuntu-snapshot.yml run `go tool snapshotbump`; its specs are the *_test.go
+// files of this directory (Ginkgo, a fake snapshot tree; `gpgv_test.go` also signs with a real key).
 //
 // What it does
 //  1. Picks the snapshot ID: midnight UTC of (today - 3 days), YYYYMMDDT000000Z. A snapshot ID resolves to
@@ -31,16 +30,13 @@
 // Packages index against the SHA256 the verified InRelease lists. Not verified: the .deb files (apt does
 // that at build time) and a USN's claim of which version fixes what.
 //
-// Difference from the script that is a bug of the script, not an error path: a provider with a Provides line but no
-// Depends or Pre-Depends line (a virtual package's only provider, say) is resolved here and was not there. The
-// script reads its records with `IFS=$'\t' read`, which collapses the empty deps field, so the Provides land in
-// the deps column and the provider never joins the closure. The tool keeps the intent: such a provider counts, so
-// a newer one is a dependency change (exit 10 where the script says 0).
+// A provider with a Provides line but no Depends or Pre-Depends line (a virtual package's only provider, say)
+// joins the dependency closure, so a newer one is a dependency change (exit 10). The old script read its records
+// with `IFS=$'\t' read`, which collapses the empty deps field, so such a provider never joined the closure.
 //
-// Differences from the script on error paths: a Packages index that passes its hash but cannot be
-// decompressed fails the run (the script went on with an empty index); the usage text is complete (the
-// script cuts it at line 60); a USN record the parser cannot read says "FAILED: jq over DIR: " and then
-// the Go parser's own text. The tool needs gpgv and xz on the PATH, not dpkg, gzip, sha256sum or jq.
+// Error paths: a Packages index that passes its hash but cannot be decompressed fails the run; the usage text
+// is complete; a USN record the parser cannot read says "FAILED: jq over DIR: " and then the Go parser's own
+// text. The tool needs gpgv and xz on the PATH, not dpkg, gzip, sha256sum or jq.
 //
 // Exit codes: 0 ok / nothing to change, 1 error, 2 usage, 10 pins change.
 package main

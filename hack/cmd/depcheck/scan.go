@@ -235,7 +235,7 @@ func (s *scanner) toolVersions() {
 		repo := toolRepo[tool]
 		if repo == "" {
 			// Fail closed: a tool whose release cannot be dated would skip the cooldown (ADR 0079).
-			s.report(tool+" "+ver+" (no entry in tool_repo of hack/dep-age-check.sh)", ageVal{}, a.file, "")
+			s.report(tool+" "+ver+" (no entry in toolRepo of hack/cmd/depcheck/scan.go)", ageVal{}, a.file, "")
 			continue
 		}
 		prefix := "v"
@@ -279,7 +279,7 @@ func (s *scanner) miseToml() {
 }
 
 // 4c. The Ubuntu snapshot of the harness images (issue 33): the age of the ID itself.
-// hack/ubuntu-snapshot-bump.sh picks today minus 3 days, so its PRs pass by construction; this catches a
+// `go tool snapshotbump` picks today minus 3 days, so its PRs pass by construction; this catches a
 // hand-edited ID.
 func (s *scanner) snapshots() {
 	for _, a := range s.addedLines(dockerfileSpecs...) {
@@ -303,7 +303,7 @@ func (s *scanner) platformPins() {
 		}
 		repo := upPins[m[1]]
 		if repo == "" {
-			s.printf("WARN    %s: %s has no entry in pin_repo (hack/dep-age-check.sh); its age is not checked\n", a.file, m[1])
+			s.printf("WARN    %s: %s has no entry in upPins (hack/cmd/depcheck/scan.go); its age is not checked\n", a.file, m[1])
 			continue
 		}
 		prefix := "v"
@@ -314,8 +314,8 @@ func (s *scanner) platformPins() {
 			s.checkGithub(repo, prefix+m[2])
 		}
 	}
-	// The tool's own source describes the marker, as the bash form's does.
-	for _, a := range s.addedLines(".", ":!hack/dep-age-check.sh", ":!hack/pinned-download-lint.sh", ":!hack/cmd/depcheck/", ":!docs/", ":!*.md") {
+	// The tool's own source describes the marker.
+	for _, a := range s.addedLines(".", ":!hack/pinned-download-lint.sh", ":!hack/cmd/depcheck/", ":!docs/", ":!*.md") {
 		m := reMarker.FindStringSubmatch(a.line)
 		if m == nil {
 			continue

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Weekly Ubuntu snapshot bump for the OpenCode harness image (issue 33). `go tool snapshotbump`
-# (hack/cmd/snapshotbump, the Go form of hack/ubuntu-snapshot-bump.sh, #1697) picks the snapshot (midnight
+# (hack/cmd/snapshotbump, #1697, #1698) picks the snapshot (midnight
 # UTC of today minus 3 days, so ADR 0079's cooldown holds by construction), resolves the newest version of every apt pin on both architectures and, when a pin or a
 # dependency of the pins changes, this workflow starts the harness-base workflow on main with the new snapshot ID
 # (#1578). The apt pins live in the signed base image (harnesses/base/Dockerfile), and its signature names

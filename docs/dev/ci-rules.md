@@ -46,8 +46,8 @@ Each rule has these fields:
   not bind before v0.3.
 - **Not when**: one line, only where it helps.
 
-Run `go tool cirules ci-rules-check` (the Go form of `hack/ci-rules-check.sh`, #1691; `hack/ci-rules-check-test.sh` runs both and fails when they differ) to check the rules that a text scan can decide. It prints one line per rule:
-`rule=<ID> verdict=pass|fail|report`. A `report` never fails.
+Run `go tool cirules ci-rules-check` (#1691, #1692; its specs are in `hack/cmd/cirules`) to check the rules that a text scan can decide. It prints one line per rule:
+`rule=<ID> verdict=pass|fail`.
 
 ## Rules
 
@@ -121,7 +121,7 @@ Put a new check in the earliest row that fits. "yes" runs and blocks, "adv" runs
 `paths:` or `paths-ignore:` on a workflow that produces a required check. Gate at job level with `if:`.
 Why: a job skipped by `if:` reports success. A workflow skipped by a path filter leaves its checks pending,
 and the merge queue waits for a required check until its timeout and then removes the entry.
-Check: `hack/ci-rules-check.sh` (rule Q1).
+Check: `go tool cirules ci-rules-check` (rule Q1).
 Source: GitHub Docs, [skipping workflow runs](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/skipping-workflow-runs)
 and [managing a merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
 Scope: general pattern. In force: now. Not when: a workflow that is advisory only (CodeQL).
@@ -154,7 +154,7 @@ Scope: general pattern. In force: now.
 **Q6. MUST NOT** cancel a run in progress on a `merge_group` or a push to main. A literal
 `cancel-in-progress: true` in a workflow with a required check is a failure.
 Why: a cancelled required check reads as failed and drops the queue entry and the entries behind it.
-Check: `hack/ci-rules-check.sh` (rule Q6).
+Check: `go tool cirules ci-rules-check` (rule Q6).
 Source: Koinon decision (no official text found). Scope: Koinon only. In force: now.
 
 ### Tests (T)
@@ -162,7 +162,7 @@ Source: Koinon decision (no official text found). Scope: Koinon only. In force: 
 **T1. MUST NOT** retry a failed test automatically: no ginkgo flake attempts above 1, no retry action, no gotestsum
 `--rerun-fails`, no Playwright `retries` above 0, no Vitest `retry` above 0.
 Why: a retry turns a real intermittent defect into a green run, and the retry rate becomes the only number.
-Check: `hack/ci-rules-check.sh` (rule T1). It reads tracked and untracked, not git-ignored, files and fails with file and
+Check: `go tool cirules ci-rules-check` (rule T1). It reads tracked and untracked, not git-ignored, files and fails with file and
 line on:
 - Ginkgo: `--flake-attempts`, `-flake-attempts` or `-ginkgo.flake-attempts` above 1 (or an expression), `FlakeAttempts(N)` or `FlakeAttempts: N` with N above 1 in Go
   (Ginkgo counts attempts, so 1 is a single run; a Go string or comment that only names it is ignored).
@@ -188,7 +188,7 @@ Source: [Kubernetes, flaky tests](https://github.com/kubernetes/community/blob/m
 **T2. MUST** give a flaky test one issue, take it out of the merge checks, and give it an expiry date. A waiver
 past its date fails.
 Why: a skipped test with no owner and no date stays skipped.
-Check: `hack/ci-rules-check.sh` (rule T2). A waiver is the comment `flaky-waiver: #<issue> until <YYYY-MM-DD>`
+Check: `go tool cirules ci-rules-check` (rule T2). A waiver is the comment `flaky-waiver: #<issue> until <YYYY-MM-DD>`
 next to the skip, in a `.go`, `.ts`, `.sh` or `.yml` file.
 Source: Koinon decision (the expiry date has no primary source). Kubernetes quarantines flaky tests with an issue.
 Scope: Koinon only. In force: now.
@@ -214,12 +214,12 @@ Source: Koinon decision, [docs/dev/ci.md](ci.md#the-local-gate-command). Scope: 
 
 **T6. MUST NOT** call a paid model in CI. Tests use the fake model server (L2).
 Why: cost, vendor dependence, and a key in CI.
-Check: `hack/ci-rules-check.sh` (rule W5: no secret besides `GITHUB_TOKEN`, so no key); review for the rest.
+Check: `go tool cirules ci-rules-check` (rule W5: no secret besides `GITHUB_TOKEN`, so no key); review for the rest.
 Source: Koinon decision. Scope: Koinon only. In force: now.
 
 **T7. MUST** set `timeout-minutes` on every job.
 Why: the default is 360 minutes (#572 review); a hung job holds a runner and a queue slot for six hours.
-Check: `hack/runner-lint.sh` fails a job of any workflow file without one. `hack/ci-rules-check.sh` (rule T7)
+Check: `go tool cirules runner-lint` fails a job of any workflow file without one. `go tool cirules ci-rules-check` (rule T7)
 runs it and reports its real result: `fail` when it lists a job without a timeout, else `pass`.
 Source: Koinon decision (#572). Scope: general pattern. In force: now.
 
@@ -239,7 +239,7 @@ of a suite with `SetDefaultEventuallyTimeout(racescale.D(...))`.
 Why: the window tells a hang from a slow machine. Under `-race` and `-p` a fixed window is too short, and the spec
 fails once in many runs (#994, #660). A spec that tests elapsed time itself (`Consistently`, a quiet period) is
 exempt. Put `// t11-ok: <reason>` on the line of any other window that must stay literal.
-Check: `hack/ci-rules-check.sh` (rule T11) fails on a literal duration (`time.Second`, `"5s"`) in an `Eventually(`
+Check: `go tool cirules ci-rules-check` (rule T11) fails on a literal duration (`time.Second`, `"5s"`) in an `Eventually(`
 or `).WithTimeout(` line of a `*_test.go` file. `hack/ci-rules-t11-baseline.txt` lists the files that have not moved
 yet. The list only shrinks: wrap the windows of a file and delete its line. A text scan of one line: a window held
 in a variable is not seen.
@@ -248,19 +248,19 @@ Source: Koinon decision (#994). Scope: Koinon only. In force: now.
 ### Workflow security (W)
 
 **W1. MUST** set a top-level `permissions:` in every workflow, read-only by default. Write scopes go on the job.
-Check: `hack/ci-rules-check.sh` (rule W1).
+Check: `go tool cirules ci-rules-check` (rule W1).
 Source: [GitHub, security hardening](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions);
 OpenSSF Scorecard check Token-Permissions ([checks](https://github.com/ossf/scorecard/blob/main/docs/checks.md)).
 Scope: general pattern. In force: now.
 
 **W2. MUST** pin every third-party action by its full commit SHA, with the release tag in a comment.
 Why: a tag can move to other code; a commit SHA cannot.
-Check: `hack/ci-rules-check.sh` (rule W2); the age of the pinned release is `hack/dep-age-check.sh`.
+Check: `go tool cirules ci-rules-check` (rule W2); the age of the pinned release is `go tool depcheck age`.
 Source: GitHub security hardening (as W1); Scorecard check Pinned-Dependencies. Scope: general pattern. In force: now.
 
 **W3. MUST NOT** use `pull_request_target`, and no self-hosted runner in this public repository. `workflow_run`
 MUST NOT run pull request code.
-Check: `hack/runner-lint.sh` (the first two); review (`workflow_run`; no workflow uses it, and zizmor `dangerous-triggers` flags one).
+Check: `go tool cirules runner-lint` (the first two); review (`workflow_run`; no workflow uses it, and zizmor `dangerous-triggers` flags one).
 Source: GitHub security hardening; Scorecard check Dangerous-Workflow. Scope: general pattern. In force: now.
 
 **W4. MUST** pass untrusted values (titles, branch names, bodies) to `run:` only through an `env:` variable.
@@ -270,7 +270,7 @@ GitHub security hardening (script injection). Scope: general pattern. In force: 
 
 **W5. MUST** keep every secret out of a job that runs pull request code from a fork. Today no workflow reads
 a secret besides `GITHUB_TOKEN`.
-Check: `hack/ci-rules-check.sh` (rule W5). Source: GitHub security hardening. Scope: general pattern. In force: now.
+Check: `go tool cirules ci-rules-check` (rule W5). Source: GitHub security hardening. Scope: general pattern. In force: now.
 
 **W6. MUST** make the decision to skip a required check in the workflow file, not in a script that the change
 under test can edit.
@@ -309,7 +309,7 @@ Scope: general pattern. In force: from v0.3.
 **X1. MUST** use dependencies that are at least 3 days old (ADR 0079). pnpm's `minimumReleaseAge` is 4320
 (set explicitly: the tool default is 1440); Dependabot `cooldown` is 3.
 Why: a bad release is usually caught in days. The number 3 is a project choice; no study gives it.
-Check: `hack/dep-age-check.sh` (job `quick checks`, pull requests only).
+Check: `go tool depcheck age` (job `quick checks`, pull requests only).
 Source: Koinon decision, ADR 0079; [pnpm settings](https://pnpm.io/settings/dependency-resolution);
 [Dependabot options](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference).
 Scope: general pattern. In force: now.
@@ -356,7 +356,7 @@ Scope: general pattern. In force: now.
 2. File one issue (title "[Flaky test] <name>", as Kubernetes does). Search first.
 3. Take the test out of the merge checks: skip it, and write `flaky-waiver: #<issue> until <YYYY-MM-DD>` next to the
    skip. Choose a date at most 30 days ahead.
-4. `hack/ci-rules-check.sh` fails the build when the date passes. Fix the test, or the maintainer extends the date
+4. `go tool cirules ci-rules-check` fails the build when the date passes. Fix the test, or the maintainer extends the date
    in the issue and in the code.
 5. Never raise a timeout to hide a flake without a cause. Use `racescale.D` for windows under `-race`
    (`docs/dev/ci.md`, "The race detector").

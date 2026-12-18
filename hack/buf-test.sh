@@ -97,7 +97,7 @@ echo "ok: preflight and generate use hack/buf.sh"
 
 # 4. No script, Makefile or workflow runs a global buf or installs one with buf-action.
 for f in Makefile hack/*.sh .github/workflows/*.y*ml .github/actions/*/action.yml; do
-	[[ -f $f && $f != hack/buf-test.sh && $f != hack/buf.sh && $f != hack/generate.sh && $f != hack/versions-check.sh && $f != hack/versions-check-test.sh ]] || continue
+	[[ -f $f && $f != hack/buf-test.sh && $f != hack/buf.sh && $f != hack/generate.sh ]] || continue
 	! grep -nE "^[^#]*$bare" "$f" | grep -vE 'echo|printf' || fail "$f calls a global buf"
 	! grep -nE 'uses:[[:space:]]*bufbuild/buf-(setup-)?action' "$f" || fail "$f installs buf with bufbuild/buf-action"
 done

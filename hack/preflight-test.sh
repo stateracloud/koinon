@@ -71,7 +71,7 @@ git init -q -b main "$seed"
 git -C "$seed" config user.name seed
 git -C "$seed" config user.email seed@example.invalid
 mkdir -p "$seed/hack" "$seed/internal/foo" "$seed/charts/koinon" "$seed/web" "$seed/docs/adr" "$seed/internal/db/queries" "$seed/internal/db/migrations"
-for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test chart-check script-check-fake mktemp-lint mktemp-lint-test runner-lint runner-lint-test fetch-pinned-test pinned-download-lint bash5-lint bash5-lint-test audit-batch-lint audit-batch-lint-test versions-check-test dockerfile-lint dockerfile-lint-test govulncheck govulncheck-test go-fuzz; do
+for s in migrate-lint adr-lint adr-lint-test doc-meta-lint doc-meta-lint-test chart-check script-check-fake mktemp-lint mktemp-lint-test fetch-pinned-test pinned-download-lint bash5-lint bash5-lint-test audit-batch-lint audit-batch-lint-test govulncheck govulncheck-test go-fuzz; do
 	printf '#!/usr/bin/env bash\necho "%s $* [KUBECONFIG=${KUBECONFIG:-}]" >>"$FAKE_LOG"\nexit "${FAKE_%s_RC:-0}"\n' "$s.sh" "$(tr a-z- A-Z_ <<<"$s")" >"$seed/hack/$s.sh"
 done
 # The Go gate runs hack/fake-gotest.sh (and its verdict, old issue 507), not bare go test.
@@ -203,11 +203,13 @@ check "workflow change does not select bash5" hasnt '^bash5:' "$tmp/l3"
 # a change to the runner lint alone selects its gate, not actionlint
 reset_state
 w=$(fresh); cd "$w"
-printf '#!/bin/sh\n' >hack/runner-lint-test.sh
+mkdir -p hack/cmd/cirules
+printf 'package main\n' >hack/cmd/cirules/runner.go
 commit_all
 pf "$tmp/l3b" --list >/dev/null
-check "runner-lint script change selects runnerlint" has '^runnerlint:' "$tmp/l3b"
-check "runner-lint script change does not select actionlint" hasnt '^actionlint:' "$tmp/l3b"
+check "a change of the cirules tool selects runnerlint" has '^runnerlint:' "$tmp/l3b"
+check "a change of the cirules tool does not select actionlint" hasnt '^actionlint:' "$tmp/l3b"
+check "a change of the cirules tool selects dockerfile (the tool runs its lint)" has '^dockerfile:' "$tmp/l3b"
 
 # a Dockerfile change selects the dockerfile gate and nothing about it selects runnerlint (#175)
 reset_state
@@ -405,7 +407,6 @@ check "shellcheck follows sources (-x), so a changed script that sources repo-li
 check "actionlint ran for the workflow change" has '^actionlint' "$FAKE_LOG"
 check "zizmor ran for the workflow change" has '^zizmor --offline' "$FAKE_LOG"
 check "runner-lint (with the trigger rule) ran, as the Go tool (#1691)" has '^go tool cirules runner-lint' "$FAKE_LOG"
-check "runner-lint-test ran" has '^runner-lint-test.sh' "$FAKE_LOG"
 check "mktemp-lint ran" has '^mktemp-lint.sh' "$FAKE_LOG"
 check "mktemp-lint-test ran" has '^mktemp-lint-test.sh' "$FAKE_LOG"
 check "pinned-download-lint ran" has '^pinned-download-lint.sh' "$FAKE_LOG"
@@ -420,7 +421,6 @@ unset FAKE_BASH5_LINT_RC
 check "audit-batch-lint ran" has '^audit-batch-lint.sh' "$FAKE_LOG"
 check "audit-batch-lint-test ran" has '^audit-batch-lint-test.sh' "$FAKE_LOG"
 check "depcheck versions ran" has '^go tool depcheck versions' "$FAKE_LOG"
-check "versions-check-test ran" has '^versions-check-test.sh' "$FAKE_LOG"
 check "no Go change: no go test" hasnt '^fake-go-test' "$FAKE_LOG"
 export FAKE_MKTEMP_LINT_RC=1
 rc=$(pf "$tmp/c3")

@@ -72,7 +72,7 @@ func gitInit(root string) {
 }
 
 // The seam is ciRulesCheck(root, today, stdout, stderr): a fixture tree in, one `rule=` line each out. The
-// cases are those of hack/ci-rules-check-test.sh, which also runs them against the bash form.
+// cases are those of the bash test of the script this tool replaced (#1692); docs/dev/ci.md maps the old names.
 var _ = Describe("ci-rules-check", func() {
 	check := func(mutate func(root string)) result {
 		root := GinkgoT().TempDir()
@@ -106,7 +106,7 @@ rule=Q1 verdict=pass detail="1 workflows with a required check have no workflow-
 rule=Q6 verdict=pass detail="no workflow with a required check cancels a queue or main run"
 rule=T1 verdict=pass detail="no automatic test retry"
 rule=T2 verdict=pass detail="0 flaky-test waivers, none past its date"
-rule=T7 verdict=pass detail="hack/runner-lint.sh finds a timeout-minutes on every workflow job"
+rule=T7 verdict=pass detail="runner-lint finds a timeout-minutes on every workflow job"
 rule=T11 verdict=pass detail="no unscaled Eventually window outside the baseline (0 files still in hack/ci-rules-t11-baseline.txt)"
 `))
 	})
@@ -205,6 +205,10 @@ rule=T11 verdict=pass detail="no unscaled Eventually window outside the baseline
 		Entry("true on a double-quoted required name fails", 1, "rule=Q6 verdict=fail", func(r string) {
 			appendTo(r, "hack/ci-required.txt", "escape (admission)\n")
 			write(r, ".github/workflows/e.yml", "name: e\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  e:\n    name: \"escape (admission)\"\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n")
+		}),
+		Entry("true on a single-quoted required name fails", 1, "rule=Q6 verdict=fail", func(r string) {
+			appendTo(r, "hack/ci-required.txt", "escape (admission)\n")
+			write(r, ".github/workflows/e.yml", "name: e\non: push\npermissions:\n  contents: read\nconcurrency:\n  group: g\n  cancel-in-progress: true\njobs:\n  e:\n    name: 'escape (admission)'\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: true\n")
 		}),
 	)
 
@@ -324,6 +328,19 @@ rule=T11 verdict=pass detail="no unscaled Eventually window outside the baseline
 		Entry("a reusable-workflow job needs none", 0, "rule=T7 verdict=pass", other("name: x\non: push\npermissions: {}\njobs:\n  a:\n    uses: ./.github/workflows/y.yml\n")),
 		Entry("another runner-lint finding does not fail T7", 0, "rule=T7 verdict=pass", sub("runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - uses:", "runs-on: self-hosted\n    timeout-minutes: 5\n    steps:\n      - uses:")),
 	)
+
+	It("the source of this tool is not scanned by T2 and T11 either", func() {
+		r := check(ws("hack/cmd/cirules/x_test.go", "// flaky-waiver: #1\nEventually(f).WithTimeout(10 * time.Second)\n"))
+		Expect(r.rc).To(Equal(0), r.all())
+		Expect(r.stdout).To(ContainSubstring("rule=T2 verdict=pass detail="))
+		Expect(r.stdout).To(ContainSubstring("rule=T11 verdict=pass detail="))
+	})
+
+	It("a script outside hack/cmd/cirules/ that is named like the tool is scanned: the exclusion is the directory, not a file name", func() {
+		r := check(ws("hack/cirules.sh", "go tool ginkgo --flake-attempts=3 ./...\n"))
+		Expect(r.rc).To(Equal(1), r.all())
+		Expect(r.stdout).To(ContainSubstring("rule=T1 verdict=fail"))
+	})
 
 	DescribeTable("T11 Eventually windows",
 		func(rc int, line string, m func(string)) { table(rc, line, m) },

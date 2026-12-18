@@ -11,5 +11,5 @@ The root AGENTS.md applies too; this file adds rules for `.github/`.
   required job must report on every PR, push and merge_group build (no workflow-level `paths:`).
   ([required checks](../docs/dev/ci.md#required-status-checks))
 - Adding or changing a CI check: read `docs/dev/ci-rules.md` first (rules R1-R8, limits L1-L6 of ADR 0111).
-  Its first section says when it does not apply. `hack/ci-rules-check.sh` checks the rules a script can
+  Its first section says when it does not apply. `go tool cirules ci-rules-check` checks the rules a script can
   decide.

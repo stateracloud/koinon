@@ -310,7 +310,7 @@ jobs:
       # must reach the step; a failed build exits 1, a failure too.
       - run: go tool gates go-test
         env:
-          KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl,uv,python3 # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above), kubectl (on the runner), and agentd's real-uv specs uv (installed above) and python3 (on the runner)
+          KOINON_REQUIRE: docker,git,helm,substrate-source,kubectl,uv,python3,gpg,gpgv,gpgconf,gpg-agent,xz # a missing prerequisite must fail, not skip (old issue 507): Postgres suites need Docker, agentd and codehost git, the chart contract test helm (installed by this job), the Substrate render test the pinned clone (step above), kubectl (on the runner), agentd's real-uv specs uv (installed above) and python3 (on the runner), and the snapshotbump specs gpg, gpgv, gpgconf, a working gpg-agent and xz (on the runner)
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -619,7 +619,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DEP_AGE_WAIVER: ${{ steps.waiver.outputs.by }}
           BASE: origin/${{ github.base_ref }}
-        # The Go form of hack/dep-age-check.sh (ADR 0118, #1696). `go tool`, not `go run`: the exit code reaches the step.
+        # The Go tool hack/cmd/depcheck (ADR 0118, #1696, #1698). `go tool`, not `go run`: the exit code reaches the step.
         run: go tool depcheck age "$BASE"
 
   # The web checks run as parallel jobs (old issue 218), each its own check; `web` below aggregates them and
@@ -1017,9 +1017,7 @@ jobs:
         run: hack/apt-retries-test.sh
       - if: contains(steps.select.outputs.run, ',hack/e2e-docker-test.sh,')
         run: hack/e2e-docker-test.sh
-      - if: contains(steps.select.outputs.run, ',hack/versions-check-test.sh,')
-        run: hack/versions-check-test.sh
-      # The Go form of hack/versions-check.sh (ADR 0118, #1696); the test above runs both forms and compares them.
+      # The versions check (ADR 0118, #1696, #1698); its specs are in hack/cmd/depcheck, run by the `go` job.
       - if: contains(steps.select.outputs.run, ',go tool depcheck versions,')
         run: go tool depcheck versions
       - if: contains(steps.select.outputs.run, ',hack/pr-wait-test.sh,')
@@ -1050,10 +1048,8 @@ jobs:
         run: hack/mktemp-lint-test.sh
       - if: contains(steps.select.outputs.run, ',hack/mktemp-lint.sh,')
         run: hack/mktemp-lint.sh
-      # The Dockerfile lint (#175, #1940): its parity test (bash and Go forms, a stub hadolint), then the Go form
-      # on the tree with the pinned hadolint, required: without it the lint exits 3, which KOINON_REQUIRE makes a failure.
-      - if: contains(steps.select.outputs.run, ',hack/dockerfile-lint-test.sh,')
-        run: hack/dockerfile-lint-test.sh
+      # The Dockerfile lint (#175, #1940) on the tree with the pinned hadolint, required: without it the lint exits 3,
+      # which KOINON_REQUIRE makes a failure. Its specs (a stub hadolint) are in hack/cmd/cirules, run by the `go` job.
       - name: tool versions (hack/versions.env)
         if: contains(steps.select.outputs.run, ',go tool cirules dockerfile-lint,')
         run: hack/versions-env.sh >> "$GITHUB_ENV"
@@ -1074,8 +1070,6 @@ jobs:
         env:
           KOINON_REQUIRE: hadolint
         run: go tool cirules dockerfile-lint
-      - if: contains(steps.select.outputs.run, ',hack/runner-lint-test.sh,')
-        run: hack/runner-lint-test.sh
       - if: contains(steps.select.outputs.run, ',go tool cirules runner-lint,')
         run: go tool cirules runner-lint
       - if: contains(steps.select.outputs.run, ',hack/old-issue-refs-lint-test.sh,')
@@ -1128,10 +1122,6 @@ jobs:
         run: hack/route-guard-test.sh
       - if: contains(steps.select.outputs.run, ',hack/contributor-gate-test.sh,')
         run: hack/contributor-gate-test.sh
-      - if: contains(steps.select.outputs.run, ',hack/dep-age-check-test.sh,')
-        run: hack/dep-age-check-test.sh
-      - if: contains(steps.select.outputs.run, ',hack/ubuntu-snapshot-bump_test.sh,')
-        run: hack/ubuntu-snapshot-bump_test.sh
       - if: contains(steps.select.outputs.run, ',hack/buf-breaking-against-test.sh,')
         run: hack/buf-breaking-against-test.sh
       - if: contains(steps.select.outputs.run, ',hack/buf-test.sh,')
@@ -1170,8 +1160,6 @@ jobs:
         run: hack/ci-playwright-image-test.sh
       - if: contains(steps.select.outputs.run, ',hack/chart-check-test.sh,')
         run: hack/chart-check-test.sh
-      - if: contains(steps.select.outputs.run, ',hack/ci-rules-check-test.sh,')
-        run: hack/ci-rules-check-test.sh
       - if: contains(steps.select.outputs.run, ',go tool cirules ci-rules-check,')
         run: go tool cirules ci-rules-check
 

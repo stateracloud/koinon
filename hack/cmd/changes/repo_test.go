@@ -64,6 +64,7 @@ var _ = Describe("the rules of this repository", func() {
 		Entry("the cached download runs the chart job, which fetches promtool with it (#1878)", "chart scripts shell", 1, ".github/actions/fetch-pinned/action.yml"),
 		Entry("the download helper runs the chart job, which fetches promtool with it (#1878)", "chart scripts shell", 0, "hack/fetch-pinned.sh"),
 		Entry("the Go lint wrapper, a script the Go jobs run", "go scripts shell", 1, "hack/golangci-lint.sh"),
+		Entry("the loader of versions.env is read by a Go spec of depcheck (#1698)", "go scripts shell", 0, "hack/versions-env.sh"),
 		Entry("e2e driver script", "go scripts shell", 0, "test/e2e/run.sh"),
 		Entry("a chart template", "chart chartsmoke escape go scripts", 0, "charts/koinon/templates/api.yaml"),
 		Entry("the probe values tool runs the chart check", "chart go scripts tidy", 1, "hack/cmd/probevalues/main.go"),

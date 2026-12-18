@@ -18,21 +18,19 @@ import (
 	"time"
 )
 
-// ci-rules-check is the Go form of hack/ci-rules-check.sh (ADR 0111, docs/dev/ci-rules.md): the CI rules
-// that a text scan can decide, one `rule=<ID> verdict=pass|fail|report detail="..."` line each; exit 1 when
-// a rule fails, 2 when the root has no workflow. W1 W2 W5 Q1 Q6 T1 T2 T7 T11 are the rules of the bash form,
-// in its order, with its text scans (the regular expressions are the bash form's). Usage:
-// `cirules ci-rules-check [root]`; CI_RULES_TODAY=YYYY-MM-DD overrides today's date.
+// ci-rules-check checks the CI rules that a text scan can decide (ADR 0111, docs/dev/ci-rules.md), one
+// `rule=<ID> verdict=pass|fail detail="..."` line each; exit 1 when a rule fails, 2 when the root has
+// no workflow. W1 W2 W5 Q1 Q6 T1 T2 T7 T11 are the rules, in this order, with text scans (ADR 0118: this was a
+// bash script until #1692; docs/dev/ci.md maps the old names). Usage: `cirules ci-rules-check [root]`;
+// CI_RULES_TODAY=YYYY-MM-DD overrides today's date.
 //
-// Deliberate differences from the bash form:
-//   - T7 is decided in the process by the runner-lint check of this tool (runner.go), always; the bash form
-//     runs hack/runner-lint.sh of the root and, when the tree has none, only reports from a count of the
-//     ci.yml jobs (the `report` verdict). Here a tree always has the check, so T7 is pass or fail.
+// Notes on the scans:
+//   - T7 is decided in the process by the runner-lint check of this tool (runner.go), always: a tree always has
+//     the check, so T7 is pass or fail.
 //   - The source of this tool (hack/cmd/cirules/) is not scanned by T1, T2 and T11: it holds the patterns
-//     of the rules as text, and so do its fixtures. The bash form has the same exclusion (added with this
-//     port), as it has for itself and its test.
-//   - The last line of hack/ci-required.txt counts when it has no newline (the bash `read` loop drops it).
-//   - Without git, the file list is sorted by path; `find` listed in directory order.
+//     of the rules as text, and so do its fixtures.
+//   - The last line of hack/ci-required.txt counts when it has no newline.
+//   - Without git, the file list is sorted by path.
 //   - A file is binary for T1 when it holds a NUL byte (grep -I decides by its first buffer).
 
 const ciRulesToolDir = "hack/cmd/cirules/"
@@ -438,7 +436,6 @@ func (c *ciRules) candidates(files []string) []string {
 	for _, f := range files {
 		base := path.Base(f)
 		switch {
-		case base == "ci-rules-check.sh" || base == "ci-rules-check-test.sh":
 		case hasAnySuffix(base, ".go", ".sh", ".yml", ".yaml", ".mk", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"),
 			base == "Makefile", base == "Tiltfile", strings.HasPrefix(base, "Dockerfile"), base == "package.json":
 			cand = append(cand, f)
@@ -657,9 +654,9 @@ func (c *ciRules) t7() {
 		missing += len(timeoutHits(".github/workflows/"+filepath.Base(f), string(text)))
 	}
 	if missing == 0 {
-		c.verdict("T7", "pass", "hack/runner-lint.sh finds a timeout-minutes on every workflow job")
+		c.verdict("T7", "pass", "runner-lint finds a timeout-minutes on every workflow job")
 	} else {
-		c.verdict("T7", "fail", fmt.Sprintf("%d job(s) have no timeout-minutes (hack/runner-lint.sh lists them)", missing))
+		c.verdict("T7", "fail", fmt.Sprintf("%d job(s) have no timeout-minutes (`cirules runner-lint` lists them)", missing))
 	}
 }
 

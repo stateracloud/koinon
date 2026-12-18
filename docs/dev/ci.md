@@ -6,7 +6,26 @@ The detail behind the short CI bullets in `AGENTS.md` and `.github/AGENTS.md`. T
 those files; this page says how the gates work and why.
 
 The rules a CI check must follow, with their reasons and checks, are in [ci-rules.md](ci-rules.md) (ADR 0111). This page
-describes how the jobs work today. `go tool cirules ci-rules-check` (job `scripts`; the Go form of `hack/ci-rules-check.sh`, #1691) checks the rules a script can decide.
+describes how the jobs work today. `go tool cirules ci-rules-check` (job `scripts`, #1691, #1692) checks the rules a script can decide.
+
+### Old script names
+
+The bash scripts below were deleted (ADR 0118; #1692 and #1698). An older issue, pull request or note that names one is read
+with this table. Their bash tests are gone too: the Go specs of the tool (`go test ./hack/cmd/<tool>/...`, run by the `go` job) are
+the tests now.
+
+| Old script | Go form | Specs |
+|---|---|---|
+| `hack/ci-rules-check.sh` (and `hack/ci-rules-check-test.sh`) | `go tool cirules ci-rules-check` | `hack/cmd/cirules` |
+| `hack/runner-lint.sh` (and `hack/runner-lint-test.sh`) | `go tool cirules runner-lint` | `hack/cmd/cirules` |
+| `hack/dockerfile-lint.sh` (and `hack/dockerfile-lint-test.sh`) | `go tool cirules dockerfile-lint` | `hack/cmd/cirules` |
+| `hack/dep-age-check.sh` (and `hack/dep-age-check-test.sh`) | `go tool depcheck age [base]` | `hack/cmd/depcheck` |
+| `hack/versions-check.sh` (and `hack/versions-check-test.sh`) | `go tool depcheck versions` | `hack/cmd/depcheck` |
+| `hack/ubuntu-snapshot-bump.sh` (and `hack/ubuntu-snapshot-bump_test.sh`) | `go tool snapshotbump` | `hack/cmd/snapshotbump` |
+
+No wrapper stays: no caller outside this repository used a path. The `DEPCHECK_FETCH_STUB` test hook (bash parity test only) is gone;
+the Go specs give the tool a fake fetcher. The signature cases of the snapshot test run `gpg` and `gpgv` for real in
+`hack/cmd/snapshotbump/gpgv_test.go`; the `go` job lists `gpg`, `gpgv`, `gpgconf`, `gpg-agent` and `xz` in `KOINON_REQUIRE`.
 
 ## Go test suites
 
@@ -874,9 +893,8 @@ settings. `hack/apt-retries-test.sh` (the `scripts` job) fails on any apt call w
 chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it when envtest does
 not start.
 
-Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
-(#175). The `scripts` CI job runs the parity test and then the Go form with the pinned hadolint (#1940); a change to
-any Dockerfile turns that job on. Locally the preflight gate `dockerfile` runs the same two. It runs hadolint, pinned in
+Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (#175, #1691, #1692). The `scripts` CI job runs it with the pinned hadolint (#1940); a change to
+any Dockerfile turns that job on, and the preflight gate `dockerfile` runs it locally. It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,
@@ -884,7 +902,7 @@ PASSWORD, API_KEY, ...; a `_FILE` or `_PATH` name is fine; values are gitleaks' 
 `# dockerfile-lint: allow=digest <reason>` (or `allow=secret`) on the line above the instruction; for a
 hadolint rule, `# hadolint ignore=DLxxxx` with a reason. Without hadolint the script exits 3
 (INCOMPLETE) after the awk pass; the `scripts` job sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
-Apt retries stay in `hack/apt-retries-test.sh`. `hack/dockerfile-lint-test.sh` tests the rules offline.
+Apt retries stay in `hack/apt-retries-test.sh`. The specs in `hack/cmd/cirules` test the rules offline.
 
 Pinned tools and manifests from GitHub releases (shellcheck, actionlint, zizmor, hadolint, gitleaks, kind, ko, the
 gateway-api, CNPG and kube-network-policies manifests) are fetched with
@@ -949,11 +967,7 @@ dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `s
 turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
 `depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
 The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
-run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
-the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
-their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
-specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
-for the Go form).
+run it (#1696, #1698). The age tests use no network: the Go specs give the tool a fake fetcher.
 
 ## Ubuntu snapshot bump (issue 33)
 
@@ -962,8 +976,7 @@ its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base
 [docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
 it starts the `harness-base` workflow, see below) keeps them current with `go tool snapshotbump`
-(`hack/cmd/snapshotbump`, the Go form of `hack/ubuntu-snapshot-bump.sh`, #1697; the bash form stays until #1698, and
-`hack/ubuntu-snapshot-bump_test.sh` runs every case against both forms and fails when they differ; the Go form needs
+(`hack/cmd/snapshotbump`, #1697, #1698; the tool needs
 `gpgv` and `xz` on the PATH, no `dpkg`, `jq` or `sha256sum`):
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
@@ -1064,7 +1077,7 @@ bump that grows the image is a visible decision.
 ## Workflow security review
 
 Reviewed 2026-11-09 for a public repository (#58). Rule: Koinon CI runs on GitHub-hosted runners only
-(ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (the Go form of `hack/runner-lint.sh`, #1691; `hack/runner-lint-test.sh` fails when the two differ) enforces it in the `scripts` job (required, so it
+(ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (#1691, #1692) enforces it in the `scripts` job (required, so it
 reports on every pull request, push and merge group build); it also runs in `go tool gates preflight` as the
 `runnerlint` gate (it also holds the trigger rule below). Redo this review when a workflow gains a trigger, a secret or a permission.
 
@@ -1083,7 +1096,7 @@ reports on every pull request, push and merge group build); it also runs in `go 
 | `sink-catalog-watch.yml` | none (`schedule` and `workflow_dispatch` only) | `GITHUB_TOKEN` only; `permissions: {}` at top level; the `record` job has `{}` and runs the upstream MCP packages of the sink catalog, each in a container as an unprivileged user with no capabilities; the `issue` job has `contents: read, issues: write` and runs no upstream code | ok: the report is an artifact that `issue` reads as data with `sinkcatalog issues` (size and line caps, strict format, catalog names only); no `${{ }}` in a `run:` script; `hack/cmd/sinkcatalog/workflow_test.go` holds these rules |
 Checks behind the table:
 
-- No workflow uses `pull_request_target` (#463). GitHub blocks it by default for public repositories (brownouts from 2026-11-09, permanent 2026-12-02); it runs with the base branch's secrets and a write token next to pull request content. `hack/runner-lint.sh` fails any workflow that names it, and bringing it back needs an ADR that amends ADR 0082 plus an admin Actions event policy.
+- No workflow uses `pull_request_target` (#463). GitHub blocks it by default for public repositories (brownouts from 2026-11-09, permanent 2026-12-02); it runs with the base branch's secrets and a write token next to pull request content. `go tool cirules runner-lint` fails any workflow that names it, and bringing it back needs an ADR that amends ADR 0082 plus an admin Actions event policy.
 - No workflow reads a secret besides `GITHUB_TOKEN` (the `claims-bot` Environment went with the updater;
   its leftover secrets are deleted by an owner, `docs/dev/work-claims-setup.md`).
 - Fork pull requests get a read-only token and no secrets under `pull_request`; a fork's e2e runs only in
@@ -1190,7 +1203,7 @@ GitHub App and no Environment are involved (`docs/dev/work-claims-setup.md`).
 #### Workflow triggers: no `pull_request_target` (#463)
 
 No workflow uses `pull_request_target`; the per-workflow triggers, tokens and checkouts are in the
-[Workflow security review](#workflow-security-review) table, and `hack/runner-lint.sh` enforces the rule.
+[Workflow security review](#workflow-security-review) table, and `go tool cirules runner-lint` enforces the rule.
 
 Limit: on `pull_request` the workflow file is the PR head's, so a PR could edit `claims.yml` to pass
 its own `claim`. `.github/**` needs a CODEOWNERS review and the token is read-only without a secret; a
