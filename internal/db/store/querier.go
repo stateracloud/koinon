@@ -212,7 +212,10 @@ type Querier interface {
 	ClearOrgDefaultModelIfGone(ctx context.Context, orgID pgtype.UUID) (string, error)
 	// The restore is done. The restored-home mark says no snapshot of the sandbox holds the home yet
 	// (issue #1481); the reconciler clears it after the stop that takes the snapshot. The checkpoint ID
-	// is a flag with a usable ID: a restore takes the newest complete checkpoint of the home.
+	// is a flag with a usable ID: agentd restores the newest complete checkpoint, of any home generation, and
+	// falls back to older ones, so the restored ID can name another checkpoint than the one agentd restored.
+	// agentd marks the home from the checkpoint it restores (MarkHomeRestoringFrom); RestoreFromMark alone is
+	// not enough for the home mark.
 	ClearSandboxRestore(ctx context.Context, arg ClearSandboxRestoreParams) error
 	// A stop of this sandbox took the snapshot that holds the restored home. The sandbox ID keeps a clear
 	// from touching the mark of another sandbox.
