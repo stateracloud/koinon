@@ -421,6 +421,7 @@ func NewRootCommand() *cobra.Command {
 	cli.AllowEnv(cmd, "KOINON_MEMORY_LIMIT_BYTES")
 	c.flags(cmd.Flags())
 	cmd.AddCommand(newKeysCommand())
+	cmd.AddCommand(newEgressCalloutCommand())
 	cli.EnvAlias(cmd, "pod-uid", "POD_UID")
 	cli.EnvAlias(cmd, "namespace", "POD_NAMESPACE")
 	for _, n := range []string{"state-url", "state-token-file"} {

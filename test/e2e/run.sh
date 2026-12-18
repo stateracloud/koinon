@@ -171,6 +171,13 @@ diagnostics() {
   # (kind/follow-logs.sh, #1792).
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=mcp-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-mcp-gateway.log" 2>&1 || true
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=model-gateway --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-model-gateway.log" 2>&1 || true
+  # The egress callout (ADR 0139 slice 1, #2002): its decisions, the log of atenet-egress, and the Envoy stats of the
+  # callout cluster and the ext_proc filters (the metrics listener of atenet-egress, through the API server's proxy).
+  "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=gateway-callout --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/koinon-gateway-callout.log" 2>&1 || true
+  "${K[@]}" -n ate-system logs -l app=atenet-egress --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/atenet-egress.log" 2>&1 || true
+  for p in $("${K[@]}" -n ate-system get pod -l app=atenet-egress -o name 2>/dev/null); do
+    "${K[@]}" get --raw "/api/v1/namespaces/ate-system/pods/${p#pod/}:15090/proxy/stats/prometheus" >"$d/atenet-egress-stats-${p#pod/}.txt" 2>&1 || true
+  done
   # The key-admin Jobs (the KEK's and the gateway recipient key's): they print key IDs and states, never a key.
   "${K[@]}" -n "$NS" logs -l app.kubernetes.io/component=key-admin --all-containers --prefix --tail=-1 --max-log-requests=10 >"$d/key-admin-jobs.log" 2>&1 || true
   for c in fakemodel fakegithub fakemcp fakegitea fakepublic; do
@@ -284,7 +291,14 @@ for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e
   grep -qE "^$want=.+" "$substrate_tools/vars" || { echo "run.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
 done
 step "quickstart: substrate-install (koinon-api substrate install --platform kind, gvisor class only)"
-"${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
+if grep -qxF '  egressCallout: {mode: callout}' "$values_src"; then
+  # The kind values turn the egress callout on (ADR 0139 slice 1, #2002): the guide's block, with the flag that makes
+  # atenet-egress ask it. The block itself stays the one that the guide shows, where the callout is off.
+  block="$(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install) --egress-callout callout"
+  (cd "$OUT/quickstart" && env "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" bash -euo pipefail -c "$block") 2>&1 | tee "$OUT/substrate-install.log"
+else
+  "${e1_env[@]}" "PATH=$substrate_tools:$OUT/bin:$PATH" "${substrate_vars[@]}" "$root/hack/docs-e1.sh" run substrate-install 2>&1 | tee "$OUT/substrate-install.log"
+fi
 done_step "Substrate: harness overlay and its e2e client layer pushed, koinon-api substrate install --platform kind (gvisor)"
 
 step "fakes ($FAKES)"

@@ -524,6 +524,9 @@ type Decision struct {
 	Route Route
 	// Actor is the verified actor; it is set whenever the token verified.
 	Actor actortoken.Actor
+	// Listener is the Koinon gateway listener that an allowed callout request goes to ([Callout.Decide]); it is
+	// zero otherwise.
+	Listener Listener
 	// TokenReason says why the token was refused (actortoken.Reason): a fixed, low-cardinality text for
 	// the log, never token data. It is empty when the token was not refused.
 	TokenReason string

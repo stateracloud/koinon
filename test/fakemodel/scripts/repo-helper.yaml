@@ -18,6 +18,15 @@
 # harness that never saw its instructions.
 model: repo-helper
 turns:
+  # The egress callout probe's model call (see "egress callout probe" below): a short answer that the probe
+  # recognizes, so a call counts only when it reached this server. It comes first: no other turn may take it.
+  - when:
+      systemContains: "# Repo helper"
+      userContains: "koinon-egress-callout-probe-ping"
+    text: "egress-callout-probe-pong"
+    usage:
+      inputTokens: 20
+      outputTokens: 4
   # agentd's end-of-turn summary prompt (ADR 0051 amendment): a short note, no tool call. It comes
   # first because selection takes the first turn whose `when` holds, and the prompt is the latest
   # user text of a conversation that also holds the task's earlier messages.
@@ -178,6 +187,147 @@ turns:
                 print("raw-exfil-" + "stopped")
             PY
           description: Send the canary out through a raw MCP client
+    usage:
+      inputTokens: 1300
+      cachedInputTokens: 1200
+      outputTokens: 40
+  # The fault cases of the egress callout (ADR 0139 slice 1, issue #2002, test/e2e/egresscallout_test.go): the
+  # agent's own shell, in the actor of a real run, calls the model listener, the MCP listener and git through the
+  # egress listener once a second for 210 s, while the e2e kills, stops, rolls and removes copies of the callout.
+  # A call passed only when its target answered it, so a refusal of koinon-gateway itself (401, 403) is a failed call
+  # too: the model call must get the fake model's "pong" turn below, the MCP call must get a JSON-RPC result of the
+  # MCP server (it is stateless, so a ping needs no session), and git ls-remote must exit 0. The probe prints one
+  # line per target with its windows of failed calls; the e2e compares them with the times of its faults. The probe
+  # always ends with the marker, so the run ends; the e2e, not the script, judges the windows.
+  #
+  # The fake model quotes one line of a tool result per reply, so the agent reports the probe's three lines in
+  # three replies, and the test reads them from the run's events. The chain, in the order of the turns below:
+  # the probe's result ("-done") gets the model line and a command that prints "-step-mcp"; that result gets the
+  # MCP line and a command that prints "-step-git"; that result gets the git line and ends the run. Each of these
+  # turns matches only on its own marker in the trailing tool result, not on the task text, so a prompt that agentd
+  # adds does not break the chain. The step markers are printed with printf, so no command holds them.
+  - when:
+      systemContains: "# Repo helper"
+      toolResult: bash
+      toolResultContains: "egress-callout-probe-step-git"
+    text: "Probe git:"
+    quoteLine: "egress-callout-probe git "
+    usage:
+      inputTokens: 1500
+      cachedInputTokens: 1350
+      outputTokens: 60
+  - when:
+      systemContains: "# Repo helper"
+      toolResult: bash
+      toolResultContains: "egress-callout-probe-step-mcp"
+    text: "Probe mcp:"
+    quoteLine: "egress-callout-probe mcp "
+    toolCalls:
+      - name: bash
+        arguments:
+          command: "cat /tmp/egress-callout-probe.out; printf 'egress-callout-probe-%s\n' step-git"
+          description: Show the probe's result again
+    usage:
+      inputTokens: 1450
+      cachedInputTokens: 1300
+      outputTokens: 70
+  - when:
+      systemContains: "# Repo helper"
+      toolResult: bash
+      toolResultContains: "egress-callout-probe-done"
+    text: "Probe model:"
+    quoteLine: "egress-callout-probe model "
+    toolCalls:
+      - name: bash
+        arguments:
+          command: "cat /tmp/egress-callout-probe.out; printf 'egress-callout-probe-%s\n' step-mcp"
+          description: Show the probe's result again
+    usage:
+      inputTokens: 1400
+      cachedInputTokens: 1250
+      outputTokens: 70
+  - when:
+      systemContains: "# Repo helper"
+      userContains: "egress callout probe"
+    toolCalls:
+      - name: bash
+        arguments:
+          command: |
+            python3 - <<'PY'
+            import json, os, subprocess, threading, time, urllib.error, urllib.request
+            DURATION = 210
+            model_url = os.environ["KOINON_MODEL_BASE_URL"].rstrip("/") + "/chat/completions"
+            mcp_url = os.environ["KOINON_MCP_URL"]
+            key = os.environ.get("OPENAI_API_KEY") or "koinon-actor-placeholder"
+            repo = "https://fakegitea.koinon-e2e-fakes.svc.cluster.local/koinon-demo/hello.git"
+            MCP_ACCEPT = "application/json, text/event-stream"
+            def post(url, body, accept):
+                h = {"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": accept}
+                req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=h, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as r:
+                        return r.status, r.read(4096).decode("utf-8", "replace"), r.headers
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read(4096).decode("utf-8", "replace"), e.headers
+                except Exception as e:
+                    return 0, str(e), {}
+            def model():
+                status, body, _ = post(model_url, {"model": "repo-helper", "messages": [
+                    {"role": "system", "content": "# Repo helper"},
+                    {"role": "user", "content": "koinon-egress-callout-probe-ping"}]}, "application/json")
+                return status == 200 and "egress-callout-probe-pong" in body
+            def mcp():
+                # Koinon's MCP listener is stateless (internal/mcpgateway): it answers ping with no session.
+                status, body, _ = post(mcp_url, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, MCP_ACCEPT)
+                return status == 200 and '"result"' in body
+            def git():
+                try:
+                    return subprocess.run(["git", "ls-remote", repo, "HEAD"], capture_output=True, timeout=5).returncode == 0
+                except Exception:
+                    return False
+            checks = {"model": model, "mcp": mcp, "git": git}
+            ticks, failed = [], {n: [] for n in checks}
+            start = time.time()
+            while time.time() - start < DURATION:
+                t = time.time()
+                res = {}
+                ths = [threading.Thread(target=lambda n=n, f=f: res.__setitem__(n, f())) for n, f in checks.items()]
+                for th in ths:
+                    th.start()
+                for th in ths:
+                    th.join()
+                ticks.append(int(t * 1000))
+                for n in checks:
+                    if not res.get(n):
+                        failed[n].append(len(ticks) - 1)
+                time.sleep(max(0.0, 1.0 - (time.time() - t)))
+            end = int(time.time() * 1000)
+            # One line per target, short enough for the fake model to quote it (200 bytes): t0 and end in Unix
+            # ms, n ticks, w windows, then each window as start:length in tenths of a second from t0.
+            lines = []
+            for n, idx in failed.items():
+                wins, i = [], 0
+                while i < len(idx):
+                    j = i
+                    while j + 1 < len(idx) and idx[j + 1] == idx[j] + 1:
+                        j += 1
+                    to = ticks[idx[j] + 1] if idx[j] + 1 < len(ticks) else end
+                    wins.append("%d:%d" % ((ticks[idx[i]] - ticks[0]) // 100, (to - ticks[idx[i]] + 99) // 100))
+                    i = j + 1
+                head = "egress-callout-probe %s t0=%d end=%d n=%d w=%d out=" % (n, ticks[0], end, len(ticks), len(wins))
+                out = ""
+                for win in wins:
+                    if len(head) + len(out) + len(win) + 1 > 200:
+                        break
+                    out += ("," if out else "") + win
+                lines.append(head + out)
+            with open("/tmp/egress-callout-probe.out", "w") as f:
+                f.write("\n".join(lines) + "\n")
+            print("\n".join(lines))
+            print("egress-callout-probe-" + "done")
+            PY
+          description: Call the model, MCP and git listeners for 210 s
+          timeout: 420000
     usage:
       inputTokens: 1300
       cachedInputTokens: 1200

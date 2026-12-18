@@ -61,7 +61,12 @@ func (p Profile) ApplyEgressCorrections(dir string) error {
 	}
 	if p.EgressDNSV4Preferred {
 		// One anchor (&egress_dns_cache) holds the setting; the clusters and the listeners alias it.
-		return replaceN(path, egressDNSOld, egressDNSNew, 1)
+		if err := replaceN(path, egressDNSOld, egressDNSNew, 1); err != nil {
+			return err
+		}
+	}
+	if p.EgressCallout.On() {
+		return p.EgressCallout.applyEgressCallout(path)
 	}
 	return nil
 }

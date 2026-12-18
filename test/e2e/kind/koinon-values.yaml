@@ -27,6 +27,11 @@ gateway:
         # The run CA of the fakes: test/e2e/run.sh replaces this line with a block that holds it. The anchor gives the
         # same CA to api.mcpSignIn.caBundle below.
         caBundle: &e2eca "@E2E_EGRESS_CA@"
+  # The egress callout of ADR 0139 slice 1 (issue #2002): atenet-egress asks koinon-gateway-callout about each request
+  # of an actor, so the quickstart's model, MCP and git calls go through it, and test/e2e/egresscallout_test.go runs
+  # its fault cases. test/e2e/run.sh and kind/substrate-install.sh read this exact line and then install Substrate
+  # with --egress-callout callout; with another value they install it with the default, off.
+  egressCallout: {mode: callout}
 
 # MCP sign-in is on (ADR 0096, issue #1805): the stage A e2e signs in to the fake OAuth MCP server, whose fake
 # authorization server is the path /as of the fake MCP server, on the run CA. The callback URL is

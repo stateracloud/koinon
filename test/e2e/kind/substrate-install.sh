@@ -38,10 +38,13 @@ mapfile -t vars <"$tools/vars"
 for want in $(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install | grep -oE '\$[A-Z_]+' | tr -d '$' | sort -u); do
   grep -qE "^$want=.+" "$tools/vars" || { echo "substrate-install.sh: substrate.sh tools gives no value for $want, which the substrate-install block needs" >&2; exit 1; }
 done
-if [[ -n ${KOINON_NAMESPACE:-} || -n ${KOINON_RELEASE:-} ]]; then
+# The kind values turn the egress callout on (ADR 0139 slice 1, #2002): Substrate then asks it, with --egress-callout.
+callout=()
+grep -qxF '  egressCallout: {mode: callout}' "$here/koinon-values.yaml" && callout=(--egress-callout callout)
+if [[ -n ${KOINON_NAMESPACE:-} || -n ${KOINON_RELEASE:-} || ${#callout[@]} -gt 0 ]]; then
   # The quickstart's block, with the flags that name the other install. The block itself stays the one that the guide shows.
   block=$(E1_FILE="$root/test/e2e/commands/quickstart.e1" "$root/hack/docs-e1.sh" show substrate-install)
-  block="$block --koinon-namespace \"${KOINON_NAMESPACE:-koinon}\" --koinon-release \"${KOINON_RELEASE:-koinon}\""
+  block="$block --koinon-namespace \"${KOINON_NAMESPACE:-koinon}\" --koinon-release \"${KOINON_RELEASE:-koinon}\" ${callout[*]}"
   (cd "$tools" && env "PATH=$tools:$PATH" "${vars[@]}" bash -euo pipefail -c "$block") 2>&1 | tee "$OUT/substrate-install-$CLUSTER.log"
 else
   env "PATH=$tools:$PATH" "E1_WORKDIR=$tools" "E1_FILE=$root/test/e2e/commands/quickstart.e1" "${vars[@]}" \
