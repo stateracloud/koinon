@@ -17,6 +17,9 @@ type metrics struct {
 	// reloadFailures counts the reads of a changed TLS file that did not load, by file (server_certificate,
 	// client_ca). The listener then keeps the last good one.
 	reloadFailures *prometheus.CounterVec
+	// lateDecisions is the number of decisions that run longer than the limit now. While it is above zero the health
+	// service reports NOT_SERVING.
+	lateDecisions prometheus.Gauge
 }
 
 func newMetrics(reg prometheus.Registerer) (*metrics, error) {
@@ -42,6 +45,10 @@ func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 			Name: "koinon_egress_callout_tls_reload_failures_total",
 			Help: "Reads of a TLS file of the egress callout that did not load, by file (server_certificate, client_ca). The callout keeps the last good file.",
 		}, []string{"file"}),
+		lateDecisions: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "koinon_egress_callout_late_decisions",
+			Help: "Decisions of the egress callout that run longer than the decision limit now. Above zero, the copy reports NOT_SERVING and not ready.",
+		}),
 	}
 	for _, f := range tlsFiles {
 		m.reloadFailures.WithLabelValues(f)
@@ -55,7 +62,7 @@ func newMetrics(reg prometheus.Registerer) (*metrics, error) {
 	if reg == nil {
 		return m, nil
 	}
-	for _, c := range []prometheus.Collector{m.decisions, m.seconds, m.unexpected, m.refusedTLS, m.reloadFailures} {
+	for _, c := range []prometheus.Collector{m.decisions, m.seconds, m.unexpected, m.refusedTLS, m.reloadFailures, m.lateDecisions} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}

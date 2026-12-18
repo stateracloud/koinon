@@ -323,6 +323,7 @@
             "podAnnotations": {"$ref": "#/definitions/map"},
             "nodeSelector": {"$ref": "#/definitions/map"},
             "tolerations": {"type": "array"},
+            "priorityClassName": {"type": "string"},
             "affinity": {"$ref": "#/definitions/map"}
           }
         },

@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"sigs.k8s.io/yaml"
 
+	"github.com/stateracloud/koinon/internal/gateway/egresscallout"
 	"github.com/stateracloud/koinon/internal/substrateinstall"
 	"github.com/stateracloud/koinon/internal/testing/testenv"
 )
@@ -151,6 +152,33 @@ func checkCallout(g Gomega, manifest string) {
 	g.Expect(ts).To(ContainSubstring(`"exact":"koinon-gateway-callout.koinon.svc"`))
 	g.Expect(ts).To(ContainSubstring(`"tls_minimum_protocol_version":"TLSv1_3"`))
 	g.Expect(ts).To(ContainSubstring("/etc/envoy/sds-podidentity-cert.yaml"))
+}
+
+// TestEgressCalloutForwardsOnlyTheHeadersItReads: atenet-egress sends the callout only the request headers that the
+// decision reads (forward_rules.allowed_headers), each as an exact match, and none other.
+func TestEgressCalloutForwardsOnlyTheHeadersItReads(t *testing.T) {
+	g := NewWithT(t)
+	dir := writeTree(t, map[string]string{egressPath: calloutFixture})
+	g.Expect(substrateinstall.Profile{EgressCallout: testCallout}.ApplyEgressCalloutForTest(dir)).To(Succeed())
+	cfg := envoyConfig(g, readFile(t, dir, egressPath))
+	var found [][2]map[string]any
+	calloutFilters(cfg["static_resources"].(map[string]any)["listeners"], &found)
+	g.Expect(found).To(HaveLen(2))
+	for _, f := range found {
+		var anyCfg anypb.Any
+		g.Expect(protojson.Unmarshal([]byte(mustJSON(f[0]["typed_config"])), &anyCfg)).To(Succeed())
+		var ep extprocv3.ExternalProcessor
+		g.Expect(anyCfg.UnmarshalTo(&ep)).To(Succeed())
+		rules := ep.GetForwardRules()
+		g.Expect(rules.GetDisallowedHeaders()).To(BeNil(), "only an allow list: a header that is not listed is not sent")
+		var exact []string
+		for _, m := range rules.GetAllowedHeaders().GetPatterns() {
+			g.Expect(m.GetIgnoreCase()).To(BeFalse(), "Envoy keys are lower case")
+			g.Expect(m.GetExact()).NotTo(BeEmpty(), "each allowed header is an exact name: %v", m)
+			exact = append(exact, m.GetExact())
+		}
+		g.Expect(exact).To(ConsistOf(egresscallout.DecisionHeaders))
+	}
 }
 
 func TestEgressCalloutFillsTheMarkers(t *testing.T) {
