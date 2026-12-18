@@ -111,11 +111,12 @@ func (k Kube) One(ctx context.Context, namespace, deployment string) (Copy, erro
 // SIGSTOP and SIGCONT of the first process. A thaw of a container that is gone (a liveness probe or a kill ended it
 // while it was stopped) succeeds: nothing of it is stopped any more.
 const nodeScript = `set -eu
-pid=$(crictl inspect -o go-template --template '{{.info.pid}}' "$CID" 2>/dev/null) || pid=
-if [ -z "$pid" ] || [ "$pid" -le 0 ]; then
-	if [ "$1" = thaw ]; then echo "$CID is gone: nothing to thaw" >&2; exit 0; fi
-	echo "no pid for $CID" >&2; exit 1
+if ! pid=$(crictl inspect -o go-template --template '{{.info.pid}}' "$CID" 2>/dev/null); then
+	# Only "not found" means gone; any other error of crictl is an error.
+	if crictl inspect "$CID" 2>&1 | grep -qi 'not found'; then pid=0; else crictl inspect "$CID" >&2 || true; exit 1; fi
 fi
+if [ "$pid" = 0 ] && [ "$1" = thaw ]; then echo "$CID is gone: nothing to thaw" >&2; exit 0; fi
+case "$pid" in '' | *[!0-9]* | 0) echo "no pid for $CID: $pid" >&2; exit 1 ;; esac
 cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/"$pid"/cgroup)
 case "$1" in
 freeze) if [ -w "$cg/cgroup.freeze" ]; then echo 1 >"$cg/cgroup.freeze"; else kill -STOP "$pid"; fi ;;
@@ -208,7 +209,8 @@ func (k Kube) Roll(ctx context.Context, namespace, deployment string, timeout ti
 func (k Kube) Scale(ctx context.Context, namespace, deployment string, n int, timeout time.Duration) (restore func(context.Context) error, err error) {
 	old, err := k.kubectl(ctx, "-n", namespace, "get", "deployment", deployment, "-o", "jsonpath={.spec.replicas}")
 	if err != nil {
-		return nil, err
+		// Nothing was changed: restore has nothing to do.
+		return func(context.Context) error { return nil }, err
 	}
 	set := func(ctx context.Context, replicas string) error {
 		if _, err := k.kubectl(ctx, "-n", namespace, "scale", "deployment/"+deployment, "--replicas="+replicas); err != nil {
