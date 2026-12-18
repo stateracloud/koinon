@@ -210,6 +210,13 @@ gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/ou
 	# from the module root, as the release workflow runs it (the change tool is built from that module)
 	(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
 		"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
+	# Exit 1 counts only with the reason the case is about: the summary of a red or missing check, or the text of
+	# WANT_ERR (an ERE) for a case that the gate ends at once with `release gate: <why>`. Another stderr text
+	# (an unreadable answer, a failed build) returns "1 (stderr: ...)", so no case passes on an unrelated error.
+	if ((rc == 1)) && ! grep -Eq -- "${WANT_ERR:-release gate: required checks have not all succeeded}" "$tmp/err"; then
+		echo "1 (stderr: $(head -c 200 "$tmp/err" | tr '\n' ' '))"
+		return
+	fi
 	echo "$rc"
 }
 
@@ -619,7 +626,7 @@ check "quickstart: a queue run whose quickstart job was skipped fails" "$(gate_r
 qs_case
 mg_run 77 mgsha tree1
 rm -f "$FX/commit-$sha.json"
-check "quickstart: the tagged commit's tree cannot be read fails" "$(gate_rc)" 1
+check "quickstart: the tagged commit's tree cannot be read fails" "$(WANT_ERR='release gate: cannot read the tree of ' gate_rc)" 1
 check "...and says what could not be read" "$(grep -c 'could not be read\|cannot read the tree' "$tmp/err")" 1
 qs_case
 mg_run 77 mgsha tree1
@@ -670,7 +677,7 @@ check "...and names that queue run" "$(grep -c 'merge queue run 90' "$tmp/out")"
 # QUEUE_RUN_LIMIT is a per_page: 1..100 only
 for bad in 0 101 abc -1 3.5; do
 	qs_case
-	check "QUEUE_RUN_LIMIT '$bad' fails closed" "$(QUEUE_RUN_LIMIT=$bad gate_rc)" 1
+	check "QUEUE_RUN_LIMIT '$bad' fails closed" "$(QUEUE_RUN_LIMIT=$bad WANT_ERR='release gate: QUEUE_RUN_LIMIT .* is not an integer from 1 to 100' gate_rc)" 1
 	check "...with a clear message ('$bad')" "$(grep -c 'QUEUE_RUN_LIMIT .* is not an integer from 1 to 100' "$tmp/err")" 1
 done
 for ok in 1 30 100; do
@@ -702,7 +709,7 @@ check "quickstart: a plainly titled run still counts" "$(gate_rc)" 0
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 101 | .workflow_runs = [range(100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
-check "quickstart: total_count 101 with 100 runs fails closed" "$(gate_rc)" 1
+check "quickstart: total_count 101 with 100 runs fails closed" "$(WANT_ERR='release gate: read 100 of 101 e2e-kind runs on ' gate_rc)" 1
 check "...with a clear message" "$(grep -c 'read 100 of 101 e2e-kind runs on .*: cannot rule out a bisect run' "$tmp/err")" 1
 jq '.total_count = 100' "$FX/mg-runs.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs.json"
 check "quickstart: total_count equal to the runs returned passes" "$(gate_rc)" 0
@@ -717,37 +724,37 @@ check "quickstart: a bisect run on the second page is found and dropped" "$(gate
 # GitHub's cap for a filtered run list (1000 results): fail closed
 jq '.total_count = 1000' "$FX/mg-runs.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs.json"
 jq '.total_count = 1000' "$FX/mg-runs-p2.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs-p2.json"
-check "quickstart: total_count at GitHub's 1000 cap fails closed" "$(gate_rc)" 1
+check "quickstart: total_count at GitHub's 1000 cap fails closed" "$(WANT_ERR='release gate: .* has 1000 or more e2e-kind runs' gate_rc)" 1
 check "...with a clear message (cap)" "$(grep -c '1000 or more e2e-kind runs' "$tmp/err")" 1
 # the runs read equal total_count = 1000: only the cap check can stop it
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 1000 | .workflow_runs = [range(1000) as $i | {id: (2000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
-check "quickstart: 1000 runs read, total_count 1000 fails closed" "$(gate_rc)" 1
+check "quickstart: 1000 runs read, total_count 1000 fails closed" "$(WANT_ERR='release gate: .* has 1000 or more e2e-kind runs' gate_rc)" 1
 check "...with the cap message" "$(grep -c '1000 or more e2e-kind runs' "$tmp/err")" 1
 # a run inserted while paging repeats on page 2: the distinct ids read stay below total_count, so one run went unread
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 102 | .workflow_runs = [range(100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
 jq --arg h "$sha" '.total_count = 102 | .workflow_runs = [range(98; 100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs-p2.json"
-check "quickstart: a duplicate across pages does not count as a run read" "$(gate_rc)" 1
+check "quickstart: a duplicate across pages does not count as a run read" "$(WANT_ERR='release gate: read 100 of 102 e2e-kind runs on ' gate_rc)" 1
 check "...with the unread message" "$(grep -c 'read 100 of 102 e2e-kind runs' "$tmp/err")" 1
 
 new_case
 rm "$FX/rules.json" "$FX/ci-required.txt"
-check "unreadable rules fail closed" "$(gate_rc)" 1
+check "unreadable rules fail closed" "$(WANT_ERR='release gate: cannot read hack/ci-required.txt of .* nor the rules' gate_rc)" 1
 check "...with a clear message" "$(grep -c 'nor the rules that apply' "$tmp/err")" 1
 
 new_case
 rm "$FX/ci-required.txt"
 echo '[{"type":"deletion"}]' >"$FX/rules.json"
-check "no required status checks fails closed" "$(gate_rc)" 1
+check "no required status checks fails closed" "$(WANT_ERR='release gate: no required status checks apply' gate_rc)" 1
 check "...with a clear message (none)" "$(grep -c 'no required status checks apply' "$tmp/err")" 1
 
 new_case
 rm "$FX/ci-required.txt"
 rm "$FX/repo.json"
-check "an unreadable default branch fails closed (no ci-required.txt in the tree)" "$(gate_rc)" 1
+check "an unreadable default branch fails closed (no ci-required.txt in the tree)" "$(WANT_ERR='release gate: cannot read hack/ci-required.txt of .* nor the rules' gate_rc)" 1
 
 # #971: the list is the tagged commit's own hack/ci-required.txt, not today's ruleset.
 new_case
@@ -765,8 +772,8 @@ check "a ci-required.txt with no required row falls back to the ruleset" "$(gate
 check "...and says so" "$(grep -c 'required checks: the ruleset' "$tmp/out")" 1
 
 new_case
-check "a commit off main fails" "$(GIT_NOT_ANCESTOR=1 gate_rc)" 1
-check "a bad tag fails" "$(TAG=1.2.3 gate_rc)" 1
+check "a commit off main fails" "$(GIT_NOT_ANCESTOR=1 WANT_ERR='release gate: .* is not an ancestor of origin/main' gate_rc)" 1
+check "a bad tag fails" "$(TAG=1.2.3 WANT_ERR="release gate: tag '1.2.3' is not vX.Y.Z" gate_rc)" 1
 
 # --- the restore drill (#1039): every tag needs a green kind drill of its own run ---
 new_case
