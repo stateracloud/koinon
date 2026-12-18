@@ -151,9 +151,10 @@ type keyPair struct {
 }
 
 func (k *keyPair) get() (*tls.Certificate, error) {
-	b, changed, err := k.file.read()
+	// The lock covers the read too, so two handshakes see the file's versions in the order they were read.
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	b, changed, err := k.file.read()
 	if err != nil {
 		err = fmt.Errorf("egresscallout: read the credential bundle: %w", err)
 		if k.cert != nil {
@@ -194,9 +195,10 @@ type caPool struct {
 }
 
 func (p *caPool) get() (*x509.CertPool, error) {
-	b, changed, err := p.file.read()
+	// The lock covers the read too, so two handshakes see the file's versions in the order they were read.
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	b, changed, err := p.file.read()
 	if err != nil {
 		err = fmt.Errorf("egresscallout: read the client CA: %w", err)
 		if p.pool != nil {
