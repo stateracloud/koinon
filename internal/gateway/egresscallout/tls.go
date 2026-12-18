@@ -146,6 +146,8 @@ type keyPair struct {
 	reload *reloadWatch
 	mu     sync.Mutex
 	cert   *tls.Certificate
+	// good is whether the bytes last read from the file loaded.
+	good bool
 }
 
 func (k *keyPair) get() (*tls.Certificate, error) {
@@ -161,18 +163,22 @@ func (k *keyPair) get() (*tls.Certificate, error) {
 		return nil, err
 	}
 	if !changed && k.cert != nil {
+		if k.good {
+			k.reload.loaded() // the file is back as it was after a read error
+		}
 		return k.cert, nil
 	}
 	c, err := tls.X509KeyPair(b, b)
 	if err != nil {
 		err = fmt.Errorf("egresscallout: the credential bundle holds no key pair: %w", err)
+		k.good = false
 		if k.cert != nil {
 			k.reload.failed(err)
 			return k.cert, nil
 		}
 		return nil, err
 	}
-	k.cert = &c
+	k.cert, k.good = &c, true
 	k.reload.loaded()
 	return k.cert, nil
 }
@@ -183,6 +189,8 @@ type caPool struct {
 	reload *reloadWatch
 	mu     sync.Mutex
 	pool   *x509.CertPool
+	// good is whether the bytes last read from the file loaded.
+	good bool
 }
 
 func (p *caPool) get() (*x509.CertPool, error) {
@@ -198,18 +206,22 @@ func (p *caPool) get() (*x509.CertPool, error) {
 		return nil, err
 	}
 	if !changed && p.pool != nil {
+		if p.good {
+			p.reload.loaded() // the file is back as it was after a read error
+		}
 		return p.pool, nil
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(b) {
 		err := errors.New("egresscallout: the client CA file holds no certificate")
+		p.good = false
 		if p.pool != nil {
 			p.reload.failed(err)
 			return p.pool, nil
 		}
 		return nil, err
 	}
-	p.pool = pool
+	p.pool, p.good = pool, true
 	p.reload.loaded()
 	return p.pool, nil
 }
