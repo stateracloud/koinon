@@ -14,7 +14,7 @@
 # shipped minor line (for example v0.1) instead of "none"; or MIGRATE_LINT_PATCH_LINE=1. The marker
 # is the only switch, for main and for release/* bases alike: a release branch is not a patch line
 # by its name, because ADR 0099 promises no schema before v0.3, so v0.1 and v0.2 release branches
-# may contract. Patch tags are cut from main (hack/release-gate.sh requires an ancestor of
+# may contract. Patch tags are cut from main (`releasegate gate` requires an ancestor of
 # origin/main), so the marker is what makes the rule bite on main: it is set to the minor line when
 # that line's .0 ships (and must be on a release branch before it is cut or by cherry-pick), and
 # reset to "none" in the change that opens the next minor line (ADR 0085, open question on

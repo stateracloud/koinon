@@ -94,7 +94,7 @@ func TestResultFileIsWritten(t *testing.T) {
 }
 
 // drill-result.json is uploaded and attached to the release: it carries a summary of the topology (name, profile,
-// browserSignin, the paths hack/release-gate.sh reads) and nothing else of it (#1039).
+// browserSignin, the paths `releasegate gate` reads) and nothing else of it (#1039).
 func TestTheResultCarriesATopologySummaryOnly(t *testing.T) {
 	top, err := drill.LoadTopology("topology/kind.yaml", "a1b2c3")
 	if err != nil {

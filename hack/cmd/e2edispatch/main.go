@@ -86,7 +86,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.suite, "suite", "go", "go, web or drill")
 	fs.BoolVar(&o.backupRestore, "backup-restore", false, "also run the backup-and-restore step (go suite only)")
 	fs.BoolVar(&o.stories, "stories", false, "also run the story suite (go suite only)")
-	fs.StringVar(&o.commit, "commit", "", "run on this full commit sha instead of the ref (hack/e2e-bisect.sh)")
+	fs.StringVar(&o.commit, "commit", "", "run on this full commit sha instead of the ref (`releasegate bisect`)")
 	fs.StringVar(&o.bisectID, "bisect-id", "", "the bisect run id that the run name carries (needs --commit)")
 	fs.DurationVar(&o.timeout, "timeout", 2*time.Minute, "how long to look for the new run")
 	fs.DurationVar(&o.poll, "poll", 5*time.Second, "the time between two looks")

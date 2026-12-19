@@ -57,8 +57,8 @@ advisory ci-red
 # The `drill` job of .github/workflows/e2e-kind.yml (ADR 0109, #514, #1039) is not a merge check; it is a release check:
 # it is not a pull request or merge queue check at all (it runs on the nightly schedule, on every release tag, rc and
 # final, and on dispatch), so it can never be required here (a required name must report on every PR, push and
-# merge_group build). hack/release-gate.sh demands its result for every tag instead. It is `continue-on-error`, so a red
-# drill never changes the conclusion of an e2e-kind.yml run, which hack/e2e-bisect.sh reads. The `drill issue` and
+# merge_group build). `go tool releasegate gate` demands its result for every tag instead. It is `continue-on-error`, so a red
+# drill never changes the conclusion of an e2e-kind.yml run, which `go tool releasegate bisect` reads. The `drill issue` and
 # `stories issue` jobs of the same file (#572, #1926) run only on the schedule (and a tag push or a dispatch) and are
 # `continue-on-error` for the same reason.
 

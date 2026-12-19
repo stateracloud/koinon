@@ -58,7 +58,7 @@ func OIDCRedirect(port int) string {
 }
 
 // TopologySummary is what drill-result.json says about the topology: a name, the profile and whether the browser
-// sign-in ran, at the JSON paths hack/release-gate.sh reads (topology.profile, topology.browserSignin). The result
+// sign-in ran, at the JSON paths `releasegate gate` reads (topology.profile, topology.browserSignin). The result
 // is uploaded and attached to the release, so it carries no context, registry, namespace hook or label of the
 // topology; the full topology stays in the local output directory (topology.json).
 type TopologySummary struct {
@@ -72,7 +72,7 @@ type TopologySummary struct {
 type Topology struct {
 	Name string `yaml:"name" json:"name"`
 	// Profile is "kind" (project CI, the gate of every tag) or "cluster" (a real cluster of your own, informing).
-	// The release gate (hack/release-gate.sh) reads it from drill-result.json and accepts only "kind", so a
+	// The release gate (`go tool releasegate gate`) reads it from drill-result.json and accepts only "kind", so a
 	// result from another cluster cannot stand in for the CI run whatever the file is called.
 	Profile string `yaml:"profile" json:"profile"`
 	// BrowserSignin adds the `browser-signin` check: a Playwright spec signs in through the web UI on the

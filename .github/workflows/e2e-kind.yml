@@ -54,7 +54,7 @@ on:
   push:
     branches: [main]
     # Only the `drill` job runs on a tag (ADR 0109). The patterns of release.yml: an rc tag and a final tag each
-    # run their own drill, and hack/release-gate.sh judges the artifact of that run (#1039).
+    # run their own drill, and `go tool releasegate gate` judges the artifact of that run (#1039).
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
@@ -76,7 +76,7 @@ on:
         type: boolean
         default: false
       commit:
-        description: 'Run on this full commit sha instead of the ref (used by hack/e2e-bisect.sh).'
+        description: 'Run on this full commit sha instead of the ref (used by `go tool releasegate bisect`).'
         type: string
         default: ''
       bisect_id:
@@ -165,8 +165,8 @@ jobs:
           "$RUNNER_TEMP/changes" --root "$src" e2e-decide
 
   quickstart:
-    # A dispatch with inputs.commit (hack/e2e-bisect.sh) tests another commit than the one the check run attaches
-    # to, so it must not be named `quickstart`: hack/release-gate.sh reads that name on the main head (#453).
+    # A dispatch with inputs.commit (`releasegate bisect`) tests another commit than the one the check run attaches
+    # to, so it must not be named `quickstart`: `releasegate gate` reads that name on the main head (#453).
     name: ${{ inputs.commit != '' && 'quickstart (commit)' || 'quickstart' }}
     needs: decide
     if: needs.decide.outputs.needed == 'true'
@@ -187,11 +187,11 @@ jobs:
         shell: bash
     steps:
       # A dispatch with inputs.commit runs that commit's code in the cache scope of the dispatch ref (main for
-      # hack/e2e-bisect.sh). Code in a job can write cache entries without a save step, so an unmerged commit (a
+      # `releasegate bisect`). Code in a job can write cache entries without a save step, so an unmerged commit (a
       # fork's commit is reachable by sha) could poison the caches that main's runs restore (CodeQL
       # cache-poisoning, issue 1365). So the commit must be a first-parent commit of the dispatch ref: the head
       # or a merge on it. Any ancestor is not enough: main keeps the inner commits of every merged pull request,
-      # and nobody reviewed those as a tree. hack/e2e-bisect.sh dispatches first-parent commits of main only.
+      # and nobody reviewed those as a tree. `releasegate bisect` dispatches first-parent commits of main only.
       # This step runs before the checkout. It fetches the commit graph only (no file of any commit) and runs no
       # code of the commit. The drill job has the same step.
       - id: dispatchrev
@@ -354,7 +354,7 @@ jobs:
           # The run-1 story suite (test/e2e/stories_test.go, issue 992) after the quickstart: on the nightly schedule and on a dispatch with
           # stories=true (the bisect).
           STORIES: ${{ (github.event_name == 'schedule' || inputs.stories) && (inputs.suite || 'go') == 'go' && '1' || '0' }}
-          # Advisory on the schedule event: a red pass leaves the quickstart result alone (hack/release-gate.sh reads it) and
+          # Advisory on the schedule event: a red pass leaves the quickstart result alone (`releasegate gate` reads it) and
           # writes the marker stories-red, which the `stories issue` job reports (#1926). A dispatch with stories=true is
           # blocking: it needs pass or fail.
           STORIES_ADVISORY: ${{ github.event_name == 'schedule' && '1' || '0' }}
@@ -507,8 +507,8 @@ jobs:
           *) echo "::error::quickstart $QUICKSTART (decide: $DECIDE)"; exit 1 ;;
           esac
 
-  # A red run on main: find the merge that did it and open one issue (`go tool releasegate bisect`, the Go form of
-  # hack/e2e-bisect.sh, #1694). Only a red quickstart: a red story pass is the `stories issue` job's (#1926), so it
+  # A red run on main: find the merge that did it and open one issue (`go tool releasegate bisect`, #1694). Only a
+  # red quickstart: a red story pass is the `stories issue` job's (#1926), so it
   # never opens or comments on an `e2e-regression` issue, and an open story issue never stops a quickstart bisect.
   bisect:
     needs: quickstart

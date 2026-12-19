@@ -9,8 +9,8 @@
 //	changes [--root DIR] skip-heavy decide|apply
 //	changes [--root DIR] e2e-decide
 //
-// ci: which CI jobs a change turns on (ci.yml `changes`, hack/pr-merge.sh --break-glass, hack/release-gate.sh).
-// e2e: does the change need the kind e2e (`gates preflight`, hack/pr-merge.sh, hack/e2e-bisect.sh).
+// ci: which CI jobs a change turns on (ci.yml `changes`, hack/pr-merge.sh --break-glass, `releasegate gate`).
+// e2e: does the change need the kind e2e (`gates preflight`, hack/pr-merge.sh, `releasegate bisect`).
 // scripts: which script steps of the `scripts` job a change selects (ci.yml `changes`). skip-heavy: does a ci
 // run switch its heavy jobs off (ci.yml `changes`). e2e-decide: does an e2e-kind.yml run need the e2e (its
 // `decide` job). Each function's comment holds its rule.

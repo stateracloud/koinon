@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Tests hack/release-gate.sh with a stubbed gh and git (fixture JSON files, filtered by the real
-# jq, as gh --jq would): the required list is read from the ruleset, a missing or red required
+# Tests `go tool releasegate gate` (hack/cmd/releasegate) with a stubbed gh and git (fixture JSON files, filtered
+# by the real jq, as gh --jq would): the required list is read from the ruleset, a missing or red required
 # check fails, the pull-request-only contexts are read from the merged pull request's head (for a
 # merge commit, also the 2nd..Nth commit of a merge queue group: the PR whose head is the second parent), a
 # push-triggered context is not excused by a PR run, and an unreadable ruleset fails closed. The
 # quickstart rule (#444) is tested the same way: skipped runs are ignored, and a green merge queue
 # run on the same tree stands in for a missing run.
 #
-# Parity (ADR 0118, group port; #1693): the cases run against the bash form (hack/release-gate.sh) and the
-# Go form (`releasegate gate`, hack/cmd/releasegate), one run of this script for each, side by side. Each
-# gate call logs its exit code, stdout and stderr; the two logs must agree. RELEASE_GATE_FORMS="bash" or
-# "go" runs one form only (no parity check then). Both forms run with LC_ALL=C: the Go form sorts the
-# required list by bytes, the bash form with sort(1) in the locale.
+# The tool is built once and runs with LC_ALL=C (it sorts the required list by bytes). The cases were first
+# written against the bash form of the gate and kept after its deletion (#1695, ADR 0118 group port, step
+# Delete).
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
 [ "${BASH_VERSINFO:-0}" -ge 5 ] || { echo "Koinon's scripts need bash 5 or newer (this is $BASH_VERSION); on macOS: brew install bash" >&2; exit 2; }
@@ -22,43 +20,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 
-# The parent run: builds the tools once, runs this script once per form, then compares the logs.
-if [[ -z ${RELEASE_GATE_FORM:-} ]]; then
-	read -ra forms <<<"${RELEASE_GATE_FORMS:-bash go}"
-	ptmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-parity.XXXXXX") || exit 1
-	trap 'rm -rf "$ptmp"' EXIT
-	# touches_go of the gate runs `changes ci` (hack/cmd/changes): built once here, before the stub git of
-	# the runs is on the PATH.
-	go build -C "$here/.." -o "$ptmp/changes" ./hack/cmd/changes
-	go build -C "$here/.." -o "$ptmp/releasegate" ./hack/cmd/releasegate
-	declare -A pid
-	for f in "${forms[@]}"; do
-		RELEASE_GATE_FORM=$f RELEASE_GATE_BIN=$ptmp RELEASE_GATE_PARITY=$ptmp/parity.$f "$0" >"$ptmp/log.$f" 2>&1 &
-		pid[$f]=$!
-	done
-	rc=0
-	for f in "${forms[@]}"; do
-		frc=0
-		wait "${pid[$f]}" || frc=$?
-		sed "s/^/[$f] /" "$ptmp/log.$f"
-		((frc == 0)) || rc=1
-	done
-	if ((${#forms[@]} == 2)); then
-		if cmp -s "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}"; then
-			echo "release-gate-test: parity: $(grep -c '^== rc=' "$ptmp/parity.${forms[0]}") gate calls agree (exit code, stdout, stderr)"
-		else
-			echo "FAIL: the bash and the Go form differ (- ${forms[0]}, + ${forms[1]}):"
-			diff -u "$ptmp/parity.${forms[0]}" "$ptmp/parity.${forms[1]}" | head -80
-			rc=1
-		fi
-	fi
-	exit "$rc"
-fi
-
-: "${RELEASE_GATE_BIN:?run without RELEASE_GATE_FORM}"
-gate=$here/release-gate.sh
+# touches_go of the gate runs `changes ci` (hack/cmd/changes): built once here, before the stub git of the
+# runs is on the PATH.
+bindir=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-bin.XXXXXX") || exit 1
+go build -C "$here/.." -o "$bindir/changes" ./hack/cmd/changes
+go build -C "$here/.." -o "$bindir/releasegate" ./hack/cmd/releasegate
+RELEASE_GATE_BIN=$bindir
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/release-gate-test.XXXXXX") || exit 1
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "$bindir"' EXIT
 mkdir -p "$tmp/bin"
 export CHANGES=$RELEASE_GATE_BIN/changes
 
@@ -236,29 +205,19 @@ kind_artifact() { # <artifact id> <head sha> <result commit> <profile> <verdict>
 	mv "$f.new" "$f"
 }
 n=0
-gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/out; logged for the parity check
+gate_rc() { # TAG env as given: exit code; stderr to $tmp/err, stdout to $tmp/out
 	local rc=0
-	case $RELEASE_GATE_FORM in
-	bash)
-		PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
-			bash "$gate" >"$tmp/out" 2>"$tmp/err" || rc=$?
-		;;
-	go)
-		# from the module root, as the release workflow runs it (the change tool is built from that module)
-		(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
-			"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
-		;;
-	*)
-		echo "RELEASE_GATE_FORM '$RELEASE_GATE_FORM' is not bash or go" >&2
-		exit 2
-		;;
-	esac
-	{
-		echo "== rc=$rc"
-		cat "$tmp/out"
-		echo "-- stderr"
-		cat "$tmp/err"
-	} >>"$RELEASE_GATE_PARITY"
+	# from the module root, as the release workflow runs it (the change tool is built from that module)
+	(cd "$here/.." && PATH=$tmp/bin:$PATH LC_ALL=C TAG=${TAG:-v1.2.3-rc.1} SHA=$sha GITHUB_REPOSITORY=o/r GH_TOKEN=koinon_test_not-a-real-token \
+		"$RELEASE_GATE_BIN/releasegate" gate >"$tmp/out" 2>"$tmp/err") || rc=$?
+	# Exit 1 counts only with the reason the case is about: the summary of a red or missing check, or the text of
+	# WANT_ERR (an ERE): the `release gate: <why>` of a case that the gate ends at once, or the FAIL reason of a case
+	# that fails closed on an unreadable answer (that case prints the summary too, so the summary alone proves nothing). Another stderr text
+	# (an unreadable answer, a failed build) returns "1 (stderr: ...)", so no case passes on an unrelated error.
+	if ((rc == 1)) && ! grep -Eq -- "${WANT_ERR:-release gate: required checks have not all succeeded}" "$tmp/err"; then
+		echo "1 (stderr: $(head -c 200 "$tmp/err" | tr '\n' ' '))"
+		return 1
+	fi
 	echo "$rc"
 }
 
@@ -604,7 +563,7 @@ mkdir -p "$tmp/nogo" "$tmp/gtmp"
 printf '#!/usr/bin/env bash\necho "go: build failed (fake)" >&2\nexit 1\n' >"$tmp/nogo/go"
 chmod +x "$tmp/nogo/go"
 go_test_case skipped
-check "go-test skipped, a docs change, the change tool cannot be built: fails" "$(CHANGES='' PATH=$tmp/nogo:$PATH TMPDIR=$tmp/gtmp gate_rc)" 1
+check "go-test skipped, a docs change, the change tool cannot be built: fails" "$(WANT_ERR='release-gate: cannot build hack/cmd/changes' CHANGES='' PATH=$tmp/nogo:$PATH TMPDIR=$tmp/gtmp gate_rc)" 1
 check "...and says the build failed" "$(grep -c 'release-gate: cannot build hack/cmd/changes' "$tmp/err")" 1
 check "...and removes its build directory" "$(find "$tmp/gtmp" -mindepth 1 | wc -l | tr -d ' ')" 0
 GIT_DIFF=
@@ -668,18 +627,20 @@ check "quickstart: a queue run whose quickstart job was skipped fails" "$(gate_r
 qs_case
 mg_run 77 mgsha tree1
 rm -f "$FX/commit-$sha.json"
-check "quickstart: the tagged commit's tree cannot be read fails" "$(gate_rc)" 1
+check "quickstart: the tagged commit's tree cannot be read fails" "$(WANT_ERR='release gate: cannot read the tree of ' gate_rc)" 1
 check "...and says what could not be read" "$(grep -c 'could not be read\|cannot read the tree' "$tmp/err")" 1
 qs_case
 mg_run 77 mgsha tree1
 echo "{\"sha\":\"$sha\",\"tree\":{\"sha\":\"tree1\"}}" >"$FX/commit-$sha.json"
 rm "$FX/commit-mgsha.json"
-check "quickstart: a queue run head whose tree cannot be read fails" "$(gate_rc)" 1
+check "quickstart: a queue run head whose tree cannot be read fails" "$(WANT_ERR='kind e2e \(quickstart job\): .*merge queue runs could not be read' gate_rc)" 1
+check "...because the head commit could not be read" "$(grep -c 'HTTP 404 repos/o/r/git/commits/mgsha' "$tmp/err")" 1
 qs_case
 mg_run 77 mgsha tree1
 echo "{\"sha\":\"$sha\",\"tree\":{\"sha\":\"tree1\"}}" >"$FX/commit-$sha.json"
 rm "$FX/jobs-77.json"
-check "quickstart: a queue run whose jobs cannot be read fails" "$(gate_rc)" 1
+check "quickstart: a queue run whose jobs cannot be read fails" "$(WANT_ERR='kind e2e \(quickstart job\): .*merge queue runs could not be read' gate_rc)" 1
+check "...because the jobs could not be read" "$(grep -c 'HTTP 404 repos/o/r/actions/runs/77/jobs' "$tmp/err")" 1
 
 # the query parameters are honoured: a failed run and a run of another event are not queue evidence
 qs_case
@@ -719,7 +680,7 @@ check "...and names that queue run" "$(grep -c 'merge queue run 90' "$tmp/out")"
 # QUEUE_RUN_LIMIT is a per_page: 1..100 only
 for bad in 0 101 abc -1 3.5; do
 	qs_case
-	check "QUEUE_RUN_LIMIT '$bad' fails closed" "$(QUEUE_RUN_LIMIT=$bad gate_rc)" 1
+	check "QUEUE_RUN_LIMIT '$bad' fails closed" "$(QUEUE_RUN_LIMIT=$bad WANT_ERR='release gate: QUEUE_RUN_LIMIT .* is not an integer from 1 to 100' gate_rc)" 1
 	check "...with a clear message ('$bad')" "$(grep -c 'QUEUE_RUN_LIMIT .* is not an integer from 1 to 100' "$tmp/err")" 1
 done
 for ok in 1 30 100; do
@@ -751,7 +712,7 @@ check "quickstart: a plainly titled run still counts" "$(gate_rc)" 0
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 101 | .workflow_runs = [range(100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
-check "quickstart: total_count 101 with 100 runs fails closed" "$(gate_rc)" 1
+check "quickstart: total_count 101 with 100 runs fails closed" "$(WANT_ERR='release gate: read 100 of 101 e2e-kind runs on ' gate_rc)" 1
 check "...with a clear message" "$(grep -c 'read 100 of 101 e2e-kind runs on .*: cannot rule out a bisect run' "$tmp/err")" 1
 jq '.total_count = 100' "$FX/mg-runs.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs.json"
 check "quickstart: total_count equal to the runs returned passes" "$(gate_rc)" 0
@@ -766,37 +727,37 @@ check "quickstart: a bisect run on the second page is found and dropped" "$(gate
 # GitHub's cap for a filtered run list (1000 results): fail closed
 jq '.total_count = 1000' "$FX/mg-runs.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs.json"
 jq '.total_count = 1000' "$FX/mg-runs-p2.json" >"$FX/mg-runs.new" && mv "$FX/mg-runs.new" "$FX/mg-runs-p2.json"
-check "quickstart: total_count at GitHub's 1000 cap fails closed" "$(gate_rc)" 1
+check "quickstart: total_count at GitHub's 1000 cap fails closed" "$(WANT_ERR='release gate: .* has 1000 or more e2e-kind runs' gate_rc)" 1
 check "...with a clear message (cap)" "$(grep -c '1000 or more e2e-kind runs' "$tmp/err")" 1
 # the runs read equal total_count = 1000: only the cap check can stop it
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 1000 | .workflow_runs = [range(1000) as $i | {id: (2000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
-check "quickstart: 1000 runs read, total_count 1000 fails closed" "$(gate_rc)" 1
+check "quickstart: 1000 runs read, total_count 1000 fails closed" "$(WANT_ERR='release gate: .* has 1000 or more e2e-kind runs' gate_rc)" 1
 check "...with the cap message" "$(grep -c '1000 or more e2e-kind runs' "$tmp/err")" 1
 # a run inserted while paging repeats on page 2: the distinct ids read stay below total_count, so one run went unread
 qs_case
 run_on "$sha" quickstart success 2026-01-03T01:00:00Z 11
 jq --arg h "$sha" '.total_count = 102 | .workflow_runs = [range(100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs.json"
 jq --arg h "$sha" '.total_count = 102 | .workflow_runs = [range(98; 100) as $i | {id: (1000 + $i), head_sha: $h, event: "push", conclusion: "success", display_title: "e2e-kind"}]' <<<'{}' >"$FX/mg-runs-p2.json"
-check "quickstart: a duplicate across pages does not count as a run read" "$(gate_rc)" 1
+check "quickstart: a duplicate across pages does not count as a run read" "$(WANT_ERR='release gate: read 100 of 102 e2e-kind runs on ' gate_rc)" 1
 check "...with the unread message" "$(grep -c 'read 100 of 102 e2e-kind runs' "$tmp/err")" 1
 
 new_case
 rm "$FX/rules.json" "$FX/ci-required.txt"
-check "unreadable rules fail closed" "$(gate_rc)" 1
+check "unreadable rules fail closed" "$(WANT_ERR='release gate: cannot read hack/ci-required.txt of .* nor the rules' gate_rc)" 1
 check "...with a clear message" "$(grep -c 'nor the rules that apply' "$tmp/err")" 1
 
 new_case
 rm "$FX/ci-required.txt"
 echo '[{"type":"deletion"}]' >"$FX/rules.json"
-check "no required status checks fails closed" "$(gate_rc)" 1
+check "no required status checks fails closed" "$(WANT_ERR='release gate: no required status checks apply' gate_rc)" 1
 check "...with a clear message (none)" "$(grep -c 'no required status checks apply' "$tmp/err")" 1
 
 new_case
 rm "$FX/ci-required.txt"
 rm "$FX/repo.json"
-check "an unreadable default branch fails closed (no ci-required.txt in the tree)" "$(gate_rc)" 1
+check "an unreadable default branch fails closed (no ci-required.txt in the tree)" "$(WANT_ERR='release gate: cannot read hack/ci-required.txt of .* nor the rules' gate_rc)" 1
 
 # #971: the list is the tagged commit's own hack/ci-required.txt, not today's ruleset.
 new_case
@@ -814,8 +775,8 @@ check "a ci-required.txt with no required row falls back to the ruleset" "$(gate
 check "...and says so" "$(grep -c 'required checks: the ruleset' "$tmp/out")" 1
 
 new_case
-check "a commit off main fails" "$(GIT_NOT_ANCESTOR=1 gate_rc)" 1
-check "a bad tag fails" "$(TAG=1.2.3 gate_rc)" 1
+check "a commit off main fails" "$(GIT_NOT_ANCESTOR=1 WANT_ERR='release gate: .* is not an ancestor of origin/main' gate_rc)" 1
+check "a bad tag fails" "$(TAG=1.2.3 WANT_ERR="release gate: tag '1.2.3' is not vX.Y.Z" gate_rc)" 1
 
 # --- the restore drill (#1039): every tag needs a green kind drill of its own run ---
 new_case
@@ -882,7 +843,7 @@ check "a later green artifact for the commit is enough after a red one" "$(gate_
 
 new_case
 rm "$FX/artifact-501.zip"
-check "an artifact that cannot be downloaded fails closed" "$(gate_rc)" 1
+check "an artifact that cannot be downloaded fails closed" "$(WANT_ERR='restore drill on kind: .*artifact 501 could not be downloaded' gate_rc)" 1
 
 new_case
 rm "$FX/drill-artifacts.json"

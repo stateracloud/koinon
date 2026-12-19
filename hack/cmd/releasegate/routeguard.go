@@ -2,7 +2,7 @@
 
 package main
 
-// The route guard (ADR 0105), the Go form of hack/route-guard.sh (#1694): did the commit that reached main
+// The route guard (ADR 0105; #1694): did the commit that reached main
 // come out of a merge queue build? route-guard.yml runs `go tool releasegate route-guard` on every push to
 // main, as a fast in-repo signal. The real alarm is the overnight report that reads the rule-suites API.
 //

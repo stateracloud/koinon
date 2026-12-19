@@ -265,7 +265,7 @@ var runIDRe = regexp.MustCompile(`/runs/([0-9]+)`)
 // actionsRunRe is one `/actions/runs/<id>/` of a details_url.
 var actionsRunRe = regexp.MustCompile(`/actions/runs/([0-9]+)/`)
 
-// actionsApp is the id of the GitHub Actions app (integration 15368, as in hack/route-guard.sh).
+// actionsApp is the id of the GitHub Actions app (integration 15368).
 const actionsApp = "15368"
 
 // checkRun is the part of a check run the gate reads.

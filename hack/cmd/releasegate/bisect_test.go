@@ -88,6 +88,16 @@ var _ = Describe("bisect", func() {
 			"**Policy: fix forward within 2 hours of this issue opening, otherwise revert the merge.** Release candidate tags are only cut from a commit with a green kind e2e run.\n"))
 	})
 
+	It("names the oldest failing candidate as the culprit when more than one fails", func() {
+		s := newGhScript(bisectAnswers())
+		b, out, _, _ := newBisect(s, bsEnv)
+		Expect(b.main([]string{"--dry-run", "--green", bsG, "--head", "HEAD", "--results", bsC2[:7] + "=fail," + bsC4[:7] + "=fail"})).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("candidate 2222222222aa: fail\ncandidate 4444444444aa: fail\n"))
+		Expect(out.String()).To(ContainSubstring("e2e regression on main: feat(chart): a value\n"))
+		Expect(out.String()).To(ContainSubstring("Culprit: 2222222 feat(chart): a value (t). The e2e fails on that commit by itself."))
+		Expect(out.String()).NotTo(ContainSubstring("fix(chart): the culprit. The e2e fails"))
+	})
+
 	It("tests only the newest MAX_CANDIDATES and lists the older ones", func() {
 		s := newGhScript(bisectAnswers())
 		env := map[string]string{"CHANGES": "/chg", "E2E_DISPATCH": "/disp", "MAX_CANDIDATES": "1"}

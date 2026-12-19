@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Maintainer script (hack/README.md): runs in the upstream release workflow, before hack/release-gate.sh.
+# Maintainer script (hack/README.md): runs in the upstream release workflow, before the release gate (the `gate` job).
 #
 # Waits for the restore drill that the push of a tag starts, rc or final (the `drill` job of e2e-kind.yml, ADR 0109,
 # #1039; it takes about half an hour), so the release `gate` job does not fail only because the drill is still
-# running. It never reads a result and never makes anything pass. hack/release-gate.sh stays the single judge
+# running. It never reads a result and never makes anything pass. The release gate stays the single judge
 # and fails closed on a missing, red or unreadable drill result. A run that outlasts the wait limit ends the
 # wait with exit 0 (the gate decides on what exists). A run that never appears (or an API that never answers)
 # within the appear limit is an error here: exit 1, so the job does not go on as if there were nothing to wait
@@ -15,7 +15,7 @@
 #   DRILL_WAIT_APPEAR (600)  how long to wait for the tag's e2e-kind run to exist at all
 #   DRILL_WAIT_MAX (4500)    how long to wait for that run to finish (75 minutes; the job's own limit is 60)
 #   DRILL_WAIT_POLL (60)     seconds between two looks
-#   DRILL_ARTIFACT_LIMIT (30) how many newest drill-logs artifacts to look at (1 to 100; as in hack/release-gate.sh)
+#   DRILL_ARTIFACT_LIMIT (30) how many newest drill-logs artifacts to look at (1 to 100; as in the release gate)
 # Set by GitHub Actions: GITHUB_RUN_ATTEMPT (1); above 1, a run that never appears is left to the gate.
 
 # Needs bash 5 (ADR 0090); keep this line above any bash 4+ syntax.
@@ -44,7 +44,7 @@ run_of_tag() {
 		--jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and .event == \"push\" and .head_sha == \"$SHA\")] | sort_by(.created_at) | last | select(. != null) | \"\\(.id) \\(.status)\""
 }
 
-# 0 when a drill-logs artifact of this tag and commit exists (same selection as hack/release-gate.sh: not expired, same
+# 0 when a drill-logs artifact of this tag and commit exists (same selection as the release gate: not expired, same
 # sha and tag, from a run of this repository, not of a fork; same DRILL_ARTIFACT_LIMIT): the gate can judge it.
 artifact_of_tag() {
 	local n

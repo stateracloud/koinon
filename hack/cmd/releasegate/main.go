@@ -8,17 +8,15 @@
 //	                   [--prev success|failure] [--open-issue N]
 //	releasegate stories-issue [--dry-run]
 //
-// gate: the release gate, the Go form of hack/release-gate.sh (#1693). Same environment, output and exit
+// gate: the release gate (#1693). Environment: TAG, SHA, GITHUB_REPOSITORY, GH_TOKEN. Exit
 // codes: 0 the release may go on, 1 it may not (or an answer could not be read). The comment of gate.go
 // holds the rules. The release workflow runs `go tool releasegate gate` from the checkout's root; the
 // change tool (hack/cmd/changes) is built from the module of the working directory.
 //
-// route-guard: the route guard (ADR 0105), the Go form of hack/route-guard.sh (#1694). Same environment and
-// output; exit 0 always. route-guard.yml runs `go tool releasegate route-guard`. The comment of
-// routeguard.go holds the rules.
+// route-guard: the route guard (ADR 0105; #1694). Exit 0 always.
+// route-guard.yml runs `go tool releasegate route-guard`. The comment of routeguard.go holds the rules.
 //
-// bisect: finds the merge that turned main's kind e2e red, the Go form of hack/e2e-bisect.sh (#1694). Same
-// arguments, environment, output, issue text and exit codes. The bisect job of e2e-kind.yml runs `go tool
+// bisect: finds the merge that turned main's kind e2e red (#1694). The bisect job of e2e-kind.yml runs `go tool
 // releasegate bisect`. The comment of bisect.go holds the rules.
 //
 // stories-issue: keeps one `stories-red` issue for a red nightly story pass, and closes it on the first green
