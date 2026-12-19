@@ -134,6 +134,19 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revisions")).To(BeZero())
 	})
 
+	It("publishes a registry login as a reference only: no envelope is stored or needed for it (#2005)", func(ctx SpecContext) {
+		var s gateway.State
+		s.EgressCredentials = []route.Credential{{
+			Name: "registry-login", Kind: gateway.KindRegistry, Org: "acme", Agent: "a",
+			OrgID: testOrgID, ID: "registry-0b9f1a2c-4444-4c2d-8e3f-000000000004", Hash: forgecredfile.Hash([]byte("not-stored-here")),
+		}}
+		r, err := pub.PublishWith(ctx, s, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Changed).To(BeTrue())
+		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes")).To(BeZero())
+		Expect(named(ctx)).To(BeZero())
+	})
+
 	It("accepts an envelope that an earlier revision stored, with none given", func(ctx SpecContext) {
 		s, e := stateWith(fakeEnvelope(testKeyID, "3"), "c")
 		_, err := pub.PublishWith(ctx, s, []staterev.Envelope{e})
@@ -246,5 +259,23 @@ var _ = Describe("Sealed envelopes of the State (ADR 0132 decision 6, slice 1d o
 		Expect(count(ctx, "SELECT count(*) FROM gateway_sealed_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1),
 			"the revision that the publish committed names A, so A stays")
 		Expect(count(ctx, "SELECT count(*) FROM gateway_state_revision_envelopes WHERE hash = '"+ea.Ref.Hash+"'")).To(Equal(1))
+	})
+})
+
+var _ = Describe("The kind of a sealed envelope (ADR 0139 decision 9, #2005)", func() {
+	const regID = "registry-0b9f1a2c-4444-4c2d-8e3f-000000000004"
+	envelope := func(kind, id string) staterev.Envelope {
+		b := fakeEnvelope(testKeyID, "k")
+		return staterev.Envelope{Ref: gateway.SealedRef{OrgID: testOrgID, ID: id, Hash: forgecredfile.Hash(b)}, Kind: kind, RecipientKeyID: testKeyID, Bytes: b}
+	}
+
+	It("stores a forge envelope only: a registry login stays in its own table", func() {
+		Expect(envelope(gateway.KindForge, "forge-v").Validate()).To(Succeed())
+		Expect(envelope(gateway.KindRegistry, regID).Validate()).To(MatchError(ContainSubstring("the State stores no sealed envelope of kind")))
+		Expect(envelope("cloud", "forge-v").Validate()).To(MatchError(ContainSubstring("the State stores no sealed envelope of kind")))
+	})
+
+	It("refuses a forge envelope under the ID of a registry login", func() {
+		Expect(envelope(gateway.KindForge, regID).Validate()).To(MatchError(ContainSubstring("has the ID of a registry login")))
 	})
 })

@@ -17,12 +17,25 @@ const (
 	SchemeBearer = "bearer"
 )
 
+// Credential kinds: what a credential is, and so how the gateway opens it. A credential of one kind never serves
+// as another: the opener of each kind refuses every other kind.
+const (
+	// KindForge is the code-host token of an agent (#1086 part C). It is also the kind of a credential that names
+	// none (a State revision from before the field).
+	KindForge = "forge"
+	// KindRegistry is the login of a registry connection (ADR 0139 decision 9). No route uses one yet: slice 5 of
+	// #1998 adds it to requests, so CheckCredentials refuses a route that names one.
+	KindRegistry = "registry"
+)
+
 // Credential says which sealed envelope holds one credential that routes name, and how the gateway sends it
 // (#1086 part C, slice 1d of #1610). It holds no value: the envelope (v2, ADR 0097 decision 12) is ciphertext
 // that only the gateway key opens, and the gateway fetches it from koinon-api by OrgID, ID and Hash.
 type Credential struct {
 	// Name is the name that routes give in Route.Credential.
 	Name string
+	// Kind is KindForge (also when empty) or KindRegistry.
+	Kind string
 	// Org and Agent are the scope of the credential. A route that names it must have the same org and
 	// the same agent, so one agent's credential never serves another agent's route.
 	Org   string
@@ -51,9 +64,16 @@ type SealedRef struct {
 	Hash  string
 }
 
+// IsKind says whether c is of kind k. A credential that names no kind is a forge credential.
+func (c Credential) IsKind(k string) bool {
+	return c.Kind == k || (c.Kind == "" && k == KindForge)
+}
+
 // Validate checks one credential on its own.
 func (c Credential) Validate() error {
 	switch {
+	case c.Kind != "" && c.Kind != KindForge && c.Kind != KindRegistry:
+		return fmt.Errorf("credential %q: unknown kind %q", c.Name, c.Kind)
 	case c.Name == "":
 		return errors.New("a credential needs a name")
 	case c.Org == "" || c.Agent == "":
@@ -98,6 +118,9 @@ func CheckCredentials(routes []Route, creds []Credential) (map[string]Credential
 		c, ok := out[r.Credential]
 		if !ok {
 			continue
+		}
+		if !c.IsKind(KindForge) {
+			return nil, fmt.Errorf("route %q names credential %q of kind %q: only a forge credential goes on a route", r.Name, c.Name, c.Kind)
 		}
 		if r.Org != c.Org || r.Agent != c.Agent {
 			return nil, fmt.Errorf("route %q (org %q, agent %q) names credential %q of org %q, agent %q: a credential serves its own agent only",

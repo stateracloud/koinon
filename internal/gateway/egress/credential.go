@@ -17,6 +17,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gateway/credkind"
 	"github.com/stateracloud/koinon/internal/gateway/route"
 	"github.com/stateracloud/koinon/internal/gatewaykeys"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/secretstore"
 )
 
@@ -80,6 +81,11 @@ func (s SealedCredentials) Open(c route.Credential) (string, error) {
 }
 
 func (s SealedCredentials) open(c route.Credential) (string, error) {
+	if !c.IsKind(route.KindForge) {
+		// Only a forge credential goes on a request. The login of a registry connection is not used for a request
+		// yet (ADR 0139 slice 5); route.CheckCredentials already refuses a route that names one.
+		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
+	}
 	agent, ok := forgecredfile.ParseID(c.ID)
 	if !ok || agent != c.Agent {
 		// The ID binds the envelope to one agent; an envelope of another agent is never sent.
@@ -96,14 +102,16 @@ func (s SealedCredentials) open(c route.Credential) (string, error) {
 }
 
 // OpenEnvelope checks that b is the envelope that ref names and opens it with keys: the hash, the size, the
-// format, the binding to the org ID and the agent ID, and a value that can go in a header. The error is an
+// format, the binding, and a value that can go in a header. The ID names the kind and so the binding: a forge
+// token is bound to the org ID and the agent ID (forgecredfile), the login of a registry connection to the org ID
+// and the connection ID (registryconn). An envelope of one kind does not open under the binding of another. The error is an
 // *OpenError with a fixed reason and no byte of the envelope or the value. The gateway runs it when it fetches
 // an envelope (a fault is reported at once) and again for each request that uses the credential.
 func OpenEnvelope(keys *secretstore.RecipientKeyring, ref route.SealedRef, b []byte) (string, error) {
 	if forgecredfile.Hash(b) != ref.Hash {
 		return "", &OpenError{Reason: ReasonHashMismatch, Err: secretstore.ErrUnsupportedFormat}
 	}
-	agent, ok := forgecredfile.ParseID(ref.ID)
+	binding, ok := bindingOf(ref)
 	if !ok || len(b) > maxEnvelope {
 		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
 	}
@@ -114,7 +122,7 @@ func OpenEnvelope(keys *secretstore.RecipientKeyring, ref route.SealedRef, b []b
 	if keys == nil {
 		return "", &OpenError{Reason: gatewaykeys.ReasonUnknownKey, Err: secretstore.ErrUnknownRecipientKey}
 	}
-	plain, err := keys.Open(forgecredfile.Binding(ref.OrgID, agent), env)
+	plain, err := keys.Open(binding, env)
 	if err != nil {
 		reason := gatewaykeys.ReasonOpen
 		switch {
@@ -131,6 +139,17 @@ func OpenEnvelope(keys *secretstore.RecipientKeyring, ref route.SealedRef, b []b
 		return "", &OpenError{Reason: gatewaykeys.ReasonFormat, Err: secretstore.ErrUnsupportedFormat}
 	}
 	return v, nil
+}
+
+// bindingOf is the AAD binding of the envelope that ref names, by the kind that its ID names.
+func bindingOf(ref route.SealedRef) (secretstore.Binding, bool) {
+	if agent, ok := forgecredfile.ParseID(ref.ID); ok {
+		return forgecredfile.Binding(ref.OrgID, agent), true
+	}
+	if conn, ok := registryconn.ParseID(ref.ID); ok {
+		return registryconn.Binding(ref.OrgID, conn), true
+	}
+	return secretstore.Binding{}, false
 }
 
 // FaultReasonOf maps the error of OpenEnvelope to the fixed reason of a credential fault (gateway.FaultReason).

@@ -44,7 +44,7 @@ ADD --checksum=sha256:98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee
     https://files.pythonhosted.org/packages/10/56/4bd857dbb0509bccddf45c0ea741ed68e3b9614e45bb1ff4f15722e071f4/uv-0.13.14-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl /tmp/uv.whl
 
 ARG TARGETARCH
-# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which hack/dockerfile-lint.sh accepts
+# hadolint reads a stage name with an ARG suffix as an untagged image; both are stages defined above, which `go tool cirules dockerfile-lint` accepts
 # hadolint ignore=DL3006
 FROM clients-${TARGETARCH}
 ADD --checksum=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb \

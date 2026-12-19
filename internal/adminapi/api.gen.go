@@ -138,13 +138,14 @@ func (e EchoCheckDiffOp) Valid() bool {
 
 // Defines values for ErrorCode.
 const (
-	Conflict         ErrorCode = "conflict"
-	Internal         ErrorCode = "internal"
-	InvalidRequest   ErrorCode = "invalid_request"
-	NotFound         ErrorCode = "not_found"
-	PermissionDenied ErrorCode = "permission_denied"
-	Unauthenticated  ErrorCode = "unauthenticated"
-	Unavailable      ErrorCode = "unavailable"
+	Conflict          ErrorCode = "conflict"
+	Internal          ErrorCode = "internal"
+	InvalidRequest    ErrorCode = "invalid_request"
+	NotFound          ErrorCode = "not_found"
+	PermissionDenied  ErrorCode = "permission_denied"
+	ResourceExhausted ErrorCode = "resource_exhausted"
+	Unauthenticated   ErrorCode = "unauthenticated"
+	Unavailable       ErrorCode = "unavailable"
 )
 
 // Valid indicates whether the value is a known member of the ErrorCode enum.
@@ -159,6 +160,8 @@ func (e ErrorCode) Valid() bool {
 	case NotFound:
 		return true
 	case PermissionDenied:
+		return true
+	case ResourceExhausted:
 		return true
 	case Unauthenticated:
 		return true

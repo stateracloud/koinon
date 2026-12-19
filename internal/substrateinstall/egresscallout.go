@@ -9,14 +9,16 @@ package substrateinstall
 // --experimental-additional-egress-extproc-service fills them (cmd/ate-setup/internal/steps/overlay.go,
 // patchAtenetEgressManifest). Koinon fills them itself, before ate-setup reads the tree, and does not pass that
 // flag. The filter is the one of ate-setup, with the same settings: request headers only, the actor identity
-// attribute, a limit of 2 s, closed on failure (failure_mode_allow false). The cluster is the one of ate-setup, with
-// the same mTLS (the podidentity client certificate of atenet-egress, TLS 1.3, the servicedns CA and the exact DNS
-// name of the Service), and three additions that ate-setup does not make:
+// attribute, a limit of 2 s, closed on failure (failure_mode_allow false). Koinon adds the retry policy below and the
+// forward rules: the callout gets only the request headers that it reads (:scheme and :authority). The cluster is the
+// one of ate-setup, with the same mTLS (the podidentity client certificate of atenet-egress, TLS 1.3, the servicedns
+// CA and the exact DNS name of the Service), and three additions that ate-setup does not make:
 //
 //   - A gRPC health check of each copy (1 s interval, 0.5 s timeout, 2 failures). A copy that is stuck (its process
 //     does not answer, its TCP connection stays open) leaves the set of hosts in about 2 s. Without it, Envoy keeps
 //     the HTTP/2 connection to that copy and refuses each request that it sends there, for as long as it stays stuck.
-//     The copy reports NOT_SERVING while it drains, so a rollout moves the requests before it closes.
+//     The copy reports NOT_SERVING while it drains and while a decision runs longer than its limit; Envoy takes a
+//     NOT_SERVING answer out at once (no threshold), so a rollout and a held decision path move the requests.
 //   - Outlier detection on local-origin errors (a refused or reset connection): a killed copy is ejected at its first
 //     failed connection, not after the next DNS answer.
 //   - A retry of the ext_proc stream on another copy when the connection fails or is reset before an answer
@@ -114,7 +116,11 @@ const (
 	calloutCluster = "additional_egress_ext_proc"
 )
 
-// calloutFilter is the HTTP filter: ate-setup's emitAdditionalEgressExtprocFilter of v1.1.0, plus the retry policy.
+// calloutFilter is the HTTP filter: ate-setup's emitAdditionalEgressExtprocFilter of v1.1.0, plus the retry policy
+// and the forward rules. The forward rules send the callout only the request headers that its decision reads
+// (egresscallout.DecisionHeaders): no other header leaves atenet-egress for it. Envoy v1.40.0, which atenet-egress
+// runs at Substrate v1.1.0 (cmd/dataplane/envoy/Dockerfile), matches a pseudo-header in allowed_headers as any other
+// header (source/extensions/filters/http/ext_proc/mutation_utils.cc, headersToProto and headerCanBeForwarded).
 const calloutFilter = `# Koinon: the egress callout (ADR 0139). See internal/substrateinstall/egresscallout.go.
 - name: envoy.filters.http.ext_proc
   typed_config:
@@ -138,6 +144,11 @@ const calloutFilter = `# Koinon: the egress callout (ADR 0139). See internal/sub
     message_timeout: 2s
     request_attributes:
     - filter_state['dev.ate.actor.identity']
+    forward_rules:
+      allowed_headers:
+        patterns:
+        - exact: ":scheme"
+        - exact: ":authority"
     processing_mode:
       request_header_mode: SEND
       response_header_mode: SKIP

@@ -182,7 +182,7 @@ it is deleted. A value under a lost key never opens again, and the gateway fails
 hand.
 
 1. Read the counts: `koinon-gateway keys status` prints, for each key, the MCP credentials, State envelopes,
-   sign-ins, revoked sign-ins, OAuth clients and passport keys that it seals.
+   sign-ins, revoked sign-ins, OAuth clients, passport keys and registry logins that it seals.
 2. Make sure that the key is really lost. A key whose entry is still in the Secret is not lost, whatever the KMS
    answers: the Job refuses it and changes nothing. Correct the access to the KMS first. When the KMS key is
    really gone, back up the entry and remove it from the Secret. The Job reads the Secret itself, and a Secret that
@@ -198,6 +198,8 @@ hand.
    - an admin-entered client loses its client secret: the OAuth clients page names the cause, a sign-in at that
      issuer is refused until an org admin enters the secret again;
    - each passport signing key under it is revoked, and the gateway makes a new one;
+   - each registry login under it is cleared and marked lost: the gateway gets no login for that registry until
+     an org admin enters it again on the package registries page;
    - koinon-reconciler seals the State credentials to the active key (a NOTIFY at once, its 30-second resync as
      the guarantee); retention deletes the old envelope rows.
    Each org's audit log has a `gateway_key.forget` event with its counts, and the install audit log has

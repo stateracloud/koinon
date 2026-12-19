@@ -100,7 +100,9 @@ check "--dry-run prints the plan (git archive plus docker run)" sh -c "test $rc 
 
 # 6. The toolchain image pins what hack/versions.env pins (kind, ko, helm, kubectl and their checksums).
 df="$repo/hack/e2e-toolchain/Dockerfile"
-check "toolchain image and workflows match hack/versions.env" "$repo/hack/versions-check.sh"
+# shellcheck disable=SC2329 # called through check
+versions_check() { (cd "$repo" && go tool depcheck versions); } # the real tree, from its root (ADR 0118)
+check "toolchain image and workflows match hack/versions.env" versions_check
 check "Go matches go.mod" test "$(sed -n 's/^ARG GO_VERSION=//p' "$df")" = "$(awk '/^go /{print $2; exit}' "$repo/go.mod")"
 # The web variant (old issue 358) pins what the web suite uses: a mismatch makes the run download a browser.
 wdf="$repo/hack/e2e-toolchain/web.Dockerfile" pkg="$repo/web/package.json"

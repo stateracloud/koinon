@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/gateway/v1alpha1/gatewayv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/jws"
 	"github.com/stateracloud/koinon/internal/passport"
+	"github.com/stateracloud/koinon/internal/project"
 )
 
 // DefaultTimeout bounds one request of the Client.
@@ -43,6 +45,14 @@ const (
 	ReasonTooLong = "too_long"
 	// ReasonUnknown: koinon-api refused with a code that this build does not know.
 	ReasonUnknown = "unknown"
+	// ReasonSubject: sub is absent, not a string, or empty (RFC 8725 section 3.8).
+	ReasonSubject = "subject"
+	// ReasonID: jti is not passport.IDLen characters of the base64url alphabet (P5.2).
+	ReasonID = "jti"
+	// ReasonScope: the scope claim is not exactly the scope of the request (D4).
+	ReasonScope = "scope"
+	// ReasonTool: the tool claim is not exactly the tool of the request (D4).
+	ReasonTool = "tool"
 	// ReasonInvalidRequest: koinon-api rejected the request (it names no actor of koinon-api's records). The request
 	// does not pass on a later try.
 	ReasonInvalidRequest = "invalid_request"
@@ -106,7 +116,7 @@ func Reasons() []string {
 // clientReasons are the reasons of this file; a spec checks that it holds each constant.
 var clientReasons = []string{
 	NoSigningKey, ReasonIssuer, ReasonAudience, ReasonLifetime, ReasonIssuedAt, ReasonKeyExpiring, ReasonMalformed,
-	ReasonTooLong, ReasonUnknown, ReasonInvalidRequest,
+	ReasonTooLong, ReasonUnknown, ReasonInvalidRequest, ReasonSubject, ReasonID, ReasonScope, ReasonTool,
 }
 
 // reasonTransient classifies the reasons of Mint that are not refusals of the token service. Every refusal of the token
@@ -120,7 +130,8 @@ var reasonTransient = map[string]bool{
 	passport.Reason(passport.ErrUnknownKey):  true,
 
 	ReasonIssuer: false, ReasonAudience: false, ReasonLifetime: false, ReasonIssuedAt: false, ReasonMalformed: false,
-	ReasonTooLong: false, ReasonUnknown: false, ReasonInvalidRequest: false,
+	ReasonTooLong: false, ReasonUnknown: false, ReasonInvalidRequest: false, ReasonSubject: false, ReasonID: false,
+	ReasonScope: false, ReasonTool: false,
 	passport.Reason(passport.ErrAlgorithm): false, passport.Reason(passport.ErrType): false,
 	passport.Reason(passport.ErrHeader): false, passport.Reason(passport.ErrSignature): false,
 	passport.Reason(passport.ErrExpired): false, passport.Reason(passport.ErrNotYetValid): false,
@@ -163,6 +174,8 @@ type ClientConfig struct {
 	Verifier Verifier
 	// Now is the clock. Nil means time.Now. It is for tests.
 	Now func() time.Time
+	// Log gets one line with the jti and the kid of each passport that the client gives out. Nil is slog.Default().
+	Log *slog.Logger
 }
 
 // Client is the gateway's side of the route: it asks koinon-api for the payload of a passport, checks it and signs
@@ -175,6 +188,7 @@ type Client struct {
 	keys     Signer
 	verifier Verifier
 	now      func() time.Time
+	log      *slog.Logger
 }
 
 // NewClient returns a Client.
@@ -211,6 +225,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if now == nil {
 		now = time.Now
 	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
 	return &Client{
 		api:     gatewayv1alpha1connect.NewGatewayPassportServiceClient(connect.NewClient(connecthttp.NewTransport(hc, cfg.URL, connecthttp.WithSendMaxBytes(maxMessageBytes)))),
 		copyID:  cfg.CopyID,
@@ -218,6 +236,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		issuer:  cfg.Issuer,
 		keys:    cfg.Keys,
 		now:     now,
+		log:     log,
 
 		verifier: cfg.Verifier,
 	}, nil
@@ -289,7 +308,7 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 		}
 		return Passport{}, &reasoned{ErrRefused, reason}
 	}
-	p, err := c.check(res.GetPayload(), r.Audience)
+	p, err := c.check(res.GetPayload(), r)
 	if err != nil {
 		return Passport{}, err
 	}
@@ -315,23 +334,26 @@ func (c *Client) Mint(ctx context.Context, r Request) (Passport, error) {
 	if _, err := v.Verify(cctx, p.Token); err != nil {
 		return Passport{}, err
 	}
+	// One line for each passport that leaves the gateway, so the passports of a key can be listed after a rotation
+	// (P1.9). It holds the jti and the kid, never the passport.
+	c.log.InfoContext(ctx, "passport signed", "jti", p.ID, "kid", signer.KeyID(), "exp", p.Expiry.Unix())
 	return p, nil
 }
 
-// check applies the checks of P2.4 to the payload. It reads the claims with their exact names.
-func (c *Client) check(payload []byte, audience string) (Passport, error) {
+// check applies the checks of P2.4 to the payload, and compares the scope and the tool with r. It reads the claims
+// with their exact names.
+func (c *Client) check(payload []byte, r Request) (Passport, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &m); err != nil {
 		return Passport{}, payloadError(ReasonMalformed)
 	}
-	var iss, aud, jti string
+	var iss, aud, sub, jti string
 	if !str(m["iss"], &iss) || iss != c.issuer {
 		return Passport{}, payloadError(ReasonIssuer)
 	}
-	if !str(m["aud"], &aud) || aud != audience {
+	if !str(m["aud"], &aud) || aud != r.Audience {
 		return Passport{}, payloadError(ReasonAudience)
 	}
-	_ = str(m["jti"], &jti)
 	iat, okIat := numericDate(m["iat"])
 	exp, okExp := numericDate(m["exp"])
 	if !okIat || !okExp {
@@ -343,7 +365,34 @@ func (c *Client) check(payload []byte, audience string) (Passport, error) {
 	if d := c.now().Sub(iat); d > passport.Skew || d < -passport.Skew {
 		return Passport{}, payloadError(ReasonIssuedAt)
 	}
+	// sub is required (RFC 8725 section 3.8, JWT-SVID), and jti is the key of the mint row (P2.6).
+	if !str(m["sub"], &sub) || sub == "" {
+		return Passport{}, payloadError(ReasonSubject)
+	}
+	if !str(m["jti"], &jti) || !passport.ValidID(jti) {
+		return Passport{}, payloadError(ReasonID)
+	}
+	// The scope and the tool are clear claims of Koinon (P5.3), and the gateway knows both from the request (D4).
+	var k map[string]json.RawMessage
+	if raw, ok := m[project.Domain]; ok && (json.Unmarshal(raw, &k) != nil || k == nil) {
+		return Passport{}, payloadError(ReasonMalformed)
+	}
+	if !claimIs(k["scope"], r.Scope) {
+		return Passport{}, payloadError(ReasonScope)
+	}
+	if !claimIs(k["tool"], r.Tool) {
+		return Passport{}, payloadError(ReasonTool)
+	}
 	return Passport{ID: jti, IssuedAt: iat, Expiry: exp}, nil
+}
+
+// claimIs says whether the optional string claim raw is want: absent when want is empty, else a string equal to it.
+func claimIs(raw json.RawMessage, want string) bool {
+	if raw == nil {
+		return want == ""
+	}
+	var got string
+	return str(raw, &got) && got != "" && got == want
 }
 
 // reasons maps each refusal code to the fixed reason of the token service.

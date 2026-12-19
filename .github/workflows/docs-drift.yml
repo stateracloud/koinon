@@ -106,7 +106,7 @@ jobs:
             fi
           fi
           KOINON_SRC=$PWD/koinon-tag docs/hack/koinon-pins.sh >> "$GITHUB_OUTPUT"
-          # setup-helm reads the version from env.HELM_VERSION, the form hack/versions-check.sh accepts.
+          # setup-helm reads the version from env.HELM_VERSION, the form `go tool depcheck versions` accepts.
           sed -n 's/^helm=/HELM_VERSION=/p' "$GITHUB_OUTPUT" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

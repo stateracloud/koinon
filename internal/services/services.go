@@ -63,6 +63,7 @@ import (
 	"github.com/stateracloud/koinon/internal/gen/koinon/platform/v1alpha1/platformv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/provider/v1alpha1/providerv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/question/v1alpha1/questionv1alpha1connect"
+	"github.com/stateracloud/koinon/internal/gen/koinon/registry/v1alpha1/registryv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/remoteagent/v1alpha1/remoteagentv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/run/v1alpha1/runv1alpha1connect"
 	"github.com/stateracloud/koinon/internal/gen/koinon/task/v1alpha1/taskv1alpha1connect"
@@ -77,6 +78,8 @@ import (
 	"github.com/stateracloud/koinon/internal/orgsettings"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/prices"
+	"github.com/stateracloud/koinon/internal/probelimit"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/remoteagents"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/runwatch"
@@ -160,6 +163,9 @@ type Options struct {
 	// OAuthClients keeps the OAuth clients that org admins enter for MCP sign-in (#1827). Nil means
 	// McpOAuthClientService answers UNIMPLEMENTED.
 	OAuthClients *mcpsignin.Clients
+	// RegistryConnections keeps the private package registries of orgs (ADR 0139 decision 9, #2005). Nil means
+	// RegistryConnectionService answers UNIMPLEMENTED.
+	RegistryConnections *registryconn.Store
 	// SignInDiscovery reads the authorization server of a remote MCP server for DiscoverOAuthClient. Nil: that
 	// call answers UNIMPLEMENTED.
 	SignInDiscovery SignInDiscoverer
@@ -169,6 +175,9 @@ type Options struct {
 	// ClientJWKSURL is the jwks_uri of the install's private_key_jwt clients (mcpsignin.ClientJWKSURL), or "" when
 	// the install has no https public URL.
 	ClientJWKSURL string
+	// ProbeLimit is the per-org limit of the outward probes that DiscoverOAuthClient sends (issue #1857). Pass the
+	// limiter of the MCP server service, so both share one limit. Nil: a limiter of probelimit.DefaultLimit.
+	ProbeLimit *probelimit.Limiter
 	// RSAKeys gives the published RSA client-assertion keys that an admin uploads (#1931). Nil: ListOAuthClients
 	// lists none.
 	RSAKeys RSAKeySource
@@ -238,14 +247,17 @@ type Server struct {
 	remoteAgents *remoteagents.Service
 	// oauthClients, signInDiscovery and cimdClientID serve McpOAuthClientService (#1827).
 	oauthClients    *mcpsignin.Clients
+	registryConns   *registryconn.Store
 	signInDiscovery SignInDiscoverer
 	cimdClientID    string
 	clientJWKSURL   string
 	rsaKeys         RSAKeySource
-	typing          typingGate
-	notifier        *durable.Notifier
-	dm              *DirectMessageQueue
-	urlPolicy       catalog.URLPolicy
+	// probes limits the outward probes of DiscoverOAuthClient per org (issue #1857).
+	probes    *probelimit.Limiter
+	typing    typingGate
+	notifier  *durable.Notifier
+	dm        *DirectMessageQueue
+	urlPolicy catalog.URLPolicy
 	// agentModels changes agents' model settings; modelCheck runs the provider echo check.
 	agentModels *agentmodel.Service
 	// agentResources changes agents' sandbox resource overrides (ADR 0083).
@@ -291,6 +303,10 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 	if opts.Tokens == nil {
 		opts.Tokens = tokens.New(pool, nil)
 	}
+	if opts.ProbeLimit == nil {
+		// The default is valid, so New cannot fail.
+		opts.ProbeLimit, _ = probelimit.New(pool, probelimit.DefaultLimit)
+	}
 	if opts.Notifier == nil {
 		opts.Notifier = durable.NewNotifier(nil, opts.Logger)
 		RegisterNotifications(opts.Notifier, pool)
@@ -304,8 +320,9 @@ func New(pool *pgxpool.Pool, opts Options) *Server {
 		agentModels: agentmodel.New(pool, prices.NewResolver(opts.Prices)), agentResources: agentresources.New(pool, sandboxPolicy(opts)), modelCheck: opts.ModelCheck, runNow: opts.RunNow, traces: opts.Traces, leakGuard: orgsettings.NewService(pool),
 		environment: opts.Environment, knownHosts: opts.KnownHosts, hold: opts.RestoreHold, outward: outward.New(pool).WithRestoreHold(opts.RestoreHold),
 		gatewayProbe: opts.GatewayProbe, resolveHost: opts.HostResolver, signIns: opts.SignIns,
-		oauthClients: opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
-		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys,
+		registryConns: opts.RegistryConnections,
+		oauthClients:  opts.OAuthClients, signInDiscovery: opts.SignInDiscovery, cimdClientID: opts.CIMDClientID,
+		clientJWKSURL: opts.ClientJWKSURL, rsaKeys: opts.RSAKeys, probes: opts.ProbeLimit,
 	}
 	if s.resolveHost == nil {
 		s.resolveHost = opts.URLPolicy.Resolver
@@ -334,6 +351,7 @@ func (s *Server) Register(server *connect.Server) {
 	providerv1alpha1connect.RegisterProviderServiceHandler(server, s)
 	mcpserverv1alpha1connect.RegisterMcpServerServiceHandler(server, s)
 	mcpserverv1alpha1connect.RegisterMcpOAuthClientServiceHandler(server, s)
+	registryv1alpha1connect.RegisterRegistryConnectionServiceHandler(server, registryAPI{s})
 	remoteagentv1alpha1connect.RegisterRemoteAgentServiceHandler(server, s)
 	leakguardv1alpha1connect.RegisterLeakGuardServiceHandler(server, s)
 	outwardv1alpha1connect.RegisterOutwardServiceHandler(server, s)
@@ -414,6 +432,11 @@ func (s *Server) dbError(err error, what string) error {
 		return err
 	case errors.Is(err, restorehold.ErrHeld), errors.Is(err, outward.ErrDisabled):
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	case errors.Is(err, probelimit.ErrLimited):
+		// The per-org limit of outward probes (issue #1857): the same text for each refusal.
+		return connect.NewError(connect.CodeResourceExhausted, probelimit.ErrLimited.Error())
+	case errors.Is(err, probelimit.ErrNoLimiter):
+		return connect.NewError(connect.CodeUnimplemented, probelimit.ErrNoLimiter.Error())
 	case errors.Is(err, pgx.ErrNoRows):
 		return connect.NewError(connect.CodeNotFound, what+" not found")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

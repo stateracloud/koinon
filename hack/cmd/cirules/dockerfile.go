@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// dockerfile-lint is the Go form of hack/dockerfile-lint.sh (#175): the digest and secret rules on every
+// dockerfile-lint (#175; a bash script until #1692): the digest and secret rules on every
 // Dockerfile, then hadolint. Same arguments, output and exit codes: 0 clean, 1 findings, 2 usage, 3 hadolint
 // is not installed (the rules ran).
 //

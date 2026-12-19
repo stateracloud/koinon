@@ -708,7 +708,7 @@ func run(ctx context.Context, cfg config) error {
 	}
 	if err := serveHealth(healthCtx, ctx, cfg.healthAddr, cfg.held.health, func() bool {
 		return podReady(guardLoad, keyReady, copyCurrent(cfg.restoreHold, sc.Current))
-	}, log); err != nil {
+	}, nil, log); err != nil {
 		return err
 	}
 
@@ -1177,14 +1177,20 @@ func readyzHandler(term context.Context, ready func() bool) http.HandlerFunc {
 	}
 }
 
-// serveHealth serves /healthz (the process runs) and /readyz (the gateway is ready and is not draining) on
-// addr, or on held when it is set. An empty addr serves nothing.
-func serveHealth(life, term context.Context, addr string, held net.Listener, ready func() bool, log *slog.Logger) error {
+// serveHealth serves /healthz (the process runs and live, when set, is true) and /readyz (the gateway is ready and
+// is not draining) on addr, or on held when it is set. An empty addr serves nothing.
+func serveHealth(life, term context.Context, addr string, held net.Listener, ready, live func() bool, log *slog.Logger) error {
 	if addr == "" {
 		return nil
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if live != nil && !live() {
+			http.Error(w, "not live", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
 	mux.HandleFunc("GET /readyz", readyzHandler(term, ready))
 	ln, err := listen(life, held, addr)
 	if err != nil {

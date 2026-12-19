@@ -6,7 +6,26 @@ The detail behind the short CI bullets in `AGENTS.md` and `.github/AGENTS.md`. T
 those files; this page says how the gates work and why.
 
 The rules a CI check must follow, with their reasons and checks, are in [ci-rules.md](ci-rules.md) (ADR 0111). This page
-describes how the jobs work today. `go tool cirules ci-rules-check` (job `scripts`; the Go form of `hack/ci-rules-check.sh`, #1691) checks the rules a script can decide.
+describes how the jobs work today. `go tool cirules ci-rules-check` (job `scripts`, #1691, #1692) checks the rules a script can decide.
+
+### Old script names
+
+The bash scripts below were deleted (ADR 0118; #1692 and #1698). An older issue, pull request or note that names one is read
+with this table. Their bash tests are gone too: the Go specs of the tool (`go test ./hack/cmd/<tool>/...`, run by the `go` job) are
+the tests now.
+
+| Old script | Go form | Specs |
+|---|---|---|
+| `hack/ci-rules-check.sh` (and `hack/ci-rules-check-test.sh`) | `go tool cirules ci-rules-check` | `hack/cmd/cirules` |
+| `hack/runner-lint.sh` (and `hack/runner-lint-test.sh`) | `go tool cirules runner-lint` | `hack/cmd/cirules` |
+| `hack/dockerfile-lint.sh` (and `hack/dockerfile-lint-test.sh`) | `go tool cirules dockerfile-lint` | `hack/cmd/cirules` |
+| `hack/dep-age-check.sh` (and `hack/dep-age-check-test.sh`) | `go tool depcheck age [base]` | `hack/cmd/depcheck` |
+| `hack/versions-check.sh` (and `hack/versions-check-test.sh`) | `go tool depcheck versions` | `hack/cmd/depcheck` |
+| `hack/ubuntu-snapshot-bump.sh` (and `hack/ubuntu-snapshot-bump_test.sh`) | `go tool snapshotbump` | `hack/cmd/snapshotbump` |
+
+No wrapper stays: no caller outside this repository used a path. The `DEPCHECK_FETCH_STUB` test hook (bash parity test only) is gone;
+the Go specs give the tool a fake fetcher. The signature cases of the snapshot test run `gpg` and `gpgv` for real in
+`hack/cmd/snapshotbump/gpgv_test.go`; the `go` job lists `gpg`, `gpgv`, `gpgconf`, `gpg-agent` and `xz` in `KOINON_REQUIRE`.
 
 ## Go test suites
 
@@ -624,7 +643,7 @@ Actions minutes are a limited, shared resource; the `changes` job decides with t
 `hack/cmd/changes` (`skip-heavy` and `ci`, see "Go port" below). The comment of `skipHeavy` in
 `hack/cmd/changes/skipheavy.go` and `hack/changes-skip-heavy-test.sh` are the rule. The heavy jobs are the ones the `changes` job gates:
 `go` (go-tidy, go-vuln, go-lint, go-test, go-race-serial, go-race-parallel; `go vet` is part of golangci-lint's `standard` set), `web` (web-lint, web-test, web-e2e),
-`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because it can merge with `--admin` and skip the queue, ADR 0105 decision 6; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
+`generated code`, `chart`, `chart smoke` (its shards run in the merge queue and on main, not on a pull request; a pull request that changes `.github/**` keeps the run on its head, because, until ADR 0135 decision 4 is live, the maintainer's own workflow pull request merges with `--break-glass` and skips the queue; the `github_pr` output of `changes` detects it and fails closed), `escape (admission)`, `opencode plugin` (path rule `opencodeplugin`) and `harnesses` (not on a pull request, #572), plus
 `lint-shell` and `scripts` (path rules `shell` and `scripts`) and go-tidy and go-lint (path rule `tidy`: Go files,
 `go.mod`, `go.sum`, the lint config) and `go-vuln` (path rule `vuln`: `go.mod`, `go.sum`; see below). `changes` and
 `quick checks` (proto, migrations, adr-lint, claim-tests, the Conventional Commits subject check, the commit identity and sign-off check (`hack/git-identity-check.sh`: author and committer in `hack/git-identities.allowed`, read from the pull request's base commit so a pull request cannot widen its own list; the pull request that first adds the file is checked against its own copy; `KOINON_ALLOWED_IDENTITIES` is ignored in CI; koinon#320; and `Signed-off-by: <author>` on every non-merge commit, ADR 0026, #682), the blob size check (`hack/blob-size-check.sh`: no commit adds a blob over 5 MiB, #1714) and the dependency age steps in one job,
@@ -638,7 +657,7 @@ success, so every required check still reports.
 
 One source, `hack/paths.rules`. Which paths turn on which job or gate is data, in one file, `hack/paths.rules`, read through
 `hack/internal/pathrules` by `hack/cmd/changes` (CI: the `changes` outputs, the kind e2e decision and the
-`--admin` guards of `hack/pr-merge.sh`, the go-test check of `releasegate gate`), and through
+`--break-glass` guards of `hack/pr-merge.sh`, the go-test check of `releasegate gate`), and through
 by `hack/cmd/gates` (`gates preflight`: which gates run, and the `scripts` gate; `gates lane`: the `lane` lines, which local gate stands for a CI job). The file's header defines the kinds of line;
 the comment above each rule says why it exists. `changes ci` adds the `go list` build
 graphs of the harnesses and chartsmoke suites; `changes e2e` adds the binaries' build graph. Change a rule in
@@ -716,7 +735,7 @@ that file and nowhere else.
   plumbing (`hack/paths.rules`, `hack/cmd/changes/`, `hack/internal/pathrules/`, `ci.yml`: the `everything ci` rule);
   a change to any file under `.github/`; a failed `changes` job (an empty list: the `select` step asks
   `go run ./hack/cmd/changes scripts` for every step); and a change list that is empty. A pull request that changes
-  `.github/**` may merge with `--admin` and then skips the merge queue (ADR 0105 decision 6), so it runs every step
+  `.github/**` may merge with `--break-glass` and then skips the merge queue (ADR 0135 decision 5, until decision 4 is live), so it runs every step
   itself. Other pull requests have a safety net: a script that reads a file that is not among its inputs does not run
   on a pull request that changes the file, but the merge queue runs every step, so a miss fails in the queue and
   never on main. The tripwire of `repo_test.go` finds the paths a script names (also behind a variable:
@@ -735,7 +754,7 @@ that file and nowhere else.
 - **Go port.** `hack/internal/pathrules` (the reader and the decisions) and `hack/cmd/changes` (the
   subcommands `ci`, `e2e`, `skip-heavy` and `e2e-decide`) decide what runs: the `changes`
   job of `ci.yml` builds the tool and runs `skip-heavy decide`, `ci` and `skip-heavy apply`; the `decide`
-  job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --admin` runs `e2e` and `ci`;
+  job of `e2e-kind.yml` runs `e2e-decide`; `hack/pr-merge.sh --break-glass` of a `.github/` pull request runs `e2e` and `ci`;
   `releasegate bisect` and the `e2e` gate of `gates preflight` run `e2e`; `releasegate gate` runs `ci`. The `decide` job and `pr-merge.sh` build the tool from the BASE
   branch's tree (`git archive <base> go.mod go.sum hack`, built in a directory of its own, `--root` on
   that directory), so a pull request cannot change the rule that decides whether it is tested; the
@@ -881,9 +900,8 @@ settings. `hack/apt-retries-test.sh` (the `scripts` job) fails on any apt call w
 chart smoke suite keeps the envtest kube-apiserver and etcd output and prints it when envtest does
 not start.
 
-Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (the Go form of `hack/dockerfile-lint.sh`, #1691; `hack/dockerfile-lint-test.sh` fails when the two differ)
-(#175). The `scripts` CI job runs the parity test and then the Go form with the pinned hadolint (#1940); a change to
-any Dockerfile turns that job on. Locally the preflight gate `dockerfile` runs the same two. It runs hadolint, pinned in
+Every Dockerfile in the tree (`hack/testdata/` fixtures excepted) is linted by `go tool cirules dockerfile-lint` (#175, #1691, #1692). The `scripts` CI job runs it with the pinned hadolint (#1940); a change to
+any Dockerfile turns that job on, and the preflight gate `dockerfile` runs it locally. It runs hadolint, pinned in
 `hack/versions.env` and configured by `.hadolint.yaml` (warning and above fail), and an awk pass for the two
 rules hadolint has no rule for: a base image is pinned by `@sha256:` digest (also through an ARG default;
 an ARG without a default is the caller's), and no ENV or ARG is named like a secret (TOKEN, SECRET,
@@ -891,7 +909,7 @@ PASSWORD, API_KEY, ...; a `_FILE` or `_PATH` name is fine; values are gitleaks' 
 `# dockerfile-lint: allow=digest <reason>` (or `allow=secret`) on the line above the instruction; for a
 hadolint rule, `# hadolint ignore=DLxxxx` with a reason. Without hadolint the script exits 3
 (INCOMPLETE) after the awk pass; the `scripts` job sets `KOINON_REQUIRE=hadolint`, which makes that a failure.
-Apt retries stay in `hack/apt-retries-test.sh`. `hack/dockerfile-lint-test.sh` tests the rules offline.
+Apt retries stay in `hack/apt-retries-test.sh`. The specs in `hack/cmd/cirules` test the rules offline.
 
 Pinned tools and manifests from GitHub releases (shellcheck, actionlint, zizmor, hadolint, gitleaks, kind, ko, the
 gateway-api, CNPG and kube-network-policies manifests) are fetched with
@@ -956,11 +974,7 @@ dependencies and pnpm lockfiles; the header of `hack/cmd/depcheck/age.go` and `s
 turns a failure into a reported `WAIVED` line. `depcheck age go|action|github|npm|image|url <args>` dates one version.
 `depcheck versions` fails on drift between `hack/versions.env` and the copies of each version in the tree.
 The `dependency age` step of `quick checks`, the `scripts` job, `go tool gates preflight` (gates `deps` and `versions`)
-run the Go form. The bash forms `hack/dep-age-check.sh` and `hack/versions-check.sh` stay in
-the tree until the Delete step of #1686 (#1698); `hack/dep-age-check-test.sh` and `hack/versions-check-test.sh` run
-their cases against both forms and fail when the exit codes or the output differ. The age tests use no network: the Go
-specs give the tool a fake fetcher, and the parity test gives both forms a stub for the registry (`DEPCHECK_FETCH_STUB`
-for the Go form).
+run it (#1696, #1698). The age tests use no network: the Go specs give the tool a fake fetcher.
 
 ## Ubuntu snapshot bump (issue 33)
 
@@ -969,8 +983,7 @@ its base image (`UBUNTU_SNAPSHOT` and the `name=version` pins in `harnesses/base
 [docs/dev/images.md](images.md#3-apt-from-a-signed-base-image-not-from-the-network)). The
 `ubuntu-snapshot` workflow (`.github/workflows/ubuntu-snapshot.yml`, Mondays and `workflow_dispatch`;
 it starts the `harness-base` workflow, see below) keeps them current with `go tool snapshotbump`
-(`hack/cmd/snapshotbump`, the Go form of `hack/ubuntu-snapshot-bump.sh`, #1697; the bash form stays until #1698, and
-`hack/ubuntu-snapshot-bump_test.sh` runs every case against both forms and fails when they differ; the Go form needs
+(`hack/cmd/snapshotbump`, #1697, #1698; the tool needs
 `gpgv` and `xz` on the PATH, no `dpkg`, `jq` or `sha256sum`):
 
 - The snapshot is midnight UTC of today minus 3 days. A snapshot holds nothing published after its
@@ -1071,7 +1084,7 @@ bump that grows the image is a visible decision.
 ## Workflow security review
 
 Reviewed 2026-11-09 for a public repository (#58). Rule: Koinon CI runs on GitHub-hosted runners only
-(ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (the Go form of `hack/runner-lint.sh`, #1691; `hack/runner-lint-test.sh` fails when the two differ) enforces it in the `scripts` job (required, so it
+(ADR 0047, amended 2026-11-09). `go tool cirules runner-lint` (#1691, #1692) enforces it in the `scripts` job (required, so it
 reports on every pull request, push and merge group build); it also runs in `go tool gates preflight` as the
 `runnerlint` gate (it also holds the trigger rule below). Redo this review when a workflow gains a trigger, a secret or a permission.
 
@@ -1090,7 +1103,7 @@ reports on every pull request, push and merge group build); it also runs in `go 
 | `sink-catalog-watch.yml` | none (`schedule` and `workflow_dispatch` only) | `GITHUB_TOKEN` only; `permissions: {}` at top level; the `record` job has `{}` and runs the upstream MCP packages of the sink catalog, each in a container as an unprivileged user with no capabilities; the `issue` job has `contents: read, issues: write` and runs no upstream code | ok: the report is an artifact that `issue` reads as data with `sinkcatalog issues` (size and line caps, strict format, catalog names only); no `${{ }}` in a `run:` script; `hack/cmd/sinkcatalog/workflow_test.go` holds these rules |
 Checks behind the table:
 
-- No workflow uses `pull_request_target` (#463). GitHub blocks it by default for public repositories (brownouts from 2026-11-09, permanent 2026-12-02); it runs with the base branch's secrets and a write token next to pull request content. `hack/runner-lint.sh` fails any workflow that names it, and bringing it back needs an ADR that amends ADR 0082 plus an admin Actions event policy.
+- No workflow uses `pull_request_target` (#463). GitHub blocks it by default for public repositories (brownouts from 2026-11-09, permanent 2026-12-02); it runs with the base branch's secrets and a write token next to pull request content. `go tool cirules runner-lint` fails any workflow that names it, and bringing it back needs an ADR that amends ADR 0082 plus an admin Actions event policy.
 - No workflow reads a secret besides `GITHUB_TOKEN` (the `claims-bot` Environment went with the updater;
   its leftover secrets are deleted by an owner, `docs/dev/work-claims-setup.md`).
 - Fork pull requests get a read-only token and no secrets under `pull_request`; a fork's e2e runs only in
@@ -1148,7 +1161,7 @@ The procedure, in this order (the ruleset is changed by the maintainer, `docs/ma
 A one-PR rename (change the job name, the list line and the ruleset together) is possible but costs more: every
 other open PR waits for the new check from the moment the ruleset changes until its next run (its workflows run from the merge with main, so they have the new job; only a PR whose merge ref lacks it reports `UNDEFINED`), and the rename PR
 itself cannot enter the queue before the ruleset names the new check. Use it only when no other PR is open. A
-`.github/` PR that is merged with `pr-merge.sh --admin` needs a green `quickstart` on its head when it is
+`.github/` PR that is merged with `pr-merge.sh --break-glass` needs a green `quickstart` on its head when it is
 e2e-relevant: add the `e2e` label (`gh pr edit <PR> --add-label e2e`); the label starts the run itself (`e2e-kind.yml` runs on
 `labeled`, for that label only), so no push or rerun is needed.
 
@@ -1197,7 +1210,7 @@ GitHub App and no Environment are involved (`docs/dev/work-claims-setup.md`).
 #### Workflow triggers: no `pull_request_target` (#463)
 
 No workflow uses `pull_request_target`; the per-workflow triggers, tokens and checkouts are in the
-[Workflow security review](#workflow-security-review) table, and `hack/runner-lint.sh` enforces the rule.
+[Workflow security review](#workflow-security-review) table, and `go tool cirules runner-lint` enforces the rule.
 
 Limit: on `pull_request` the workflow file is the PR head's, so a PR could edit `claims.yml` to pass
 its own `claim`. `.github/**` needs a CODEOWNERS review and the token is read-only without a secret; a
@@ -1231,17 +1244,17 @@ The only merge method is a merge commit, and the merge queue is the single route
 is the only e2e proof. `--jump` enqueues at the front (GraphQL `enqueuePullRequest`, pinned to the
 head oid). `--break-glass "<reason>" --approved-at <time>` is for an emergency the owner approved: it
 merges with `--admin`, and opens a `break-glass` issue with the reason.
-`--admin` alone is for a PR that changes at least one `.github/` path (exit 9 otherwise; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) and stays fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `gh pr edit --add-label e2e`, or use the queue) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `paths.rules`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572) Until this change is on main, the base copy does not know the flag, so the guard of this branch refuses each pull request that changes `ci.yml`; the pull request that lands this change is merged with `hack/pr-merge.sh` from a main checkout.. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue.
+There is no `--admin` option: `hack/pr-merge.sh <PR> --admin` exits 64 with a pointer to the queue and to `--break-glass`, and `gh pr merge --admin` runs only behind `--break-glass` (ADR 0135 decision 5). A `.github/**` pull request merges through the queue (decision 1). Until ADR 0135 decision 4 is live (the App has no permission to push `.github/workflows/`), the maintainer's own workflow pull request merges with `--break-glass`, and each use opens the `break-glass` issue, as expected. For such a pull request (it changes at least one `.github/` path; `chart smoke` runs on the head of such a pull request, the `github_pr` output of `changes`, and its required check must be green there) `--break-glass` keeps the PR-head guards (ADR 0135 decision 5 names them "a green e2e and a `flavors` proof"; `flavors` is the old name of `harnesses`, so the guards are the `quickstart` and the `harnesses` proof below), fail-closed for the e2e (an e2e-relevant PR needs a green `quickstart` on its head, exit 10; a pull request runs the quickstart only with the `e2e` label, so add it with `gh pr edit --add-label e2e`) and for `harnesses` (the base's `hack/cmd/changes ci` runs with `CI_CHANGES_IGNORE_PLUMBING=1`, which ignores the CI-plumbing files (the `everything ci` rule: `ci.yml`, `paths.rules`, `hack/cmd/changes/` and `hack/internal/pathrules/`) and decides on the real harness inputs only; a plumbing-only change is not held, and the push run on main runs `harnesses` after the merge, a break is fixed forward. When real harness inputs changed, the head needs a real, not skipped, `harnesses` success, else exit 10: `ci.yml` has no trigger that runs `harnesses` for a branch, so split the pull request, the harness change through the merge queue; see the ADR 0105 amendment of #572). When decision 4 is live, the PR-head guards, the split rule and `CI_CHANGES_IGNORE_PLUMBING` go. Break glass turns a failed `pr-wait --checks` into a warning recorded in the issue.
 An auto-merge does not need to refuse an e2e-relevant change: the queue runs the e2e. There is no claim step:
 the push to main releases the claim (`claims.yml` runs `release-merged`, ADR 0104). The route guard
 (`.github/workflows/route-guard.yml`) opens an issue for a main commit with no queue build
-(`break-glass`; an `--admin` merge of a `.github/**` PR with green checks is expected and opens none), and the overnight report reads the rule-suites record of every bypass.
+(`break-glass`; every merge without a queue run opens one, a `.github/**` PR with green checks included, ADR 0135 decision 5), and the overnight report reads the rule-suites record of every bypass.
 
-`hack/pr-merge.sh <PR> [--jump | --admin | --break-glass "<reason>"] [--e2e] [--approved-at <time>]` does all of this in one script (old issue 647): it refuses a
+`hack/pr-merge.sh <PR> [--jump | --break-glass "<reason>" --approved-at <time>] [--e2e]` does all of this in one script (old issue 647): it refuses a
 draft, runs `pr-wait.sh --checks` (`--require e2e` is gone and exits 64),
 reads every required context of `hack/ci-required.txt` on the head SHA with the shared verdict (below; success or
 skipped), re-reads the PR (not OPEN: exit 3; head not origin's branch tip: exit 6 `STALE-HEAD`), runs
-`gh pr merge --merge` (`--admin`, else `--auto`), then reads the PR again and prints what GitHub did, not what was asked: `merged`, `added to the merge queue` (only when GitHub says the PR is in the queue), `auto-merge armed but NOT queued: ... required review` (a PR blocked by `required_reviewers` or a rule that is no failed check: it merges only after that is met) or `auto-merge enabled`, and only after that
+`gh pr merge --merge` (`--admin` behind `--break-glass`, else `--auto`), then reads the PR again and prints what GitHub did, not what was asked: `merged`, `added to the merge queue` (only when GitHub says the PR is in the queue), `auto-merge armed but NOT queued: ... required review` (a PR blocked by `required_reviewers` or a rule that is no failed check: it merges only after that is met) or `auto-merge enabled`; under `--break-glass` (`gh pr merge --admin`) it prints `merged (--admin)` or `merge requested (--admin); GitHub shows the PR as <state>`; and only after that
 succeeded a PR comment with the head SHA and the number of contexts it read. It does not take or release a claim, and `--lane` is a usage error (ADR 0104). It reads the claim of each issue the PR closes (`claim.sh show`) and, when the holder is another login or another lane than yours (`KOINON_LANE`, default `main`), prints one `WARNING: #N is claimed by <holder> ... ask the holder or your human` line and goes on (#961: warn only, never refuses; no claim or your own lane prints nothing). `pr-wait.sh --checks` exits 5 on a draft. After
 `ready_for_review` it ignores only the draft's `ci` workflow runs, in every mode (with or without
 `--checks`): the runs on the head whose display title is `ci (draft)`, matched by run id (a by-hand
@@ -1266,7 +1279,7 @@ green passed). The rule:
 2. Inside the chosen run a check name is judged by its newest row. A row that has not finished (a live re-run attempt)
    outranks every finished one, a green included; else the newest by `startedAt`, falling back to `completedAt` (the GraphQL rollup reports a
    never-started cancelled job with a null `startedAt`), then job id. The newest finished row decides even when it is
-   cancelled or skipped (#399): a re-run that was then cancelled must not read as green to `pr-merge --admin`.
+   cancelled or skipped (#399): a re-run that was then cancelled must not read as green to `pr-merge --break-glass`.
 3. Commit statuses and check runs without a run have nothing to choose: the newest row of that name wins. Statuses are
    never dropped by the run filter, even when their `target_url` happens to contain `/runs/<id>` (#399).
 4. A completed newest run with no check run at all (for example `startup_failure`) is a failure: both scripts print
@@ -1326,17 +1339,17 @@ What a `merge_group` build runs (event `checks_requested`, no pull request in th
   pushed commit's tree (`PUSH_SHA`). The PR-head lookup shim and `e2e-lab` gate are gone (#452).
 - Owner step: the ruleset change in ADR 0105 (code-owner review for `.github/**` only; required checks on `merge_group`). PR B merges only with or after it.
 - Route guard and bypass alarm: `route-guard.yml` (push to main) opens an issue when the pushed tree has no
-  successful `merge_group` `ci` run; label `break-glass` (`docs/agents/triage-labels.md`); a queue merge is recognised by the required jobs passing on the tree's `merge_group` run (not the run's conclusion), and an `--admin` merge of a `.github/**` PR with green required checks opens none.
+  successful `merge_group` `ci` run; label `break-glass` (`docs/agents/triage-labels.md`); a queue merge is recognised by the required jobs passing on the tree's `merge_group` run (not the run's conclusion), and no merge without a queue run is expected: an `--admin` merge of a `.github/**` PR with green required checks opens an issue too (ADR 0135 decision 5, #2023).
   It runs `go tool releasegate route-guard` (#1694; `hack/route-guard-test.sh`
   tests it). The merge commit of a merged pull request counts as reached through that pull request,
   also when GitHub does not list the pull request for the commit yet.
   The overnight report reads GitHub's rule-suites API, which records every bypass whatever tool made it.
   The last job of `ci.yml`, `ci-red` (advisory; runs only on a push to main when a job it needs failed; `issues: write` only; no checkout), opens or comments on one issue titled `ci red on main: <sha12>` when the `ci` push run on main ends red (#662).
   Log uploads (`upload-artifact` of logs and SARIF) set `continue-on-error: true`, so a failed upload never fails a job whose tests passed; an upload that later jobs or the release gate read stays strict.
-- `--admin` (only for a PR that changes at least one `.github/` path): verified (ADR 0094, "Verification by probe", probe 5):
-  `gh pr merge --admin --merge` merges directly and bypasses the queue and the review rule. It lands without the
-  queue-commit quickstart, so `pr-merge.sh --admin` exits 9 for a PR with no `.github/` path; `--break-glass` is
-  the audited exception for anything else. Both run `pr-wait.sh --checks` first.
+- `gh pr merge --admin` (only behind `hack/pr-merge.sh --break-glass`, ADR 0135 decision 5): verified (ADR 0094,
+  "Verification by probe", probe 5): `gh pr merge --admin --merge` merges directly and bypasses the queue and the
+  review rule. It lands without the queue-commit quickstart, and `hack/pr-merge.sh` has no `--admin` option of its
+  own: `--break-glass` is the audited route. It runs `pr-wait.sh --checks` first.
 
 ### Review threads (#187)
 

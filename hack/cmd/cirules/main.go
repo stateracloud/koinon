@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Command cirules holds the CI and image policy checks of Koinon (ADR 0118, group port of #1691). One
-// subcommand for each script it replaces, with the same arguments, output lines and exit codes:
+// Command cirules holds the CI and image policy checks of Koinon (ADR 0118, group port of #1691; the bash
+// scripts were deleted in #1692, and docs/dev/ci.md maps their old names):
 //
-//	cirules ci-rules-check [root]       hack/ci-rules-check.sh: the CI rules of ADR 0111 (W1 W2 W5 Q1 Q6 T1 T2 T7 T11)
-//	cirules dockerfile-lint [FILE...]   hack/dockerfile-lint.sh: the digest and secret rules, then hadolint
-//	cirules runner-lint [root]          hack/runner-lint.sh: runners, triggers and job timeouts of workflows
+//	cirules ci-rules-check [root]       the CI rules of ADR 0111 (W1 W2 W5 Q1 Q6 T1 T2 T7 T11)
+//	cirules dockerfile-lint [FILE...]   the digest and secret rules, then hadolint
+//	cirules runner-lint [root]          runners, triggers and job timeouts of workflows
 //
 // CI and preflight run `go tool cirules <subcommand>` from the checkout. The default root is the nearest
-// directory at or above the working directory that holds the go.mod of this module (the bash forms use
-// the directory of the script). The bash forms stay until #1692 deletes them; `hack/*-test.sh` run the
-// same cases against both forms and compare what each prints.
+// directory at or above the working directory that holds the go.mod of this module. The specs of the
+// subcommands are the *_test.go files of this directory (Ginkgo), run by `go test ./hack/cmd/cirules/...`.
 //
-// Exit codes are those of the bash forms. Each file has a comment that names its deliberate differences.
+// Exit codes: 0 clean, 1 a finding, 2 a usage error, 3 (dockerfile-lint only) hadolint is not installed.
+// Each file has a comment that names its notes.
 package main
 
 import (

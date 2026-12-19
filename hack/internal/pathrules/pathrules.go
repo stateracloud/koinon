@@ -273,8 +273,9 @@ func StepKey(command string) string {
 type ScriptStepOptions struct {
 	// IgnorePlumbing drops the `everything ci` rule, as for CIOptions. It keeps the select-all for a change under
 	// `.github/`: that rule is not about the plumbing, but about the merge queue. Such a pull request may merge
-	// with --admin and skip the queue, so the steps it skips here run nowhere. (The one caller that ignores the
-	// plumbing, hack/pr-merge.sh --admin, asks `changes ci` for harnesses, not for the script steps.)
+	// with --break-glass and skip the queue (ADR 0135 decision 5, until decision 4 is live), so the steps it skips here
+	// run nowhere. (The one caller that ignores the plumbing, hack/pr-merge.sh --break-glass of a `.github/**` pull
+	// request, asks `changes ci` for harnesses, not for the script steps.)
 	IgnorePlumbing bool
 }
 
@@ -283,7 +284,7 @@ type ScriptStepOptions struct {
 // among its inputs, or it is a guard. A change to the CI plumbing (`everything ci`: the rules, their readers
 // and ci.yml) and an empty change list select every key: a diff that failed is not "no change", and a change of
 // the selection itself cannot vouch for its result. A change under `.github/` selects every key too: such a
-// pull request may merge with --admin and never reach the merge queue, the safety net of the selection. The
+// pull request may merge with --break-glass and never reach the merge queue, the safety net of the selection. The
 // merge queue and a push to main want every key and pass no change list.
 func (r *Rules) ScriptSteps(changed []string, opt ScriptStepOptions) []string {
 	all := true
@@ -292,8 +293,8 @@ func (r *Rules) ScriptSteps(changed []string, opt ScriptStepOptions) []string {
 			continue
 		}
 		all = false
-		// A pull request that changes `.github/**` may merge with --admin and skip the merge queue (ADR 0105
-		// decision 6), so nothing would run the steps it skipped: it runs every step.
+		// A pull request that changes `.github/**` may merge with --break-glass and skip the merge queue (ADR 0135
+		// decision 5, until decision 4 is live), so nothing would run the steps it skipped: it runs every step.
 		if strings.HasPrefix(f, ".github/") || (!opt.IgnorePlumbing && r.Match("everything", "ci", f)) {
 			all = true
 			break

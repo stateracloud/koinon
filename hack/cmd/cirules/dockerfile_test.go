@@ -15,8 +15,8 @@ import (
 var d64 = strings.Repeat("a", 64)
 
 // The seam of the two rules is checkDockerfile(name, text): the findings of one Dockerfile, one line each,
-// as the awk pass of hack/dockerfile-lint.sh printed them. The cases are those of
-// hack/dockerfile-lint-test.sh, which also runs them against the bash form.
+// as the awk pass of the old bash script printed them. The cases are those of its test, which ran them against
+// both forms until #1692 (docs/dev/ci.md maps the old names).
 var _ = Describe("dockerfile-lint rules", func() {
 	DescribeTable("the digest rule",
 		func(text, want string) {

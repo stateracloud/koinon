@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Maintainer script (hack/README.md): enqueueing, --admin and --break-glass need the upstream project's merge rights.
+# Maintainer script (hack/README.md): enqueueing and --break-glass need the upstream project's merge rights.
 # From a fork it reads a pull request's checks like pr-wait.sh; the merge itself is a maintainer's.
 #
 # Merge a pull request only after its head has been read, not assumed (old issue 647). It replaces the
 # hand-written wait-then-merge loops: a draft's green rollup, a ready run that has not started yet and a
 # required context that never reported have each been merged over by hand before.
 #
-# Usage: hack/pr-merge.sh <PR> [--jump | --break-glass "<reason>" | --admin] [--e2e] [--approved-at <time>]
+# Usage: hack/pr-merge.sh <PR> [--jump | --break-glass "<reason>" --approved-at <time>] [--e2e]
 #   1. refuses a draft (exit 5) and a PR that is not open
 #   2. hack/pr-wait.sh <PR> --checks (the ruleset's required contexts are read by --checks itself). The e2e is not
 #      checked on the head: the merge queue's quickstart is the one e2e proof (ADR 0105).
@@ -18,7 +18,7 @@
 #   4. only then: re-reads the PR (no longer OPEN: exit 3; head moved: exit 2; head not origin's
 #      branch tip: exit 6 STALE-HEAD), and merges pinned to the head SHA that was read, then a PR comment naming
 #      that SHA and the number of green contexts read.
-#   The route (ADR 0105):
+#   The route (ADR 0105, ADR 0135):
 #   (default)      `gh pr merge --merge --auto`: with the merge queue rule it adds the PR to the queue, which builds main
 #                  plus the PR, runs every required check and the kind e2e when the entry needs it, and merges that
 #                  commit; the output says `added to the merge queue`. Without the rule: auto-merge.
@@ -30,25 +30,28 @@
 #   --break-glass "<reason>"
 #                  emergency, for a queue that cannot merge anything (GitHub's queue or the hosted runners down). Needs
 #                  --approved-at (the owner approves; exit 64 without). Runs the checks above,
-#                  merges with `gh pr merge --admin --merge`, and opens a `break-glass` issue (sha, reason, approver).
-#   --admin        merge now with admin rights, for a pull request that changes at least one path under `.github/`: a
-#                  workflow file runs from the pull request, so those keep the
-#                  CODEOWNERS approval, which one human cannot give (ADR 0105). Any other pull request is
-#                  refused with exit 9 and told to use the queue or --break-glass. It skips the queue and so the queue
-#                  e2e, so it is fail-closed for it: when the base's e2e rule (hack/cmd/changes built from origin/<base>,
-#                  `changes e2e`) says the change needs the e2e (or cannot
-#                  say), the head needs a green `quickstart` of its own, else exit 10. Likewise for `harnesses` (exit 10): when the base's `changes ci` (ignoring the CI-plumbing
-#                  files, CI_CHANGES_IGNORE_PLUMBING=1) says real harness inputs changed, the head needs a real, not skipped, harnesses success; split such a pull request. Exit 2 when the file list
-#                  cannot be read.
+#                  merges with `gh pr merge --admin --merge`, and opens a `break-glass` issue (sha, reason, approver). It is
+#                  the only way to `gh pr merge --admin` (ADR 0135 decision 5: the `--admin` option of this script is gone).
+#                  Until ADR 0135 decision 4 is live (the App cannot push a workflow change), the maintainer's own pull
+#                  request that changes at least one path under `.github/` also merges here, and it keeps the PR-head
+#                  guards, fail-closed because the merge skips the queue and so the queue e2e: when the base's e2e rule
+#                  (hack/cmd/changes built from origin/<base>, `changes e2e`) says the change needs the e2e (or cannot
+#                  say), the head needs a green `quickstart` of its own, else exit 10. Likewise for `harnesses` (exit 10,
+#                  the #572 split rule): when the base's `changes ci` (ignoring the CI-plumbing files,
+#                  CI_CHANGES_IGNORE_PLUMBING=1) says real harness inputs changed, the head needs a real, not skipped,
+#                  harnesses success; split such a pull request. Both guards and the split rule go when decision 4 is
+#                  live. Exit 2 when the file list cannot be read.
+#   --admin        gone (ADR 0135 decision 5): exit 64, with a pointer to the queue and to --break-glass.
 #   Unresolved review threads (#187): pr-wait.sh --checks exits 7 when every check is green but the PR is
 #   BLOCKED by them (it lists them, path:line and author), and this script passes the 7 through; it also
 #   looks again right before merging (mergeStateStatus BLOCKED). It never replies to or resolves a thread.
-#   --approved-at  when the human approved the merge; recorded in the comment (required by --break-glass)
+#   --approved-at  when the owner approved the merge; recorded in the comment and the issue. Only with --break-glass,
+#                  which requires it (exit 64 alone or with another route)
 # Exit: 0 merged (or auto-merge enabled, or queued), 1 a required context is not green, 2 the wait timed out or
 #       a tool failed (also: a file list that cannot
-#       be read, --jump without a queue, the base fetch, the base's files or the build of its hack/cmd/changes for --admin), 3 closed, 4 conflict, 5 draft, 6 stale head, 7 unresolved review threads,
-#       9 --admin on a PR without a `.github/` path (ADR 0105), 10 --admin on an
-#       e2e-relevant PR without a green quickstart on the head, 64 usage
+#       be read, --jump without a queue, the base fetch, the base's files or the build of its hack/cmd/changes for --break-glass), 3 closed, 4 conflict, 5 draft, 6 stale head, 7 unresolved review threads,
+#       10 --break-glass on a `.github/` PR that needs the e2e or the harnesses and has no green quickstart or
+#       harnesses on the head, 64 usage
 #       (pr-wait.sh's code passes through).
 #   The closing line says what GitHub did, not what was asked: `merged`, `added to the merge queue`, `auto-merge
 #   armed but NOT queued: ... required review`, or `auto-merge enabled` (prv_merge_outcome).
@@ -76,14 +79,17 @@ required_txt=${PR_MERGE_REQUIRED:-}
 . "$here/lib/ci-required.sh"
 
 usage() {
-  echo "usage: hack/pr-merge.sh <PR> [--jump | --break-glass \"<reason>\" | --admin] [--e2e] [--approved-at <time>]" >&2
+  echo "usage: hack/pr-merge.sh <PR> [--jump | --break-glass \"<reason>\" --approved-at <time>] [--e2e]" >&2
   exit 64
 }
 
-pr="" admin=0 approved="" jump=0 glass=0 reason="" e2e=0
+pr="" approved="" jump=0 glass=0 reason="" e2e=0
 while [ $# -gt 0 ]; do
   case $1 in
-  --admin) admin=1 ;;
+  --admin)
+    echo "pr-merge: --admin is gone (ADR 0135 decision 5): every pull request, .github/** included, merges through the queue: hack/pr-merge.sh <PR>; --jump for an urgent one; an emergency that the queue cannot merge uses --break-glass \"<reason>\" --approved-at <time> (the owner approves; it opens a break-glass issue). Until ADR 0135 decision 4 is live (the App cannot push a workflow change), the maintainer's own workflow pull request also merges with --break-glass" >&2
+    exit 64
+    ;;
   --jump) jump=1 ;;
   --e2e) e2e=1 ;;
   --break-glass)
@@ -109,12 +115,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 case $pr in '' | *[!0-9]*) usage ;; esac
-[ $((admin + jump + glass)) -le 1 ] || { echo "pr-merge: --jump, --break-glass and --admin are exclusive" >&2; exit 64; }
+[ -z "$approved" ] || [ "$glass" = 1 ] || { echo "pr-merge: --approved-at is only for --break-glass (the owner approves it); the queue route needs no approval time" >&2; exit 64; }
+[ $((jump + glass)) -le 1 ] || { echo "pr-merge: --jump and --break-glass are exclusive" >&2; exit 64; }
 if [ "$glass" = 1 ]; then
   [ -n "${reason//[[:space:]]/}" ] || { echo "pr-merge: --break-glass needs a reason" >&2; exit 64; }
   [ -n "$approved" ] || { echo "pr-merge: --break-glass needs --approved-at <time>: only the owner approves it" >&2; exit 64; }
 fi
-[ "$e2e" = 0 ] || [ $((admin + glass)) -eq 0 ] || { echo "pr-merge: --e2e forces the queue e2e; --admin and --break-glass skip the queue" >&2; exit 64; }
+[ "$e2e" = 0 ] || [ "$glass" = 0 ] || { echo "pr-merge: --e2e forces the queue e2e; --break-glass skips the queue" >&2; exit 64; }
 
 pr_json=$(gh pr view "$pr" --json id,state,isDraft,headRefOid,baseRefName,closingIssuesReferences) || { echo "pr-merge: cannot read PR $pr" >&2; exit 2; }
 json=$pr_json
@@ -151,16 +158,14 @@ for n in $(jq -r '.closingIssuesReferences[]?.number' <<<"$json"); do
   fi
 done
 
-# --admin is for `.github/**` pull requests only (ADR 0105): judged on the PR's own file list, not on the local
-# checkout. `gh pr view --json files` stops at 100 files, so page through the API. Fail closed: an unreadable or
-# empty list is a tool failure (exit 2), never a license to bypass the queue.
-if [ "$admin" = 1 ]; then
+# --break-glass of a pull request that changes `.github/**` keeps the PR-head guards below (ADR 0135 decision 5, until
+# decision 4 is live): judged on the PR's own file list, not on the local checkout. `gh pr view --json files` stops
+# at 100 files, so page through the API. Fail closed: an unreadable or empty list is a tool failure (exit 2).
+github_pr=0 files=""
+if [ "$glass" = 1 ]; then
   files=$(gh api "repos/{owner}/{repo}/pulls/$pr/files" --paginate --jq '.[].filename' 2>/dev/null) || files=""
-  [ -n "$files" ] || { echo "pr-merge: cannot read the file list of PR $pr; not merging with --admin" >&2; exit 2; }
-  if ! grep -q '^\.github/' <<<"$files"; then
-    echo "pr-merge: --admin is for pull requests that change a path under .github/ (ADR 0105); PR $pr changes none. Use hack/pr-merge.sh $pr (the merge queue), --jump for an urgent one, or --break-glass \"<reason>\" --approved-at <time> when the queue cannot merge anything" >&2
-    exit 9
-  fi
+  [ -n "$files" ] || { echo "pr-merge: cannot read the file list of PR $pr; not merging with --break-glass" >&2; exit 2; }
+  ! grep -q '^\.github/' <<<"$files" || github_pr=1
 fi
 
 wait_rc=0 wait_warn=""
@@ -240,7 +245,7 @@ fi
 # BLOCKED with every required context green: unresolved review threads (the ruleset's
 # required_review_thread_resolution, #187; the wait above already checks, but threads can arrive during it).
 # Never resolved from here; the PR is not merged and --auto is not enabled on a PR that cannot merge.
-# Read whatever mergeStateStatus says: GitHub often reports UNKNOWN right after a push, and --admin
+# Read whatever mergeStateStatus says: GitHub often reports UNKNOWN right after a push, and --break-glass
 # bypasses the rule, so a BLOCKED-only read could admin-merge over unresolved threads.
 {
   trc=0
@@ -260,7 +265,7 @@ fi
   esac
 }
 
-# Migration lint against the base (issue 661), before anything is enqueued or merged: the queue and --admin both
+# Migration lint against the base (issue 661), before anything is enqueued or merged: the queue and --break-glass both
 # skip nothing here. The lint reads the working tree, so it runs in a throwaway worktree at the head SHA that was
 # read above, not in this checkout (which can be on another branch or behind). A base or a head that cannot be
 # fetched is a tool failure (exit 2); a migration the lint refuses is exit 1.
@@ -292,19 +297,19 @@ if [ "$(gh api "repos/{owner}/{repo}/rules/branches/$base" --jq 'any(.[]; .type 
 fi
 
 # With a queue, `gh pr merge --auto` enqueues the PR (it already passed every check that gates entry, read
-# above) and GitHub merges it after the queue build is green: no manual sync. --admin is GitHub's "merge
-# without waiting for requirements" (a bypass actor merges directly, skipping the queue and the review rule).
+# above) and GitHub merges it after the queue build is green: no manual sync. --break-glass runs GitHub's
+# `--admin`, "merge without waiting for requirements" (a bypass actor merges directly, skipping the queue and the review rule).
 mode=--auto
 if [ "$jump" = 1 ] && [ "$queue" != 1 ]; then
   echo "pr-merge: --jump needs the merge queue rule on $base, and the ruleset shows none; use hack/pr-merge.sh $pr" >&2
   exit 2
 fi
-if [ $((admin + glass)) != 0 ]; then
+if [ "$glass" = 1 ]; then
   mode=--admin
-  if [ "$glass" = 1 ]; then
-    echo "pr-merge: BREAK GLASS: merging PR $pr without the queue (approved at $approved): $reason" >&2
-  else
-    # --admin skips the queue's quickstart, so it stays fail-closed for the e2e: when the BASE's e2e rule (`changes
+  echo "pr-merge: BREAK GLASS: merging PR $pr without the queue (approved at $approved): $reason" >&2
+  if [ "$github_pr" = 1 ]; then
+    # The maintainer's own workflow pull request (ADR 0135 decision 5, until decision 4 is live) skips the queue's
+    # quickstart, so it stays fail-closed for the e2e: when the BASE's e2e rule (`changes
     # e2e` of hack/cmd/changes) says this change needs it (or cannot say), the head
     # needs a `quickstart` success of its own (exit 10).
     # The base's tool and rules, not this checkout's (it can be stale or the PR's own worktree): base_changes extracts
@@ -337,14 +342,14 @@ if [ $((admin + glass)) != 0 ]; then
       # 0 = needed; anything else = the rule could not be applied: needed.
       qv=$(prv_judge "$rows" "$wfruns" false quickstart | awk -F'\t' 'NR == 1 { print $2 }')
       if [ "$qv" != success ]; then
-        echo "pr-merge: --admin: this change needs the kind e2e (the e2e rule of origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, wait for it, or use the queue; not merging" >&2
+        echo "pr-merge: --break-glass: this change needs the kind e2e (the e2e rule of origin/$base, exit $nrc) and the head ${sha:0:7} has no green quickstart (${qv:-missing}); add the e2e label (gh pr edit $pr --add-label e2e; the label starts the run itself, e2e-kind.yml runs on the labeled event) to get a quickstart on the head, and wait for it; not merging" >&2
         exit 10
       fi
     fi
     # The same for `harnesses`, with one difference: it is required, but a pull request head only has its green skip
     # (the job runs on the queue commit and on pushes to main, and ci.yml has no workflow_dispatch trigger to run it
-    # for a branch). A `.github/**` pull request cannot use the queue (code-owner approval, ADR 0105 decision 6), so
-    # the guard must not hold a change of the CI plumbing itself (ci.yml and the code that decides what it runs):
+    # for a branch). Until ADR 0135 decision 4 is live the maintainer's own workflow pull request cannot use the queue
+    # (the App cannot push a workflow change), so the guard must not hold a change of the CI plumbing itself (ci.yml and the code that decides what it runs):
     # that would deadlock every ci.yml change. It asks the BASE's `changes ci` (hack/cmd/changes) with
     # CI_CHANGES_IGNORE_PLUMBING=1, which drops the `everything ci` rule and decides on the real harness inputs only
     # (the `job harnesses` rule, the suite's build graph, Makefile, go.mod, go.sum). When those changed, the head needs a
@@ -366,11 +371,11 @@ if [ $((admin + glass)) != 0 ]; then
       # true, or the rule could not be applied: needed.
       fv=$(prv_judge "$rows" "$wfruns" false harnesses | awk -F'\t' 'NR == 1 { print $2 }')
       if [ "$fv" != success ]; then
-        echo "pr-merge: --admin: this pull request changes harness inputs and .github paths together (the harnesses rule of origin/$base says harnesses=${fl:-unknown}) and the head ${sha:0:7} has no successful harnesses run (${fv:-missing}); harnesses runs only on the queue commit and on main, so split it: the harness change goes through the merge queue, the .github change through --admin; not merging" >&2
+        echo "pr-merge: --break-glass: this pull request changes harness inputs and .github paths together (the harnesses rule of origin/$base says harnesses=${fl:-unknown}) and the head ${sha:0:7} has no successful harnesses run (${fv:-missing}); harnesses runs only on the queue commit and on main, so split it: the harness change goes through the merge queue, the .github change through --break-glass; not merging" >&2
         exit 10
       fi
     fi
-    echo "pr-merge: --admin skips the merge queue and so the queue e2e (.github/** pull request, ADR 0105); the push e2e on main is the backstop" >&2
+    echo "pr-merge: --break-glass of a .github/** pull request skips the merge queue and so the queue e2e (ADR 0135 decision 5, until decision 4 is live); the push e2e on main is the backstop" >&2
   fi
 fi
 

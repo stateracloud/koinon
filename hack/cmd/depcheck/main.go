@@ -7,26 +7,21 @@
 //	             | image REF | url URL
 //	depcheck versions
 //
-// age: the dependency cooldown of ADR 0079, the Go form of hack/dep-age-check.sh. Every version that the
+// age: the dependency cooldown of ADR 0079. Every version that the
 // change since the merge base with base-ref (default origin/main) adds or changes must be at least
 // MIN_AGE_DAYS (3) days old. The other forms date one version. Same arguments, environment, output and exit
 // codes: 0 all old enough (or waived), 1 a version is too young or could not be dated. Environment:
 // MIN_AGE_DAYS, DEP_AGE_WAIVER (the waiver's author: a failure is reported as WAIVED), GITHUB_TOKEN (only
 // raises the GitHub API rate limit). The comment of age.go holds the rules.
 //
-// versions: drift between hack/versions.env and the copies of each version in the tree, the Go form of
-// hack/versions-check.sh. Same environment (VERSIONS_CHECK_ROOT checks another tree), output and exit codes.
+// versions: drift between hack/versions.env and the copies of each version in the tree. Same environment (VERSIONS_CHECK_ROOT checks another tree), output and exit codes.
 // The comment of versions.go holds the rules.
 //
 // A usage error exits 2. Both run from the root of the checkout: `go tool depcheck`, as the CI steps do.
 //
-// Deliberate differences from the bash forms: a MIN_AGE_DAYS that is no finite number is a usage error (age.go);
-// file names are sorted by bytes, not by locale (versions.go); ko-config.sh is taken from the checkout of the
-// working directory, and the bash form uses its own copy (a `go tool` binary lives in the build cache, so the
-// tool has no file of its own to look beside).
-//
-// Test hook (env): DEPCHECK_FETCH_STUB names an executable that answers every HTTP request in place of the
-// network (fetch.go); the parity test gives the stub that the bash form finds as `curl`.
+// Notes: a MIN_AGE_DAYS that is no finite number is a usage error (age.go); file names are sorted by bytes,
+// not by locale (versions.go); ko-config.sh is taken from the checkout of the working directory (a `go tool`
+// binary lives in the build cache, so the tool has no file of its own to look beside).
 package main
 
 import (
@@ -45,11 +40,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	wd, _ := os.Getwd()
-	var f fetcher = newHTTPFetcher()
-	if stub := os.Getenv("DEPCHECK_FETCH_STUB"); stub != "" {
-		f = stubFetcher{path: stub}
-	}
-	rc := run(ctx, os.Args[1:], deps{dir: wd, getenv: os.Getenv, stdout: os.Stdout, stderr: os.Stderr, fetch: f, now: time.Now})
+	rc := run(ctx, os.Args[1:], deps{dir: wd, getenv: os.Getenv, stdout: os.Stdout, stderr: os.Stderr, fetch: newHTTPFetcher(), now: time.Now})
 	stop()
 	os.Exit(rc)
 }

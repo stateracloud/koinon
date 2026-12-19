@@ -153,39 +153,18 @@ jobs_file "$(job go)" "$(job 'quick checks')"
 run
 has "required job missing: issue" 'issue create'
 
-# 2. a .github/** admin merge: no queue run; the PR changes .github/ and every required check was green: NO issue (review is advisory)
+# 2. a .github/** admin merge: no queue run; the PR changes .github/ and every required check was green. ADR 0135
+# decision 5 (#2023): no --admin route is expected, so it is reported like any merge without a queue run.
 reset
 echo '[{"filename":"hack/x.sh"},{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
 run
 exit0 "github admin merge, green"
-hasnt "github admin merge, green: no issue" 'issue create\|issue comment'
+has "github admin merge, green: an issue is opened" 'issue create'
+has "github admin merge, green: labelled break-glass" '--label break-glass'
+hasnt "github admin merge, green: not called an expected route" 'expected route'
+hasnt "github admin merge, green: the files and the checks of the pull request are not read" 'pulls/42/files\|check-runs'
+issue_has "github admin merge, green: names the pull request" '^- Pull request: #42$'
 
-
-# 2c. a required check missing on the head
-reset
-echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
-checks_file "$(chk 1 go success)" "$(chk 6 review success)"
-run
-has "github admin merge, checks missing: issue" 'issue create'
-
-# 2d. a newer red re-run of a check outvotes an older green one
-reset
-echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
-checks_file "$(chk 1 go success)" "$(chk 2 'quick checks' success)" "$(chk 3 chart skipped)" "$(chk 4 dco success)" "$(chk 5 'e2e result' success)" "$(chk 6 review success)" "$(chk 7 go failure)"
-run
-has "newest row per check wins: issue" 'issue create'
-
-# 2e. a same-named green check from another app does not count (go red from Actions, green from elsewhere)
-reset
-echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
-checks_file "$(chk 1 go failure)" "$(chk 2 'quick checks' success)" "$(chk 3 chart skipped)" "$(chk 4 dco success)" "$(chk 5 'e2e result' success)" "$(chk 7 go success 999)"
-run
-has "other-app green go does not count: issue" 'issue create'
-reset
-echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
-checks_file "$(chk 1 go success 999)" "$(chk 2 'quick checks' success)" "$(chk 3 chart skipped)" "$(chk 4 dco success)" "$(chk 5 'e2e result' success)" "$(chk 6 review success)"
-run
-has "other-app only go does not count: issue" 'issue create'
 
 # 3. any other admin merge: break-glass
 reset
@@ -194,12 +173,6 @@ run
 exit0 "other admin merge"
 has "other admin merge: issue created" 'issue create'
 has "other admin merge: labelled break-glass" '--label break-glass'
-
-# 4. a path that only contains .github/ is not under .github/
-reset
-echo '[{"filename":"docs/.github/x.md"}]' >"$tmp/files.json"
-run
-has "nested .github is break-glass" '--label break-glass'
 
 # 4b. a direct push (no pull request): a real hit, said so
 reset
@@ -239,11 +212,11 @@ has "merge commit of a pull request: issue" 'issue create'
 has "merge commit of a pull request: not called a direct push" 'reached main without a merge queue build'
 issue_has "merge commit of a pull request: names the pull request" '^- Pull request: #1640$'
 hasnt "merge commit of a pull request: not a real hit" 'a real hit, not a false alarm'
-# ... and a .github/ change with green checks is the expected admin route
+# ... a .github/ change with green checks too (no expected admin route, ADR 0135 decision 5)
 echo '[{"filename":".github/workflows/ci.yml"}]' >"$tmp/files.json"
 : >"$tmp/issues"; : >"$tmp/calls"
 run
-hasnt "merge commit of a .github pull request, green: no issue" 'issue create\|issue comment'
+has "merge commit of a .github pull request, green: issue" 'issue create'
 
 # 4d. the merge message alone is not enough: the pull request's merge commit must be this commit
 reset

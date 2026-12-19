@@ -27,6 +27,7 @@ import (
 	"github.com/stateracloud/koinon/internal/mcpsignin"
 	"github.com/stateracloud/koinon/internal/outward"
 	"github.com/stateracloud/koinon/internal/passportkeys"
+	"github.com/stateracloud/koinon/internal/registryconn"
 	"github.com/stateracloud/koinon/internal/restorehold"
 	"github.com/stateracloud/koinon/internal/restorestatus"
 	"github.com/stateracloud/koinon/internal/services"
@@ -100,9 +101,10 @@ func buildSurfaces(out Outside, set Settings, pre Prebuilt, d *domain) (*Assembl
 		GatewayProbe: set.GatewayProbe, SignIns: signIns,
 		// The OAuth clients that admins enter for MCP sign-in (#1827): a secret is sealed to the same gateway key as
 		// an MCP credential. The gateway deletes a DCR client at its authorization server (#1856). Discovery uses the URL policy client of mcpsignin (no proxy, no redirect).
-		OAuthClients: mcpsignin.NewClients(out.Pool, set.MCPRecipient).WithGateway(set.GatewaySignIn), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
+		RegistryConnections: registryconn.NewStore(out.Pool, set.MCPRecipient),
+		OAuthClients:        mcpsignin.NewClients(out.Pool, set.MCPRecipient).WithGateway(set.GatewaySignIn), SignInDiscovery: mcpsignin.NewDiscoverer(d.urlPolicy, nil),
 		CIMDClientID: mcpsignin.CIMDClientID(set.PublicURL), ClientJWKSURL: mcpsignin.ClientJWKSURL(set.PublicURL),
-		RSAKeys: passportkeys.Table{DB: out.Pool, Purpose: passportkeys.PurposeClientAssertion},
+		RSAKeys: passportkeys.Table{DB: out.Pool, Purpose: passportkeys.PurposeClientAssertion}, ProbeLimit: d.probes,
 	})
 	pool, kube := out.Pool, out.Kube
 	admin := adminapi.New(pool, d.catalog, d.tokens, out.Logger, pricing.Embedded()).WithMCP(d.mcp).WithOutward(outward.New(pool).WithRestoreHold(d.hold)).WithTriggers(svc).WithServerDeleter(svc).WithModelCheck(d.echo).

@@ -9,7 +9,7 @@
 # major, minor and patch. Security updates ignore the cooldown by design and take the fast path of
 # ADR 0079, which a human reviews.
 # The docker entries only see FROM lines; the digests that live in ARG defaults (harnesses,
-# fixtures) are checked by hack/dep-age-check.sh in CI instead.
+# fixtures) are checked by `go tool depcheck age` in CI instead.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -63,7 +63,7 @@ updates:
       - /harnesses/opencode
       - /test/fixtures/rt1/motherduck
       - /test/fixtures/rt1/prometheus
-      # The base images of ko and goreleaser (#1224); hack/versions-check.sh keeps .ko.yaml and .goreleaser.yaml equal to it.
+      # The base images of ko and goreleaser (#1224); `go tool depcheck versions` keeps .ko.yaml and .goreleaser.yaml equal to it.
       - /hack/base-images
     schedule: {interval: weekly, day: monday}
     open-pull-requests-limit: 5

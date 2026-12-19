@@ -13,8 +13,8 @@ import (
 
 const insertPassportMint = `-- name: InsertPassportMint :exec
 
-INSERT INTO passport_mints (jti, org_id, agent_id, run_id, audience, issued_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO passport_mints (jti, org_id, agent_id, run_id, audience, scope, tool, issued_at, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type InsertPassportMintParams struct {
@@ -23,6 +23,8 @@ type InsertPassportMintParams struct {
 	AgentID   pgtype.UUID
 	RunID     pgtype.UUID
 	Audience  string
+	Scope     pgtype.Text
+	Tool      pgtype.Text
 	IssuedAt  pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
 }
@@ -39,6 +41,8 @@ func (q *Queries) InsertPassportMint(ctx context.Context, arg InsertPassportMint
 		arg.AgentID,
 		arg.RunID,
 		arg.Audience,
+		arg.Scope,
+		arg.Tool,
 		arg.IssuedAt,
 		arg.ExpiresAt,
 	)

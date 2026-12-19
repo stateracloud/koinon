@@ -25,7 +25,7 @@ rules today:
 | --- | --- |
 | Pull request | Required. Merge method: merge commit only (squash and rebase are off). |
 | Review threads | Every review thread must be resolved. |
-| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author. The other maintainer does not review, so the practice is the `.github/**` admin route below ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6). A new push dismisses an approval (the ruleset dismisses stale reviews on push). A PR by an outside author (every author except `procoduck`, `procoduck-agents[bot]` and `dependabot[bot]`) is enqueued only after a maintainer approves it, on every path ([ADR 0137](docs/adr/0137-outside-contributions.md) decision 1). |
+| Approvals | 0 in general. One approval from the `maintainers` team for a change to `.github/**`. GitHub does not count the author. The other maintainer does not review, so an agent authors the pull request as `procoduck-agents[bot]`, the maintainer approves it, and the queue merges it ([ADR 0135](docs/adr/0135-github-workflow-pull-requests-merge-through-the-queue.md) decisions 1 and 2; the `.github/**` route below). A new push dismisses an approval (the ruleset dismisses stale reviews on push). A PR by an outside author (every author except `procoduck`, `procoduck-agents[bot]` and `dependabot[bot]`) is enqueued only after a maintainer approves it, on every path ([ADR 0137](docs/adr/0137-outside-contributions.md) decision 1). |
 | Required checks | The list in [`hack/ci-required.txt`](hack/ci-required.txt). Strict "up to date" is off: the merge queue tests on main's tip. |
 | Merge queue | On. Merge method `MERGE`, all entries green (`ALLGREEN`), up to 5 entries built and 1 merged at a time, 60 minutes check timeout. |
 | Force-push, deletion | Blocked. |
@@ -81,23 +81,28 @@ decisions 1 to 3).
 
 ### The `.github/**` route
 
-A workflow file runs from the pull request, so a change to `.github/**` keeps the approval of the
-`maintainers` team. An organization admin merges with `gh pr merge <PR> --admin --merge`
-(`hack/pr-merge.sh --admin` does these steps). This skips the queue, so these conditions apply (fail
-closed):
+A pull request that changes `.github/**` merges through the queue, like every other pull request
+([ADR 0135](docs/adr/0135-github-workflow-pull-requests-merge-through-the-queue.md) decision 1). A
+workflow file runs from the pull request, so the change keeps the required approval of the `maintainers`
+team. An agent authors the pull request as `procoduck-agents[bot]` and the maintainer approves it
+(decision 2). The queue then builds main plus the pull request, runs every required check and the kind e2e
+on that commit, and merges it. There is no `--admin` route for it: the `--admin` option of `hack/pr-merge.sh` is gone.
 
-- The pull request changes at least one path under `.github/`. Use the queue for all other changes.
+Until ADR 0135 decision 4 is live, the App has no permission to push to `.github/workflows/`. The
+maintainer pushes such a change. Until then, the maintainer's own workflow pull request merges with
+`hack/pr-merge.sh <PR> --break-glass "<reason>" --approved-at <time>` (see "Break glass"). It keeps these
+guards, which fail closed:
+
 - The required checks are green on the head, and every review thread is resolved.
 - If the change needs the e2e (the base branch's e2e rule, `hack/cmd/changes e2e`, says yes, or cannot say), the
   head needs a green `quickstart` of its own. Add the `e2e` label to run it.
 - If the change has real harness inputs (not only CI plumbing), the head needs a real `harnesses`
   success. To test this by hand, run `CI_CHANGES_IGNORE_PLUMBING=1 go run ./hack/cmd/changes ci --stdin` in a
   checkout of the base branch, with the changed files on stdin (the `hack/pr-merge.sh` header gives the usage). A pull request cannot
-  get a real `harnesses` success, so split it: the harness change goes through the queue.
+  get a real `harnesses` success, so split it: the harness change goes through the queue (the #572 split rule).
 
-If you are not an organization admin, get an approval from the `maintainers` team and use the normal
-route. `hack/pr-merge.sh --admin` checks these conditions. This route is temporary. Its exit condition is a
-pinned required workflow ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 6).
+Each such merge opens the `break-glass` issue, as ADR 0135 expects. When decision 4 is live, the maintainer's
+own workflow changes also go through the queue, and the guards and the split rule go.
 
 ### Break glass
 
@@ -105,12 +110,13 @@ Break glass is only for a queue that cannot merge anything (GitHub's queue or th
 down, or every entry fails for a cause outside the pull request). It is never for "slow" or "flaky".
 The project lead approves it. Merge with admin rights (`gh pr merge <PR> --admin --merge`), then open
 an issue with the `break-glass` label that records the SHA, the reason, the approver and the checks
-that did not run. `hack/pr-merge.sh --break-glass "<reason>" --approved-at <time>` does both steps.
+that did not run. `hack/pr-merge.sh --break-glass "<reason>" --approved-at <time>` does both steps. It is the
+only way to `gh pr merge --admin` ([ADR 0135](docs/adr/0135-github-workflow-pull-requests-merge-through-the-queue.md) decision 5).
 When the runners are down, a required check cannot pass. That failure is a recorded warning in the
 pull request comment and the issue, not a stop. A closed or draft pull request still stops the merge
 ([ADR 0105](docs/adr/0105-merge-queue-route.md) decision 5).
 
-### Who can use the admin routes
+### Who can use break glass
 
 Today only the project lead is an organization admin (issue #853 tracks a second one). When no
 organization admin is available:
@@ -122,8 +128,8 @@ organization admin is available:
 ### Checks after the merge
 
 On each push to `main`, the route guard (`.github/workflows/route-guard.yml`, `go tool releasegate route-guard`)
-looks for a merge queue build of the pushed tree. If there is none, and the commit is not an expected
-`.github/**` admin merge with green checks, it opens a `break-glass` issue. It never turns `main` red.
+looks for a merge queue build of the pushed tree. If there is none, it opens a `break-glass` issue (an
+`--admin` merge of a `.github/**` pull request with green checks is no exception since ADR 0135). It never turns `main` red.
 GitHub also records each bypass of the ruleset (the rule-suites API). Read that record to find a
 bypass that a tool did not report.
 
@@ -160,8 +166,10 @@ The steps that only one person can do today, and their stand-ins, are in
 
 ## Decisions behind this file
 
-- [ADR 0105](docs/adr/0105-merge-queue-route.md): the merge queue is the one route; the `.github/**`
-  admin route; break glass; the route guard.
+- [ADR 0105](docs/adr/0105-merge-queue-route.md): the merge queue is the one route; break glass; the route
+  guard.
+- [ADR 0135](docs/adr/0135-github-workflow-pull-requests-merge-through-the-queue.md): `.github/**` pull
+  requests merge through the queue; `--admin` runs only behind `--break-glass`.
 - [ADR 0094](docs/adr/0094-work-claims-on-the-public-repository.md) decision 4: the merge queue
   replaces strict "up to date" checks.
 - [ADR 0027](docs/adr/0027-repo-and-versioning.md),

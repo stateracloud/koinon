@@ -3,12 +3,15 @@
 package passportroute_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -111,8 +114,20 @@ var _ = Describe("the mint client", func() {
 	}
 	// payload is a payload as the token service builds it, at the clock of the test.
 	payload := func(iss, aud string, iat, exp time.Time) []byte {
-		return fmt.Appendf(nil, `{"iss":%q,"sub":"koinon:o:a","aud":%q,"iat":%d,"exp":%d,"jti":"AAAAAAAAAAAAAAAAAAAAAA","koinon.dev":{"org":"o"}}`,
+		return fmt.Appendf(nil, `{"iss":%q,"sub":"koinon:o:a","aud":%q,"iat":%d,"exp":%d,"jti":"AAAAAAAAAAAAAAAAAAAAAA","koinon.dev":{"org":"o","scope":"tools/call","tool":"create_issue"}}`,
 			iss, aud, iat.Unix(), exp.Unix())
+	}
+	var logs *bytes.Buffer
+	// changed is the payload of the clock with the change of mut, made on its members.
+	changed := func(mut func(top, k map[string]any)) []byte {
+		GinkgoHelper()
+		var top map[string]any
+		Expect(json.Unmarshal(payload(issuer, aud, now, now.Add(time.Minute)), &top)).To(Succeed())
+		k, _ := top["koinon.dev"].(map[string]any)
+		mut(top, k)
+		b, err := json.Marshal(top)
+		Expect(err).NotTo(HaveOccurred())
+		return b
 	}
 	client := func(current *jws.PassportSigner) *passportroute.Client {
 		GinkgoHelper()
@@ -122,6 +137,7 @@ var _ = Describe("the mint client", func() {
 		c, err := passportroute.NewClient(passportroute.ClientConfig{
 			URL: srvURL, Token: func() (string, error) { return "koinon_test_not-a-real-token", nil }, CopyID: copyID,
 			Issuer: issuer, Keys: holder, Verifier: base, Now: func() time.Time { return now },
+			Log: slog.New(slog.NewJSONHandler(logs, nil)),
 		})
 		Expect(err).NotTo(HaveOccurred())
 		return c
@@ -129,6 +145,7 @@ var _ = Describe("the mint client", func() {
 	request := passportroute.Request{Org: "o", Agent: "a", Run: "r", Audience: aud, Scope: "tools/call", Tool: "create_issue"}
 
 	BeforeEach(func() {
+		logs = &bytes.Buffer{}
 		f = &minter{}
 		now = time.Now().Truncate(time.Second)
 		signer = newSigner()
@@ -209,7 +226,8 @@ var _ = Describe("the mint client", func() {
 		}),
 		Entry("no JSON object", passportroute.ReasonMalformed, func() []byte { return []byte(`[1]`) }),
 		Entry("a member twice", passportroute.ReasonMalformed, func() []byte {
-			return fmt.Appendf(nil, `{"iss":%q,"iss":%q,"aud":%q,"iat":%d,"exp":%d}`, issuer, issuer, aud, now.Unix(), now.Add(time.Minute).Unix())
+			return fmt.Appendf(nil, `{"iss":%q,"iss":%q,"sub":"koinon:o:a","aud":%q,"iat":%d,"exp":%d,"jti":"AAAAAAAAAAAAAAAAAAAAAA","koinon.dev":{"scope":"tools/call","tool":"create_issue"}}`,
+				issuer, issuer, aud, now.Unix(), now.Add(time.Minute).Unix())
 		}),
 	)
 
@@ -223,6 +241,68 @@ var _ = Describe("the mint client", func() {
 		Entry("an iat 60 s behind the clock", func() []byte { return payload(issuer, aud, now.Add(-60*time.Second), now.Add(120*time.Second)) }),
 		Entry("a lifetime of 900 s", func() []byte { return payload(issuer, aud, now, now.Add(900*time.Second)) }),
 	)
+
+	// RFC 8725 section 3.8 and JWT-SVID: sub is required. The jti is the key of the mint row (P2.6). The scope and the
+	// tool are known from the request, so the gateway signs only a payload that names them (D4).
+	DescribeTable("signs only a payload with a sub, a jti of 22 characters, and the scope and tool of the request",
+		func(ctx SpecContext, reason string, r func() passportroute.Request, mut func(top, k map[string]any)) {
+			f.m = passportmint.Minted{Payload: changed(mut)}
+			p, err := client(signer).Mint(ctx, r())
+			Expect(err).To(MatchError(passportroute.ErrPayload))
+			Expect(passportroute.Reason(err)).To(Equal(reason))
+			Expect(p.Token).To(BeEmpty())
+			Expect(logs.String()).NotTo(ContainSubstring("passport signed"))
+		},
+		Entry("no sub", passportroute.ReasonSubject, func() passportroute.Request { return request }, func(top, _ map[string]any) { delete(top, "sub") }),
+		Entry("an empty sub", passportroute.ReasonSubject, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["sub"] = "" }),
+		Entry("a sub that is not a string", passportroute.ReasonSubject, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["sub"] = 7 }),
+		Entry("no jti", passportroute.ReasonID, func() passportroute.Request { return request }, func(top, _ map[string]any) { delete(top, "jti") }),
+		Entry("a jti of 21 characters", passportroute.ReasonID, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["jti"] = "AAAAAAAAAAAAAAAAAAAAA" }),
+		Entry("a jti of 23 characters", passportroute.ReasonID, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["jti"] = "AAAAAAAAAAAAAAAAAAAAAAA" }),
+		Entry("a jti out of the base64url alphabet", passportroute.ReasonID, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["jti"] = "AAAAAAAAAAAAAAAAAAAA+/" }),
+		Entry("a jti that is not a string", passportroute.ReasonID, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["jti"] = 1 }),
+		Entry("another scope", passportroute.ReasonScope, func() passportroute.Request { return request }, func(_, k map[string]any) { k["scope"] = "tools/list" }),
+		Entry("no scope", passportroute.ReasonScope, func() passportroute.Request { return request }, func(_, k map[string]any) { delete(k, "scope") }),
+		Entry("a scope that is not a string", passportroute.ReasonScope, func() passportroute.Request { return request }, func(_, k map[string]any) { k["scope"] = []string{"tools/call"} }),
+		Entry("a scope for a request with none", passportroute.ReasonScope, func() passportroute.Request {
+			r := request
+			r.Scope, r.Tool = "", ""
+			return r
+		}, func(_, k map[string]any) { delete(k, "tool") }),
+		Entry("another tool", passportroute.ReasonTool, func() passportroute.Request { return request }, func(_, k map[string]any) { k["tool"] = "delete_repo" }),
+		Entry("no tool", passportroute.ReasonTool, func() passportroute.Request { return request }, func(_, k map[string]any) { delete(k, "tool") }),
+		Entry("a tool for a request with none", passportroute.ReasonTool, func() passportroute.Request {
+			r := request
+			r.Scope, r.Tool = "tools/list", ""
+			return r
+		}, func(_, k map[string]any) { k["scope"] = "tools/list" }),
+		Entry("a tool that is not a string", passportroute.ReasonTool, func() passportroute.Request { return request }, func(_, k map[string]any) { k["tool"] = 1 }),
+		Entry("no claims of Koinon", passportroute.ReasonScope, func() passportroute.Request { return request }, func(top, _ map[string]any) { delete(top, "koinon.dev") }),
+		Entry("claims of Koinon that are not an object", passportroute.ReasonMalformed, func() passportroute.Request { return request }, func(top, _ map[string]any) { top["koinon.dev"] = "o" }),
+	)
+
+	It("signs a payload with no scope and no tool for a request with none", func(ctx SpecContext) {
+		r := request
+		r.Scope, r.Tool = "", ""
+		f.m = passportmint.Minted{Payload: changed(func(_, k map[string]any) { delete(k, "scope"); delete(k, "tool") })}
+		_, err := client(signer).Mint(ctx, r)
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	// After a rotation, the log lists the passports that each key signed: one line with the jti and the kid for each
+	// signed passport, and never the passport itself.
+	It("logs the jti and the kid of each passport that it signs, and not the passport", func(ctx SpecContext) {
+		f.m = passportmint.Minted{Payload: payload(issuer, aud, now, now.Add(time.Minute))}
+		p, err := client(signer).Mint(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		var line map[string]any
+		Expect(json.Unmarshal(logs.Bytes(), &line)).To(Succeed(), "one log line")
+		Expect(line).To(HaveKeyWithValue("msg", "passport signed"))
+		Expect(line).To(HaveKeyWithValue("jti", "AAAAAAAAAAAAAAAAAAAAAA"))
+		Expect(line).To(HaveKeyWithValue("kid", signer.KeyID()))
+		Expect(logs.String()).NotTo(ContainSubstring(p.Token))
+		Expect(logs.String()).NotTo(ContainSubstring(strings.Split(p.Token, ".")[2]), "no signature")
+	})
 
 	It("refuses a payload that expires after the current key may sign, and signs one that expires at that time", func(ctx SpecContext) {
 		c := client(signer)

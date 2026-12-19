@@ -200,7 +200,7 @@ while :; do
     # --merged keeps waiting and says where it stands. A PR that was in the queue and is OPEN and out of it
     # again was removed (a failed queue build, a conflict with the entry ahead, or by hand): exit 8, with
     # the checks of the queue build named by `hack/ci-fail.sh`/the PR page. Never re-enqueues.
-    # Only in the merged mode: --checks judges the head's checks as before, queued or not (pr-merge --admin).
+    # Only in the merged mode: --checks judges the head's checks as before, queued or not (pr-merge --break-glass).
     qs=""
     [ "$mode" != merged ] || qs=$(queue_state "$pr")
     case $qs in

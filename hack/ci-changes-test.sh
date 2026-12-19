@@ -182,7 +182,7 @@ expect "$all" .github/workflows/ci.yml
 expect "$all" hack/cmd/changes/main.go
 expect "$all" hack/internal/pathrules/pathrules.go
 expect "$all" hack/paths.rules
-# CI_CHANGES_IGNORE_PLUMBING=1 (hack/pr-merge.sh --admin) drops the CI-plumbing rule but keeps the build inputs.
+# CI_CHANGES_IGNORE_PLUMBING=1 (hack/pr-merge.sh --break-glass of a .github/ PR) drops the CI-plumbing rule but keeps the build inputs.
 expect_ignoring() { # <want harnesses value> <paths...>
 	local want=$1 got
 	shift

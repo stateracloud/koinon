@@ -271,6 +271,11 @@ type Querier interface {
 	CountLeakGuardOpenCalls(ctx context.Context, arg CountLeakGuardOpenCallsParams) (int64, error)
 	// Questions of the run that still wait for a person (asked or open).
 	CountOpenQuestionsForRun(ctx context.Context, arg CountOpenQuestionsForRunParams) (int64, error)
+	// The outward probes of the org in the last window_seconds, by the database's clock: its audit events of the
+	// action outward.probe. The index audit_events_time limits the read to the window. created_at is now(), the start of
+	// the writing transaction, so the window is measured from now() too: a transaction that waited for the lock counts
+	// from its own start, which counts more events, never fewer.
+	CountOrgOutwardProbes(ctx context.Context, arg CountOrgOutwardProbesParams) (int64, error)
 	// Creations of the org in the last minute.
 	CountOrgSandboxCreations(ctx context.Context, orgID pgtype.UUID) (int32, error)
 	CountPriceProposalsByClassState(ctx context.Context) ([]CountPriceProposalsByClassStateRow, error)
@@ -365,6 +370,15 @@ type Querier interface {
 	// GetQuestionByCall.
 	// asked_to is deprecated (00036): written for a user target, NULL otherwise, and never read.
 	CreateQuestion(ctx context.Context, arg CreateQuestionParams) (Question, error)
+	// SPDX-License-Identifier: Apache-2.0
+	//
+	// Registry connections: the private package registries of an org, and the grants of the org's agents (ADR 0139
+	// decision 9, issue #2005). login is an envelope v2 sealed to the gateway key (internal/registryconn). These queries
+	// run as koinon-api's and the reconciler's role, which can write the login but not read it (migration 00163): no
+	// query here selects it. A gateway copy reads it with its own role.
+	//
+	// Every query on an org-owned table takes @org_id and filters on it (TestQueriesAreOrgScoped).
+	CreateRegistryConnection(ctx context.Context, arg CreateRegistryConnectionParams) (CreateRegistryConnectionRow, error)
 	// SPDX-License-Identifier: Apache-2.0
 	//
 	// Remote agents: external A2A agents of an org, and the grants of the org's agents (#1129, ADR 0123
@@ -466,6 +480,8 @@ type Querier interface {
 	DeleteOrgFetchTrustedHost(ctx context.Context, arg DeleteOrgFetchTrustedHostParams) (int64, error)
 	DeletePlatformTraceDestination(ctx context.Context) (int64, error)
 	DeleteProvider(ctx context.Context, arg DeleteProviderParams) (int64, error)
+	// The grants go with it (ON DELETE CASCADE).
+	DeleteRegistryConnection(ctx context.Context, arg DeleteRegistryConnectionParams) (int64, error)
 	DeleteRemoteAgent(ctx context.Context, arg DeleteRemoteAgentParams) (int64, error)
 	DeleteSpendSettlement(ctx context.Context, arg DeleteSpendSettlementParams) error
 	// Drops IdP-sourced memberships from this issuer whose group the user no
@@ -800,6 +816,7 @@ type Querier interface {
 	GetQuestion(ctx context.Context, arg GetQuestionParams) (Question, error)
 	GetQuestionByCall(ctx context.Context, arg GetQuestionByCallParams) (Question, error)
 	GetRecoveryRequest(ctx context.Context, nonce string) (RecoveryRequest, error)
+	GetRegistryConnection(ctx context.Context, arg GetRegistryConnectionParams) (GetRegistryConnectionRow, error)
 	GetRemoteAgent(ctx context.Context, arg GetRemoteAgentParams) (RemoteAgent, error)
 	// The row locked, for the writes that read it first (a health record, an accept).
 	GetRemoteAgentForUpdate(ctx context.Context, arg GetRemoteAgentForUpdateParams) (RemoteAgent, error)
@@ -877,6 +894,9 @@ type Querier interface {
 	// The OIDC login grants platform admin to a user in one of oidc.platformAdminGroups. It returns
 	// no row when the user already is a platform admin (from any source), which keeps that source.
 	GrantPlatformAdminFromGroup(ctx context.Context, userID pgtype.UUID) (pgtype.UUID, error)
+	// The agent and the connection must both be of @org_id: the composite foreign keys refuse anything else. A second
+	// grant of the same pair changes nothing.
+	GrantRegistryConnection(ctx context.Context, arg GrantRegistryConnectionParams) (int64, error)
 	// Whether the user (not deleted) holds any role in the org, viewer included.
 	HasOrgMembership(ctx context.Context, arg HasOrgMembershipParams) (bool, error)
 	// Whether the task already has a queued run, which will see every message
@@ -1062,6 +1082,8 @@ type Querier interface {
 	ListAgentEnvironmentEntriesByApproval(ctx context.Context, arg ListAgentEnvironmentEntriesByApprovalParams) ([]AgentEnvironmentEntry, error)
 	ListAgentMCPServers(ctx context.Context, orgID pgtype.UUID) ([]AgentMcpServer, error)
 	ListAgentMCPServersOfAgent(ctx context.Context, arg ListAgentMCPServersOfAgentParams) ([]AgentMcpServer, error)
+	// The connections of one agent, by ID (the agent's class reads whether the list is empty, ADR 0139 decision 6).
+	ListAgentRegistryConnectionIDs(ctx context.Context, arg ListAgentRegistryConnectionIDsParams) ([]pgtype.UUID, error)
 	ListAgentRemoteAgents(ctx context.Context, orgID pgtype.UUID) ([]AgentRemoteAgent, error)
 	ListAgentRemoteAgentsOfAgent(ctx context.Context, arg ListAgentRemoteAgentsOfAgentParams) ([]AgentRemoteAgent, error)
 	ListAgentRunLimits(ctx context.Context, orgID pgtype.UUID) ([]ListAgentRunLimitsRow, error)
@@ -1187,6 +1209,11 @@ type Querier interface {
 	ListGatewayStateFaults(ctx context.Context, arg ListGatewayStateFaultsParams) ([]ListGatewayStateFaultsRow, error)
 	ListGitHubUserLinks(ctx context.Context, orgID pgtype.UUID) ([]ListGitHubUserLinksRow, error)
 	ListGitHubUserLinksOfUser(ctx context.Context, arg ListGitHubUserLinksOfUserParams) ([]GithubUserLink, error)
+	// The reconciler: each grant of the org with its connection, for the gateway State. It never reads the login:
+	// login_hash names the stored envelope, which a gateway copy reads and opens itself. A connection whose login was
+	// lost with a lost gateway key (login_lost_at) has no login to name: it stays out of the State until an admin enters
+	// the login again.
+	ListGrantedRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListGrantedRegistryConnectionsRow, error)
 	// The agents of the org that have a held trigger, for the sweep (runpark.ResolveUsableServers).
 	ListHeldAgentsOfOrg(ctx context.Context, orgID pgtype.UUID) ([]pgtype.UUID, error)
 	// The complete checkpoints that ListCompleteHomeCheckpoints hides and that are newer than the one a
@@ -1455,6 +1482,9 @@ type Querier interface {
 	ListQuestionsToRemind(ctx context.Context, arg ListQuestionsToRemindParams) ([]Question, error)
 	// The agent's latest replies on the task, newest first.
 	ListRecentAgentReplies(ctx context.Context, arg ListRecentAgentRepliesParams) ([]TaskEvent, error)
+	// The agents that have a grant of one connection.
+	ListRegistryConnectionGrants(ctx context.Context, arg ListRegistryConnectionGrantsParams) ([]ListRegistryConnectionGrantsRow, error)
+	ListRegistryConnections(ctx context.Context, orgID pgtype.UUID) ([]ListRegistryConnectionsRow, error)
 	ListRemoteAgents(ctx context.Context, orgID pgtype.UUID) ([]RemoteAgent, error)
 	// The artifacts of a run, without their bodies.
 	ListRunArtifacts(ctx context.Context, arg ListRunArtifactsParams) ([]ListRunArtifactsRow, error)
@@ -1594,6 +1624,10 @@ type Querier interface {
 	// Serialises the changes of the extra MCP hosts of the connections of one org (#240), so that one host
 	// cannot be added to two connections at once. Held until the transaction ends.
 	LockOrgMCPHosts(ctx context.Context, orgID pgtype.UUID) error
+	// SPDX-License-Identifier: Apache-2.0
+	// The domain lock of the outward probe limit of one org (internal/probelimit), taken before the org's audit chain
+	// head: two calls of one org count and record their probe one after the other, across API replicas.
+	LockOrgOutwardProbes(ctx context.Context, orgID pgtype.UUID) error
 	// Serializes the reconciler workers that reserve a creation for one org, for the transaction.
 	LockOrgSandboxCreations(ctx context.Context, orgID pgtype.UUID) error
 	// Serializes the writers of one org's fetch-trusted list: the cap is checked under this lock.
@@ -1984,6 +2018,7 @@ type Querier interface {
 	RevokeOtherUserSessions(ctx context.Context, arg RevokeOtherUserSessionsParams) error
 	// Revokes only a grant that came from a platform admin group; it returns no row for any other.
 	RevokePlatformAdminFromGroup(ctx context.Context, userID pgtype.UUID) (pgtype.UUID, error)
+	RevokeRegistryConnection(ctx context.Context, arg RevokeRegistryConnectionParams) (int64, error)
 	// Revokes the live keys of the agent's runs that are not in @keep: the runs that ended or parked past the
 	// idle timeout, every run of an agent that is not active. Returns the revoked keys. @now is the reconciler's
 	// clock, the one ListRunKeyRuns measures the park with.
@@ -2310,6 +2345,13 @@ type Querier interface {
 	// Setting the key, or removing it, ends a lost key (#85): the trigger credential_lost_clear covers
 	// a stored key, this a removed one.
 	UpdateProvider(ctx context.Context, arg UpdateProviderParams) (Provider, error)
+	// Everything but the login: an admin who changes the paths does not enter the login again. The trigger
+	// registry_connections_login_follows refuses a change of the host, the port, the scheme or the user name here: that
+	// needs UpdateRegistryConnectionWithLogin. koinon-api's role cannot read the login, so no query of it names the
+	// column but to write it.
+	UpdateRegistryConnection(ctx context.Context, arg UpdateRegistryConnectionParams) (UpdateRegistryConnectionRow, error)
+	// Every field and a new sealed login, in one UPDATE (the trigger sets login_hash).
+	UpdateRegistryConnectionWithLogin(ctx context.Context, arg UpdateRegistryConnectionWithLoginParams) (UpdateRegistryConnectionWithLoginRow, error)
 	// A change of the URL is a different agent: the pin moves to the card that was read at the new URL (@set_card),
 	// and health starts over. A change of the credential or of the TLS trust starts health over too: the new
 	// settings are unproven. credential is written only when @set_credential is true, and credential_header and

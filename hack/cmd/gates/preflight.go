@@ -888,7 +888,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "tidy":
 		return p.gateTidy(ctx, log)
 	case "deps":
-		return p.exec(ctx, log, cmd("go", "tool", "depcheck", "age", p.base)) // the Go form of hack/dep-age-check.sh (#1696)
+		return p.exec(ctx, log, cmd("go", "tool", "depcheck", "age", p.base)) // ADR 0118 (#1696, #1698)
 	case "proto":
 		if rc := p.exec(ctx, log, cmd("hack/buf.sh", "lint")); rc != 0 {
 			return rc
@@ -934,9 +934,9 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "zizmor": // workflow security lint, offline and default persona as in CI (.github/zizmor.yml)
 		return p.exec(ctx, log, cmd("zizmor", "--offline", "--no-progress", ".github"))
 	case "runnerlint": // GitHub-hosted runners only (#58)
-		return p.seq(ctx, log, cmd("hack/runner-lint-test.sh"), cmd("go", "tool", "cirules", "runner-lint")) // the Go form of hack/runner-lint.sh (#1691)
+		return p.exec(ctx, log, cmd("go", "tool", "cirules", "runner-lint")) // its specs run in the go gate (hack/cmd/cirules, #1692)
 	case "dockerfile": // hadolint and the digest and secret rules; exit 3 when hadolint is missing (#175)
-		return p.seq(ctx, log, cmd("hack/dockerfile-lint-test.sh"), cmd("go", "tool", "cirules", "dockerfile-lint")) // the Go form of hack/dockerfile-lint.sh (#1691)
+		return p.exec(ctx, log, cmd("go", "tool", "cirules", "dockerfile-lint")) // its specs run in the go gate (hack/cmd/cirules, #1692)
 	case "mktemp":
 		return pair("hack/mktemp-lint-test.sh", "hack/mktemp-lint.sh")
 	case "pinned": // pinned release downloads retry and check sha256 (#431)
@@ -946,7 +946,7 @@ func (p *preflight) gate(ctx context.Context, g string, log io.Writer) int {
 	case "audit": // only internal/audit writes the audit tables (#371)
 		return pair("hack/audit-batch-lint-test.sh", "hack/audit-batch-lint.sh")
 	case "versions": // hack/versions.env against its literal copies
-		return p.seq(ctx, log, cmd("hack/versions-check-test.sh"), cmd("go", "tool", "depcheck", "versions")) // the Go form of hack/versions-check.sh (#1696)
+		return p.exec(ctx, log, cmd("go", "tool", "depcheck", "versions")) // its specs run in the go gate (hack/cmd/depcheck, #1698)
 	case "scripts":
 		return p.gateScripts(ctx, log)
 	case "gitleaks":

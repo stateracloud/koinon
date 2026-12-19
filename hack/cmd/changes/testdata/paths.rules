@@ -40,9 +40,9 @@
 
 # --- Changes that run everything: CI itself, the Makefile, the Go module, and these rules ---------
 # `everything ci` is CI plumbing: the workflow and the scripts that decide what it runs. `everything -` is the
-# build inputs. Both turn everything on; hack/pr-merge.sh --admin asks hack/ci-changes.sh to ignore the plumbing
-# rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a plumbing change by itself
-# cannot get a branch `harnesses` run and `--admin` is the only route of a `.github/**` pull request.
+# build inputs. Both turn everything on; hack/pr-merge.sh --break-glass of a `.github/**` pull request asks hack/ci-changes.sh
+# to ignore the plumbing rule (CI_CHANGES_IGNORE_PLUMBING=1) when it decides whether `harnesses` is owed, because a
+# plumbing change by itself cannot get a branch `harnesses` run (ADR 0135 decision 5, until decision 4 is live).
 everything ci ^(\.github/workflows/ci\.yml|\.github/actions/setup-go-cache/action\.yml|hack/ci-changes\.sh|hack/ci-skip-heavy\.sh|hack/paths\.rules|hack/paths-lib\.sh)$
 everything - ^(Makefile|go\.mod|go\.sum)$
 
@@ -260,7 +260,7 @@ script-check - inputs=hack/e2e-parts-test.sh,test/e2e/kind/parts.sh hack/e2e-par
 script-check - inputs=hack/e2e-follow-logs-test.sh,test/e2e/kind/follow-logs.sh hack/e2e-follow-logs-test.sh
 script-check - inputs=hack/apt-retries-test.sh hack/apt-retries-test.sh --self-test
 script-check - inputs=guard hack/apt-retries-test.sh
-script-check - inputs=hack/e2e-remote-test.sh,hack/e2e-remote.sh,hack/e2e-status.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml,hack/versions-check.sh hack/e2e-remote-test.sh
+script-check - inputs=hack/e2e-remote-test.sh,hack/e2e-remote.sh,hack/e2e-status.sh,hack/versions.env,hack/playwright-image.env,hack/playwright-image.sh,web/package.json,.github/workflows/ci.yml hack/e2e-remote-test.sh
 script-check - inputs=hack/ci-fail-test.sh,hack/ci-fail.sh,hack/testdata/ci-fail/ hack/ci-fail-test.sh
 script-check - inputs=hack/ci-timing-test.sh,hack/ci-timing.sh,hack/testdata/ci-timing/gh/,hack/testdata/ci-timing/records.json hack/ci-timing-test.sh
 script-check - inputs=.github/,hack/ci-go-gate-test.sh,hack/ci-required.txt,hack/govulncheck.sh hack/ci-go-gate-test.sh
@@ -290,10 +290,8 @@ script-check - inputs=hack/hooks/prose-question-stop-check_test.sh,hack/hooks/pr
 script-check - inputs=hack/hooks/question-checklist-check_test.sh,hack/hooks/question-checklist-check.sh hack/hooks/question-checklist-check_test.sh
 script-check - inputs=hack/agent-state-test.sh,hack/agent-state.sh hack/agent-state-test.sh
 script-check - inputs=hack/backup-restore-mode-test.sh,test/e2e/backup-restore.sh hack/backup-restore-mode-test.sh
-script-check - inputs=hack/dep-age-check-test.sh,hack/dep-age-check.sh,hack/e2e-toolchain/Dockerfile,hack/e2e-toolchain/web.Dockerfile hack/dep-age-check-test.sh
-script-check - inputs=hack/testdata/ubuntu-snapshot/,hack/ubuntu-snapshot-bump_test.sh,hack/ubuntu-snapshot-bump.sh hack/ubuntu-snapshot-bump_test.sh
 script-check - inputs=hack/buf-breaking-against-test.sh,hack/buf-breaking-against.sh hack/buf-breaking-against-test.sh
-script-check - inputs=Makefile,hack/buf-test.sh,hack/buf.sh,hack/generate.sh,hack/preflight.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/versions-check-test.sh,hack/versions-check.sh,hack/versions.env,.github/workflows/ci.yml hack/buf-test.sh
+script-check - inputs=Makefile,hack/buf-test.sh,hack/buf.sh,hack/generate.sh,hack/preflight.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/versions.env,.github/workflows/ci.yml hack/buf-test.sh
 script-check - inputs=hack/ci-changes.sh,hack/gate-reuse-lib.sh,hack/gate-state-lib.sh,hack/lane-gates-test.sh,hack/lane-gates.sh,hack/paths-lib.sh,hack/paths.rules,hack/preflight.sh hack/lane-gates-test.sh
 script-check - inputs=hack/board-test.sh,hack/board.sh hack/board-test.sh
 script-check - inputs=api/,docs/reference/proto/,docs/reference/proto/proto-api.md,hack/buf.sh,hack/generate-test.sh,hack/generate.sh,internal/gen/,Makefile,web/src/gen/,web/src/gen/google/rpc/,web/src/gen/google/rpc/error_details_pb.ts hack/generate-test.sh
@@ -304,20 +302,15 @@ script-check - inputs=.github/,hack/ci-required.txt,hack/secrets-skip-test.sh,ha
 script-check - inputs=.github/,.github/workflows/ci.yml,hack/ci-required.txt,hack/route-guard-test.sh hack/route-guard-test.sh
 script-check - inputs=.github/,.github/workflows/contributor-gate.yml,docs/maintainers/contributor-gate.md,hack/ci-merge-group-test.sh,hack/ci-required-test.sh,hack/ci-required.txt,hack/contributor-gate-test.sh,hack/contributor-gate.sh hack/contributor-gate-test.sh
 script-check - inputs=.github/,.github/actions/setup-go-cache/,docs/dev/ci.md,hack/ci-cache-test.sh,hack/ci-required.txt,hack/go-test.sh,harnesses/opencode/plugins/pnpm-lock.yaml,web/pnpm-lock.yaml hack/ci-cache-test.sh
-script-check - inputs=.github/,docs/,hack/ci-required.txt,hack/ci-rules-check-test.sh,hack/ci-rules-check.sh,hack/runner-lint.sh,web/src/ hack/ci-rules-check-test.sh
-script-check - inputs=guard hack/ci-rules-check.sh
 script-check - inputs=guard hack/e2e-commands-check.sh
 script-check - inputs=hack/chart-check-test.sh,hack/chart-check.d/,hack/chart-check.sh,hack/chart-check.d/ hack/chart-check-test.sh
 script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/govulncheck.yml,docs/design.md,docs/dev/ci.md,docs/maintainers/agent-workflow.md,hack/,hack/ci-changes.sh,hack/go-fuzz.sh,hack/go-test.sh,hack/govulncheck-test.sh,hack/govulncheck.sh,hack/tools/buf/,hack/tools/buf/go.mod,hack/needs-e2e.sh,hack/paths-lib.sh,hack/paths-test.sh,hack/paths.rules,hack/ship.sh,hack/versions.env,internal/leakguard/taint.go,internal/mcpguard/result.go,internal/mcpsanitize/mcpsanitize_test.go,internal/tracing/scrub/jsonscrub.go,Makefile,test/e2e/run.sh,web/ hack/paths-test.sh
-script-check - inputs=.github/,.github/workflows/ci.yml,.github/workflows/release.yml,hack/ci-required.txt,hack/README.md,hack/runner-lint-test.sh,hack/runner-lint.sh hack/runner-lint-test.sh
-script-check - inputs=.github/,.github/workflows/,docs/dev/ci.md,hack/ci-required.txt,hack/runner-lint.sh hack/runner-lint.sh
 script-check - inputs=hack/go-test-host-test.sh,hack/go-test-host.sh,hack/go-test.sh,hack/lane-gates.sh,internal/project/ hack/go-test-host-test.sh
 script-check - inputs=hack/apt-retries-test.sh,hack/ci-playwright-image-test.sh,hack/playwright-image.env,hack/playwright-image.sh,hack/e2e-toolchain/web.Dockerfile,web/package.json,.github/workflows/ci.yml,.github/workflows/e2e-kind.yml hack/ci-playwright-image-test.sh
 # Slow (23 to 85 s; CI runs them): the decision rule's own tests need
 # `go list`, the others start many git repositories.
 script-skip - hack/needs-e2e-test.sh
 script-skip - hack/ci-changes-test.sh
-script-skip - hack/versions-check-test.sh
 script-skip - hack/pr-wait-test.sh
 script-skip - hack/pr-merge-test.sh
 script-skip - hack/go-test-test.sh
@@ -338,10 +331,7 @@ script-skip - hack/wt-test.sh
 script-skip - hack/wt-install-test.sh
 script-skip - hack/e2e-bisect-test.sh
 # Covered by another preflight gate (versions, dockerfile, mktemp, pinned, bash5, audit, adr).
-script-skip - hack/versions-check.sh
 script-skip - hack/buf.sh # runs the pinned buf (the proto lint step of ci.yml); the preflight gate `proto` runs it
-script-skip - hack/dockerfile-lint-test.sh
-script-skip - hack/dockerfile-lint.sh
 script-skip - hack/mktemp-lint-test.sh
 script-skip - hack/mktemp-lint.sh
 script-skip - hack/pinned-download-lint.sh

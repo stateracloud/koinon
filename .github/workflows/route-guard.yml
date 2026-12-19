@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The route guard (ADR 0105): a fast in-repo signal when a commit reaches main without a merge queue build
-# (an admin merge, a break-glass merge, a direct push). `go tool releasegate route-guard` (hack/cmd/releasegate, #1694) opens or comments on an issue keyed by the sha, labelled `break-glass`. An `--admin` merge of a `.github/**` pull request whose required checks were green is the
-# expected route and gets no issue. The job always ends
+# (an admin merge, a break-glass merge, a direct push). `go tool releasegate route-guard` (hack/cmd/releasegate, #1694)
+# opens or comments on an issue keyed by the sha, labelled `break-glass`. There is no expected exception since ADR 0135 decision 5: an `--admin` merge of a `.github/**`
+# pull request with green checks gets an issue too. The job always ends
 # green: a red job on main is noise and cannot undo the merge. The real alarm is the overnight report that reads
 # GitHub's rule-suites record of every bypass.
 #

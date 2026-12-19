@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Fixture for hack/ubuntu-snapshot-bump_test.sh: the shape of harnesses/opencode/Dockerfile.
+# Fixture for the specs of hack/cmd/snapshotbump: the shape of harnesses/opencode/Dockerfile.
 ARG UBUNTU_SNAPSHOT=20261027T000000Z
 FROM ubuntu:24.04 AS ca-bootstrap
 ARG UBUNTU_SNAPSHOT
