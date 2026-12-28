@@ -251,7 +251,7 @@ jobs:
       # The Go toolchain and the one Go cache (go-ci, weekly key), saved by warm-caches on main; restore only here.
       - id: go
         uses: ./.github/actions/setup-go-cache
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
           skip-save-cache: true # warm-caches on main saves it
@@ -1209,7 +1209,7 @@ jobs:
       # on a hit, where the lint cache of this interval exists already (issue 572). Pull requests that
       # miss it fall back to an older entry through the action's own restore keys.
       - if: steps.go.outputs.cache-hit != 'true'
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.15.0
       # The envtest API server binaries; the key is the Makefile's ENVTEST_K8S_VERSION.
