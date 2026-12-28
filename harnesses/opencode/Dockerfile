@@ -19,10 +19,10 @@
 #   FETCH_BASE     the same plus curl, for the `dl` stage that downloads release assets (never in the image)
 #   BASE_SNAPSHOT  the Ubuntu snapshot both were built from; the build fails if the image says another
 #   BASE_SOURCE    the sha256 of harnesses/base/Dockerfile that both were built from; the build fails if the image says another
-ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:92851a8426417b7f2c895c6c4eb8f59436b89c2b51debf46f156ddd4f4acbb5d
-ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:1335750acf8173b3a8d8c9cd6e33b0eea4a80c0e175965904fb741a53e3ed4c1
-ARG BASE_SNAPSHOT=20261027T000000Z
-ARG BASE_SOURCE=8df98adcc2faf0554717fe84535d3b937d8165b66475470b5a69fcd72b920da8
+ARG BASE=ghcr.io/stateracloud/koinon/harness-base@sha256:3d535d23e12672789d72aaeb04d47d92eba5358b0bba0c3b6703590b381b968a
+ARG FETCH_BASE=ghcr.io/stateracloud/koinon/harness-base-fetch@sha256:04a3bbe9c09f49dc66f23d62eac3baf1fcfe2db63f6bf580424de9bd67312b6c
+ARG BASE_SNAPSHOT=20261225T000000Z
+ARG BASE_SOURCE=927a09dd20b8632378d5bac33c205f666d3c229f93fdc6253d9a33bae7f70c82
 
 # OpenCode 2.2.6 (ADR 0052) is the compiled glibc build that npm's @opencode/cli package installs
 # as an optional dependency (@opencode/cli-linux-<arch>). The sha256 values below were computed
